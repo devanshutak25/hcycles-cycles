@@ -27,6 +27,9 @@
 #  include "util/projection.h"
 #  include "util/task.h"
 
+#  include <iomanip>
+#  include <sstream>
+
 #endif
 
 CCL_NAMESPACE_BEGIN
@@ -374,6 +377,13 @@ void OSLManager::device_free(Device *device, DeviceScene * /*dscene*/, Scene *sc
 
   /* Remove any textures specific to an image manager from shared render services textures, since
    * the image manager may get destroyed next. */
+  free_textures(scene);
+}
+
+/* Shaders compiled next add their images again, also the files that texture() calls of script
+ * nodes read (looked up by file name), so files changed on disk are loaded again. */
+void OSLManager::free_textures(Scene *scene)
+{
   foreach_render_services([scene](OSLRenderServices *services) {
     for (auto it = services->textures.begin(); it != services->textures.end();) {
       if (it->first.image_manager == scene->image_manager.get()) {
@@ -645,6 +655,50 @@ const char *OSLManager::shader_load_filepath(string filepath)
   return shader_load_bytecode(bytecode_hash, bytecode);
 }
 
+/* Attributes that a shader reads with getattribute(), when the name is a string constant or a
+ * string parameter: (parameter name or empty, name or parameter default). The node reads the
+ * parameter's own value, since the user sets the name there.
+ * shortcut: a name computed at run time or from a connected string parameter is not found (then
+ * another node must request the attribute, like in Blender); upgrade by asking OSL for the
+ * "attributes_needed" of the optimized shader group, if that becomes available in time. */
+static vector<pair<ustring, ustring>> oso_getattribute_names(const string &bytecode)
+{
+  map<string, pair<ustring, ustring>> strings;
+  vector<pair<ustring, ustring>> names;
+  std::istringstream lines(bytecode);
+  string line;
+  while (std::getline(lines, line)) {
+    std::istringstream tokens(line);
+    string op;
+    tokens >> op;
+    if (op == "const" || op == "param") {
+      /* E.g. const string $const1 "name" %read{1,1} %write{2147483647,-1} */
+      string type, symbol, value;
+      tokens >> type >> symbol >> std::ws;
+      if (type == "string" && tokens.peek() == '"' && tokens >> std::quoted(value)) {
+        strings[symbol] = {op == "param" ? ustring(symbol) : ustring(), ustring(value)};
+      }
+    }
+    else if (op == "getattribute") {
+      /* getattribute result [object] name [index] value %line{1} ..., the name is the last
+       * string argument. */
+      string arg;
+      pair<ustring, ustring> name;
+      tokens >> arg;
+      while (tokens >> arg && arg[0] != '%') {
+        const auto it = strings.find(arg);
+        if (it != strings.end()) {
+          name = it->second;
+        }
+      }
+      if (!name.first.empty() || !name.second.empty()) {
+        names.push_back(name);
+      }
+    }
+  }
+  return names;
+}
+
 const char *OSLManager::shader_load_bytecode(const string &hash, const string &bytecode)
 {
   foreach_shading_system(
@@ -662,6 +716,7 @@ const char *OSLManager::shader_load_bytecode(const string &hash, const string &b
   info.has_surface_emission = (bytecode.find("\"emission\"") != string::npos);
   info.has_surface_transparent = (bytecode.find("\"transparent\"") != string::npos);
   info.has_surface_bssrdf = (bytecode.find("\"bssrdf\"") != string::npos);
+  info.attributes = oso_getattribute_names(bytecode);
 
   loaded_shaders[hash] = info;
 
@@ -966,6 +1021,7 @@ OSLNode *OSLShaderManager::osl_node(ShaderGraph *graph,
   else {
     node->filepath = filepath;
   }
+  node->requested_attributes = info->attributes;
 
   /* Generate inputs and outputs */
   node->create_inputs_outputs(node->type);
@@ -1626,6 +1682,12 @@ void OSLCompiler::compile(Shader *shader)
 
     current_shader = shader;
 
+    /* The textures of the previous compile hold their images until the render services are
+     * freed otherwise, also images the shader no longer uses (a changed file path). */
+    for (const ustring &texture : shader->osl_cache[device].textures) {
+      services->textures.erase({OSLUStringHash(texture), scene->image_manager.get()});
+    }
+
     Shader::OSLCache cache;
 
     if (shader->reference_count()) {
@@ -1643,6 +1705,7 @@ void OSLCompiler::compile(Shader *shader)
       }
     }
 
+    cache.textures = std::move(textures_);
     shader->osl_cache[device] = std::move(cache);
 
     /* Estimate emission for MIS. */
@@ -1659,6 +1722,7 @@ void OSLCompiler::parameter_texture(const char *name, const ImageHandle &handle)
   const ustring filename(string_printf("@svm%d", texture_shared_unique_id++).c_str());
   services->textures.insert({OSLUStringHash(filename), scene->image_manager.get()},
                             OSLTextureHandle(handle));
+  textures_.push_back(filename);
   parameter(name, filename);
 }
 
@@ -1668,6 +1732,7 @@ void OSLCompiler::parameter_texture_ies(const char *name, const int svm_slot)
   const ustring filename(string_printf("@svm%d", texture_shared_unique_id++).c_str());
   services->textures.insert({OSLUStringHash(filename), scene->image_manager.get()},
                             OSLTextureHandle(OSLTextureHandleType::IES, svm_slot));
+  textures_.push_back(filename);
   parameter(name, filename);
 }
 
@@ -1687,6 +1752,7 @@ void OSLManager::device_update_post(Device * /*device*/,
 {
 }
 void OSLManager::device_free(Device * /*device*/, DeviceScene * /*dscene*/, Scene * /*scene*/) {}
+void OSLManager::free_textures(Scene * /*scene*/) {}
 
 void OSLManager::tag_update() {}
 bool OSLManager::need_update() const

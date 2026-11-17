@@ -130,6 +130,7 @@ option(WITH_CYCLES_OPENVDB          "Build with OpenVDB support" ON)
 option(WITH_CYCLES_PUGIXML          "Build with XML support" ON)
 option(WITH_CYCLES_NANOVDB          "Build with NanoVDB support" ON)
 option(WITH_CYCLES_OSL              "Build with OSL support" ON)
+option(WITH_CYCLES_PATH_GUIDING     "Build with OpenPGL path guiding support (CPU only)" ON)
 option(WITH_CYCLES_USD              "Build with USD support" ON)
 
 option(WITH_LEGACY_LIBRARIES        "Build with older VFX platform 2024 libraries, for compatibility with Houdini or USD" OFF)
@@ -166,6 +167,15 @@ Path to the OptiX SDK root directory, for building Cycles OptiX kernels."
   set(CYCLES_RUNTIME_OPTIX_ROOT_DIR "" CACHE PATH "\
 Path to the OptiX SDK root directory. \
 When set, this path will be used at runtime to compile OptiX kernels."
+  )
+
+  option(WITH_CYCLES_DLSS "\
+Enable NVIDIA DLSS Ray Reconstruction for viewport denoising (needs DLSS_SDK_ROOT)"
+    OFF
+  )
+  set(DLSS_SDK_ROOT "" CACHE PATH "\
+Path to the NVIDIA DLSS SDK root directory, for its headers. \
+The DLSS implementation is loaded from the NVIDIA driver at runtime."
   )
 
   mark_as_advanced(CYCLES_CUDA_BINARIES_ARCH)

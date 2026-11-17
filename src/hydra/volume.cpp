@@ -9,13 +9,17 @@
 #include "hydra/util.h"
 #include "scene/volume.h"
 
+#include <pxr/imaging/hd/sceneGlobalsSchema.h>
 #include <pxr/imaging/hd/volumeFieldBindingSchema.h>
+
+#include <unordered_map>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 // clang-format off
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
    (openvdbAsset)
+   (houdiniFieldAsset)
 );
 // clang-format on
 
@@ -37,7 +41,29 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
   /* USD/Hydra convention is that volume density is in object space. */
   _geom->set_object_space(true);
 
-  if (dirtyBits & HdChangeTracker::DirtyVolumeField) {
+  /* Motion blur from a velocity field: the kernel moves the density by velocity times
+   * velocity_scale over the shutter, with velocities per second like Blender's default. The
+   * frame rate is the one velocities of points use (HdsiVelocityMotionResolvingSceneIndex). */
+  const std::vector<float> motionTimes = _session->GetMotionTimes();
+  float velocityScale = 0.0f;
+  if (!motionTimes.empty()) {
+    double fps = 24.0;
+    if (HdDoubleDataSourceHandle fpsDs =
+            HdSceneGlobalsSchema::GetFromSceneIndex(
+                sceneDelegate->GetRenderIndex().GetTerminalSceneIndex())
+                .GetTimeCodesPerSecond())
+    {
+      fps = fpsDs->GetTypedValue(0.0f);
+    }
+    velocityScale = float((motionTimes.back() - motionTimes.front()) / fps);
+  }
+  /* The velocity field is only loaded with motion blur. */
+  const bool motionChanged = (velocityScale != 0.0f) != (_geom->get_velocity_scale() != 0.0f);
+  _geom->set_velocity_scale(velocityScale);
+  /* Cycles only compiles the kernel with object motion for objects or geometry with motion. */
+  _geom->set_use_motion_blur(velocityScale != 0.0f);
+
+  if ((dirtyBits & HdChangeTracker::DirtyVolumeField) || motionChanged) {
     const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
     HdVolumeFieldBindingSchema bindings = HdVolumeFieldBindingSchema::GetFromParent(
         prim.dataSource);
@@ -49,10 +75,26 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
       }
       const SdfPath fieldId = pathDs->GetTypedValue(0.0f);
 
-      if (auto *const openvdbAsset = static_cast<HdCyclesField *>(
-              sceneDelegate->GetRenderIndex().GetBprim(_tokens->openvdbAsset, fieldId)))
-      {
-        const ustring name(fieldName.GetString());
+      const HdRenderIndex &renderIndex = sceneDelegate->GetRenderIndex();
+      auto *openvdbAsset = static_cast<HdCyclesField *>(
+          renderIndex.GetBprim(_tokens->openvdbAsset, fieldId));
+      if (!openvdbAsset) {
+        openvdbAsset = static_cast<HdCyclesField *>(
+            renderIndex.GetBprim(_tokens->houdiniFieldAsset, fieldId));
+      }
+      if (openvdbAsset) {
+        /* Houdini's velocity is "vel" (a vector grid, or native volumes that SOP Import binds
+         * as vel_x/_y/_z, which Cycles merges into one grid) or "v" (rasterized points). */
+        static const std::unordered_map<std::string, std::string> aliases = {
+            {"vel", "velocity"},
+            {"v", "velocity"},
+            {"vel_x", "velocity_x"},
+            {"vel_y", "velocity_y"},
+            {"vel_z", "velocity_z"},
+        };
+        const ustring authored(fieldName.GetString());
+        const auto alias = aliases.find(authored.string());
+        const ustring name(alias != aliases.end() ? alias->second : authored.string());
 
         const AttributeStandard std = Attribute::name_volume_standard(name);
 
@@ -65,12 +107,44 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
                                       _geom->attributes.add(name, TypeFloat, ATTR_ELEMENT_VOXEL);
           attr->data_voxel_for_write() = openvdbAsset->GetImageHandle();
         }
+        /* Shaders can also read a velocity field by its own name. */
+        if (name != authored && _geom->need_attribute(scene, authored)) {
+          _geom->attributes.add(authored, TypeFloat, ATTR_ELEMENT_VOXEL)->data_voxel_for_write() =
+              openvdbAsset->GetImageHandle();
+        }
       }
     }
 
     _geom->merge_grids(scene);
 
     rebuild = true;
+  }
+
+  /* Also when the instance primvars replaced the object attributes (HdCyclesGeometry::Sync). */
+  if (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyInstancer |
+                   HdChangeTracker::DirtyMaterialId))
+  {
+    const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
+    const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+
+    /* Constant primvars are object attributes: Cycles clears the other attributes of a volume when
+     * it builds the volume mesh. Fields of the same name win, like any geometry attribute. Set
+     * after the instance primvars, so they win over those like any prototype primvar. */
+    for (const TfToken &primvarName :
+         PrimvarNamesAtInterpolation(primvars, HdInterpolationConstant))
+    {
+      const std::vector<ustring> names = RequestedPrimvarNames(
+          _geom, scene, primvars, primvarName, ATTR_STD_NONE);
+      if (names.empty()) {
+        continue;
+      }
+      const VtValue value = PrimvarAsFloats(ReadPrimvar(primvars, primvarName));
+      for (const ustring &name : names) {
+        for (Object *instance : _instances) {
+          SetObjectAttribute(instance, name, value);
+        }
+      }
+    }
   }
 }
 

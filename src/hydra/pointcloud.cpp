@@ -68,13 +68,11 @@ void HdCyclesPoints::PopulatePoints(HdSceneDelegate *sceneDelegate)
   }
 
   const auto &points = value.UncheckedGet<VtVec3fArray>();
-  static_assert(sizeof(GfVec3f) == sizeof(packed_float3));
 
   _geom->resize(int(points.size()));
 
-  std::copy_n(reinterpret_cast<const packed_float3 *>(points.data()),
-              points.size(),
-              _geom->get_position_for_write());
+  /* Radius has no motion steps, Cycles uses the center one for all. */
+  SetPositions(_geom->attributes.add(ATTR_STD_POSITION), primvars, points, points.size());
 }
 
 void HdCyclesPoints::PopulateWidths(HdSceneDelegate *sceneDelegate)
@@ -116,9 +114,13 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+  const TfToken uvName = FindUVPrimvar(primvars);
 
   const std::pair<HdInterpolation, AttributeElement> interpolations[] = {
       std::make_pair(HdInterpolationVertex, ATTR_ELEMENT_VERTEX),
+      std::make_pair(HdInterpolationVarying, ATTR_ELEMENT_VERTEX),
+      std::make_pair(HdInterpolationFaceVarying, ATTR_ELEMENT_VERTEX),
+      std::make_pair(HdInterpolationUniform, ATTR_ELEMENT_OBJECT),
       std::make_pair(HdInterpolationConstant, ATTR_ELEMENT_OBJECT),
   };
 
@@ -129,39 +131,36 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         continue;
       }
 
-      const VtValue value = ReadPrimvar(primvars, primvarName);
+      VtValue value = PrimvarAsFloats(ReadPrimvar(primvars, primvarName));
       if (value.IsEmpty()) {
         continue;
       }
 
-      const TfToken role = ReadPrimvarRole(primvars, primvarName);
-      const ustring name(primvarName.GetString());
-
-      AttributeStandard std = ATTR_STD_NONE;
-      if (role == HdPrimvarRoleTokens->textureCoordinate) {
-        std = ATTR_STD_UV;
+      AttributeStandard std = PrimvarStandard(primvars, primvarName, uvName);
+      if (primvarName == HdTokens->normals && interpolation.first == HdInterpolationVertex) {
+        std = ATTR_STD_VERTEX_NORMAL;
       }
-      else if (interpolation.first == HdInterpolationVertex) {
-        if (primvarName == HdTokens->displayColor || role == HdPrimvarRoleTokens->color) {
-          std = ATTR_STD_VERTEX_COLOR;
-        }
-        else if (primvarName == HdTokens->normals) {
-          std = ATTR_STD_VERTEX_NORMAL;
-        }
-      }
-      else if (primvarName == HdTokens->displayColor &&
-               interpolation.first == HdInterpolationConstant)
-      {
-        if (value.IsHolding<VtVec3fArray>() && value.GetArraySize() == 1) {
-          SetDisplayColor(value.UncheckedGet<VtVec3fArray>()[0]);
-        }
+      else if (std == ATTR_STD_VERTEX_COLOR && interpolation.first == HdInterpolationConstant) {
+        SetInstanceColor(value);
       }
 
       // Skip attributes that are not needed
-      if ((std != ATTR_STD_NONE && _geom->need_attribute(scene, std)) ||
-          _geom->need_attribute(scene, name))
-      {
-        ApplyPrimvars(_geom->attributes, name, value, interpolation.second, std);
+      const std::vector<ustring> names = RequestedPrimvarNames(
+          _geom, scene, primvars, primvarName, std);
+      if (names.empty()) {
+        continue;
+      }
+      if (std == ATTR_STD_UV) {
+        value = PrimvarAsFloat2(value); /* Cycles stores UVs as float2. */
+      }
+
+      const ustring ownName(primvarName.GetString());
+      for (const ustring &name : names) {
+        ApplyPrimvars(_geom->attributes,
+                      name,
+                      value,
+                      interpolation.second,
+                      name == ownName ? std : ATTR_STD_NONE);
       }
     }
   }

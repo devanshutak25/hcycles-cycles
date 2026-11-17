@@ -73,11 +73,11 @@ void HdCyclesCurves::PopulatePoints(HdSceneDelegate *sceneDelegate)
 
   TF_VERIFY(points.size() >= _geom->num_keys());
 
-  static_assert(sizeof(GfVec3f) == sizeof(packed_float3));
-
-  std::copy_n(reinterpret_cast<const packed_float3 *>(points.data()),
-              std::min(points.size(), _geom->num_keys()),
-              _geom->get_position_for_write());
+  /* Radius has no motion steps, Cycles uses the center one for all. */
+  SetPositions(_geom->attributes.add(ATTR_STD_POSITION),
+               primvars,
+               points,
+               std::min(points.size(), _geom->num_keys()));
 }
 
 void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
@@ -119,10 +119,12 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+  const TfToken uvName = FindUVPrimvar(primvars);
 
   const std::pair<HdInterpolation, AttributeElement> interpolations[] = {
       std::make_pair(HdInterpolationVertex, ATTR_ELEMENT_CURVE_KEY),
       std::make_pair(HdInterpolationVarying, ATTR_ELEMENT_CURVE_KEY),
+      std::make_pair(HdInterpolationFaceVarying, ATTR_ELEMENT_CURVE_KEY),
       std::make_pair(HdInterpolationUniform, ATTR_ELEMENT_CURVE),
       std::make_pair(HdInterpolationConstant, ATTR_ELEMENT_OBJECT),
   };
@@ -134,38 +136,37 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         continue;
       }
 
-      const VtValue value = ReadPrimvar(primvars, primvarName);
+      VtValue value = PrimvarAsFloats(ReadPrimvar(primvars, primvarName));
       if (value.IsEmpty()) {
         continue;
       }
 
-      const TfToken role = ReadPrimvarRole(primvars, primvarName);
-      const ustring name(primvarName.GetString());
-
-      AttributeStandard std = ATTR_STD_NONE;
-      if (role == HdPrimvarRoleTokens->textureCoordinate) {
-        std = ATTR_STD_UV;
-      }
-      else if (primvarName == HdTokens->normals && interpolation.first == HdInterpolationVertex) {
+      AttributeStandard std = PrimvarStandard(primvars, primvarName, uvName);
+      if (primvarName == HdTokens->normals && interpolation.first == HdInterpolationVertex) {
         std = ATTR_STD_VERTEX_NORMAL;
       }
-      else if (primvarName == HdTokens->displayColor &&
-               interpolation.first == HdInterpolationConstant)
-      {
-        if (value.IsHolding<VtVec3fArray>() && value.GetArraySize() == 1) {
-          SetDisplayColor(value.UncheckedGet<VtVec3fArray>()[0]);
-        }
+      else if (std == ATTR_STD_VERTEX_COLOR && interpolation.first == HdInterpolationConstant) {
+        SetInstanceColor(value);
       }
 
       // Skip attributes that are not needed
-      if ((std != ATTR_STD_NONE && _geom->need_attribute(scene, std)) ||
-          _geom->need_attribute(scene, name))
-      {
-        AttributeElement elem = interpolation.second;
-        if (std == ATTR_STD_VERTEX_NORMAL) {
-          elem = ATTR_ELEMENT_CURVE_KEY_NORMAL;
-        }
-        ApplyPrimvars(_geom->attributes, name, value, elem, std);
+      const std::vector<ustring> names = RequestedPrimvarNames(
+          _geom, scene, primvars, primvarName, std);
+      if (names.empty()) {
+        continue;
+      }
+
+      AttributeElement elem = interpolation.second;
+      if (std == ATTR_STD_VERTEX_NORMAL) {
+        elem = ATTR_ELEMENT_CURVE_KEY_NORMAL;
+      }
+      else if (std == ATTR_STD_UV) {
+        value = PrimvarAsFloat2(value); /* Cycles stores UVs as float2. */
+      }
+
+      const ustring ownName(primvarName.GetString());
+      for (const ustring &name : names) {
+        ApplyPrimvars(_geom->attributes, name, value, elem, name == ownName ? std : ATTR_STD_NONE);
       }
     }
   }
@@ -175,6 +176,9 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
 {
   // Clear geometry before populating it again with updated topology
   _geom->clear(true);
+
+  // Ribbons or 3D curves for the whole scene, like Blender's Curves Shape setting
+  _geom->curve_shape = static_cast<const Scene *>(_geom->get_owner())->params.hair_shape;
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdBasisCurvesTopologySchema topoSchema =

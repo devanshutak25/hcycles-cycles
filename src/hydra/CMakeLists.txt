@@ -29,6 +29,7 @@ set(SRC_HD_CYCLES_HEADERS
   file_reader.h
   geometry.h
   geometry.inl
+  implicit_mesh.h
   instancer.h
   light.h
   material.h
@@ -39,6 +40,8 @@ set(SRC_HD_CYCLES_HEADERS
   render_buffer.h
   render_delegate.h
   render_pass.h
+  render_settings.h
+  resync_scene_index.h
   session.h
   util.h
   volume.h
@@ -50,6 +53,7 @@ set(SRC_HD_CYCLES
   field.cpp
   file_reader.cpp
   geometry.cpp
+  implicit_mesh.cpp
   instancer.cpp
   light.cpp
   material.cpp
@@ -60,6 +64,8 @@ set(SRC_HD_CYCLES
   render_buffer.cpp
   render_delegate.cpp
   render_pass.cpp
+  render_settings.cpp
+  resync_scene_index.cpp
   session.cpp
   util.cpp
   volume.cpp
@@ -70,6 +76,44 @@ if(EXISTS ${USD_INCLUDE_DIR}/pxr/imaging/hgiGL)
   add_definitions(-DWITH_HYDRA_DISPLAY_DRIVER)
   list(APPEND SRC_HD_CYCLES display_driver.cpp)
   list(APPEND SRC_HD_CYCLES_HEADERS display_driver.h)
+endif()
+
+# MaterialX materials, translated with the MaterialX libraries USD was built with.
+if(TARGET hdMtlx)
+  add_definitions(-DWITH_HYDRA_MATERIALX)
+  list(APPEND SRC_HD_CYCLES materialx.cpp)
+  list(APPEND SRC_HD_CYCLES_HEADERS materialx.h)
+endif()
+
+# Volumes from SOPs in a Houdini LOP stage, read through Houdini's libraries.
+if(HOUDINI_FOUND AND WITH_OPENVDB)
+  list(APPEND SRC_HD_CYCLES houdini_volume.cpp)
+  list(APPEND SRC_HD_CYCLES_HEADERS houdini_volume.h)
+  add_definitions(-DWITH_HOUDINI_VOLUMES)
+  # Houdini Development Kit definitions, see toolkit/cmake/HoudiniConfig.cmake.
+  set(_hdk_definitions
+    SIZEOF_VOID_P=8 SESI_LITTLE_ENDIAN UT_ASSERT_LEVEL=0 MAKING_DSO
+    FBX_ENABLED=1 OPENCL_ENABLED=1 OPENVDB_ENABLED=1 USE_VULKAN USE_QT6=1
+    HBOOST_ALL_NO_LIB HBOOST_ASIO_USE_TS_EXECUTOR_AS_DEFAULT=1 HBOOST_BIND_GLOBAL_PLACEHOLDERS=1
+    EIGEN_MALLOC_ALREADY_ALIGNED=0 _SILENCE_ALL_CXX17_DEPRECATION_WARNINGS=1 _USE_MATH_DEFINES
+  )
+  if(WIN32)
+    list(APPEND _hdk_definitions WIN32 AMD64 I386 SWAP_BITFIELDS STRICT WIN32_LEAN_AND_MEAN)
+  elseif(APPLE)
+    list(APPEND _hdk_definitions MBSD MBSD_COCOA MBSD_INTEL)
+  else()
+    list(APPEND _hdk_definitions LINUX AMD64 _GNU_SOURCE)
+  endif()
+  set_source_files_properties(houdini_volume.cpp PROPERTIES COMPILE_DEFINITIONS "${_hdk_definitions}")
+  unset(_hdk_definitions)
+  # Houdini libraries used by the VDB and volume primitives and their headers.
+  foreach(_hdk_lib GT GU GEO UT CE)
+    find_library(_hdk_library NAMES lib${_hdk_lib} HOUDINI_${_hdk_lib}
+      PATHS ${HOUDINI_ROOT}/custom/houdini/dsolib ${HOUDINI_ROOT}/dsolib
+      ${HOUDINI_ROOT}/Frameworks/Houdini.framework/Libraries NO_DEFAULT_PATH)
+    list(APPEND LIB ${_hdk_library})
+    unset(_hdk_library CACHE)
+  endforeach()
 endif()
 
 # Silence warning from USD headers using deprecated TBB header.
@@ -190,8 +234,9 @@ if(WITH_CYCLES_HYDRA_RENDER_DELEGATE)
         PLUG_INFO_LIBRARY_PATH
         "${CYCLES_HYDRA_INSTALL_PATH}/usd_plugins/${HdCyclesPluginName}"
         "${CYCLES_HYDRA_INSTALL_PATH}/usd/${HdCyclesPluginName}${CMAKE_SHARED_LIBRARY_SUFFIX}")
+      # Relative to the plugin root, which is "usd_plugins/hdCycles" for Houdini.
       file(RELATIVE_PATH PLUG_INFO_RESOURCE_PATH
-        "${CYCLES_HYDRA_INSTALL_PATH}/${HdCyclesPluginName}"
+        "${CYCLES_HYDRA_INSTALL_PATH}/usd_plugins/${HdCyclesPluginName}"
         "${CYCLES_INSTALL_PATH}")
     else()
       file(RELATIVE_PATH
@@ -209,14 +254,10 @@ if(WITH_CYCLES_HYDRA_RENDER_DELEGATE)
     @ONLY
   )
 
-  configure_file(resources/cycles.json.in
-    ${CMAKE_CURRENT_BINARY_DIR}/resources/cycles.json
-    @ONLY
-  )
-
-  if (HOUDINI_FOUND)
+  if(HOUDINI_FOUND)
     delayed_install("${CMAKE_CURRENT_BINARY_DIR}/resources" "plugInfo.json" "${CYCLES_HYDRA_INSTALL_PATH}/usd_plugins/${HdCyclesPluginName}/resources")
-    delayed_install("${CMAKE_CURRENT_BINARY_DIR}/resources" "cycles.json" "${CMAKE_INSTALL_PREFIX}/houdini/packages")
+    # Houdini package, renderer registration and shader nodes.
+    add_subdirectory(houdini)
   else()
     delayed_install("${CMAKE_CURRENT_BINARY_DIR}/resources" "plugInfo.json" "${CYCLES_HYDRA_INSTALL_PATH}/${HdCyclesPluginName}/resources")
   endif()

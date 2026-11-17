@@ -34,6 +34,13 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
     return _shader;
   }
 
+  // Write primvars to AOVs, given as (pass name, primvar name)
+  static void AddPrimvarAOVs(CCL_NS::ShaderGraph *graph,
+                             const std::vector<std::pair<std::string, std::string>> &aovs);
+
+  // Tiles of the image textures with "<UDIM>" in the file name, found on disk
+  static void SetUdimTiles(CCL_NS::ShaderGraph *graph);
+
  private:
   struct NodeDesc {
     CCL_NS::ShaderNode *node;
@@ -44,14 +51,13 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
                         PXR_NS::HdMaterialNodeParameterContainerSchema params,
                         const PXR_NS::SdfPath &nodePath);
 
-  void UpdateParameters(PXR_NS::HdMaterialNetworkSchema network);
-
   void UpdateConnections(NodeDesc &nodeDesc,
                          PXR_NS::HdMaterialNodeSchema nodeSchema,
                          const PXR_NS::SdfPath &nodePath,
                          CCL_NS::ShaderGraph *shaderGraph);
 
-  unique_ptr<CCL_NS::ShaderGraph> BuildShaderGraph(PXR_NS::HdMaterialNetworkSchema network);
+  unique_ptr<CCL_NS::ShaderGraph> BuildShaderGraph(PXR_NS::HdMaterialNetworkSchema network,
+                                                   CCL_NS::Scene *scene);
 
   CCL_NS::Shader *_shader = nullptr;
   std::unordered_map<PXR_NS::SdfPath, NodeDesc, PXR_NS::SdfPath::Hash> _nodes;

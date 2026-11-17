@@ -321,7 +321,13 @@ if(WITH_CYCLES_OSL AND NOT USD_OVERRIDE_OSL)
     find_package(OSL REQUIRED CONFIG)
   endif()
 
-  if(WIN32)
+  # A custom (e.g. static) OSL build has nothing to bundle from the precompiled libraries.
+  if(NOT OSL_ROOT_DIR STREQUAL "${_cycles_lib_dir}/osl")
+    if(HOUDINI_ROOT)
+      # oslc links Houdini's OpenImageIO, needed to compile the shaders at build time.
+      list(APPEND PLATFORM_BUNDLED_LIBRARY_DIRS ${HOUDINI_ROOT}/bin)
+    endif()
+  elseif(WIN32)
     add_bundled_libraries(osl/bin)
   else()
     add_bundled_libraries(osl/lib)
@@ -334,12 +340,25 @@ endif()
 
 if(WITH_CYCLES_PATH_GUIDING)
 	if(NOT openpgl_DIR AND EXISTS ${_cycles_lib_dir})
-		set(openpgl_DIR ${_cycles_lib_dir}/openpgl/lib/cmake/openpgl)
+		# The precompiled libraries name the directory after the version (openpgl-0.7.1)
+		file(GLOB openpgl_DIR ${_cycles_lib_dir}/openpgl/lib/cmake/openpgl*)
 	endif()
 
 	find_package(openpgl QUIET)
 	if(openpgl_FOUND)
-		if(WIN32)
+		get_target_property(_openpgl_type openpgl::openpgl TYPE)
+		if(WIN32 AND _openpgl_type STREQUAL "SHARED_LIBRARY")
+			# A shared OpenPGL, e.g. with a static Embree: OpenPGL contains Embree's common code,
+			# which must not be linked into the same binary as another Embree.
+			get_target_property(OPENPGL_LIBRARIES openpgl::openpgl IMPORTED_IMPLIB_RELEASE)
+			get_target_property(_openpgl_dll openpgl::openpgl IMPORTED_LOCATION_RELEASE)
+			list(APPEND PLATFORM_BUNDLED_LIBRARIES_RELEASE ${_openpgl_dll})
+			list(APPEND PLATFORM_BUNDLED_LIBRARIES_DEBUG ${_openpgl_dll})
+			get_filename_component(_openpgl_dll_dir ${_openpgl_dll} DIRECTORY)
+			list(APPEND PLATFORM_BUNDLED_LIBRARY_DIRS ${_openpgl_dll_dir})
+			unset(_openpgl_dll_dir)
+			unset(_openpgl_dll)
+		elseif(WIN32)
 			get_target_property(OPENPGL_LIBRARIES_RELEASE openpgl::openpgl LOCATION_RELEASE)
 			get_target_property(OPENPGL_LIBRARIES_DEBUG openpgl::openpgl LOCATION_DEBUG)
 			set(OPENPGL_LIBRARIES optimized ${OPENPGL_LIBRARIES_RELEASE} debug ${OPENPGL_LIBRARIES_DEBUG})
@@ -467,7 +486,17 @@ endif()
 if(WITH_CYCLES_EMBREE)
   set(WITH_EMBREE ON)
 
-  if(MSVC AND EXISTS ${_cycles_lib_dir})
+  # Use the precompiled Embree, unless another Embree was specified with EMBREE_ROOT_DIR.
+  # For example a static Embree without SYCL support for Houdini, since the SYCL runtime
+  # libraries required by the precompiled Embree conflict with other Houdini plugins.
+  if(MSVC AND EXISTS ${_cycles_lib_dir} AND
+     (NOT EMBREE_ROOT_DIR OR EMBREE_ROOT_DIR STREQUAL "${_cycles_lib_dir}/embree"))
+    set(_cycles_use_precompiled_embree ON)
+  else()
+    set(_cycles_use_precompiled_embree OFF)
+  endif()
+
+  if(_cycles_use_precompiled_embree)
     set(EMBREE_ROOT_DIR ${_cycles_lib_dir}/embree)
     set(EMBREE_INCLUDE_DIRS ${EMBREE_ROOT_DIR}/include)
     set(EMBREE_MAJOR_VERSION 4)
@@ -500,14 +529,26 @@ if(WITH_CYCLES_EMBREE)
       endif()
     endif()
   else()
+    # Search EMBREE_ROOT_DIR before the precompiled libraries in CMAKE_PREFIX_PATH.
+    set(EMBREE_ROOT ${EMBREE_ROOT_DIR})
     find_package(Embree 3.8.0 REQUIRED)
   endif()
-  
-  if(WIN32)
-    add_bundled_libraries(embree/bin)
-  else()
-    add_bundled_libraries(embree/lib)
+
+  if(HOUDINI_FOUND AND WIN32 AND EMBREE_SYCL_SUPPORT)
+    message(WARNING
+      "Embree with SYCL support depends on the SYCL runtime libraries, which conflict with "
+      "other Houdini plugins that ship their own (e.g. Arnold), and then fail to load. "
+      "Build Embree as a static library without SYCL support and set EMBREE_ROOT_DIR to it.")
   endif()
+
+  if(_cycles_use_precompiled_embree OR NOT EMBREE_STATIC_LIB)
+    if(WIN32)
+      add_bundled_libraries(embree/bin)
+    else()
+      add_bundled_libraries(embree/lib)
+    endif()
+  endif()
+  unset(_cycles_use_precompiled_embree)
 endif()
 
 
@@ -585,14 +626,26 @@ endif()
 
 if(WITH_CYCLES_OPENIMAGEDENOISE)
   set(WITH_OPENIMAGEDENOISE ON)
-  find_package(OpenImageDenoise REQUIRED)
 
-  if(WIN32)
-    add_bundled_libraries(openimagedenoise/bin)
-  else()
-    add_bundled_libraries(openimagedenoise/lib)
+  if(NOT USD_OVERRIDE_OPENIMAGEDENOISE)
+    find_package(OpenImageDenoise REQUIRED)
+
+    if(WIN32)
+      add_bundled_libraries(openimagedenoise/bin)
+    else()
+      add_bundled_libraries(openimagedenoise/lib)
+    endif()
   endif()
 endif()
+
+###########################################################################
+# DLSS
+###########################################################################
+
+if(WITH_CYCLES_DLSS AND WITH_CYCLES_DEVICE_CUDA)
+  set(WITH_DLSS ON)
+endif()
+
 ###########################################################################
 # TBB
 ###########################################################################
@@ -816,8 +869,17 @@ if(WITH_CYCLES_DEVICE_ONEAPI OR EMBREE_SYCL_SUPPORT)
   endif()
 endif()
 
+# The SYCL and Level Zero runtime libraries are only needed by oneAPI and Embree with SYCL support
+# for Houdini, where OpenImageDenoise comes from Houdini. Don't bundle them otherwise, as they
+# conflict with the ones shipped by other Houdini plugins.
+if(HOUDINI_FOUND AND NOT (WITH_CYCLES_DEVICE_ONEAPI OR EMBREE_SYCL_SUPPORT))
+  set(_cycles_bundle_sycl OFF)
+else()
+  set(_cycles_bundle_sycl ON)
+endif()
+
 # add_bundled_libraries for SYCL, but custom since we need to filter the files.
-if(DEFINED SYCL_ROOT_DIR)
+if(DEFINED SYCL_ROOT_DIR AND _cycles_bundle_sycl)
   if(WIN32)
     set(_sycl_library_dir ${SYCL_ROOT_DIR}/bin)
     file(GLOB _sycl_runtime_libraries
@@ -855,7 +917,7 @@ if(DEFINED SYCL_ROOT_DIR)
   unset(_sycl_runtime_libraries)
 endif()
 
-if(WIN32 AND DEFINED LEVEL_ZERO_ROOT_DIR)
+if(WIN32 AND DEFINED LEVEL_ZERO_ROOT_DIR AND _cycles_bundle_sycl)
   file(GLOB _ze_runtime_libraries ${LEVEL_ZERO_ROOT_DIR}/bin/*.dll)
   foreach(_bundled_lib ${_ze_runtime_libraries})
     if(${_bundled_lib} MATCHES "_d.dll$")
@@ -866,6 +928,7 @@ if(WIN32 AND DEFINED LEVEL_ZERO_ROOT_DIR)
   endforeach()
   unset(_ze_runtime_libraries)
 endif()
+unset(_cycles_bundle_sycl)
 
 if(WITH_CYCLES_DEVICE_ONEAPI AND WITH_CYCLES_ONEAPI_BINARIES)
   # Centralized place for ocloc usage initialization

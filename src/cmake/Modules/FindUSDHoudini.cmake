@@ -31,7 +31,7 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
   string(REGEX MATCHALL "[0-9]+" HOUDINI_VERSION_MAJOR ${_houdini_version_major})
 
   # USD
-  set(USD_LIBRARIES hd hdsi hgi hgiGL gf arch garch plug tf trace vt work sdf cameraUtil hf pxOsd usd usdImaging usdGeom usdLux python)
+  set(USD_LIBRARIES geomUtil hd hdsi hdMtlx hgi hgiGL gf ar arch garch plug tf trace vt work sdf cameraUtil hf js pxOsd usd usdImaging usdGeom usdLux python)
 
   foreach(lib ${USD_LIBRARIES})
     find_library(_pxr_library NAMES pxr_${lib} PATHS ${_library_dir} NO_DEFAULT_PATH)
@@ -136,6 +136,19 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
   endif()
   unset(_tbb_library CACHE)
 
+  # OpenImageDenoise
+  # Houdini loads its own OpenImageDenoise library into the process, so link against
+  # that one. Otherwise the DLL / shared library with the same name already loaded by
+  # Houdini would be used at runtime, which may be an incompatible version.
+  find_library(_openimagedenoise_library NAMES OpenImageDenoise PATHS ${_library_dir} NO_DEFAULT_PATH)
+  if(_openimagedenoise_library AND EXISTS ${_include_dir}/OpenImageDenoise/oidn.h)
+    set(OPENIMAGEDENOISE_INCLUDE_DIRS ${_include_dir})
+    set(OPENIMAGEDENOISE_LIBRARIES ${_openimagedenoise_library})
+    set(OPENIMAGEDENOISE_FOUND ON)
+    set(USD_OVERRIDE_OPENIMAGEDENOISE ON)
+  endif()
+  unset(_openimagedenoise_library CACHE)
+
   # OpenColorIO
   find_library(_opencolorio_library NAMES OpenColorIO_sidefx PATHS ${_library_dir} NO_DEFAULT_PATH)
   if(_opencolorio_library)
@@ -184,16 +197,11 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
   unset(_openimageio_util_library CACHE)
 
   # OSL
-  find_library(_osl_library NAMES HOSL PATHS ${_library_dir} NO_DEFAULT_PATH)
-  if(_osl_library)
-    set(OSL_INCLUDE_DIRS ${_include_dir})
-    set(OSL_LIBRARIES ${_osl_library})
-    set(USD_OVERRIDE_OSL ON)
+  # Houdini's HOSL is not usable by Cycles, and Blender's precompiled OSL links Blender's OpenImageIO.
+  # Only build with OSL when given one built against Houdini's OpenImageIO (OSL_ROOT_DIR).
+  if(NOT OSL_ROOT_DIR)
     set(WITH_CYCLES_OSL OFF)
   endif()
-  unset(_osl_library CACHE)
-  # We currently disable OSL support whne building hdCycles gainst Houdini
-  set(WITH_CYCLES_OSL OFF)
 
   # MaterialX
   find_library(_materialx_core_library NAMES MaterialXCore  PATHS ${_library_dir} NO_DEFAULT_PATH)
@@ -204,7 +212,7 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
   if(_materialx_core_library AND _materialx_format_library AND _materialx_render_library AND 
     _materialx_genglsl_library AND _materialx_genmsl_library)
     list(APPEND USD_LIBRARIES
-      ${_materialx_library}
+      ${_materialx_core_library}
       ${_materialx_format_library}
       ${_materialx_render_library}
       ${_materialx_genglsl_library}
@@ -212,7 +220,11 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
     )
     set(USD_OVERRIDE_MATERIALX ON)
   endif()
-  unset(_materialx_library CACHE)
+  unset(_materialx_core_library CACHE)
+  unset(_materialx_format_library CACHE)
+  unset(_materialx_render_library CACHE)
+  unset(_materialx_genglsl_library CACHE)
+  unset(_materialx_genmsl_library CACHE)
 
   # Cleanup
   unset(_library_dir)

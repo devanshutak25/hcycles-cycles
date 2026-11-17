@@ -79,6 +79,58 @@ Windows:
     cmake --install build
 ```
 
+To build with NVIDIA GPU (CUDA and OptiX) rendering support, install the CUDA Toolkit and the OptiX SDK
+headers (OptiX 8.0 or newer, for example from https://github.com/NVIDIA/optix-dev), and add these options to
+the configure step:
+
+    -DWITH_CYCLES_CUDA_BINARIES=ON
+    -DOPTIX_ROOT_DIR="<path to OptiX SDK>"
+    -DCYCLES_CUDA_BINARIES_ARCH="sm_75;sm_86;sm_89;sm_120;compute_75"
+
+By default the best available GPU is used (OptiX, then CUDA), falling back to the CPU. The device can be chosen
+with the `cycles:device` render setting (`AUTO`, `OPTIX`, `CUDA`, `CPU`) or the `CYCLES_DEVICE` environment
+variable, for example `CYCLES_DEVICE=CPU husk -R Cycles scene.usd`.
+
+To add the DLSS viewport denoiser (DLSS Ray Reconstruction), get the headers of the NVIDIA DLSS SDK
+(310.9.1, https://github.com/NVIDIA/DLSS, only its `include` folder is needed) and add:
+
+    -DWITH_CYCLES_DLSS=ON
+    -DDLSS_SDK_ROOT="<path to DLSS SDK>"
+
+The DLSS implementation comes with the NVIDIA driver: it needs an RTX GPU and driver 620 or newer at runtime.
+
+On Windows, the precompiled Embree library depends on the SYCL runtime, which conflicts with other Houdini
+plugins that ship their own SYCL runtime (for example Arnold), making the Cycles plugin fail to load. To avoid
+this, build Embree as a static library without SYCL (`EMBREE_STATIC_LIB=ON`, `EMBREE_SYCL_SUPPORT=OFF`) and
+point the configure step to it:
+
+    -DEMBREE_ROOT_DIR="<path to Embree install>"
+
+The precompiled OpenPGL (path guiding) is a static library containing Embree's common code, which fails to link
+next to a static Embree. Either turn path guiding off (`-DWITH_CYCLES_PATH_GUIDING=OFF`) or build OpenPGL as a
+shared library against Houdini's TBB and point to it (its DLL is installed with the plugin):
+
+    -Dopenpgl_DIR="<OpenPGL install>/lib/cmake/openpgl-<version>"
+
+OSL is off for Houdini builds unless an OSL built against Houdini's OpenImageIO is given: the precompiled OSL
+links Blender's OpenImageIO, which cannot be mixed with Houdini's. Build OSL (1.15) as static libraries with
+`BUILD_SHARED_LIBS=OFF`, `OSL_USE_OPTIX=ON` and `USE_LLVM_BITCODE=ON` (for OptiX), against Houdini's OpenImageIO
+and Imath (`$HFS/toolkit/include`, `OpenImageIO_sidefx` and `Imath_sidefx` in `$HFS/custom/houdini/dsolib`),
+the precompiled LLVM, pugixml and zlib, and a `clang`, `opt` and `llc` of the same LLVM version for the CUDA
+bitcode. With Houdini's OpenImageIO 2.5, two changes are needed in OSL: build the PTX with PTX ISA 6.0
+(`+ptx60`, LLVM 20 emits instructions that need it), and in `optexture.cpp` do not assign an OIIO `ustring` in
+device code. Then configure with:
+
+    -DWITH_CYCLES_OSL=ON
+    -DOSL_ROOT_DIR="<path to OSL install>"
+    -DOpenImageIO_DIR="<directory with an OpenImageIOConfig.cmake for Houdini's OpenImageIO>"
+    -DImath_DIR="<directory with an ImathConfig.cmake for Houdini's Imath>"
+
+`oslc` is installed with the plugin; the Cycles Script node uses it to read shader parameters.
+
+The install step runs Houdini's `hython` to generate the Cycles shader nodes and the render settings user
+interface, so it requires a Houdini license.
+
 The path to Houdini depends on the operating system, typically:
 - Linux: `/opt/hfsX.Y`
 - macOS: `/Applications/Houdini/HoudiniX.Y.ZZZ`
@@ -94,6 +146,16 @@ The packages directory can be found (or needs to be created) under:
 - macOS: `/Users/[username]/Library/Preferences/houdini/X.Y`
 - Windows: `C:/Users/[username]/Documents/houdiniX.Y`
 **Note:** If you move the Cycles installation folder to another place you need to adjust the path in `cycles.json`.
+
+In Houdini, select Cycles in the renderer menu of the Solaris viewport. Render settings are in the Cycles
+Render Settings LOP, the Cycles tab of the Render Settings LOP and the viewport display options, laid out like
+Blender's Cycles render properties. Cycles shader nodes are available in the Material Library LOP through the
+USD Cycles Material Builder, laid out like Blender's shader nodes and with Blender's default values.
+
+The shader node layouts come from `src/hydra/houdini/blender_node_layouts.json`. To update it for a new
+Blender version, run `src/hydra/houdini/src/blender_node_layouts.py` in that Blender version, with
+`source/blender/nodes/shader/nodes` from the Blender source of the same commit for the socket ranges (see the
+script).
 
 ## Build System
 

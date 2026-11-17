@@ -31,63 +31,6 @@ void RemoveUVTangents(AttributeSet &attributes, const ustring &name)
   }
 }
 
-VtValue ComputeFaceVaryingUVPrimvar(VtValue value,
-                                    const HdInterpolation interpolation,
-                                    const HdMeshTopology &topology)
-{
-  if (!value.IsHolding<VtVec2fArray>()) {
-    return VtValue();
-  }
-
-  const VtVec2fArray &uvs = value.UncheckedGet<VtVec2fArray>();
-  const VtIntArray &counts = topology.GetFaceVertexCounts();
-  const VtIntArray &indices = topology.GetFaceVertexIndices();
-  size_t numCorners = 0;
-  for (const int count : counts) {
-    if (count < 0 || size_t(count) > indices.size() - numCorners) {
-      return VtValue();
-    }
-    numCorners += count;
-  }
-  if (numCorners != indices.size() || uvs.empty()) {
-    return VtValue();
-  }
-
-  if (interpolation == HdInterpolationFaceVarying) {
-    if (uvs.size() < numCorners) {
-      return VtValue();
-    }
-    /* Ignore values past the last corner, as triangulation does. */
-    return uvs.size() == numCorners ?
-               value :
-               VtValue(VtVec2fArray(uvs.cbegin(), uvs.cbegin() + numCorners));
-  }
-
-  if (interpolation == HdInterpolationUniform && uvs.size() < counts.size()) {
-    return VtValue();
-  }
-
-  VtVec2fArray cornerUVs;
-  cornerUVs.reserve(numCorners);
-  size_t corner = 0;
-  for (size_t face = 0; face < counts.size(); ++face) {
-    for (int i = 0; i < counts[face]; ++i, ++corner) {
-      size_t index = 0;
-      if (interpolation == HdInterpolationUniform) {
-        index = face;
-      }
-      else if (interpolation == HdInterpolationVertex || interpolation == HdInterpolationVarying) {
-        if (indices[corner] < 0 || size_t(indices[corner]) >= uvs.size()) {
-          return VtValue();
-        }
-        index = indices[corner];
-      }
-      cornerUVs.push_back(uvs[index]);
-    }
-  }
-  return VtValue(std::move(cornerUVs));
-}
-
 template<typename T>
 VtValue ComputeTriangulatedUniformPrimvar(VtValue value, const VtIntArray &primitiveParams)
 {
@@ -121,6 +64,34 @@ VtValue ComputeTriangulatedUniformPrimvar(VtValue value,
       TF_RUNTIME_ERROR("Unsupported attribute type %d", static_cast<int>(valueType));
       return VtValue();
   }
+}
+
+/* Cycles reads the UV map as float2 per face corner (mikktspace tangents, primitive_uv), so expand
+ * UVs at other interpolations to face-varying. */
+VtVec2fArray ComputeFaceVaryingUV(const VtVec2fArray &uv,
+                                  const HdInterpolation interpolation,
+                                  const HdMeshTopology &topology)
+{
+  if (interpolation == HdInterpolationFaceVarying) {
+    return uv;
+  }
+  const VtIntArray &counts = topology.GetFaceVertexCounts();
+  const VtIntArray &indices = topology.GetFaceVertexIndices();
+  VtVec2fArray result;
+  result.reserve(indices.size());
+  for (size_t face = 0, corner = 0; face < counts.size(); ++face) {
+    for (int i = 0; i < counts[face]; ++i, ++corner) {
+      const size_t index = (interpolation == HdInterpolationUniform)  ? face :
+                           (interpolation == HdInterpolationConstant) ? 0 :
+                           (corner < indices.size())                  ? size_t(indices[corner]) :
+                                                                        uv.size();
+      if (index >= uv.size()) {
+        return {};
+      }
+      result.push_back(uv[index]);
+    }
+  }
+  return result;
 }
 
 VtValue ComputeTriangulatedFaceVaryingPrimvar(VtValue value,
@@ -217,8 +188,10 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
     PopulatePoints(sceneDelegate);
   }
 
-  // Must happen after topology update, so that normals attribute size can be calculated
-  if (dirtyBits & HdChangeTracker::DirtyNormals) {
+  // Must happen after topology update, so that normals attribute size can be calculated. Moved
+  // points need it too: Cycles computes the normals of meshes without authored ones only when
+  // the attribute is missing, and Hydra sends no DirtyNormals for them.
+  if (dirtyBits & (HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyPoints)) {
     PopulateNormals(sceneDelegate);
   }
 
@@ -244,23 +217,26 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
     return;
   }
 
-  const auto &points = value.UncheckedGet<VtVec3fArray>();
+  const VtVec3fArray &points = value.UncheckedGet<VtVec3fArray>();
+  const size_t numPoints = _topology.GetNumPoints();
 
-  TF_VERIFY(points.size() >= static_cast<size_t>(_topology.GetNumPoints()));
+  TF_VERIFY(points.size() >= numPoints);
 
   const bool subdivision = _geom->get_subdivision_type() != Mesh::SUBDIVISION_NONE;
+  if (subdivision) {
+    /* Drop the previous tessellation, like the topology update: Mesh::tessellate takes every
+     * vertex of the mesh as a base vertex, and reads the positions past their end otherwise. */
+    _geom->clear_tessellation();
+  }
   AttributeSet &attributes = (subdivision) ? _geom->subd_attributes : _geom->attributes;
-  Attribute *attr_P = attributes.add(ATTR_STD_POSITION);
-  packed_float3 *verts = attr_P->data_for_write<packed_float3>();
-
-  std::copy_n(
-      reinterpret_cast<const packed_float3 *>(points.data()), _topology.GetNumPoints(), verts);
-  _geom->tag_position_modified();
+  SetPositions(attributes.add(ATTR_STD_POSITION), primvars, points, numPoints);
 }
 
 void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
 {
   _geom->attributes.remove(ATTR_STD_VERTEX_NORMAL);
+  _geom->attributes.remove(ATTR_STD_CORNER_NORMAL);
+  _geom->subd_attributes.remove(ATTR_STD_VERTEX_NORMAL);
 
   // Authored normals should only exist on triangle meshes
   if (_geom->get_subdivision_type() != Mesh::SUBDIVISION_NONE) {
@@ -310,16 +286,21 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
   else if (interpolation == HdInterpolationFaceVarying) {
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumFaceVaryings()));
 
-    // TODO: Cycles has no per-corner normals, so ignore until supported.
-#if 0
-    if (!_util.ComputeTriangulatedFaceVaryingPrimvar(
-            normals.data(), normals.size(), HdTypeFloatVec3, &value))
+    const VtValue triangulated = ComputeTriangulatedFaceVaryingPrimvar(
+        value, HdTypeFloatVec3, _util);
+    if (!triangulated.IsHolding<VtVec3fArray>() ||
+        triangulated.GetArraySize() != _geom->num_triangles() * 3)
     {
       return;
     }
+    const auto &cornerNormals = triangulated.UncheckedGet<VtVec3fArray>();
 
-    const auto &normalsTriangulated = value.UncheckedGet<VtVec3fArray>();
-#endif
+    packed_normal *const N =
+        _geom->attributes.add(ATTR_STD_CORNER_NORMAL)->data_for_write<packed_normal>();
+    for (size_t i = 0; i < cornerNormals.size(); ++i) {
+      N[i] = packed_normal(
+          make_float3(cornerNormals[i][0], cornerNormals[i][1], cornerNormals[i][2]));
+    }
   }
 }
 
@@ -338,6 +319,8 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+  const TfToken uvName = FindUVPrimvar(primvars);
+  const size_t numPoints = ReadPrimvar(primvars, HdTokens->points).GetArraySize();
 
   const std::pair<HdInterpolation, AttributeElement> interpolations[] = {
       std::make_pair(HdInterpolationFaceVarying, ATTR_ELEMENT_CORNER),
@@ -354,101 +337,83 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         continue;
       }
 
-      VtValue value = ReadPrimvar(primvars, primvarName);
+      VtValue value = PrimvarAsFloats(ReadPrimvar(primvars, primvarName));
       if (value.IsEmpty()) {
         continue;
       }
 
-      const TfToken role = ReadPrimvarRole(primvars, primvarName);
-      const ustring name(primvarName.GetString());
-      const HdType valueType = HdGetValueTupleType(value).type;
-
-      /* Remove previous attribute to recreate, in case type, role or interpolation changed. */
-      if (Attribute *previous = attributes.find(name)) {
-        if (previous->std == ATTR_STD_NONE || previous->std == ATTR_STD_UV ||
-            previous->std == ATTR_STD_VERTEX_COLOR)
-        {
-          RemoveUVTangents(_geom->attributes, name);
-          attributes.remove(name);
-        }
-      }
-
-      AttributeStandard std = ATTR_STD_NONE;
-      if (role == HdPrimvarRoleTokens->textureCoordinate && valueType == HdTypeFloatVec2) {
-        std = ATTR_STD_UV;
-      }
-      else if (interpolation.first == HdInterpolationVertex) {
-        if (primvarName == HdTokens->displayColor || role == HdPrimvarRoleTokens->color) {
-          std = ATTR_STD_VERTEX_COLOR;
-        }
-        else if (primvarName == HdTokens->normals) {
-          std = ATTR_STD_VERTEX_NORMAL;
-        }
-      }
-      else if (primvarName == HdTokens->displayColor &&
-               interpolation.first == HdInterpolationConstant)
-      {
-        if (value.IsHolding<VtVec3fArray>() && value.GetArraySize() == 1) {
-          SetDisplayColor(value.UncheckedGet<VtVec3fArray>()[0]);
-        }
+      const AttributeStandard std = PrimvarStandard(primvars, primvarName, uvName);
+      if (std == ATTR_STD_VERTEX_COLOR && interpolation.first == HdInterpolationConstant) {
+        SetInstanceColor(value);
       }
 
       // Skip attributes that are not needed
-      if ((std != ATTR_STD_NONE && _geom->need_attribute(scene, std)) ||
-          _geom->need_attribute(scene, name))
-      {
-        /* Constant texture coordinates may be scalars; attribute storage uses arrays. */
-        if (role == HdPrimvarRoleTokens->textureCoordinate &&
-            interpolation.first == HdInterpolationConstant)
-        {
-          if (value.IsHolding<GfVec2f>()) {
-            value = VtVec2fArray{value.UncheckedGet<GfVec2f>()};
-          }
-          else if (value.IsHolding<GfVec3f>()) {
-            value = VtVec3fArray{value.UncheckedGet<GfVec3f>()};
-          }
-          else if (value.IsHolding<GfVec4f>()) {
-            value = VtVec4fArray{value.UncheckedGet<GfVec4f>()};
-          }
+      const std::vector<ustring> names = RequestedPrimvarNames(
+          _geom, scene, primvars, primvarName, std);
+      if (names.empty()) {
+        continue;
+      }
+
+      HdInterpolation primvarInterpolation = interpolation.first;
+      AttributeElement elem = interpolation.second;
+      if (std == ATTR_STD_UV) {
+        const VtVec2fArray uv = ComputeFaceVaryingUV(
+            PrimvarAsFloat2(value), primvarInterpolation, _topology);
+        if (uv.empty()) {
+          continue;
         }
+        value = uv;
+        primvarInterpolation = HdInterpolationFaceVarying;
+        elem = ATTR_ELEMENT_CORNER;
+      }
 
-        HdInterpolation primvarInterpolation = interpolation.first;
-        AttributeElement element = interpolation.second;
+      const HdType valueType = HdGetValueTupleType(value).type;
 
-        /* Expand UVs to corners for Cycles tangent generation. Do this before
-         * triangulation so the face-varying conversion handles polygons. */
-        if (std == ATTR_STD_UV) {
-          value = ComputeFaceVaryingUVPrimvar(value, primvarInterpolation, _topology);
-          if (value.IsEmpty()) {
-            TF_WARN("Invalid UV data for %s: %s", GetId().GetText(), primvarName.GetText());
+      if (!subdivision) {
+        // Adjust attributes for polygons that were triangulated
+        if (primvarInterpolation == HdInterpolationUniform) {
+          /* Read per face, a short array would be read out of bounds. */
+          if (value.GetArraySize() != size_t(_topology.GetNumFaces())) {
+            TF_WARN("Primvar %s has %zu values, expected %d",
+                    primvarName.GetText(),
+                    value.GetArraySize(),
+                    _topology.GetNumFaces());
             continue;
           }
-          primvarInterpolation = HdInterpolationFaceVarying;
-          element = ATTR_ELEMENT_CORNER;
-        }
-
-        if (!subdivision) {
-          // Adjust attributes for polygons that were triangulated
-          if (primvarInterpolation == HdInterpolationUniform) {
-            value = ComputeTriangulatedUniformPrimvar(value, valueType, _primitiveParams);
-            if (value.IsEmpty()) {
-              continue;
-            }
-          }
-          else if (primvarInterpolation == HdInterpolationFaceVarying) {
-            value = ComputeTriangulatedFaceVaryingPrimvar(value, valueType, _util);
-            if (value.IsEmpty() || !TF_VERIFY(value.GetArraySize() == _geom->num_triangles() * 3))
-            {
-              continue;
-            }
+          value = ComputeTriangulatedUniformPrimvar(value, valueType, _primitiveParams);
+          if (value.IsEmpty()) {
+            continue;
           }
         }
+        else if (primvarInterpolation == HdInterpolationFaceVarying) {
+          value = ComputeTriangulatedFaceVaryingPrimvar(value, valueType, _util);
+          if (value.IsEmpty()) {
+            continue;
+          }
+        }
+      }
 
-        ApplyPrimvars(attributes, name, value, element, std);
-        if (subdivision && std == ATTR_STD_UV && interpolation.first != HdInterpolationFaceVarying)
-        {
-          /* Other domains used linear subdivision before corner conversion. */
-          attributes.find(name)->flags |= ATTR_SUBDIVIDE_LINEAR_FVAR;
+      /* A value for every point: the mesh only has the points up to the last one its faces use
+       * (Houdini keeps unused points after a Blast), the values of the others are left out. */
+      const bool unusedPoints = elem == ATTR_ELEMENT_VERTEX && value.GetArraySize() == numPoints;
+
+      const ustring ownName(primvarName.GetString());
+      for (const ustring &name : names) {
+        /* Recreate, in case the type, role or interpolation changed. */
+        if (Attribute *previous = attributes.find(name)) {
+          if (previous->std == ATTR_STD_NONE || previous->std == ATTR_STD_UV ||
+              previous->std == ATTR_STD_VERTEX_COLOR)
+          {
+            RemoveUVTangents(_geom->attributes, name);
+            attributes.remove(name);
+          }
+        }
+        ApplyPrimvars(
+            attributes, name, value, elem, name == ownName ? std : ATTR_STD_NONE, unusedPoints);
+        /* Copies of the UV map under other names subdivide smoothly like the UV map. */
+        Attribute *attr = (std == ATTR_STD_UV) ? attributes.find(name) : nullptr;
+        if (attr) {
+          attr->flags |= ATTR_SUBDIVIDE_SMOOTH_FVAR;
         }
       }
     }

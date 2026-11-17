@@ -7,6 +7,7 @@
 #include "hydra/session.h"
 #include "hydra/util.h"
 #include "kernel/types.h"
+#include "scene/background.h"
 #include "scene/light.h"
 #include "scene/object.h"
 #include "scene/scene.h"
@@ -33,6 +34,12 @@ extern Transform convert_transform(const GfMatrix4d &matrix);
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (visibleInPrimaryRay)
     (falloff)
+    ((visibleCamera, "inputs:cycles:light:visible_camera"))
+    ((useMis, "inputs:cycles:light:use_mis"))
+    ((useCaustics, "inputs:cycles:light:use_caustics"))
+    ((maxBounces, "inputs:cycles:light:max_bounces"))
+    ((lightgroup, "inputs:cycles:light:lightgroup"))
+    ((worldMaterial, "inputs:cycles:light:world_material"))
 );
 // clang-format on
 
@@ -45,7 +52,7 @@ HdCyclesLight::~HdCyclesLight() = default;
 
 HdDirtyBits HdCyclesLight::GetInitialDirtyBitsMask() const
 {
-  return DirtyBits::DirtyTransform | DirtyBits::DirtyParams;
+  return DirtyBits::DirtyTransform | DirtyBits::DirtyParams | DirtyBits::DirtyCollection;
 }
 
 void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
@@ -74,6 +81,15 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     _object->set_tfm(convert_transform(xform));
   }
 
+  // Light and shadow linking categories (HdsiLightLinkingSceneIndex), empty for all objects
+  if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyCollection)) {
+    static_cast<HdCyclesSession *>(renderParam)
+        ->SetLightLinks(_object->name.string(),
+                        GetTypedValue<TfToken>(lightDs, HdTokens->lightLink, TfToken()),
+                        GetTypedValue<TfToken>(lightDs, HdTokens->shadowLink, TfToken()));
+  }
+
+  /* Normalization depends on the light size in world space. */
   if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyTransform)) {
     float3 strength = make_float3(1.0f, 1.0f, 1.0f);
 
@@ -101,14 +117,43 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
 
     _light->set_normalize(false);
 
-    if (auto ds = GetTypedDataSource<bool>(lightDs, _tokens->visibleInPrimaryRay)) {
-      if (ds->GetTypedValue(0.0f)) {
-        _object->set_visibility(_object->get_visibility() | PATH_RAY_VISIBILITY_CAMERA);
-      }
-      else {
-        _object->set_visibility(_object->get_visibility() & ~PATH_RAY_VISIBILITY_CAMERA);
+    // Cycles light settings from "inputs:cycles:light:<setting>" attributes, like Blender's light
+    // and object Visibility panels; unauthored settings use Blender's defaults, except that the
+    // camera doesn't see lights unless asked to, like with Karma.
+    static const std::pair<TfToken, uint> rayVisibility[] = {
+        {TfToken("inputs:cycles:light:visible_diffuse"), PATH_RAY_VISIBILITY_DIFFUSE},
+        {TfToken("inputs:cycles:light:visible_glossy"), PATH_RAY_VISIBILITY_GLOSSY},
+        {TfToken("inputs:cycles:light:visible_transmission"), PATH_RAY_VISIBILITY_TRANSMIT},
+        {TfToken("inputs:cycles:light:visible_volume_scatter"),
+         PATH_RAY_VISIBILITY_VOLUME_SCATTER},
+    };
+    uint visibility = PATH_RAY_VISIBILITY_ALL & ~PATH_RAY_VISIBILITY_CAMERA;
+    if (GetTypedValue<bool>(
+            lightDs,
+            _tokens->visibleCamera,
+            GetTypedValue<bool>(lightDs, _tokens->visibleInPrimaryRay, false)))
+    {
+      visibility |= PATH_RAY_VISIBILITY_CAMERA;
+    }
+    for (const auto &[token, ray] : rayVisibility) {
+      if (!GetTypedValue<bool>(lightDs, token, true)) {
+        visibility &= ~ray;
       }
     }
+    _object->set_visibility(visibility);
+    const bool useMis = GetTypedValue<bool>(lightDs, _tokens->useMis, true);
+    if (_lightType == HdPrimTypeTokens->domeLight) {
+      static_cast<HdCyclesSession *>(renderParam)->SetDomeUseMis(_light, useMis);
+    }
+    else {
+      _light->set_use_mis(useMis);
+    }
+    _light->set_use_caustics(GetTypedValue<bool>(lightDs, _tokens->useCaustics, false));
+    _light->set_max_bounces(GetTypedValue<int>(lightDs, _tokens->maxBounces, 1024));
+
+    const ustring lightgroup(GetTypedValue<std::string>(lightDs, _tokens->lightgroup, ""));
+    _object->set_lightgroup(lightgroup);
+    /* UpdateScene() gives the world the light group of the first dome light. */
 
     if (auto ds = GetTypedDataSource<bool>(lightDs, HdLightTokens->shadowEnable)) {
       _light->set_cast_shadow(ds->GetTypedValue(0.0f));
@@ -194,20 +239,48 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       strength = zero_float3();
     }
 
-    _light->set_strength(strength);
+    if (_lightType == HdPrimTypeTokens->domeLight) {
+      /* The world shader holds the dome's color and intensity. The kernel also multiplies the
+       * light strength into sampled world light, so keep it at one (zero: hidden). */
+      _domeStrength = strength;
+      _light->set_strength(strength != zero_float3() ? one_float3() : zero_float3());
+    }
+    else {
+      _light->set_strength(strength);
+    }
     _light->set_is_enabled(visible);
 
     PopulateShaderGraph(lightDs, renderParam);
   }
   /* Need to update shader graph when transform changes in case transform was baked into it */
   else if (_object->tfm_is_modified() && (_lightType == HdPrimTypeTokens->domeLight ||
-                                          _light->get_shader()->has_surface_spatial_varying))
+                                          _shader->has_surface_spatial_varying))
   {
     PopulateShaderGraph(lightDs, renderParam);
   }
 
+  if (_lightType == HdPrimTypeTokens->domeLight &&
+      (*dirtyBits & (DirtyBits::DirtyTransform | DirtyBits::DirtyParams)))
+  {
+    /* A material as the world, like in Blender: its surface is the background, its volume fills
+     * the scene. Sky and environment textures follow the light's rotation. */
+    const std::string material = GetTypedValue<std::string>(lightDs, _tokens->worldMaterial, "");
+    Transform rotation = _object->get_tfm();
+    for (int i = 0; i < 3; i++) {
+      transform_set_column(&rotation, i, normalize(transform_get_column(&rotation, i)));
+    }
+    transform_set_column(&rotation, 3, zero_float3());
+    static_cast<HdCyclesSession *>(renderParam)
+        ->SetWorldMaterial(
+            _light, _shader, SdfPath::IsValidPathString(material) ? material : "", rotation);
+  }
+
   if (_light->is_modified()) {
     _light->tag_update(lock.scene);
+  }
+  // Light position and direction come from the object transform
+  if (_object->is_modified()) {
+    _object->tag_update(lock.scene);
   }
 
   *dirtyBits = DirtyBits::Clean;
@@ -515,8 +588,8 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
 
   if (_lightType == HdPrimTypeTokens->domeLight) {
     BackgroundNode *bgNode = graph->create_node<BackgroundNode>();
-    /* Bake strength into shader graph, since only the shader is used for background lights */
-    bgNode->set_color(_light->get_strength());
+    // Bake strength into shader graph, since only the shader is used for background lights
+    bgNode->set_color(_domeStrength);
 
     graph->connect(bgNode->output("Background"), graph->output()->input("Surface"));
 
@@ -559,7 +632,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
         if (_lightType == HdPrimTypeTokens->domeLight) {
           VectorMathNode *mathNode = graph->create_node<VectorMathNode>();
           mathNode->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
-          mathNode->set_vector2(_light->get_strength());
+          mathNode->set_vector2(_domeStrength);
 
           graph->connect(blackbodyNode->output("Color"), mathNode->input("Vector1"));
           graph->connect(mathNode->output("Vector"), outputNode->input("Color"));
@@ -644,7 +717,6 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
         if (_lightType == HdPrimTypeTokens->domeLight) {
           Transform tfm = _object->get_tfm();
           transform_set_column(&tfm, 3, zero_float3());  // Remove translation
-
           /* For DomeLight_1, UsdImaging resolves poleAxis ("scene", "Y", "Z") and the stage's
            * upAxis into a GfMatrix4d under HdLightTokens->domeOffset (+90 deg x rotation when
            * Z-up) */
@@ -705,7 +777,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
         else if (_lightType == HdPrimTypeTokens->domeLight) {
           VectorMathNode *mathNode = graph->create_node<VectorMathNode>();
           mathNode->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
-          mathNode->set_vector2(_light->get_strength());
+          mathNode->set_vector2(_domeStrength);
 
           graph->connect(textureNode->output("Color"), mathNode->input("Vector1"));
           graph->connect(mathNode->output("Vector"), outputNode->input("Color"));
@@ -751,7 +823,10 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
     }
   }
 
-  Shader *const shader = _light->get_shader();
+  Shader *const shader = _shader;
+  if (_lightType == HdPrimTypeTokens->domeLight) {
+    static_cast<HdCyclesSession *>(renderParam)->SetWorldSource(shader, *graph);
+  }
   shader->set_graph(std::move(graph));
   shader->tag_update((Scene *)_light->get_owner());
 
@@ -766,6 +841,10 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
 
   const SceneLock lock(renderParam);
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
+  static_cast<HdCyclesSession *>(renderParam)->RemoveLinking(_object->name.string());
+  static_cast<HdCyclesSession *>(renderParam)->RemoveWorldMaterial(_light);
+  static_cast<HdCyclesSession *>(renderParam)->RemoveWorldSource(_shader);
+  static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
 
   if (!keep_nodes) {
     HdCyclesSession *const session = static_cast<HdCyclesSession *>(renderParam);
@@ -775,6 +854,7 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
 
   _light = nullptr;
   _object = nullptr;
+  _shader = nullptr;
 }
 
 void HdCyclesLight::Initialize(HdRenderParam *renderParam)
@@ -784,6 +864,7 @@ void HdCyclesLight::Initialize(HdRenderParam *renderParam)
   }
 
   const SceneLock lock(renderParam);
+  static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
 
   _object = lock.scene->create_node<Object>();
   _object->name = GetId().GetString();
@@ -816,6 +897,7 @@ void HdCyclesLight::Initialize(HdRenderParam *renderParam)
   _object->set_visibility(PATH_RAY_VISIBILITY_ALL & ~PATH_RAY_VISIBILITY_CAMERA);
 
   Shader *const shader = lock.scene->create_node<Shader>();
+  _shader = shader;
   array<Node *> used_shaders;
   used_shaders.push_back_slow(shader);
   _light->set_used_shaders(used_shaders);

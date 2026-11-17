@@ -4,7 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/plugin.h"
+#include "hydra/implicit_mesh.h"
 #include "hydra/render_delegate.h"
+#include "hydra/resync_scene_index.h"
 #include "util/log.h"
 #include "util/path.h"
 
@@ -13,6 +15,12 @@
 #include <pxr/base/plug/thisPlugin.h>
 #include <pxr/base/tf/envSetting.h>
 #include <pxr/imaging/hd/rendererPluginRegistry.h>
+#if PXR_VERSION >= 2408
+#  include <pxr/imaging/hd/retainedDataSource.h>
+#  include <pxr/imaging/hd/sceneIndexPluginRegistry.h>
+#  include <pxr/imaging/hd/tokens.h>
+#  include <pxr/imaging/hdsi/lightLinkingSceneIndex.h>
+#endif
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -69,6 +77,69 @@ void HdCyclesPlugin::DeleteRenderDelegate(HdRenderDelegate *renderDelegate)
 TF_REGISTRY_FUNCTION(TfType)
 {
   HdRendererPluginRegistry::Define<PXR_NS::HdCyclesPlugin>();
+#if PXR_VERSION >= 2408
+  HdSceneIndexPluginRegistry::Define<PXR_NS::HdCycles_ImplicitSurfaceSceneIndexPlugin>();
+#endif
 }
+
+#if PXR_VERSION >= 2408
+HdSceneIndexBaseRefPtr HdCycles_ImplicitSurfaceSceneIndexPlugin::_AppendSceneIndex(
+    const HdSceneIndexBaseRefPtr &inputScene, const HdContainerDataSourceHandle & /*inputArgs*/)
+{
+  return HD_CYCLES_NS::HdCyclesImplicitMeshSceneIndex::New(inputScene);
+}
+
+// Cycles has no implicit surfaces, so turn USD Sphere, Cube, Cone, Cylinder, Capsule and Plane
+// into meshes before they reach the render delegate.
+TF_REGISTRY_FUNCTION(HdSceneIndexPlugin)
+{
+  HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
+      "Cycles",
+      TfToken("HdCycles_ImplicitSurfaceSceneIndexPlugin"),
+      nullptr,
+      0,
+      HdSceneIndexPluginRegistry::InsertionOrderAtStart);
+
+  /* Light and shadow linking: categories of the light linking collections on lights, and the
+   * categories each geometry prim belongs to. */
+  const VtArray<TfToken> lightTypes(HdLightPrimTypeTokens().begin(),
+                                    HdLightPrimTypeTokens().end());
+  const VtArray<TfToken> geometryTypes = {HdPrimTypeTokens->mesh,
+                                          HdPrimTypeTokens->basisCurves,
+                                          HdPrimTypeTokens->points,
+                                          HdPrimTypeTokens->volume};
+  HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
+      "Cycles",
+      [](const std::string & /*renderInstanceId*/,
+         const HdSceneIndexBaseRefPtr &inputScene,
+         const HdContainerDataSourceHandle &inputArgs) -> HdSceneIndexBaseRefPtr {
+        return HdsiLightLinkingSceneIndex::New(inputScene, inputArgs);
+      },
+      HdRetainedContainerDataSource::New(
+          HdsiLightLinkingSceneIndexTokens->lightPrimTypes,
+          HdRetainedTypedSampledDataSource<VtArray<TfToken>>::New(lightTypes),
+          HdsiLightLinkingSceneIndexTokens->lightFilterPrimTypes,
+          HdRetainedTypedSampledDataSource<VtArray<TfToken>>::New(
+              VtArray<TfToken>{HdPrimTypeTokens->lightFilter}),
+          HdsiLightLinkingSceneIndexTokens->geometryPrimTypes,
+          HdRetainedTypedSampledDataSource<VtArray<TfToken>>::New(geometryTypes)),
+      0,
+      HdSceneIndexPluginRegistry::InsertionOrderAtEnd);
+
+  /* Last in the chain, after every scene index that adds prims, so that the render delegate can
+   * have any prim synced again (HdCyclesDelegate::Update), and the velocities of all prims are
+   * resolved, also of prims added by procedurals. */
+  HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
+      "Cycles",
+      [](const std::string & /*renderInstanceId*/,
+         const HdSceneIndexBaseRefPtr &inputScene,
+         const HdContainerDataSourceHandle & /*inputArgs*/) -> HdSceneIndexBaseRefPtr {
+        return HD_CYCLES_NS::HdCyclesResyncSceneIndex::New(inputScene);
+      },
+      nullptr,
+      1000,
+      HdSceneIndexPluginRegistry::InsertionOrderAtEnd);
+}
+#endif
 
 PXR_NAMESPACE_CLOSE_SCOPE

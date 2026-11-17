@@ -48,7 +48,7 @@ HdDirtyBits HdCyclesCamera::GetInitialDirtyBitsMask() const
 }
 
 void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
-                          HdRenderParam * /*renderParam*/,
+                          HdRenderParam *renderParam,
                           HdDirtyBits *dirtyBits)
 {
   if (*dirtyBits == DirtyBits::Clean) {
@@ -72,24 +72,31 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
   if (auto ds = cameraSchema.GetShutterClose()) {
     shutterClose = float(ds->GetTypedValue(0.0f));
   }
+  _shutterOpen = shutterOpen;
+  _shutterClose = shutterClose;
+
+  auto *const session = static_cast<HdCyclesSession *>(renderParam);
+  const std::vector<float> motionTimes = session->GetMotionTimes();
+  session->SetCameraShutter(shutterOpen, shutterClose);
+  if (session->GetMotionTimes() != motionTimes) {
+    session->RequestResync(false, true);
+  }
 
   if (*dirtyBits & DirtyBits::DirtyTransform) {
     HdXformSchema xformSchema = HdXformSchema::GetFromParent(primDs);
     if (auto matrixDs = xformSchema.GetMatrix()) {
-      SampleTyped<GfMatrix4d, 2>(matrixDs, shutterOpen, shutterClose, &_transformSamples);
-      bool transform_found = false;
-      for (size_t i = 0; i < _transformSamples.count; ++i) {
-        if (_transformSamples.times[i] == 0.0f) {
-          _transform = _transformSamples.values[i];
-          _data.SetTransform(_transform);
-          transform_found = true;
-          break;
-        }
+      // Motion blur: transforms at the evenly spaced motion steps, rendered at the center one
+      std::vector<float> times = session->GetMotionTimes(shutterOpen, shutterClose);
+      if (times.empty()) {
+        times.push_back(0.0f);
       }
-      if (!transform_found && _transformSamples.count) {
-        _transform = _transformSamples.values[0];
-        _data.SetTransform(_transform);
+      _transformSamples.Resize(times.size());
+      for (size_t i = 0; i < times.size(); ++i) {
+        _transformSamples.times[i] = times[i];
+        _transformSamples.values[i] = matrixDs->GetTypedValue(times[i]);
       }
+      _transform = _transformSamples.values[times.size() / 2];
+      _data.SetTransform(_transform);
     }
   }
 
@@ -172,27 +179,47 @@ void HdCyclesCamera::Finalize(HdRenderParam *renderParam)
   HdCamera::Finalize(renderParam);
 }
 
-void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam, Camera *cam) const
+void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
+                                         Camera *cam,
+                                         CameraUtilConformWindowPolicy windowPolicy,
+                                         float aspectRatio) const
 {
-  ApplyCameraSettings(renderParam, _data, _windowPolicy, cam);
+  ApplyCameraSettings(renderParam, _data, windowPolicy, cam, aspectRatio);
 
   array<Transform> motion(_transformSamples.count);
   for (size_t i = 0; i < _transformSamples.count; ++i) {
     motion[i] = convert_camera_transform(_transformSamples.values[i]);
   }
   cam->set_motion(motion);
+
+  // Motion steps are evenly spaced over the camera shutter (in frames)
+  if (_shutterClose > _shutterOpen) {
+    cam->set_shuttertime(float(_shutterClose - _shutterOpen));
+    /* Only volume velocity blur uses this, to move the density from the frame time. The motion
+     * steps of everything else are sampled at their times over the shutter.
+     * shortcut: other shutters not centered on the frame blur volumes around mid-shutter, add a
+     * time offset per object to volume_shader_motion_blur if they need to be exact. */
+    cam->set_motion_position(_shutterOpen == 0.0 ? MOTION_POSITION_START : MOTION_POSITION_CENTER);
+  }
+  else {
+    // Cycles' defaults, not the shutter of the camera rendered before
+    cam->set_shuttertime(1.0f);
+    cam->set_motion_position(MOTION_POSITION_CENTER);
+  }
 }
 
 void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
                                          const GfCamera &dataUnconformedWindow,
                                          CameraUtilConformWindowPolicy windowPolicy,
-                                         Camera *cam)
+                                         Camera *cam,
+                                         float aspectRatio)
 {
   const float width = cam->get_full_width();
   const float height = cam->get_full_height();
 
   auto data = dataUnconformedWindow;
-  CameraUtilConformWindow(&data, windowPolicy, width / height);
+  CameraUtilConformWindow(
+      &data, windowPolicy, (aspectRatio != 0.0f) ? aspectRatio : width / height);
 
   if (data.GetProjection() == GfCamera::Orthographic) {
     cam->set_camera_type(CAMERA_ORTHOGRAPHIC);
@@ -210,6 +237,11 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
     focalLength = data.GetFocalLength() * GfCamera::FOCAL_LENGTH_UNIT;
 
     cam->set_fov(GfDegreesToRadians(data.GetFieldOfView(GfCamera::FOVVertical)));
+    /* The motion pass projects with these at the previous and next frame, their default zooms.
+     * shortcut: an animated focal length gives no zoom vectors, sample it at the motion times
+     * like the transform when that is needed. */
+    cam->set_fov_pre(cam->get_fov());
+    cam->set_fov_post(cam->get_fov());
   }
 
   /* Lens properties are in tenths of a scene unit, convert sensor size to meters. */
@@ -228,6 +260,9 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
     cam->set_focaldistance(data.GetFocusDistance());
     cam->set_aperturesize(focalLength / (2.0f * data.GetFStop()));
   }
+  else {
+    cam->set_aperturesize(0.0f);  // No depth of field, also after a camera with it
+  }
 
   cam->set_matrix(convert_camera_transform(data.GetTransform()));
 }
@@ -236,12 +271,19 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
                                          const GfMatrix4d &worldToViewMatrix,
                                          const GfMatrix4d &projectionMatrix,
                                          const std::vector<GfVec4d> & /*clipPlanes*/,
-                                         Camera *cam)
+                                         Camera *cam,
+                                         float aspectRatio)
 {
   GfCamera data;
   data.SetFromViewAndProjectionMatrix(worldToViewMatrix, projectionMatrix);
 
-  ApplyCameraSettings(renderParam, data, CameraUtilFit, cam);
+  ApplyCameraSettings(renderParam, data, CameraUtilFit, cam, aspectRatio);
+
+  // No camera prim: no motion blur, not the transforms and shutter of the camera rendered before
+  array<Transform> motion;
+  cam->set_motion(motion);
+  cam->set_shuttertime(1.0f);
+  cam->set_motion_position(MOTION_POSITION_CENTER);
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

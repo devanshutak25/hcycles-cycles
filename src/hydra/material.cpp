@@ -4,14 +4,27 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/material.h"
+#ifdef WITH_HYDRA_MATERIALX
+#  include "hydra/materialx.h"
+#endif
 #include "hydra/node_util.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
+#ifdef WITH_OSL
+#  include "scene/osl.h"
+#endif
 #include "scene/scene.h"
 #include "scene/shader.h"
+// After shader.h, so that Background::set_shader uses the correct set()
+#include "scene/background.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
+#include "util/colorspace.h"
+#include "util/md5.h"
+#include "util/path.h"
+#include "util/string.h"
 
+#include <pxr/base/js/json.h>
 #include <pxr/imaging/hd/material.h>
 #include <pxr/imaging/hd/materialConnectionSchema.h>
 #include <pxr/imaging/hd/materialNetworkSchema.h>
@@ -19,6 +32,14 @@
 #include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
+#include <pxr/usd/ar/asset.h>
+#include <pxr/usd/ar/resolvedPath.h>
+#include <pxr/usd/ar/resolver.h>
+
+#include <OpenImageIO/filesystem.h>
+
+#include <algorithm>
+#include <filesystem>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -36,6 +57,262 @@ static SdfPath MaterialNodeNameToSdfPath(const TfToken &nodeName)
   return SdfPath::AbsoluteRootPath().AppendChild(nodeName);
 }
 
+/* Houdini's AOV Output node has a "shader" input passed through to its "out" output, see
+ * shader2hda.py. */
+static const TfToken kAovPassThroughInput("shader");
+
+static bool IsAovPassThrough(const ShaderNode *node, const TfToken &socketName)
+{
+  return node && node->type->name == "aov_output" &&
+         (socketName == kAovPassThroughInput || socketName == "out");
+}
+
+/* OSL script node, like Blender's Script node: "cycles_script" with the shader file (.osl or
+ * .oso) in "filepath", its inputs and outputs are the shader parameters. */
+static const TfToken kScriptFilepath("filepath");
+
+static std::string GetFilepath(const VtValue &value)
+{
+  if (value.IsHolding<SdfAssetPath>()) {
+    const SdfAssetPath &asset = value.UncheckedGet<SdfAssetPath>();
+    return asset.GetResolvedPath().empty() ? asset.GetAssetPath() : asset.GetResolvedPath();
+  }
+  return VtValue::Cast<std::string>(value).GetWithDefault(std::string());
+}
+
+/* OSL node from a shader file, or from its bytecode when given (the file is then only a name). */
+static ShaderNode *CreateOSLNode(ShaderGraph *graph,
+                                 Scene *scene,
+                                 const std::string &filepath,
+                                 const SdfPath &nodePath,
+                                 const std::string &bytecode = "")
+{
+  if (filepath.empty()) {
+    TF_WARN("Script node '%s' has no shader file", nodePath.GetText());
+    return nullptr;
+  }
+#ifdef WITH_OSL
+  if (!scene->shader_manager->use_osl()) {
+    TF_WARN(
+        "Script node '%s' needs Open Shading Language (render setting) and a CPU or OptiX "
+        "device",
+        nodePath.GetText());
+    return nullptr;
+  }
+  ShaderNode *node;
+  if (bytecode.empty()) {
+    node = OSLShaderManager::osl_node(graph, scene, filepath, "");
+  }
+  else {
+    MD5Hash md5;
+    md5.append(bytecode);
+    node = OSLShaderManager::osl_node(graph, scene, "", md5.get_hex(), bytecode);
+  }
+  if (!node) {
+    TF_WARN("Script node '%s' could not load '%s'", nodePath.GetText(), filepath.c_str());
+  }
+  return node;
+#else
+  (void)graph;
+  (void)scene;
+  (void)bytecode;
+  TF_WARN("Script node '%s' needs a build with OSL", nodePath.GetText());
+  return nullptr;
+#endif
+}
+
+static ShaderNode *CreateScriptNode(ShaderGraph *graph,
+                                    Scene *scene,
+                                    HdMaterialNodeParameterContainerSchema params,
+                                    const SdfPath &nodePath)
+{
+  const auto valueDs = params.Get(kScriptFilepath).GetValue();
+  return CreateOSLNode(
+      graph, scene, valueDs ? GetFilepath(valueDs->GetValue(0.0f)) : std::string(), nodePath);
+}
+
+/* Raycast "Attributes" panel, like Blender's Raycast node: a string parameter "attribute<N>" names
+ * an attribute to read at the hit point, through the outputs "attribute<N>" (color or vector),
+ * "attribute<N>_fac" and "attribute<N>_alpha" (see shader2hda.py). The outputs depend on the
+ * parameters, so they are added when the node is created, before the connections. */
+static bool IsRaycastAttribute(const ShaderNode *node, const TfToken &name)
+{
+  return node->type == RaycastNode::get_node_type() && name.GetString().starts_with("attribute");
+}
+
+static void AddRaycastAttributeOutputs(ShaderNode *node,
+                                       HdMaterialNodeParameterContainerSchema params)
+{
+  for (const TfToken &name : params.GetNames()) {
+    if (!IsRaycastAttribute(node, name)) {
+      continue;
+    }
+    const auto valueDs = params.Get(name).GetValue();
+    const VtValue value = valueDs ? valueDs->GetValue(0.0f) : VtValue();
+    if (!value.IsHolding<std::string>() || value.UncheckedGet<std::string>().empty()) {
+      continue;
+    }
+    const ustring attribute(value.UncheckedGet<std::string>());
+    RaycastNode *raycast = static_cast<RaycastNode *>(node);
+    raycast->add_output_attribute_socket(
+        attribute, RaycastNode::ATTR_OUTPUT_FLOAT3, ustring(name.GetString()));
+    raycast->add_output_attribute_socket(
+        attribute, RaycastNode::ATTR_OUTPUT_FLOAT, ustring(name.GetString() + "_fac"));
+    raycast->add_output_attribute_socket(
+        attribute, RaycastNode::ATTR_OUTPUT_FLOAT_ALPHA, ustring(name.GetString() + "_alpha"));
+  }
+}
+
+/* A shader implemented by an OSL file (info:implementationSource = "sourceAsset" with
+ * info:OSL:sourceAsset), e.g. Houdini's OSL shader nodes, is a script node too. */
+static ShaderNode *CreateSourceAssetNode(ShaderGraph *graph,
+                                         Scene *scene,
+                                         const HdContainerDataSourceHandle &typeInfo,
+                                         const SdfPath &nodePath)
+{
+  if (!typeInfo) {
+    return nullptr;
+  }
+  const auto value = [&](const char *name) {
+    const auto valueDs = HdSampledDataSource::Cast(typeInfo->Get(TfToken(name)));
+    return valueDs ? valueDs->GetValue(0.0f) : VtValue();
+  };
+
+  const std::string implementation =
+      VtValue::Cast<TfToken>(value("implementationSource")).GetWithDefault(TfToken()).GetString();
+  if (implementation == "sourceAsset") {
+    const std::string filepath = GetFilepath(value("OSL:sourceAsset"));
+    if (filepath.empty() || path_is_file(filepath)) {
+      return filepath.empty() ? nullptr : CreateOSLNode(graph, scene, filepath, nodePath);
+    }
+    /* Not a file, e.g. Houdini serves the compiled OSL of its shader nodes through its asset
+     * resolver. */
+    std::string bytecode;
+    if (const std::shared_ptr<ArAsset> asset = ArGetResolver().OpenAsset(ArResolvedPath(filepath)))
+    {
+      if (const std::shared_ptr<const char> buffer = asset->GetBuffer()) {
+        bytecode.assign(buffer.get(), asset->GetSize());
+      }
+    }
+    if (bytecode.empty()) {
+      TF_WARN("Script node '%s' could not read '%s'", nodePath.GetText(), filepath.c_str());
+      return nullptr;
+    }
+    return CreateOSLNode(graph, scene, filepath, nodePath, bytecode);
+  }
+  if (implementation == "sourceCode") {
+    const std::string code =
+        VtValue::Cast<std::string>(value("OSL:sourceCode")).GetWithDefault(std::string());
+    if (code.empty()) {
+      return nullptr;
+    }
+    /* Cycles compiles shader files, so write the code to a file named by its hash. */
+    MD5Hash md5;
+    md5.append(code);
+    const std::string dir = path_join(std::filesystem::temp_directory_path().string(),
+                                      "hdCycles_osl");
+    const std::string filepath = path_join(dir, md5.get_hex() + ".osl");
+    if (!path_is_file(filepath) && !path_write_text(filepath, code)) {
+      TF_WARN("Script node '%s' could not write '%s'", nodePath.GetText(), filepath.c_str());
+      return nullptr;
+    }
+    return CreateOSLNode(graph, scene, filepath, nodePath);
+  }
+  return nullptr;
+}
+
+/* Default values for Cycles shader node sockets that differ from the Cycles socket defaults,
+ * read from "shader_defaults.json" in the resource directory. Host integrations write this
+ * when their shader node UI shows other defaults, e.g. the Houdini shader nodes show Blender's
+ * defaults. Hosts only write values that differ from the UI default to USD, so the render only
+ * matches the UI when these are applied first. */
+class ShaderNodeDefaults {
+  using Defaults = std::vector<std::pair<ustring, VtValue>>;
+
+ public:
+  ShaderNodeDefaults()
+  {
+    const string filepath = path_get("shader_defaults.json");
+    if (!path_exists(filepath)) {
+      return;
+    }
+    string text;
+    if (!path_read_text(filepath, text)) {
+      TF_WARN("Could not read shader node defaults from '%s'", filepath.c_str());
+      return;
+    }
+    JsParseError error;
+    const JsValue root = JsParseString(text, &error);
+    if (!root.IsObject()) {
+      TF_WARN("Could not parse shader node defaults from '%s', line %u: %s",
+              filepath.c_str(),
+              error.line,
+              error.reason.c_str());
+      return;
+    }
+    for (const auto &[nodeName, sockets] : root.GetJsObject()) {
+      if (!sockets.IsObject()) {
+        continue;
+      }
+      Defaults &defaults = _nodes[nodeName];
+      for (const auto &[socketName, value] : sockets.GetJsObject()) {
+        VtValue converted = ConvertValue(value);
+        if (!converted.IsEmpty()) {
+          defaults.emplace_back(ustring(socketName), std::move(converted));
+        }
+      }
+    }
+  }
+
+  void Apply(ShaderNode *node, const string &nodeType) const
+  {
+    const auto it = _nodes.find(nodeType);
+    if (it == _nodes.end()) {
+      return;
+    }
+    for (const auto &[socketName, value] : it->second) {
+      if (const SocketType *socket = node->type->find_input(socketName)) {
+        SetNodeValue(node, *socket, value);
+      }
+    }
+  }
+
+ private:
+  static VtValue ConvertValue(const JsValue &value)
+  {
+    if (value.IsBool()) {
+      return VtValue(value.GetBool());
+    }
+    if (value.IsInt()) {
+      return VtValue(value.GetInt());
+    }
+    if (value.IsReal()) {
+      return VtValue(float(value.GetReal()));
+    }
+    if (value.IsString()) {
+      return VtValue(value.GetString());
+    }
+    if (value.IsArrayOf<double>()) {
+      const std::vector<double> array = value.GetArrayOf<double>();
+      if (array.size() == 2) {
+        return VtValue(GfVec2f(array[0], array[1]));
+      }
+      if (array.size() == 3) {
+        return VtValue(GfVec3f(array[0], array[1], array[2]));
+      }
+    }
+    return VtValue();
+  }
+
+  std::unordered_map<string, Defaults> _nodes;
+};
+
+static const ShaderNodeDefaults &GetShaderNodeDefaults()
+{
+  static const ShaderNodeDefaults defaults;
+  return defaults;
+}
+
 // clang-format off
 TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (cycles)
@@ -49,6 +326,9 @@ TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (UsdPrimvarReader_float3)
     (UsdPrimvarReader_float4)
     (UsdPrimvarReader_int)
+    (UsdPrimvarReader_normal)
+    (UsdPrimvarReader_point)
+    (UsdPrimvarReader_vector)
     (UsdTransform2d)
     (a)
     (rgb)
@@ -60,8 +340,48 @@ TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (wrapS)
     (wrapT)
     (periodic)
+    (specularColor)
+    (useSpecularWorkflow)
+    (ior)
+    (scale)
+    (bias)
+    (metallic)
+    (fallback)
+    (opacityThreshold)
 );
 // clang-format on
+
+/* The value of a node parameter, or `fallback` when it is not authored. */
+template<typename T>
+static T GetParameter(const HdMaterialNodeParameterContainerSchema &params,
+                      const TfToken &name,
+                      const T &fallback)
+{
+  const HdSampledDataSourceHandle ds = params.Get(name).GetValue();
+  return ds ? VtValue::Cast<T>(ds->GetValue(0.0f)).GetWithDefault(fallback) : fallback;
+}
+
+/* USD's fallback input of texture and primvar readers (float, float2, float3, float4 or int), as
+ * a color and alpha, or `value` when it is not authored. */
+static GfVec4f GetFallback(const HdMaterialNodeParameterContainerSchema &params,
+                           const GfVec4f &value)
+{
+  const HdSampledDataSourceHandle ds = params.Get(CyclesMaterialTokens->fallback).GetValue();
+  const VtValue fallback = ds ? ds->GetValue(0.0f) : VtValue();
+  if (fallback.IsHolding<float>() || fallback.IsHolding<int>()) {
+    const float f = VtValue::Cast<float>(fallback).Get<float>();
+    return GfVec4f(f, f, f, 1.0f);
+  }
+  if (fallback.IsHolding<GfVec2f>()) {
+    const GfVec2f v = fallback.UncheckedGet<GfVec2f>();
+    return GfVec4f(v[0], v[1], 0.0f, 1.0f);
+  }
+  if (fallback.IsHolding<GfVec3f>()) {
+    const GfVec3f v = fallback.UncheckedGet<GfVec3f>();
+    return GfVec4f(v[0], v[1], v[2], 1.0f);
+  }
+  return VtValue::Cast<GfVec4f>(fallback).GetWithDefault(value);
+}
 
 /* Simple class to handle remapping of USDPreviewSurface nodes and parameters to Cycles
  * equivalents. */
@@ -82,6 +402,23 @@ class UsdToCyclesMapping {
   bool hasParameterMapping(const TfToken &name) const
   {
     return _paramMap.find(name) != _paramMap.end();
+  }
+
+  /* Set the values where the USD and Cycles defaults differ, on a new node. */
+  virtual void initialize(ShaderNode * /*node*/) const {}
+
+  /* Whether a USD input applies, given the other parameters of the node. */
+  virtual bool isInputUsed(const TfToken & /*name*/,
+                           const HdMaterialNodeParameterContainerSchema & /*params*/) const
+  {
+    return true;
+  }
+
+  /* Add the nodes that an input needs besides its socket, once the graph is linked. */
+  virtual void finalize(ShaderGraph * /*graph*/,
+                        ShaderNode * /*node*/,
+                        const HdMaterialNodeParameterContainerSchema & /*params*/) const
+  {
   }
 
   virtual std::string parameterName(const TfToken &name,
@@ -110,7 +447,8 @@ class UsdToCyclesMapping {
           case SocketType::FLOAT:
           case SocketType::INT:
           case SocketType::UINT:
-            return "alpha";
+            /* Alpha is 1 for attributes without alpha, Fac is the value (or average). */
+            return "fac";
           case SocketType::COLOR:
           case SocketType::VECTOR:
           case SocketType::POINT:
@@ -155,20 +493,192 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
 
     return UsdToCyclesMapping::parameterName(name, inputConnection, value);
   }
+
+  bool isInputUsed(const TfToken &name,
+                   const HdMaterialNodeParameterContainerSchema & /*params*/) const override
+  {
+    /* Applied to the outputs in finalize(), they are not the texture mapping "Scale". */
+    return name != CyclesMaterialTokens->scale && name != CyclesMaterialTokens->bias &&
+           name != CyclesMaterialTokens->fallback;
+  }
+
+  void finalize(ShaderGraph *graph,
+                ShaderNode *node,
+                const HdMaterialNodeParameterContainerSchema &params) const override
+  {
+    /* A missing file or UDIM tile reads the fallback, (0, 0, 0, 1) by default, like in Karma and
+     * Storm, instead of Cycles' pink. */
+    ImageTextureNode *image = static_cast<ImageTextureNode *>(node);
+    const GfVec4f fallback = GetFallback(params, GfVec4f(0.0f, 0.0f, 0.0f, 1.0f));
+    image->set_missing(make_float3(fallback[0], fallback[1], fallback[2]));
+    image->set_missing_alpha(fallback[3]);
+
+    /* The outputs are the texture values times scale plus bias, e.g. to unpack normal maps.
+     * shortcut: authored values only, a connected scale or bias is ignored; add it when an asset
+     * needs it. */
+    const GfVec4f scale = GetParameter(params, CyclesMaterialTokens->scale, GfVec4f(1.0f));
+    const GfVec4f bias = GetParameter(params, CyclesMaterialTokens->bias, GfVec4f(0.0f));
+    if (scale == GfVec4f(1.0f) && bias == GfVec4f(0.0f)) {
+      return;
+    }
+    ShaderOutput *color = node->output("Color");
+    if (!color->links.empty()) {
+      VectorMathNode *math = graph->create_node<VectorMathNode>();
+      math->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
+      math->set_vector2(make_float3(scale[0], scale[1], scale[2]));
+      math->set_vector3(make_float3(bias[0], bias[1], bias[2]));
+      graph->relink(color, math->output("Vector"));
+      graph->connect(color, math->input("Vector1"));
+    }
+    ShaderOutput *alpha = node->output("Alpha");
+    if (!alpha->links.empty()) {
+      MathNode *math = graph->create_node<MathNode>();
+      math->set_math_type(NODE_MATH_MULTIPLY_ADD);
+      math->set_value2(scale[3]);
+      math->set_value3(bias[3]);
+      graph->relink(alpha, math->output("Value"));
+      graph->connect(alpha, math->input("Value1"));
+    }
+  }
+};
+
+class UsdToCyclesPreviewSurface : public UsdToCyclesMapping {
+ public:
+  using UsdToCyclesMapping::UsdToCyclesMapping;
+
+  void initialize(ShaderNode *node) const override
+  {
+    /* USD's diffuseColor default. emissiveColor is the emitted radiance and defaults to black. */
+    PrincipledBsdfNode *bsdf = static_cast<PrincipledBsdfNode *>(node);
+    bsdf->set_base_color(make_float3(0.18f));
+    bsdf->set_emission_color(zero_float3());
+    bsdf->set_emission_strength(1.0f);
+    /* USD's clearcoatRoughness default, Cycles' is 0.03. */
+    bsdf->set_coat_roughness(0.01f);
+  }
+
+  static bool isSpecularWorkflow(const HdMaterialNodeParameterContainerSchema &params)
+  {
+    return GetParameter(params, CyclesMaterialTokens->useSpecularWorkflow, 0) != 0;
+  }
+
+  bool isInputUsed(const TfToken &name,
+                   const HdMaterialNodeParameterContainerSchema &params) const override
+  {
+    /* specularColor only applies in the specular workflow, like in USD and Karma (Blender's USD
+     * import always uses it). There metallic does not apply, and the IOR only shapes the Fresnel
+     * curve: keep the default, so that the Specular Tint scale in finalize() is fixed. */
+    if (name == CyclesMaterialTokens->specularColor) {
+      return isSpecularWorkflow(params);
+    }
+    if (name == CyclesMaterialTokens->ior || name == CyclesMaterialTokens->metallic) {
+      return !isSpecularWorkflow(params);
+    }
+    /* Applied to the opacity in finalize(). */
+    return name != CyclesMaterialTokens->opacityThreshold;
+  }
+
+  void finalize(ShaderGraph *graph,
+                ShaderNode *node,
+                const HdMaterialNodeParameterContainerSchema &params) const override
+  {
+    PrincipledBsdfNode *bsdf = static_cast<PrincipledBsdfNode *>(node);
+    if (isSpecularWorkflow(params)) {
+      /* specularColor is the reflectance at normal incidence. Cycles reflects the Specular Tint
+       * times the reflectance of the IOR (0.04 for 1.5), so scale it by the inverse. */
+      const float ior = bsdf->get_ior();
+      const float scale = 1.0f / sqr((ior - 1.0f) / (ior + 1.0f));
+      ShaderInput *tint = bsdf->input("Specular Tint");
+      if (ShaderOutput *link = tint->link) {
+        VectorMathNode *math = graph->create_node<VectorMathNode>();
+        math->set_math_type(NODE_VECTOR_MATH_SCALE);
+        math->set_scale(scale);
+        graph->disconnect(tint);
+        graph->connect(link, math->input("Vector1"));
+        graph->connect(math->output("Vector"), tint);
+      }
+      else {
+        /* An unauthored specularColor is black, unlike the white Specular Tint default. */
+        const bool authored = bool(params.Get(CyclesMaterialTokens->specularColor).GetValue());
+        bsdf->set_specular_tint(authored ? bsdf->get_specular_tint() * scale : zero_float3());
+      }
+    }
+
+    /* An opacityThreshold above 0 makes a cutout: opacity below it is transparent, the rest
+     * opaque. */
+    const float threshold = GetParameter(params, CyclesMaterialTokens->opacityThreshold, 0.0f);
+    if (threshold > 0.0f) {
+      ShaderInput *alpha = bsdf->input("Alpha");
+      if (ShaderOutput *link = alpha->link) {
+        MathNode *below = graph->create_node<MathNode>();
+        below->set_math_type(NODE_MATH_LESS_THAN);
+        below->set_value2(threshold);
+        MathNode *opaque = graph->create_node<MathNode>();
+        opaque->set_math_type(NODE_MATH_SUBTRACT);
+        opaque->set_value1(1.0f);
+        graph->disconnect(alpha);
+        graph->connect(link, below->input("Value1"));
+        graph->connect(below->output("Value"), opaque->input("Value2"));
+        graph->connect(opaque->output("Value"), alpha);
+      }
+      else {
+        bsdf->set_alpha(bsdf->get_alpha() < threshold ? 0.0f : 1.0f);
+      }
+    }
+
+    /* normal is in tangent space in [-1, 1] (a normal map unpacked with the texture's scale and
+     * bias), the Principled Normal in world space: convert with a Normal Map node, which reads
+     * the normal packed into [0, 1]. */
+    ShaderInput *normal = bsdf->input("Normal");
+    if (ShaderOutput *link = normal->link) {
+      VectorMathNode *pack = graph->create_node<VectorMathNode>();
+      pack->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
+      pack->set_vector2(make_float3(0.5f));
+      pack->set_vector3(make_float3(0.5f));
+      NormalMapNode *normalMap = graph->create_node<NormalMapNode>();
+      graph->disconnect(normal);
+      graph->connect(link, pack->input("Vector1"));
+      graph->connect(pack->output("Vector"), normalMap->input("Color"));
+      graph->connect(normalMap->output("Normal"), normal);
+    }
+  }
+};
+
+class UsdToCyclesPrimvarReader : public UsdToCyclesMapping {
+ public:
+  using UsdToCyclesMapping::UsdToCyclesMapping;
+
+  bool isInputUsed(const TfToken &name,
+                   const HdMaterialNodeParameterContainerSchema & /*params*/) const override
+  {
+    return name != CyclesMaterialTokens->fallback;
+  }
+
+  void finalize(ShaderGraph * /*graph*/,
+                ShaderNode *node,
+                const HdMaterialNodeParameterContainerSchema &params) const override
+  {
+    /* Geometry without the primvar reads the fallback (e.g. 1 for a displayOpacity reader into
+     * opacity), the Attribute node's Fac is its average. */
+    AttributeNode *attribute = static_cast<AttributeNode *>(node);
+    const GfVec4f fallback = GetFallback(params, GfVec4f(0.0f, 0.0f, 0.0f, 1.0f));
+    attribute->set_missing(make_float3(fallback[0], fallback[1], fallback[2]));
+    attribute->set_missing_alpha(fallback[3]);
+  }
 };
 
 namespace {
 
 class UsdToCycles {
-  const UsdToCyclesMapping UsdPreviewSurface = {
+  const UsdToCyclesPreviewSurface UsdPreviewSurface = {
       "principled_bsdf",
       {
           {TfToken("diffuseColor"), ustring("base_color")},
-          {TfToken("emissiveColor"), ustring("emission")},
-          {TfToken("specularColor"), ustring("specular")},
+          {TfToken("emissiveColor"), ustring("emission_color")},
+          {CyclesMaterialTokens->specularColor, ustring("specular_tint")},
+          {TfToken("clearcoat"), ustring("coat_weight")},
           {TfToken("clearcoatRoughness"), ustring("coat_roughness")},
           {TfToken("opacity"), ustring("alpha")},
-          /* opacityThreshold */
           /* occlusion */
           /* displacement */
       }};
@@ -181,8 +691,8 @@ class UsdToCycles {
           {TfToken("file"), ustring("filename")},
           {TfToken("sourceColorSpace"), ustring("colorspace")},
       }};
-  const UsdToCyclesMapping UsdPrimvarReader = {"attribute",
-                                               {{TfToken("varname"), ustring("attribute")}}};
+  const UsdToCyclesPrimvarReader UsdPrimvarReader = {
+      "attribute", {{TfToken("varname"), ustring("attribute")}}};
 
  public:
   const UsdToCyclesMapping *findUsd(const TfToken &usdNodeType)
@@ -197,7 +707,10 @@ class UsdToCycles {
         usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float2 ||
         usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float3 ||
         usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float4 ||
-        usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_int)
+        usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_int ||
+        usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_normal ||
+        usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_point ||
+        usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_vector)
     {
       return &UsdPrimvarReader;
     }
@@ -211,7 +724,100 @@ class UsdToCycles {
 };
 TfStaticData<UsdToCycles> sUsdToCyles;
 
+/* Socket name for comparison, ignoring case, spaces, underscores and dots. Houdini parameter names
+ * can't contain dots, so e.g. "tex_mapping.scale" becomes "tex_mapping_scale". */
+static std::string NormalizeName(const std::string &name)
+{
+  std::string result;
+  for (char c : name) {
+    if (c != '_' && c != ' ' && c != '.') {
+      result += std::tolower(static_cast<unsigned char>(c));
+    }
+  }
+  if (result == "vectorin" || result == "vectorout") {
+    return "vector";
+  }
+  return result;
+}
+
+/* Find a socket by either its identifier (e.g. "emission", as used by the Houdini shader nodes)
+ * or its UI name (e.g. "Emission", as exported by Blender). Identifiers take precedence, as UI
+ * names are ambiguous: e.g. texture nodes have both a "scale" input and a "tex_mapping.scale"
+ * input with UI name "Scale". */
+static bool SocketNameMatches(const SocketType &socket,
+                              const std::string &normName,
+                              const bool use_ui_name)
+{
+  return NormalizeName(use_ui_name ? socket.ui_name.string() : socket.name.string()) == normName;
+}
+
+static const SocketType *FindSocketType(const NodeType *type, const std::string &name)
+{
+  const std::string normName = NormalizeName(name);
+  for (const bool use_ui_name : {false, true}) {
+    for (const SocketType &socket : type->inputs) {
+      if (SocketNameMatches(socket, normName, use_ui_name)) {
+        return &socket;
+      }
+    }
+  }
+  return nullptr;
+}
+
+static ShaderInput *FindInput(ShaderNode *node, const std::string &name)
+{
+  const std::string normName = NormalizeName(name);
+  for (const bool use_ui_name : {false, true}) {
+    for (ShaderInput *in : node->inputs) {
+      if (SocketNameMatches(in->socket_type, normName, use_ui_name)) {
+        return in;
+      }
+    }
+  }
+  return nullptr;
+}
+
+static ShaderOutput *FindOutput(ShaderNode *node, const std::string &name)
+{
+  const std::string normName = NormalizeName(name);
+  for (const bool use_ui_name : {false, true}) {
+    for (ShaderOutput *out : node->outputs) {
+      if (SocketNameMatches(out->socket_type, normName, use_ui_name)) {
+        return out;
+      }
+    }
+  }
+  return nullptr;
+}
+
 }  // namespace
+
+/* Settings like Blender's Material Properties > Settings, from "config:cycles:<socket>"
+ * attributes of the material prim (Houdini's Cycles Material Builder authors them). Unset
+ * settings get the Cycles defaults, which are Blender's. */
+static void ApplyMaterialSettings(Shader *shader, const HdMaterialNetworkSchema &network)
+{
+  static const char *const settings[] = {"displacement_method",
+                                         "emission_sampling_method",
+                                         "use_transparent_shadow",
+                                         "use_bump_map_correction",
+                                         "volume_sampling_method",
+                                         "volume_interpolation_method",
+                                         "volume_step_rate"};
+  const HdSampledDataSourceContainerSchema config = network.GetConfig();
+  for (const char *name : settings) {
+    const SocketType *socket = shader->type->find_input(ustring(name));
+    const HdSampledDataSourceHandle value = config ?
+                                                config.Get(TfToken(string("cycles:") + name)) :
+                                                nullptr;
+    if (value) {
+      SetNodeValue(shader, *socket, value->GetValue(0.0f));
+    }
+    else {
+      shader->set_default_value(*socket);
+    }
+  }
+}
 
 static void AddInstanceIdAOV(ShaderGraph *graph)
 {
@@ -227,6 +833,74 @@ static void AddInstanceIdAOV(ShaderGraph *graph)
   graph->connect(instanceIdNode->output("Fac"), aovNode->input("Value"));
 }
 
+void HdCyclesMaterial::AddPrimvarAOVs(ShaderGraph *graph,
+                                      const std::vector<std::pair<string, string>> &aovs)
+{
+  for (const auto &[passName, primvar] : aovs) {
+    OutputAOVNode *aovNode = graph->create_node<OutputAOVNode>();
+    aovNode->set_name(ustring(passName));
+
+    AttributeNode *attributeNode = graph->create_node<AttributeNode>();
+    attributeNode->set_attribute(ustring(primvar));
+
+    graph->connect(attributeNode->output("Color"), aovNode->input("Color"));
+    graph->connect(attributeNode->output("Fac"), aovNode->input("Value"));
+  }
+}
+
+/* Image textures with "<UDIM>" in the file name (native and MaterialX) read the tiles found next
+ * to it on disk. shortcut: only the <UDIM> token, add <UVTILE> when a scene uses it. */
+void HdCyclesMaterial::SetUdimTiles(ShaderGraph *graph)
+{
+  for (ShaderNode *node : graph->nodes) {
+    if (node->type != ImageTextureNode::get_node_type()) {
+      continue;
+    }
+    ImageTextureNode *image = static_cast<ImageTextureNode *>(node);
+    const string filename = image->get_filename().string();
+    const size_t udim = filename.find("<UDIM>");
+    if (udim == string::npos) {
+      continue;
+    }
+    /* Windows file names are case insensitive. */
+    auto fold = [](const string &name) {
+#ifdef _WIN32
+      return string_to_lower(name);
+#else
+      return name;
+#endif
+    };
+    /* The prefix is empty for a file name that starts with the token. */
+    const size_t slash = filename.find_last_of("/\\", udim);
+    const size_t start = (slash == string::npos) ? 0 : slash + 1;
+    const string prefix = fold(filename.substr(start, udim - start));
+    const string suffix = fold(filename.substr(udim + strlen("<UDIM>")));
+    std::vector<string> files;
+    OIIO::Filesystem::get_directory_entries(path_dirname(filename), files);
+
+    array<int> tiles;
+    for (const string &file : files) {
+      const string name = fold(path_filename(file));
+      if (name.size() != prefix.size() + 4 + suffix.size() || !string_startswith(name, prefix) ||
+          !string_endswith(name, suffix))
+      {
+        continue;
+      }
+      const string number = name.substr(prefix.size(), 4);
+      if (std::all_of(number.begin(), number.end(), [](char c) { return c >= '0' && c <= '9'; }) &&
+          number >= "1001")
+      {
+        tiles.push_back_slow(std::stoi(number));
+      }
+    }
+    /* Keep the tiles a native network authored when none are found. */
+    if (!tiles.empty()) {
+      std::sort(tiles.begin(), tiles.end());
+      image->set_tiles(tiles);
+    }
+  }
+}
+
 HdCyclesMaterial::HdCyclesMaterial(const SdfPath &sprimId) : HdMaterial(sprimId) {}
 
 HdCyclesMaterial::~HdCyclesMaterial() = default;
@@ -234,6 +908,38 @@ HdCyclesMaterial::~HdCyclesMaterial() = default;
 HdDirtyBits HdCyclesMaterial::GetInitialDirtyBitsMask() const
 {
   return DirtyBits::DirtyResource | DirtyBits::DirtyParams;
+}
+
+/* Cycles' sky and environment textures have their pole on +Z and their center on +X, USD dome
+ * lights on their +Y and +Z, like the dome light textures (light.cpp): look up light space
+ * (x, y, z) as (z, x, y), in the texture mapping, so that Cycles still samples the sun of a sky
+ * texture directly (LightManager::device_update_background).
+ * shortcut: overrides the Texture Mapping parameters of these nodes, compose them with the
+ * rotation if anyone sets them on a world material. */
+static void OrientWorldTextures(ShaderGraph *graph, const Transform &lightRotation)
+{
+  const Transform swap = make_transform(0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0);
+  /* swap * inverse(light) = r * swap, as Euler angles of transform_euler() (Z * Y * X). */
+  const Transform r = swap * transform_inverse(lightRotation) * transform_inverse(swap);
+  const float3 euler = make_float3(atan2f(r.z.y, r.z.z),
+                                   asinf(clamp(-r.z.x, -1.0f, 1.0f)),
+                                   atan2f(r.y.x, r.x.x));
+  for (ShaderNode *node : graph->nodes) {
+    if (node->type != SkyTextureNode::get_node_type() &&
+        node->type != EnvironmentTextureNode::get_node_type())
+    {
+      continue;
+    }
+    TextureMapping &mapping = static_cast<TextureNode *>(node)->tex_mapping;
+    mapping.type = TextureMapping::VECTOR;
+    mapping.translation = zero_float3();
+    mapping.rotation = euler;
+    mapping.scale = one_float3();
+    mapping.x_mapping = TextureMapping::Z;
+    mapping.y_mapping = TextureMapping::X;
+    mapping.z_mapping = TextureMapping::Y;
+    mapping.use_minmax = false;
+  }
 }
 
 void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
@@ -254,45 +960,84 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     const HdContainerDataSourceHandle &primDs = prim.dataSource;
 
     HdMaterialSchema matSchema = HdMaterialSchema::GetFromParent(primDs);
-    /* Prefer cycles network if it exists, otherwise use universal network. */
+    /* Prefer cycles network if it exists, then MaterialX, otherwise use universal network. */
     HdMaterialNetworkSchema network = matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles);
+#ifdef WITH_HYDRA_MATERIALX
+    for (const TfToken &context : MaterialXRenderContexts()) {
+      if (!network) {
+        network = matSchema.GetMaterialNetwork(context);
+      }
+    }
+#endif
     if (!network) {
       network = matSchema.GetMaterialNetwork();
     }
+#ifdef WITH_HYDRA_MATERIALX
+    const bool isMaterialX = network && IsMaterialXNetwork(network);
+#endif
 
     const SceneLock lock(renderParam);
 
-    if (network && !_nodes.empty() && !dirtyResource) {
-      UpdateParameters(network);
-      _shader->tag_update(lock.scene);
+    unique_ptr<ShaderGraph> graph;
+    if (!network) {
+      TF_WARN("Could not get a material network for %s.", id.GetText());
     }
     else {
-      unique_ptr<ShaderGraph> graph;
-      if (!network) {
-        TF_WARN("Could not get a material network for %s.", id.GetText());
+#ifdef WITH_HYDRA_MATERIALX
+      if (isMaterialX) {
+        /* The node map is only for native networks. */
+        _nodes.clear();
+        graph = BuildMaterialXShaderGraph(id, network, primDs);
       }
-      else {
-        graph = BuildShaderGraph(network);
-        if (!graph) {
-          TF_WARN("Could not build a shader graph for %s.", id.GetText());
-        }
+      else
+#endif
+      {
+        graph = BuildShaderGraph(network, lock.scene);
       }
-
       if (!graph) {
-        /* Default shader if translation failed, so something is visible. */
-        graph = make_unique<ShaderGraph>();
-        PrincipledBsdfNode *bsdf = graph->create_node<PrincipledBsdfNode>();
-        graph->connect(bsdf->output("BSDF"), graph->output()->input("Surface"));
+        TF_WARN("Could not build a shader graph for %s.", id.GetText());
       }
+    }
 
-      AddInstanceIdAOV(graph.get());
+    if (!graph) {
+      /* Default shader if translation failed, so something is visible. */
+      graph = make_unique<ShaderGraph>();
+      PrincipledBsdfNode *bsdf = graph->create_node<PrincipledBsdfNode>();
+      graph->connect(bsdf->output("BSDF"), graph->output()->input("Surface"));
+    }
 
-      if (!_shader) {
-        _shader = lock.scene->create_node<Shader>();
+    SetUdimTiles(graph.get());
+    const Transform *const worldRotation =
+        static_cast<HdCyclesSession *>(renderParam)->GetWorldRotation(id.GetString());
+    if (worldRotation) {
+      OrientWorldTextures(graph.get(), *worldRotation);
+    }
+    AddInstanceIdAOV(graph.get());
+    AddPrimvarAOVs(graph.get(), static_cast<HdCyclesSession *>(renderParam)->GetPrimvarAovs());
+
+    const bool existed = _shader != nullptr;
+    if (!_shader) {
+      _shader = lock.scene->create_node<Shader>();
+      // Cryptomatte material name
+      _shader->name = id.GetString();
+      /* A dome light may use the material as world since before it existed. */
+      if (worldRotation) {
+        static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
       }
+    }
 
-      _shader->set_graph(std::move(graph));
-      _shader->tag_update(lock.scene);
+    const AttributeRequestSet attributes = _shader->attributes;
+    /* Before the graph: set_graph() hashes the displacement for the displacement method. */
+    ApplyMaterialSettings(_shader, network);
+    if (worldRotation) {
+      static_cast<HdCyclesSession *>(renderParam)->SetWorldSource(_shader, *graph);
+    }
+    _shader->set_graph(std::move(graph));
+    _shader->tag_update(lock.scene);
+
+    /* Geometry only exports the primvars that shaders read when it is synced. */
+    if (existed && _shader->attributes.modified(attributes)) {
+      static_cast<HdCyclesSession *>(renderParam)->RequestResync(false, true);
     }
   }
 
@@ -308,22 +1053,25 @@ void HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
     if (!valueDs) {
       continue;
     }
+    if (paramName == kScriptFilepath && nodeDesc.node->special_type == SHADER_SPECIAL_TYPE_OSL) {
+      continue; /* Used to create the node. */
+    }
+    if (IsRaycastAttribute(nodeDesc.node, paramName)) {
+      continue; /* Used to create the outputs. */
+    }
     VtValue value = valueDs->GetValue(0.0f);
 
     /* See if the parameter name is in USDPreviewSurface terms, and needs to be converted .*/
     const UsdToCyclesMapping *inputMapping = nodeDesc.mapping;
+    if (inputMapping && !inputMapping->isInputUsed(paramName, params)) {
+      continue;
+    }
     const std::string inputName = inputMapping ?
                                       inputMapping->parameterName(paramName, nullptr, &value) :
                                       paramName.GetString();
 
     /* Find the input to write the parameter value to. */
-    const SocketType *input = nullptr;
-    for (const SocketType &socket : nodeDesc.node->type->inputs) {
-      if (string_iequals(socket.name.string(), inputName) || socket.ui_name == inputName) {
-        input = &socket;
-        break;
-      }
-    }
+    const SocketType *input = FindSocketType(nodeDesc.node->type, inputName);
 
     if (!input) {
       if (inputMapping) {
@@ -351,22 +1099,33 @@ void HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
     }
 
     SetNodeValue(nodeDesc.node, *input, value);
-  }
-}
 
-void HdCyclesMaterial::UpdateParameters(HdMaterialNetworkSchema network)
-{
-  HdMaterialNodeContainerSchema nodes = network.GetNodes();
-  for (const TfToken &nodeName : nodes.GetNames()) {
-    const SdfPath nodePath = MaterialNodeNameToSdfPath(nodeName);
-
-    const auto nodeIt = _nodes.find(nodePath);
-    if (nodeIt == _nodes.end()) {
-      TF_RUNTIME_ERROR("Could not update parameters on missing node '%s'", nodePath.GetText());
-      continue;
+    /* UsdImaging passes UsdUVTexture's sourceColorSpace as the color space of the file
+     * parameter, like the colorSpace metadata of asset inputs. Other parameters can have one too
+     * (inherited, or empty), which is not the image's. An authored colorspace wins. */
+    if (input->name == "filename" && !params.Get(TfToken("colorspace")).GetValue()) {
+      const HdTokenDataSourceHandle colorSpaceDs = params.Get(paramName).GetColorSpace();
+      const TfToken colorSpaceName = colorSpaceDs ? colorSpaceDs->GetTypedValue(0.0f) : TfToken();
+      const SocketType *colorspace = nodeDesc.node->type->find_input(ustring("colorspace"));
+      if (!colorSpaceName.IsEmpty() && colorspace) {
+        nodeDesc.node->set(*colorspace, ustring(colorSpaceName.GetString()));
+        input = colorspace;
+      }
     }
 
-    UpdateParameters(nodeIt->second, nodes.Get(nodeName).GetParameters(), nodePath);
+    /* An empty color space (and UsdUVTexture's "auto") is automatic detection, not a color
+     * space of that name. Automatic detection reads 8-bit images as UsdUVTexture's "sRGB".
+     * shortcut: a float image marked "sRGB" is read as linear; map "sRGB" to the color space of
+     * the OCIO config when assets need it. */
+    if (input->type == SocketType::STRING && input->name == "colorspace") {
+      const ustring colorspace = nodeDesc.node->get_string(*input);
+      if (colorspace.empty() || colorspace == "auto" || colorspace == "sRGB") {
+        nodeDesc.node->set(*input, u_colorspace_auto);
+      }
+      else if (colorspace == "raw") {
+        nodeDesc.node->set(*input, u_colorspace_data);
+      }
+    }
   }
 }
 
@@ -383,19 +1142,21 @@ void HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,
       continue;
     }
 
+    /* The shader passed through an AOV Output node is resolved at the terminals. */
+    if (IsAovPassThrough(nodeDesc.node, dstSocketName)) {
+      continue;
+    }
+
     const UsdToCyclesMapping *inputMapping = nodeDesc.mapping;
+    if (inputMapping && !inputMapping->isInputUsed(dstSocketName, nodeSchema.GetParameters())) {
+      continue;
+    }
     const std::string inputName = inputMapping ?
                                       inputMapping->parameterName(dstSocketName, nullptr) :
                                       dstSocketName.GetString();
 
     /* Find the input to connect to on the passed in node. */
-    ShaderInput *input = nullptr;
-    for (ShaderInput *in : nodeDesc.node->inputs) {
-      if (string_iequals(in->socket_type.name.string(), inputName)) {
-        input = in;
-        break;
-      }
-    }
+    ShaderInput *input = FindInput(nodeDesc.node, inputName);
 
     if (!input) {
       if (inputMapping) {
@@ -456,13 +1217,7 @@ void HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,
                                        outputMapping->parameterName(upstreamOutputName, input) :
                                        upstreamOutputName.GetString();
 
-    ShaderOutput *output = nullptr;
-    for (ShaderOutput *out : srcNodeIt->second.node->outputs) {
-      if (string_iequals(out->socket_type.name.string(), outputName)) {
-        output = out;
-        break;
-      }
-    }
+    ShaderOutput *output = FindOutput(srcNodeIt->second.node, outputName);
 
     if (!output) {
       TF_WARN("Ignoring connection from '%s.%s' to '%s.%s', output '%s' was not found",
@@ -478,7 +1233,8 @@ void HdCyclesMaterial::UpdateConnections(NodeDesc &nodeDesc,
   }
 }
 
-unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(HdMaterialNetworkSchema network)
+unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(HdMaterialNetworkSchema network,
+                                                           Scene *scene)
 {
   _nodes.clear();
 
@@ -487,9 +1243,11 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(HdMaterialNetworkSche
   HdMaterialNodeContainerSchema nodes = network.GetNodes();
 
   /* Iterate all the nodes first and build a complete but unconnected graph with parameters set. */
+  std::unordered_map<SdfPath, TfToken, SdfPath::Hash> nodeNames;
   for (const TfToken &nodeName : nodes.GetNames()) {
     HdMaterialNodeSchema nodeSchema = nodes.Get(nodeName);
     const SdfPath nodePath = MaterialNodeNameToSdfPath(nodeName);
+    nodeNames[nodePath] = nodeName;
 
     NodeDesc nodeDesc = {};
 
@@ -506,7 +1264,9 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(HdMaterialNetworkSche
       const std::string &nodeTypeId = nodeTypeIdToken.GetString();
 
       ustring cyclesType(nodeTypeId);
-      if (nodeTypeId.starts_with("cycles_") || nodeTypeId.starts_with("cycles:")) {
+      const bool isNativeNode = nodeTypeId.starts_with("cycles_") ||
+                                nodeTypeId.starts_with("cycles:");
+      if (isNativeNode) {
         /* Native Cycles note embedded in USDShade. */
         cyclesType = nodeTypeId.substr(strlen("cycles_"));
         nodeDesc.mapping = sUsdToCyles->findCycles(cyclesType);
@@ -519,9 +1279,33 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(HdMaterialNetworkSche
         }
       }
 
+      if (isNativeNode && cyclesType == "script") {
+        nodeDesc.node = CreateScriptNode(graph.get(), scene, nodeSchema.GetParameters(), nodePath);
+        if (!nodeDesc.node) {
+          continue;
+        }
+        _nodes.emplace(nodePath, nodeDesc);
+      }
       /* If it's a native Cycles' node-type, just do the lookup now. */
-      if (const NodeType *nodeType = NodeType::find(cyclesType)) {
+      else if (const NodeType *nodeType = NodeType::find(cyclesType)) {
         nodeDesc.node = graph->create_node(nodeType);
+        AddRaycastAttributeOutputs(nodeDesc.node, nodeSchema.GetParameters());
+        if (nodeDesc.mapping) {
+          nodeDesc.mapping->initialize(nodeDesc.node);
+        }
+        /* Image nodes start with scene linear, detect the color space unless one is set. */
+        if (const SocketType *colorspace = nodeType->find_input(ustring("colorspace"))) {
+          nodeDesc.node->set(*colorspace, u_colorspace_auto);
+        }
+        if (isNativeNode) {
+          GetShaderNodeDefaults().Apply(nodeDesc.node, cyclesType.string());
+        }
+        _nodes.emplace(nodePath, nodeDesc);
+      }
+      else if (ShaderNode *oslNode = CreateSourceAssetNode(
+                   graph.get(), scene, nodeSchema.GetNodeTypeInfo(), nodePath))
+      {
+        nodeDesc.node = oslNode;
         _nodes.emplace(nodePath, nodeDesc);
       }
       else {
@@ -547,18 +1331,51 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(HdMaterialNetworkSche
     UpdateConnections(nodeIt->second, nodes.Get(nodeName), nodePath, graph.get());
   }
 
+  /* USD inputs that need more nodes than the one their node maps to. */
+  for (const TfToken &nodeName : nodes.GetNames()) {
+    const auto nodeIt = _nodes.find(MaterialNodeNameToSdfPath(nodeName));
+    if (nodeIt != _nodes.end() && nodeIt->second.mapping) {
+      nodeIt->second.mapping->finalize(
+          graph.get(), nodeIt->second.node, nodes.Get(nodeName).GetParameters());
+    }
+  }
+
   /* Finally connect the terminals to the graph output (Surface, Volume, Displacement). */
   HdMaterialConnectionContainerSchema terminals = network.GetTerminals();
   for (const TfToken &terminalName : terminals.GetNames()) {
     HdMaterialConnectionSchema termSchema = terminals.Get(terminalName);
-    const SdfPath upstreamNodePath =
-        termSchema.GetUpstreamNodePath() ?
-            MaterialNodeNameToSdfPath(termSchema.GetUpstreamNodePath()->GetTypedValue(0.0f)) :
-            SdfPath();
-    const TfToken upstreamOutputName = termSchema.GetUpstreamNodeOutputName() ?
-                                           termSchema.GetUpstreamNodeOutputName()->GetTypedValue(
-                                               0.0f) :
-                                           TfToken();
+    SdfPath upstreamNodePath = termSchema.GetUpstreamNodePath() ?
+                                   MaterialNodeNameToSdfPath(
+                                       termSchema.GetUpstreamNodePath()->GetTypedValue(0.0f)) :
+                                   SdfPath();
+    TfToken upstreamOutputName = termSchema.GetUpstreamNodeOutputName() ?
+                                     termSchema.GetUpstreamNodeOutputName()->GetTypedValue(0.0f) :
+                                     TfToken();
+
+    /* Houdini only exports nodes linked to the material output, so its AOV Output node passes the
+     * shader connected to its "shader" input through to its output. */
+    for (auto aovIt = _nodes.find(upstreamNodePath);
+         aovIt != _nodes.end() && IsAovPassThrough(aovIt->second.node, upstreamOutputName);
+         aovIt = _nodes.find(upstreamNodePath))
+    {
+      HdMaterialConnectionVectorSchema connVec =
+          nodes.Get(nodeNames[upstreamNodePath]).GetInputConnections().Get(kAovPassThroughInput);
+      if (connVec.GetNumElements() == 0) {
+        upstreamNodePath = SdfPath();
+        break;
+      }
+      HdMaterialConnectionSchema connSchema = connVec.GetElement(0);
+      upstreamNodePath = connSchema.GetUpstreamNodePath() ?
+                             MaterialNodeNameToSdfPath(
+                                 connSchema.GetUpstreamNodePath()->GetTypedValue(0.0f)) :
+                             SdfPath();
+      upstreamOutputName = connSchema.GetUpstreamNodeOutputName() ?
+                               connSchema.GetUpstreamNodeOutputName()->GetTypedValue(0.0f) :
+                               TfToken();
+    }
+    if (upstreamNodePath.IsEmpty()) {
+      continue; /* Only an AOV Output node, nothing to shade with. */
+    }
 
     const auto nodeIt = _nodes.find(upstreamNodePath);
     if (nodeIt == _nodes.end()) {
@@ -581,6 +1398,15 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(HdMaterialNetworkSche
       else if (node->type->name == "emission") {
         outputName = "Emission";
       }
+      else if (node->special_type == SHADER_SPECIAL_TYPE_OSL) {
+        /* Script node: its first closure output. */
+        for (const ShaderOutput *out : node->outputs) {
+          if (out->type() == SocketType::CLOSURE) {
+            outputName = out->name().c_str();
+            break;
+          }
+        }
+      }
       else {
         outputName = "BSDF";
       }
@@ -600,12 +1426,23 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(HdMaterialNetworkSche
     {
       inputName = outputName = "Volume";
     }
+    else {
+      /* Other terminals only pull nodes into the network, like an AOV Output node, which
+       * writes its pass without being linked to the material output. */
+      continue;
+    }
 
     /* For native Cycles nodes we use the upstream output name as is, for
      * mapping from e.g. UsdPreviewSurface we need to use the default output
      * name that is known to exist. */
     if (!upstreamOutputName.IsEmpty() && nodeIt->second.mapping == nullptr) {
       outputName = upstreamOutputName.GetText();
+    }
+
+    /* Houdini's material builder authors every Cycles shader as surface terminal, also volume
+     * shaders, which would leave volumes without a shader. */
+    if (string(inputName) == "Surface" && string_iequals(outputName, "volume")) {
+      inputName = "Volume";
     }
 
     ShaderInput *const input = inputName ? graph->output()->input(inputName) : nullptr;
@@ -616,7 +1453,7 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(HdMaterialNetworkSche
       continue;
     }
 
-    ShaderOutput *const output = outputName ? node->output(outputName) : nullptr;
+    ShaderOutput *const output = outputName ? FindOutput(node, outputName) : nullptr;
     if (!output) {
       TF_WARN("Could not find terminal output '%s.%s'",
                        upstreamNodePath.GetText(),
@@ -648,9 +1485,13 @@ void HdCyclesMaterial::Finalize(HdRenderParam *renderParam)
   }
 
   const SceneLock lock(renderParam);
-  const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
+  HdCyclesSession *const session = static_cast<HdCyclesSession *>(renderParam);
+  const bool keep_nodes = session->keep_nodes;
 
   _nodes.clear();
+
+  /* The world material of a dome light: UpdateScene() picks the light's own shader again. */
+  session->ReleaseWorldShader(_shader);
 
   if (!keep_nodes) {
     static_cast<HdCyclesSession *>(renderParam)->DeleteNode(_shader);

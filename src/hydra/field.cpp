@@ -9,6 +9,9 @@
 #include "util/log.h"
 
 #ifdef WITH_OPENVDB
+#  ifdef WITH_HOUDINI_VOLUMES
+#    include "hydra/houdini_volume.h"
+#  endif
 #  include "hydra/session.h"
 #  include "scene/image_vdb.h"
 #  include "scene/scene.h"
@@ -23,11 +26,32 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 #ifdef WITH_OPENVDB
 class HdCyclesVolumeLoader : public VDBImageLoader {
  public:
-  HdCyclesVolumeLoader(const std::string &filePath, const std::string &gridName)
+  HdCyclesVolumeLoader(const std::string &filePath,
+                       const std::string &gridName,
+                       const bool houdiniField,
+                       const int fieldIndex)
       : VDBImageLoader(gridName)
   {
     /* Disable delay loading and file copying, this has poor performance on network drives. */
     const bool delay_load = false;
+#  ifdef WITH_HOUDINI_VOLUMES
+    if (houdiniField) {
+      grid = LoadHoudiniVolumeGrid(filePath, gridName, fieldIndex);
+      if (!grid) {
+        LOG_ERROR << "Error loading Houdini volume: field '" << gridName << "' not found in "
+                  << filePath;
+      }
+      return;
+    }
+    if (IsHoudiniVolumePath(filePath)) {
+      grid = LoadHoudiniVdbGrid(filePath, gridName);
+      if (!grid) {
+        LOG_ERROR << "Error loading Houdini volume: grid '" << gridName << "' not found in "
+                  << filePath;
+      }
+      return;
+    }
+#  endif
     try {
       openvdb::io::File file(filePath);
 #  ifdef OPENVDB_USE_DELAYED_LOADING
@@ -47,7 +71,8 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
 };
 #endif
 
-HdCyclesField::HdCyclesField(const SdfPath &bprimId, const TfToken & /*typeId*/) : HdField(bprimId)
+HdCyclesField::HdCyclesField(const SdfPath &bprimId, const TfToken &typeId)
+    : HdField(bprimId), _houdiniField(typeId == TfToken("houdiniFieldAsset"))
 {
 }
 
@@ -85,9 +110,14 @@ void HdCyclesField::Sync(HdSceneDelegate *sceneDelegate,
         fieldName = ds->GetTypedValue(0.0f);
       }
 
+      int fieldIndex = -1;
+      if (auto ds = schema.GetFieldIndex()) {
+        fieldIndex = ds->GetTypedValue(0.0f);
+      }
+
       if (!fieldName.IsEmpty()) {
-        unique_ptr<ImageLoader> loader = make_unique<HdCyclesVolumeLoader>(filename,
-                                                                           fieldName.GetString());
+        unique_ptr<ImageLoader> loader = make_unique<HdCyclesVolumeLoader>(
+            filename, fieldName.GetString(), _houdiniField, fieldIndex);
 
         const SceneLock lock(renderParam);
 

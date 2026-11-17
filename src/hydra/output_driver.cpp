@@ -7,7 +7,34 @@
 #include "hydra/render_buffer.h"
 #include "hydra/session.h"
 
+#include "session/session.h"
+#include "util/time.h"
+
+#include <algorithm>
+
 HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+namespace {
+
+// Cycles writes the distance along the camera axis (1e10 for background), Hydra expects window
+// depth in 0..1 like an OpenGL depth buffer. Houdini uses it for the tumble pivot.
+void convert_depth(float *depth, const size_t num_pixels, const GfMatrix4d &projection)
+{
+  for (size_t i = 0; i < num_pixels; ++i) {
+    if (depth[i] >= 1e9f) {
+      depth[i] = 1.0f;
+      continue;
+    }
+    // Point on the view axis at that distance (camera looks down -Z)
+    const double z = -depth[i];
+    const double clip_z = z * projection[2][2] + projection[3][2];
+    const double clip_w = z * projection[2][3] + projection[3][3];
+    const double ndc_z = clip_w != 0.0 ? clip_z / clip_w : 1.0;
+    depth[i] = float(std::clamp(ndc_z * 0.5 + 0.5, 0.0, 1.0));
+  }
+}
+
+}  // namespace
 
 HdCyclesOutputDriver::HdCyclesOutputDriver(HdCyclesSession *renderParam)
     : _renderParam(renderParam)
@@ -16,7 +43,8 @@ HdCyclesOutputDriver::HdCyclesOutputDriver(HdCyclesSession *renderParam)
 
 void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
 {
-  update_render_tile(tile);
+  const auto bindingsLock = _renderParam->LockAovBindings();
+  update_render_buffers(tile, true);
 
   // Update convergence state of all render buffers
   for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
@@ -26,16 +54,65 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
   }
 }
 
+void HdCyclesOutputDriver::convert_units(const TfToken &aovName,
+                                         float *data,
+                                         const size_t num_pixels,
+                                         const size_t channels) const
+{
+  if (aovName == HdAovTokens->depth && channels == 1 && _renderParam->IsViewport()) {
+    convert_depth(data, num_pixels, _renderParam->GetProjectionMatrix());
+  }
+}
+
 bool HdCyclesOutputDriver::update_render_tile(const Tile &tile)
 {
+  update_render_buffers(tile, false);
+  return true;
+}
+
+void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool final)
+{
+  // The bound render buffers stay alive and bound while this writes them
+  const auto bindingsLock = _renderParam->LockAovBindings();
   std::vector<float> pixels;
+
+  // The Cycles display driver updates the display AOV texture while rendering. Until its texture
+  // holds an image (no GL context yet, render done before the first upload) the buffer gets the
+  // updates. The final image also goes to the buffer, which Houdini reads for slap comps and
+  // snapshots.
+  const HdRenderPassAovBinding displayAovBinding = _renderParam->GetDisplayAovBinding();
+  const auto *const displayBuffer = static_cast<HdCyclesRenderBuffer *>(
+      displayAovBinding.renderBuffer);
+  const bool skipDisplayAov = !final && displayBuffer && displayBuffer->HasResource();
+
+  /* The Houdini viewport reads the AOVs it does not display only on demand: depth for the tumble
+   * pivot, IDs for picking, slap comp inputs. Reading them back takes 30-50 ms per update of a 2K
+   * render, longer than the path tracing between the first updates after a reset. Depth and IDs
+   * are final after the first sample, so update them once the render ran for 0.25 s (camera
+   * changes of a tumble come faster, so tumbling does not wait for them), then at most once a
+   * second. The final update writes all of them. */
+  bool skipOtherAovs = false;
+  if (skipDisplayAov && _renderParam->IsViewport()) {
+    double totalTime, renderTime;
+    _renderParam->session->progress.get_time(totalTime, renderTime);
+    const double time = time_dt();
+    const bool updatedSinceReset = time - _aovsUpdateTime <= renderTime;
+    if (renderTime < 0.25 || (updatedSinceReset && time - _aovsUpdateTime < 1.0)) {
+      skipOtherAovs = true;
+    }
+    else {
+      _aovsUpdateTime = time;
+    }
+  }
 
   for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
     if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
-      if (aovBinding == _renderParam->GetDisplayAovBinding() && renderBuffer->IsResourceUsed()) {
-        continue;  // Display AOV binding is already updated by Cycles display driver
+      if (aovBinding == displayAovBinding ? skipDisplayAov : skipOtherAovs) {
+        continue;
       }
 
+      // Hydra must not resize the buffer between the size check and the write
+      const auto lock = renderBuffer->LockData();
       const HdFormat format = renderBuffer->GetFormat();
       if (format == HdFormatInvalid) {
         continue;  // Skip invalid AOV bindings
@@ -48,15 +125,19 @@ bool HdCyclesOutputDriver::update_render_tile(const Tile &tile)
           (format >= HdFormatFloat32 && format <= HdFormatFloat32Vec4))
       {
         float *const data = static_cast<float *>(renderBuffer->Map());
-        TF_VERIFY(tile.get_pass_pixels(aovBinding.aovName.GetString(), channels, data));
+        TF_VERIFY(
+            tile.get_pass_pixels(_renderParam->GetPassName(aovBinding.aovName), channels, data));
+        convert_units(aovBinding.aovName, data, tile.size.x * tile.size.y, channels);
         renderBuffer->Unmap();
       }
       else {
         pixels.resize(channels * tile.size.x * tile.size.y);
-        if (tile.get_pass_pixels(aovBinding.aovName.GetString(), channels, pixels.data())) {
-          const bool isId = aovBinding.aovName == HdAovTokens->primId ||
-                            aovBinding.aovName == HdAovTokens->elementId ||
-                            aovBinding.aovName == HdAovTokens->instanceId;
+        if (tile.get_pass_pixels(
+                _renderParam->GetPassName(aovBinding.aovName), channels, pixels.data()))
+        {
+          convert_units(aovBinding.aovName, pixels.data(), tile.size.x * tile.size.y, channels);
+          // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)
+          const bool isId = format == HdFormatInt32;
           renderBuffer->Map();
           renderBuffer->WritePixels(pixels.data(),
                                     GfVec2i(tile.offset.x, tile.offset.y),
@@ -74,8 +155,6 @@ bool HdCyclesOutputDriver::update_render_tile(const Tile &tile)
       }
     }
   }
-
-  return true;
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

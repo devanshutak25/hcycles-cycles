@@ -21,6 +21,14 @@
                             "SdrParserPlugin"
                         ],
                         "displayName": "Cycles Shader Node Parser"
+                    },
+                    "HdCycles_ImplicitSurfaceSceneIndexPlugin": {
+                        "bases": [
+                            "HdSceneIndexPlugin"
+                        ],
+                        "loadWithRenderer": "Cycles",
+                        "priority": 0,
+                        "displayName": "Scene Index to turn implicit surfaces into meshes for Cycles"
                     }
                 }
             },

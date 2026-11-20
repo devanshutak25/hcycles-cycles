@@ -59,6 +59,11 @@ using numhit_t = uint32_t;
                       RTC_FEATURE_FLAG_USER_GEOMETRY_CALLBACK_IN_ARGUMENTS)
 #endif
 
+#define CYCLES_EMBREE_TRIANGLE_FEATURES \
+  RTCFeatureFlags(CYCLES_EMBREE_USED_FEATURES &( \
+      RTC_FEATURE_FLAG_TRIANGLE | RTC_FEATURE_FLAG_INSTANCE | \
+      RTC_FEATURE_FLAG_FILTER_FUNCTION_IN_ARGUMENTS | RTC_FEATURE_FLAG_MOTION_BLUR))
+
 #define EMBREE_IS_HAIR(x) (x & 1)
 
 /* Intersection context. */
@@ -973,10 +978,10 @@ ccl_device_intersect bool kernel_embree_intersect_local(KernelGlobals kg,
   rtcInitOccludedArguments(&args);
   args.occluded = reinterpret_cast<RTCOccludedFunctionN>(kernel_embree_custom_occluded_local_func);
   args.filter = reinterpret_cast<RTCFilterFunctionN>(kernel_embree_filter_occluded_local_func);
-  args.feature_mask = CYCLES_EMBREE_USED_FEATURES;
+  args.feature_mask = CYCLES_EMBREE_TRIANGLE_FEATURES;
   args.context = &ctx;
 
-  /* If this object has its own BVH, use it. */
+  RTCTraversable traversable = kernel_data.device_bvh;
   if (has_bvh) {
     float3 P = ray->P;
     float3 dir = ray->D;
@@ -995,15 +1000,12 @@ ccl_device_intersect bool kernel_embree_intersect_local(KernelGlobals kg,
     rtc_ray.dir_z = dir.z;
     rtc_ray.tnear = ray->tmin;
     rtc_ray.tfar = ray->tmax;
-    RTCTraversable scene = (RTCTraversable)rtcGetGeometryUserDataFromTraversable(
-        kernel_data.device_bvh, kernel_embree_geometry_object(kg, local_object) * 2);
-    kernel_assert(scene);
-    if (scene) {
-      rtcTraversableOccluded1(scene, &rtc_ray, &args);
-    }
+    traversable = static_cast<RTCTraversable>(rtcGetGeometryUserDataFromTraversable(
+        kernel_data.device_bvh, kernel_embree_geometry_object(kg, local_object) * 2));
+    kernel_assert(traversable);
   }
-  else {
-    rtcTraversableOccluded1(kernel_data.device_bvh, &rtc_ray, &args);
+  if (traversable) {
+    rtcTraversableOccluded1(traversable, &rtc_ray, &args);
   }
 
   /* rtcOccluded1 sets tfar to -inf if a hit was found. */
@@ -1075,7 +1077,7 @@ ccl_device_intersect uint kernel_embree_intersect_volume(KernelGlobals kg,
       kernel_embree_custom_occluded_volume_func);
   args.filter = reinterpret_cast<RTCFilterFunctionN>(
       kernel_embree_filter_occluded_volume_all_func);
-  args.feature_mask = CYCLES_EMBREE_USED_FEATURES;
+  args.feature_mask = CYCLES_EMBREE_TRIANGLE_FEATURES;
   args.context = &ctx;
   rtcTraversableOccluded1(kernel_data.device_bvh, &rtc_ray, &args);
   return ctx.num_hits;

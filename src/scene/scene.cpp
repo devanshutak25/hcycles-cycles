@@ -182,21 +182,22 @@ void Scene::device_update(Device *device_, Progress &progress)
   const bool print_stats = need_data_update();
   bool kernels_reloaded = false;
 
-  while (true) {
+  if (update_stats) {
+    update_stats->clear();
+  }
+
+  /* Time the whole update, not only the part before the kernels are loaded. */
+  const scoped_callback_timer timer([this, print_stats](double time) {
     if (update_stats) {
-      update_stats->clear();
-    }
+      update_stats->scene.times.add_entry({"device_update", time});
 
-    const scoped_callback_timer timer([this, print_stats](double time) {
-      if (update_stats) {
-        update_stats->scene.times.add_entry({"device_update", time});
-
-        if (print_stats) {
-          printf("Update statistics:\n%s\n", update_stats->full_report().c_str());
-        }
+      if (print_stats) {
+        printf("Update statistics:\n%s\n", update_stats->full_report().c_str());
       }
-    });
+    }
+  });
 
+  while (true) {
     /* The order of updates is important, because there's dependencies between
      * the different managers, using data computed by previous managers. */
 

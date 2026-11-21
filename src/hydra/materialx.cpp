@@ -268,6 +268,13 @@ class Translator {
     }
   }
 
+  static void SetInt(ShaderNode *node, const char *socketName, const int value)
+  {
+    if (const SocketType *socket = node->type->find_input(ustring(socketName))) {
+      node->set(*socket, value);
+    }
+  }
+
   /* Connect a value to an input, or set it as constant. */
   void Link(const Val &v, ShaderInput *in)
   {
@@ -894,6 +901,14 @@ class Translator {
       return VMath("length", input("in"), Const(0.0f), Const(0.0f), true);
     }
     if (category == "dot") {
+      /* Karma's ray data, read by Houdini's kma_camerafalloff node graph. */
+      const std::string note = input("note").str;
+      if (note == "ray:direction") {
+        return Scale(Geometry("Incoming"), Const(-1.0f));
+      }
+      if (note == "ray:hitN") {
+        return Geometry("Normal");
+      }
       return input("in");
     }
     if (category == "constant") {
@@ -1326,6 +1341,171 @@ class Translator {
     if (category == "roughness_dual") {
       const Val roughness = input("roughness");
       return Op(Kind::Vec3, "multiply", "multiply", roughness, roughness);
+    }
+
+    /* Karma (node definitions in kKarmaDefinitions). */
+    if (category == "kma_ao" || category == "ambientocclusion") {
+      const bool karma = category == "kma_ao";
+      ShaderNode *ao = Create("ambient_occlusion");
+      if (karma) {
+        SetInt(ao, "samples", int(input("samples").c.x));
+        LinkGeom(input("nN"), In(ao, "Normal"));
+        if (input("traceset").str != "*") {
+          Warn("kma_ao trace set is not supported: all objects occlude");
+        }
+      }
+      Link(input("maxdistance"), In(ao, "Distance"));
+      const Val coneAngle = input("coneangle");
+      if (!coneAngle.isConstant() || coneAngle.c.x != 90.0f) {
+        Warn(category + " cone angle is not supported: the hemisphere is sampled");
+      }
+      return Of(Out(ao, "AO"), Kind::Float);
+    }
+    if (category == "kma_roundededge") {
+      ShaderNode *bevel = Create("bevel");
+      SetInt(bevel, "samples", int(input("samples").c.x));
+      Link(input("radius"), In(bevel, "Radius"));
+      const Val normal = input("nN");
+      LinkGeom(normal, In(bevel, "Normal"));
+      if (int(input("mode").c.x) != 0) {
+        Warn("kma_roundededge concave or convex mode is not supported: both edges are rounded");
+      }
+      if (input("scope").str != "scope:self") {
+        Warn("kma_roundededge scope is not supported: only the object itself is rounded");
+      }
+      const Val rounded = Of(Out(bevel, "Normal"), Kind::Vec3);
+      if (output != "roundMask") {
+        return rounded;
+      }
+      /* 1 where the rounded normal differs from the normal. */
+      const Val n = normal.geomDefault ? Geometry("Normal") : VMath("normalize", normal);
+      return Math("less_than",
+                  VMath("dot_product", rounded, n, Const(0.0f), true),
+                  Const(0.9999f));
+    }
+    if (category == "kma_voronoinoise2d" || category == "kma_voronoinoise3d") {
+      const bool is2d = category == "kma_voronoinoise2d";
+      /* Houdini's noise convention: position * frequency - offset. */
+      const Val position = VMath(
+          "subtract",
+          VMath("multiply", input(is2d ? "texcoord" : "position"), input("freq")),
+          input("offset"));
+      const int metric = int(input("metric").c.x);
+      const auto feature = [&](const char *name) {
+        ShaderNode *voronoi = Create("voronoi_texture");
+        SetEnum(voronoi, "dimensions", is2d ? "2D" : "3D");
+        SetEnum(voronoi, "feature", name);
+        SetEnum(voronoi,
+                "metric",
+                metric == 2 ? "manhattan" :
+                metric == 3 ? "chebychev" :
+                              "euclidean");
+        Link(position, In(voronoi, "Vector"));
+        Link(Const(1.0f), In(voronoi, "Scale"));
+        Link(input("jitter"), In(voronoi, "Randomness"));
+        return voronoi;
+      };
+      const auto distance = [&](ShaderNode *voronoi) {
+        const Val d = Of(Out(voronoi, "Distance"), Kind::Float);
+        return metric == 1 ? Math("multiply", d, d) : d; /* Squared Euclidean. */
+      };
+      if (output == "p3" || (output == "distance" && outType == "vector3")) {
+        Warn(category + " third nearest point is not supported: the second is used");
+      }
+      if (output == "p1") {
+        return Of(Out(feature("f1"), "Position"), Kind::Vec3);
+      }
+      if (output == "p2" || output == "p3") {
+        return Of(Out(feature("f2"), "Position"), Kind::Vec3);
+      }
+      const Val f1 = distance(feature("f1"));
+      if (kind == Kind::Float) {
+        return f1;
+      }
+      const Val f2 = distance(feature("f2"));
+      return Combine(f1, f2, outType == "vector3" ? f2 : Const(0.0f));
+    }
+    if (category == "kma_rayswitch") {
+      ShaderNode *path = Create("light_path");
+      const auto ray = [&](const char *a, const char *b = nullptr) {
+        const Val flag = Of(Out(path, a), Kind::Float);
+        return b ? Math("multiply", flag, Of(Out(path, b), Kind::Float)) : flag;
+      };
+      /* Karma's ray types and their codes, the shadow last as Cycles' shadow rays keep the flags
+       * of the bounce they start from. Cycles counts singular rays as glossy. */
+      const std::tuple<const char *, int, Val> rays[] = {
+          {"diffuse", 2, ray("Is Diffuse Ray", "Is Reflection Ray")},
+          {"sss", 3, ray("Is Diffuse Ray", "Is Transmission Ray")},
+          {"glossy_reflection", 4, ray("Is Glossy Ray", "Is Reflection Ray")},
+          {"glossy_transmission", 5, ray("Is Glossy Ray", "Is Transmission Ray")},
+          {"volume", 6, ray("Is Volume Scatter Ray")},
+          {"shadow", 1, ray("Is Shadow Ray")},
+      };
+      const bool rayType = output == "raytype";
+      Val result = rayType ? Const(0.0f) : input("camera");
+      for (const auto &[name, code, flag] : rays) {
+        result = rayType ? Mix(Kind::Float, flag, result, Const(float(code))) :
+                           Mix(kind, flag, result, input(name));
+      }
+      return result;
+    }
+    if (category == "kma_distance") {
+      const Val normal = input("nN");
+      if (output == "dir") {
+        return normal.geomDefault ? Geometry("Normal") : normal;
+      }
+      if (int(input("samples").c.x) > 1 || int(input("mode").c.x) != 0) {
+        Warn("kma_distance traces one ray along the normal: samples, cone angle and mode are "
+             "ignored");
+      }
+      if (int(input("objectspace").c.x) != 0 || input("traceset").str != "*") {
+        Warn("kma_distance object space and trace set are not supported");
+      }
+      ShaderNode *raycast = Create("raycast");
+      LinkGeom(normal, In(raycast, "Direction"));
+      const Val maxDistance = input("maxdistance");
+      Link(maxDistance, In(raycast, "Length"));
+      /* The length when nothing is hit. */
+      const Val distance = Of(Out(raycast, "Hit Distance"), Kind::Float);
+      return input("normalize").c.x != 0.0f ? Math("divide", distance, maxDistance) : distance;
+    }
+    if (category == "kma_melanin") {
+      /* shortcut: Karma's formula is not known (native code). This is Cycles' melanin model of
+       * the Principled Hair BSDF, and the color of that absorption at azimuthal roughness 0
+       * (inverse of chiang_hair_absorption_from_color); compare with Karma renders. */
+      Val eumelanin = input("melanin"), pheomelanin = input("pheomelanin");
+      if (int(input("mode").c.x) == 0) {
+        /* Artistic: amount and redness. */
+        const Val amount = Math(
+            "multiply",
+            Math("logarithm",
+                 Math("maximum", Math("subtract", Const(1.0f), eumelanin), Const(0.0001f)),
+                 Const(2.718281828f)),
+            Const(-1.0f));
+        const Val redness = input("redness");
+        eumelanin = Math("multiply", amount, Math("subtract", Const(1.0f), redness));
+        pheomelanin = Math("multiply", amount, redness);
+      }
+      const Val absorption = Scale(VMath("add",
+                                         Scale(Const(0.506f, 0.841f, 1.653f), eumelanin),
+                                         Scale(Const(0.343f, 0.733f, 1.924f), pheomelanin)),
+                                   input("scale"));
+      if (output == "absorp") {
+        return absorption;
+      }
+      /* exp(-5.969 sqrt(absorption)) */
+      return VMath("power",
+                   Const(2.718281828f),
+                   Scale(VMath("power", absorption, Const(0.5f)), Const(-5.969f)));
+    }
+    if (category == "kma_tangentrotate") {
+      /* shortcut: counterclockwise around the axis, Karma's direction is not verified. */
+      ShaderNode *rotate = Create("vector_rotate");
+      SetEnum(rotate, "rotate_type", "axis");
+      Link(input("tangent"), In(rotate, "Vector"));
+      Link(input("axis"), In(rotate, "Axis"));
+      Link(Math("multiply", input("amount"), Const(2.0f * M_PI_F)), In(rotate, "Angle"));
+      return Of(Out(rotate, "Vector"), Kind::Vec3);
     }
 
     (void)output;

@@ -294,7 +294,12 @@ it into a Cycles shader graph.
   reflection.
 - MtlX Curve Adjust (`curveadjust`) is not supported: Houdini's USD libraries do not pass its knots
   to the delegate.
-- The OpenPBR coat is approximated.
+- The OpenPBR coat is approximated: the base specular under the coat is roughened and reflects
+  against the coat IOR as in the OpenPBR graph (untested), but the refraction keeps `specular_ior`,
+  and `coat_roughness_anisotropy` is ignored (the coat is isotropic). `specular_weight` also scales
+  the metal reflectance (exact at normal incidence only), `specular_roughness_anisotropy` is converted
+  to the Principled anisotropy (exact up to 0.9), and transmission dispersion maps to the Principled
+  dispersion (untested). `transmission_depth` and `transmission_scatter` (volume) are not supported.
 - Disney shaders (untested): the sheen is Cycles' microfiber sheen, the clearcoat a coat of IOR 1.5
   with roughness 1 - gloss (as MaterialX's `disney_principled` graph), and `disney_brdf_2012`'s subsurface
   is subsurface scattering with Cycles' default radius. `disney_bsdf_2015`: a scatter distance above 0

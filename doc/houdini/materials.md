@@ -71,9 +71,14 @@ start outside the media, at most 3 nested media are tracked, volume absorption o
 medium still applies where media overlap, and shadow rays ignore priorities. Nested dielectrics
 are *untested*.
 
-Karma's per-object **Dielectric Priority** (`primvars:karma:object:dielectricpriority`, 0 is the
-highest) is not read: Cycles' priority belongs to the material, and one material can be bound to
-objects of different Karma priorities. Set the Volume Stack Priority on the materials instead.
+Karma's **Dielectric Priority** also works, per object (`primvars:karma:object:dielectricpriority`,
+Karma tab of the Render Geometry Settings LOP) and per material (`inputs:karma:dielectricpriority`,
+Karma Material Properties). In Karma 0 is the highest priority and the default, so once any Karma
+priority is in the scene, the dielectrics without one take priority 0, as in Karma: for glass
+(unset), ice 1 and water 2, the glass wins. Karma priority `k` is Cycles priority `1000 - k`. An
+object priority overrides the material's: `primvars:cycles:object:dielectric_priority` in Cycles
+numbers (higher wins, 0 turns it off for the object), else the Karma one. *Untested.* Not read: the
+global Dielectric Priority of the Karma render settings, and Karma priorities on point instances.
 
 True displacement subdivides nothing by itself: Cycles displaces the vertices the mesh has. Turn
 on **Adaptive Subdivision** for the object (Render Geometry Settings LOP, Cycles tab) so Cycles
@@ -316,8 +321,9 @@ it into a Cycles shader graph.
   properties have no per-material Cycles setting and are ignored with a warning: the sampling
   qualities, light sampling quality and diffuse/specular multipliers, the limits (Cycles' bounce
   limits are global, see the render settings), uniform volume, LPE tag, MtlX image width and blur,
-  thin wall at refract limit, caustics and their roughness clamp, internal reflection, the fake
-  caustics settings, and the Dielectric Priority (see [Nested dielectrics](#nested-dielectrics)).
+  thin wall at refract limit, caustics and their roughness clamp, internal reflection, and the fake
+  caustics settings. The Dielectric Priority sets the Volume Stack Priority (see
+  [Nested dielectrics](#nested-dielectrics)).
 - Karma AOVs (untested): the Karma AOV node (an `aov:<name>` input of the surface shader) and the
   legacy Karma AOV 1.0 (a `dot` node with the note `aov:<name>`) write their input to the shader
   AOV `<name>`, so the render var Houdini creates for it (source type `raw`) gets it. Not with

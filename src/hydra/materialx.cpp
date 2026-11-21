@@ -180,6 +180,11 @@ std::string NormalizeName(const std::string &name)
 mx::NodeDefPtr NodeDef(const mx::NodePtr &node)
 {
   mx::NodeDefPtr nodeDef = node->getNodeDef();
+  /* A node definition string resolves in the node's document only, which has copies of the
+   * definitions of its categories, not of other ones (as set by version upgrades). */
+  if (!nodeDef && node->hasNodeDefString() && node->getDocument()->hasDataLibrary()) {
+    nodeDef = node->getDocument()->getDataLibrary()->getNodeDef(node->getNodeDefString());
+  }
   return nodeDef ? nodeDef : node->getNodeDef(mx::EMPTY_STRING, true);
 }
 

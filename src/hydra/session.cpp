@@ -23,6 +23,7 @@
 #include "util/path.h"
 #include "util/string.h"
 
+#include <pxr/base/tf/getenv.h>
 #include <pxr/imaging/hd/renderBuffer.h>
 
 #include <algorithm>
@@ -257,6 +258,10 @@ void HdCyclesSession::CreateSession(const SessionParams &params, const ScenePara
   };
 
   Scene *const scene = session->scene.get();
+  /* Cycles prints the time of each manager for every scene update. */
+  if (TfGetenvBool("HD_CYCLES_TIMING_MATERIALS", false)) {
+    scene->enable_update_stats();
+  }
 
   // Create background with ambient light
   {

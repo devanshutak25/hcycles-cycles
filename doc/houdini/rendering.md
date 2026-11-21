@@ -33,6 +33,7 @@ Environment variables that help with `husk`:
 | `CYCLES_DEVICE=CPU` (or `OPTIX`, `CUDA`, `AUTO`) | Device to use when the render settings do not set one |
 | `CYCLES_LOGGING=1` | Print Cycles' log; the line `Path tracing on: ...` names the device used |
 | `CYCLES_LOGGING_LEVEL=debug` | More detailed log |
+| `HD_CYCLES_TIMING_MATERIALS=1` | Print the time of each material sync and Cycles' update statistics (time of each scene update per manager: shaders, lights, geometry, ...) |
 
 **Threads:** the **Threads** setting (`cycles:threads`, Performance panel) limits the CPU threads
 of a `husk` render; 0 uses all cores.

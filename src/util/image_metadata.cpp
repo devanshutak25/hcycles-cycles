@@ -585,12 +585,12 @@ static void conform_pixels_to_metadata_type(const ImageMetaData &metadata,
 
     /* Disable alpha if requested by the user. */
     if (metadata.ignore_alpha) {
-      for (int64_t j = 0; j < height; j++) {
+      parallel_for((int64_t)0, height, [&](const int64_t j) {
         StorageType *out_pixels = pixels + j * out_y_stride;
         for (int64_t i = 0; i < width; i++) {
           out_pixels[i * 4 + 3] = one;
         }
-      }
+      });
     }
   }
 
@@ -629,7 +629,7 @@ static void conform_pixels_to_metadata_type(const ImageMetaData &metadata,
      * finite. This way we avoid possible artifacts caused by fully changed
      * hue. */
     if (is_rgba) {
-      for (int64_t j = 0; j < height; j++) {
+      parallel_for((int64_t)0, height, [&](const int64_t j) {
         StorageType *pixel = pixels + j * out_y_stride;
         for (int64_t i = 0; i < width; i++, pixel += 4) {
           if (!util_image_is_finite(pixel[0]) || !util_image_is_finite(pixel[1]) ||
@@ -641,17 +641,17 @@ static void conform_pixels_to_metadata_type(const ImageMetaData &metadata,
             pixel[3] = 0;
           }
         }
-      }
+      });
     }
     else {
-      for (int64_t j = 0; j < height; j++) {
+      parallel_for((int64_t)0, height, [&](const int64_t j) {
         StorageType *pixel = pixels + j * out_y_stride;
         for (int64_t i = 0; i < width; i++, pixel++) {
           if (!util_image_is_finite(pixel[0])) {
             pixel[0] = 0;
           }
         }
-      }
+      });
     }
   }
 }

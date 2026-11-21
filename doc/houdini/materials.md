@@ -289,7 +289,8 @@ it into a Cycles shader graph.
   style) and flake render the same pattern as Karma CPU: the float noise with Cycles' Noise Texture,
   which has MaterialX's hash, the rest with the delegate's MaterialX noise and flake kernel nodes
   (SVM and OSL), ports of MaterialX's reference code. Fractal noise with more than 16 octaves keeps
-  16 for the float output. Karma Voronoi uses Cycles' Voronoi: the same character, but a different
+  16 for the float output; the alpha of `color4`/`vector4` and both channels of `vector2` take their
+  octaves as the vector output does. Karma Voronoi uses Cycles' Voronoi: the same character, but a different
   pattern than Karma's, and no third nearest point (F3, `p3`): the second is used, with a warning.
 - Karma's pattern nodes are native code in Karma, so these are approximations: Karma AO and
   Ambient Occlusion sample the whole hemisphere (a cone angle other than 90 and the trace set are

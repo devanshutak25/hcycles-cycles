@@ -122,6 +122,7 @@ ImageMetaData ImageHandle::metadata(Progress &progress)
     }
     if (image_texture->type == ImageTexture::UDIM) {
       ImageUDIM *udim = static_cast<ImageUDIM *>(image_texture);
+      manager->conform_udim_tiles(udim, progress);
       return udim->tiles[0].second.metadata(progress);
     }
   }
@@ -268,7 +269,7 @@ void ImageManager::load_image_metadata(ImageSingle *img, Progress &progress)
                                       .texture_cache_path = texture_cache_path,
                                       .colorspace = img->params.colorspace,
                                       .alpha_type = img->params.alpha_type,
-                                      .udim_tile = img->params.udim_tile,
+                                      .decode_srgb = img->decode_srgb,
                                       .load_failure_num = load_failure_num,
                                       .tx_failure_num = tx_failure_num,
                                       .metadata_incomplete = metadata_incomplete};
@@ -284,13 +285,45 @@ void ImageManager::load_image_metadata(ImageSingle *img, Progress &progress)
       metadata.type = IMAGE_DATA_TYPE_BYTE4;
     }
 
-    metadata.finalize(img->params.alpha_type, img->params.udim_tile);
+    metadata.finalize(img->params.alpha_type, img->decode_srgb);
 
     /* Load again next update if cancelled, tx generation might be incomplete. */
     if (!metadata_incomplete) {
       img->need_metadata = false;
     }
   });
+}
+
+void ImageManager::conform_udim_tiles(ImageUDIM *udim, Progress &progress)
+{
+  /* The kernel takes the sRGB compression of a UDIM set from its first tile, so when one tile is
+   * decoded on load (premultiplied alpha), decode the others too. The others stay compressed,
+   * filtered in sRGB like the same image without UDIM. */
+  bool compressed = false;
+  bool decoded = false;
+  for (auto &tile : udim->tiles) {
+    const ImageSingle *img = static_cast<const ImageSingle *>(tile.second.image_texture);
+    if (img->params.alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR) {
+      (tile.second.metadata(progress).is_compressible_as_srgb ? compressed : decoded) = true;
+    }
+  }
+  if (!compressed || !decoded) {
+    return;
+  }
+  for (auto &tile : udim->tiles) {
+    ImageSingle *img = static_cast<ImageSingle *>(tile.second.image_texture);
+    {
+      const thread_scoped_lock image_lock(img->mutex);
+      /* shortcut: a tile already on the device (shared with another UDIM set) stays as loaded,
+       * reloading it needs a device free; decide again on a new scene. */
+      if (img->decode_srgb || !img->need_load) {
+        continue;
+      }
+      img->decode_srgb = true;
+      img->need_metadata = true;
+    }
+    load_image_metadata(img, progress);
+  }
 }
 
 ImageHandle ImageManager::add_image(const string &filename, const ImageParams &params)

@@ -25,7 +25,7 @@ bool resolve_tx(const string &filepath,
                 const string &texture_cache_path,
                 ustring colorspace,
                 const ImageAlphaType alpha_type,
-                bool udim_tile,
+                bool decode_srgb,
                 const ImageFormatType format_type,
                 std::string &out_filepath,
                 ImageMetaData &out_metadata);
@@ -34,7 +34,7 @@ bool make_tx(const string &filepath,
              const string &out_filepath,
              ustring colorspace,
              const ImageAlphaType alpha_type,
-             bool udim_tile,
+             bool decode_srgb,
              const ImageFormatType format_type,
              const std::function<bool()> &cancel = nullptr);
 

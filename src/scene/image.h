@@ -125,6 +125,8 @@ class ImageSingle : public ImageTexture {
 
   bool need_metadata = true;
   bool builtin = false;
+  /* Decode sRGB on load: a tile of a UDIM set where another tile is decoded. */
+  bool decode_srgb = false;
 
   /* Number of top mip levels in the image file to discard. */
   int miplevel_offset = 0;
@@ -213,6 +215,7 @@ class ImageManager {
   ImageUDIM *add_image_texture(vector<std::pair<int, ImageHandle>> &&tiles);
 
   void load_image_metadata(ImageSingle *img, Progress &progress);
+  void conform_udim_tiles(ImageUDIM *udim, Progress &progress);
 
   void device_gpu_load_requested(Device *device, DeviceQueue &queue, Scene *scene);
   void device_cpu_load_requested(Device *device,

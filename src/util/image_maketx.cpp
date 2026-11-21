@@ -370,7 +370,7 @@ static std::string unique_filename_tx(const string &filepath,
                                       const string &texture_cache_path,
                                       ustring colorspace,
                                       const ImageAlphaType alpha_type,
-                                      const bool udim_tile,
+                                      const bool decode_srgb,
                                       const ImageFormatType format_type,
                                       const bool absolute_texture_cache)
 {
@@ -396,8 +396,9 @@ static std::string unique_filename_tx(const string &filepath,
      * (non-UDIM images, before they kept their sRGB bytes): new name, so these regenerate. Not
      * data and linear images, which never were. */
     md5.append("srgb:v2");
-    /* UDIM tiles are always decoded (ImageMetaData::finalize). */
-    if (udim_tile) {
+    /* Decoded tiles of a UDIM set (ImageMetaData::finalize). The name is kept from when every UDIM
+     * tile was decoded, so those tx files are still used. */
+    if (decode_srgb) {
       md5.append("udim");
     }
   }
@@ -422,7 +423,7 @@ bool resolve_tx(const string &filepath,
                 const string &texture_cache_path,
                 ustring colorspace,
                 const ImageAlphaType alpha_type,
-                const bool udim_tile,
+                const bool decode_srgb,
                 const ImageFormatType format_type,
                 string &out_filepath,
                 ImageMetaData &out_metadata)
@@ -442,7 +443,7 @@ bool resolve_tx(const string &filepath,
                                                   texture_cache_path,
                                                   colorspace,
                                                   alpha_type,
-                                                  udim_tile,
+                                                  decode_srgb,
                                                   format_type,
                                                   absolute_cache_path);
     const string tx_filepath = path_join(
@@ -462,7 +463,7 @@ bool resolve_tx(const string &filepath,
   const char *default_texture_cache_dir = "blender_tx";
   if (texture_cache_path != default_texture_cache_dir) {
     const string tx_filename = unique_filename_tx(
-        filepath, texture_cache_path, colorspace, alpha_type, udim_tile, format_type, false);
+        filepath, texture_cache_path, colorspace, alpha_type, decode_srgb, format_type, false);
     const string tx_default_filepath = path_join(path_join(filedir, default_texture_cache_dir),
                                                  tx_filename);
     if (!texture_cache_file_outdated(filepath, tx_default_filepath)) {
@@ -1009,7 +1010,7 @@ bool make_tx(const string &filepath,
              const string &out_filepath,
              ustring colorspace,
              const ImageAlphaType alpha_type,
-             const bool udim_tile,
+             const bool decode_srgb,
              const ImageFormatType format_type,
              const std::function<bool()> &cancel)
 {
@@ -1027,7 +1028,7 @@ bool make_tx(const string &filepath,
     LOG_WARNING << "Failed to load metadata for " << filepath;
     return false;
   }
-  metadata.finalize(alpha_type, udim_tile);
+  metadata.finalize(alpha_type, decode_srgb);
 
   /* Memory usage is approximately two float buffers, plus a temporary buffer
    * for images with > 4 channels. Use limiter so we don't run out of memory

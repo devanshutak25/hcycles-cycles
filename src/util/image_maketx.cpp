@@ -387,8 +387,12 @@ static std::string unique_filename_tx(const string &filepath,
                                   colorspace.string()));
 
   md5.append("alpha:" + alpha_type_string(alpha_type));
-  if (alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR) {
-    /* Earlier tx files of this alpha type could be sRGB compressed. */
+  if (alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR &&
+      !ColorSpaceManager::colorspace_is_data(colorspace) &&
+      colorspace != u_colorspace_scene_linear)
+  {
+    /* Earlier tx files of this alpha type could be sRGB compressed. Not data and linear
+     * images, which never were. */
     md5.append("srgb:decoded");
   }
 

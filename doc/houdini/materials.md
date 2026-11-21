@@ -360,7 +360,17 @@ it into a Cycles shader graph.
   other Karma Hair inputs (for example an image into Base Color) are translated like in a MaterialX
   material. Roughness Advanced is not supported (a warning says so): Cycles' TT and TRT roughness
   scales are fixed at Karma's defaults.
-- Matrix nodes and hex tiling (`hextiledimage`, rendered as a plain image) are not supported. Unsupported nodes output zero and print a warning.
+- Matrix nodes (untested): `matrix33` and `matrix44` values and `constant`s, `transformmatrix` (all four
+  signatures, row vector times matrix as in MaterialX), `creatematrix`, `invertmatrix`, `determinant`,
+  `transpose`, `add` and `subtract` (also with a float added to every element), `multiply` (matrix product),
+  `divide` (times the inverse), `extract` (a row), `ifgreater`, `ifgreatereq`, `ifequal` and `switch`. So the
+  cmlib colour transforms (`acescg_to_lin_rec709`, `lin_adobergb_to_lin_rec709`, `lin_displayp3_to_lin_rec709`,
+  `srgb_displayp3_to_lin_rec709`) and Houdini's `hmtlxcomplementcolor` are translated. Matrices are built from
+  vector math nodes that Cycles folds when they are constant; a matrix cannot be read from a primvar. Karma
+  22.0.429 renders `divide`, `subtract` of a float and the `vector2` `transformmatrix` differently from
+  MaterialX's GLSL and OSL code, which the delegate follows.
+- Hex tiling (`hextiledimage`) is rendered as a plain image, and arrays (`arrayappend`) are not supported.
+  Unsupported nodes output zero and print a warning.
 - Editing any parameter of a MaterialX material rebuilds the whole Cycles shader.
 
 To see what the delegate receives, set the environment variable `HD_CYCLES_MTLX_DEBUG=1`; each

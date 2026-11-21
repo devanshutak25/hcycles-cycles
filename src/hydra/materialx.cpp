@@ -45,8 +45,14 @@ TF_DEFINE_PRIVATE_TOKENS(MaterialXTokens,
 // clang-format on
 
 /* What a MaterialX value is in the Cycles graph. Vector2 values are 3D vectors with Z = 0, the
- * fourth component of color4 and vector4 values is a separate float. */
-enum class Kind { None, Float, Vec3, Vec4, Closure, String };
+ * fourth component of color4 and vector4 values is a separate float. Matrices are rows of Vec3
+ * (matrix33) or Vec4 (matrix44) values. */
+enum class Kind { None, Float, Vec3, Vec4, Mat3, Mat4, Closure, String };
+
+bool IsMatrix(const Kind kind)
+{
+  return kind == Kind::Mat3 || kind == Kind::Mat4;
+}
 
 Kind KindOf(const std::string &type)
 {
@@ -58,6 +64,12 @@ Kind KindOf(const std::string &type)
   }
   if (type == "color4" || type == "vector4") {
     return Kind::Vec4;
+  }
+  if (type == "matrix33") {
+    return Kind::Mat3;
+  }
+  if (type == "matrix44") {
+    return Kind::Mat4;
   }
   if (type == "string" || type == "filename") {
     return Kind::String;
@@ -96,6 +108,8 @@ struct Val {
   /* Reflection and transmission of a Fresnel interface (dielectric_bsdf, generalized_schlick_bsdf
    * R and T): the transmission already carries 1 - Fresnel, so the reflection over it adds. */
   bool fresnelR = false, fresnelT = false;
+  /* Rows of a matrix, in MaterialX's row-major order; none for the identity. */
+  std::vector<Val> rows;
 
   bool isConstant() const
   {
@@ -319,6 +333,10 @@ class Translator {
     if (!in || v.kind == Kind::None) {
       return;
     }
+    if (IsMatrix(v.kind)) {
+      Warn("matrix linked to the Cycles input " + in->name().string() + ": ignored");
+      return;
+    }
     if (v.out) {
       _graph->connect(v.out, in);
       return;
@@ -374,6 +392,9 @@ class Translator {
     if (v.kind == Kind::Float || v.kind == Kind::None) {
       return v;
     }
+    if (IsMatrix(v.kind)) {
+      return Row(v, i);
+    }
     if (i == 3) {
       if (v.kind == Kind::Vec4 && v.alpha) {
         return Of(v.alpha, Kind::Float);
@@ -414,7 +435,7 @@ class Translator {
   Val Cast(Val v, const Kind kind)
   {
     if (kind == Kind::None || v.kind == kind || v.kind == Kind::None || v.kind == Kind::Closure ||
-        v.kind == Kind::String)
+        v.kind == Kind::String || IsMatrix(v.kind) || IsMatrix(kind))
     {
       return v;
     }
@@ -515,6 +536,121 @@ class Translator {
     return Op(kind, "multiply", "multiply", a, b);
   }
 
+  /* Matrices, as vector and float math on their rows: Cycles folds the constant ones. */
+
+  static int Size(const Kind kind)
+  {
+    return kind == Kind::Mat4 ? 4 : 3;
+  }
+
+  static Kind RowKind(const Kind kind)
+  {
+    return kind == Kind::Mat4 ? Kind::Vec4 : Kind::Vec3;
+  }
+
+  static Val Matrix(const Kind kind, std::vector<Val> rows)
+  {
+    Val m;
+    m.kind = kind;
+    m.rows = std::move(rows);
+    return m;
+  }
+
+  /* Row i of a matrix, of the identity without rows (the zero value of an unsupported node). */
+  static Val Row(const Val &m, const int i)
+  {
+    if (i < int(m.rows.size())) {
+      return m.rows[i];
+    }
+    const Val row = Const(i == 0, i == 1, i == 2);
+    return m.kind == Kind::Mat4 ? WithAlpha(row, Const(i == 3)) : row;
+  }
+
+  /* Row vector times matrix, MaterialX's convention: the sum of c[i] times row i. */
+  Val RowTimes(const std::vector<Val> &c, const Val &m)
+  {
+    Val rgb = Scale(Row(m, 0), c[0]);
+    for (size_t i = 1; i < c.size(); i++) {
+      rgb = VMath("multiply_add", c[i], Row(m, int(i)), rgb);
+    }
+    if (m.kind != Kind::Mat4) {
+      return rgb;
+    }
+    Val alpha = Math("multiply", c[0], Component(Row(m, 0), 3));
+    for (size_t i = 1; i < c.size(); i++) {
+      alpha = Math("multiply_add", c[i], Component(Row(m, int(i)), 3), alpha);
+    }
+    return WithAlpha(rgb, alpha);
+  }
+
+  /* Matrix product a b. */
+  Val MatMul(const Val &a, const Val &b)
+  {
+    std::vector<Val> rows;
+    for (int i = 0; i < Size(a.kind); i++) {
+      std::vector<Val> c;
+      for (int j = 0; j < Size(a.kind); j++) {
+        c.push_back(Component(Row(a, i), j));
+      }
+      rows.push_back(RowTimes(c, b));
+    }
+    return Matrix(a.kind, rows);
+  }
+
+  Val Transpose(const Val &m)
+  {
+    std::vector<Val> rows;
+    for (int j = 0; j < Size(m.kind); j++) {
+      const Val row = Combine(
+          Component(Row(m, 0), j), Component(Row(m, 1), j), Component(Row(m, 2), j));
+      rows.push_back(m.kind == Kind::Mat4 ? WithAlpha(row, Component(Row(m, 3), j)) : row);
+    }
+    return Matrix(m.kind, rows);
+  }
+
+  /* Inverse, or only the determinant: from the cross products of the rows for a matrix33, and
+   * Lengyel's formula (Foundations of Game Engine Development 1, 1.7.5) on the rows for a
+   * matrix44, which gives the columns of the inverse. A singular matrix inverts to zero, as
+   * Cycles' divide is safe. */
+  Val Invert(const Val &m, Val *determinant = nullptr)
+  {
+    const auto row = [&](const int i) { return Row(m, i); };
+    const auto cross = [&](const Val &a, const Val &b) { return VMath("cross_product", a, b); };
+    const auto dot = [&](const Val &a, const Val &b) {
+      return VMath("dot_product", a, b, Const(0.0f), true);
+    };
+    const auto neg = [&](const Val &a) { return Math("multiply", a, Const(-1.0f)); };
+    std::vector<Val> columns;
+    Val det;
+    if (m.kind != Kind::Mat4) {
+      columns = {cross(row(1), row(2)), cross(row(2), row(0)), cross(row(0), row(1))};
+      det = dot(row(0), columns[0]);
+    }
+    else {
+      const Val a = row(0), b = row(1), c = row(2), d = row(3);
+      const Val x = Component(a, 3), y = Component(b, 3), z = Component(c, 3), w = Component(d, 3);
+      const Val s = cross(a, b), t = cross(c, d);
+      const Val u = VMath("multiply_add", b, neg(x), Scale(a, y));
+      const Val v = VMath("multiply_add", d, neg(z), Scale(c, w));
+      det = Math("add", dot(s, v), dot(t, u));
+      if (!determinant) {
+        columns = {WithAlpha(VMath("multiply_add", t, y, cross(b, v)), neg(dot(b, t))),
+                   WithAlpha(VMath("multiply_add", t, neg(x), cross(v, a)), dot(a, t)),
+                   WithAlpha(VMath("multiply_add", s, w, cross(d, u)), neg(dot(d, s))),
+                   WithAlpha(VMath("multiply_add", s, neg(z), cross(u, c)), dot(c, s))};
+      }
+    }
+    if (determinant) {
+      *determinant = det;
+      return Val();
+    }
+    const Val invDet = Math("divide", Const(1.0f), det);
+    for (Val &column : columns) {
+      column = Op(RowKind(m.kind), "multiply", "multiply", column, invDet);
+    }
+    return Transpose(Matrix(m.kind, columns));
+  }
+
   /* Mix from bg (factor 0) to fg (factor 1). */
   Val Mix(const Kind kind, const Val &fac, const Val &bg, const Val &fg)
   {
@@ -540,6 +676,14 @@ class Translator {
             Kind::Vec3, fac.kind == Kind::Vec4 ? Cast(fac, Kind::Vec3) : fac, bg4, fg4);
         return WithAlpha(
             rgb, Mix(Kind::Float, Component(fac, 3), Component(bg4, 3), Component(fg4, 3)));
+      }
+      case Kind::Mat3:
+      case Kind::Mat4: {
+        std::vector<Val> rows;
+        for (int i = 0; i < Size(kind); i++) {
+          rows.push_back(Mix(RowKind(kind), fac, Row(bg, i), Row(fg, i)));
+        }
+        return Matrix(kind, rows);
       }
       case Kind::Closure: {
         ShaderNode *node = Create("mix_closure");
@@ -854,6 +998,18 @@ class Translator {
       const mx::Vector4 c = value->asA<mx::Vector4>();
       v.c = make_float4(c[0], c[1], c[2], c[3]);
     }
+    else if (value->isA<mx::Matrix33>()) {
+      const mx::Matrix33 m = value->asA<mx::Matrix33>();
+      for (size_t i = 0; i < 3; i++) {
+        v.rows.push_back(Const(m[i][0], m[i][1], m[i][2]));
+      }
+    }
+    else if (value->isA<mx::Matrix44>()) {
+      const mx::Matrix44 m = value->asA<mx::Matrix44>();
+      for (size_t i = 0; i < 4; i++) {
+        v.rows.push_back(WithAlpha(Const(m[i][0], m[i][1], m[i][2]), Const(m[i][3])));
+      }
+    }
     return v;
   }
 
@@ -1076,6 +1232,62 @@ class Translator {
         return top;
       }
       return Closure(category, outType, input, supported);
+    }
+
+    /* Matrices. */
+    if (IsMatrix(kind) && (category == "add" || category == "subtract")) {
+      /* The second matrix, or a float added to every element. */
+      const Val in1 = input("in1"), in2 = input("in2");
+      std::vector<Val> rows;
+      for (int i = 0; i < Size(kind); i++) {
+        rows.push_back(Op(RowKind(kind),
+                          category.c_str(),
+                          category.c_str(),
+                          Row(in1, i),
+                          IsMatrix(in2.kind) ? Row(in2, i) : in2));
+      }
+      return Matrix(kind, rows);
+    }
+    if (IsMatrix(kind) && category == "multiply") {
+      return MatMul(input("in1"), input("in2"));
+    }
+    if (IsMatrix(kind) && category == "divide") {
+      return MatMul(input("in1"), Invert(input("in2")));
+    }
+    if (category == "transformmatrix") {
+      /* vector2 by matrix33 and vector3 by matrix44 with an implied 1, without a divide by w. */
+      const Val in = input("in"), mat = input("mat");
+      const bool vector2 = outType == "vector2";
+      std::vector<Val> c = {Component(in, 0), Component(in, 1)};
+      c.push_back(vector2 ? Const(1.0f) : Component(in, 2));
+      if (mat.kind == Kind::Mat4) {
+        c.push_back(Component(in, 3)); /* 1 for a vector3. */
+      }
+      const Val v = RowTimes(c, mat);
+      return vector2 ? VMath("multiply", v, Const(1.0f, 1.0f, 0.0f)) : v;
+    }
+    if (category == "creatematrix") {
+      static const char *names[] = {"in1", "in2", "in3", "in4"};
+      std::vector<Val> rows;
+      for (int i = 0; i < Size(kind); i++) {
+        const Val row = input(names[i]);
+        /* vector3_matrix44: the rows of an affine transform. */
+        rows.push_back(kind == Kind::Mat4 && row.kind != Kind::Vec4 ?
+                           WithAlpha(row, Const(i == 3 ? 1.0f : 0.0f)) :
+                           row);
+      }
+      return Matrix(kind, rows);
+    }
+    if (category == "transpose") {
+      return Transpose(input("in"));
+    }
+    if (category == "invertmatrix") {
+      return Invert(input("in"));
+    }
+    if (category == "determinant") {
+      Val det;
+      Invert(input("in"), &det);
+      return det;
     }
 
     /* Math. */

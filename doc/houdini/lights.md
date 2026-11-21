@@ -154,6 +154,31 @@ Limits:
   each different combination of links that objects receive, not for each light.
 - Point instances use the links of their prototype, not links set per instance.
 
+## Light filters
+
+Karma's **gobo** and **gel** light filters (Light Filter Library LOP, assigned with the light's
+Light Filters parameter, `light:filters`) are supported on all lights except geometry lights,
+matched against Karma CPU renders:
+
+- **Gel**: Tint, Intensity, Exposure, Diffuse and Specular as multipliers of the light. Gamma
+  raises the light (color times intensity and exposure) to the power and Contrast scales it around
+  0.5, both before the tint; Saturation scales the HSV saturation and Brightness is added after it.
+  Each is matched alone; combining several of them warns, their order is not verified.
+- **Gobo**: the Map projected from the light along its axis, with the light's Cone Angle as the
+  half field of view (45 degrees for a cone of 90 or more): image right along the light's +X, up
+  along +Y. U/V Scale widen the field of view, U/V Offset move the projection (by the offset over
+  the scale; only verified at scale 2). Wrap decal (with the Border color outside), repeat and
+  streak; Invert; Effect scales the map. Blur is approximated with cubic interpolation. Tint,
+  Intensity, Exposure, Diffuse and Specular as for gels. Behind the light the gobo is black.
+- A connected Tint or Intensity (for example a noise or ramp of the **Light Projection** VOP,
+  `kma_light_projection`) is translated as MaterialX nodes in the light's shader. The projection
+  node gives `uv`, `z` (the distance from the light) and `valid`; Orthographic is not supported.
+
+Limits: barndoor, attenuation and blocker filters and RenderMan's filters are ignored with a
+warning. Gobos of dome and distant lights only apply their tint, intensity and exposure. Diffuse and
+Specular other than 0 or 1 count as 1. Light filter linking is not supported: the filters of a
+light apply to all objects. Editing a filter updates its lights in the viewport.
+
 ## Dome lights
 
 The dome light's `texture:file` is used as a latitude-longitude environment map, oriented like in

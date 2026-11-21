@@ -16,14 +16,27 @@
 #  include "hydra/display_driver.h"
 #endif
 
+#include "scene/background.h"
 #include "scene/bake.h"
 #include "scene/camera.h"
 #include "scene/film.h"
+#include "scene/geometry.h"
+#include "scene/image.h"
 #include "scene/integrator.h"
+#include "scene/light.h"
+#include "scene/object.h"
+#include "scene/particles.h"
+#include "scene/procedural.h"
 #include "scene/scene.h"
+#include "scene/scene_attributes.h"
+#include "scene/shader.h"
+#include "scene/tables.h"
 
 #include "session/session.h"
 
+#include "util/log.h"
+
+#include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/collectionExpressionEvaluator.h>
 #include <pxr/imaging/hd/collectionsSchema.h>
@@ -36,6 +49,66 @@
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
+
+/* Names of the modified sockets of a node. */
+std::string ModifiedSockets(const Node *node)
+{
+  std::string result;
+  for (const SocketType &socket : node->type->inputs) {
+    if (node->socket_is_modified(socket)) {
+      result += " " + socket.name.string();
+    }
+  }
+  return result;
+}
+
+/* Number of modified nodes, with the first one and its modified sockets. */
+template<typename T> std::string ModifiedNodes(const T &nodes)
+{
+  int count = 0;
+  std::string first;
+  for (const Node *node : nodes) {
+    if (node->is_modified() && count++ == 0) {
+      first = " first " + node->name.string() + ":" + ModifiedSockets(node);
+    }
+  }
+  return count ? " (" + std::to_string(count) + first + ")" : std::string();
+}
+
+/* HD_CYCLES_DEBUG_RESTART: why the render pass resets the session, in the Cycles log (husk
+ * prints it, not TF warnings). Call it before the reset clears the update tags. */
+void LogRestart(Scene *scene,
+                const bool sceneChanged,
+                const bool settingsChanged,
+                const bool displayChanged)
+{
+  std::string parts;
+  const auto add = [&](const bool modified, const char *name, const std::string &detail = {}) {
+    if (modified) {
+      parts += std::string(" ") + name + detail;
+    }
+  };
+  const auto sockets = [](const Node *node) { return " (" + ModifiedSockets(node) + " )"; };
+  add(scene->camera->is_modified(), "camera", sockets(scene->camera));
+  add(scene->film->is_modified(), "film", sockets(scene->film));
+  add(scene->integrator->is_modified(), "integrator", sockets(scene->integrator));
+  add(scene->background->is_modified(), "background", sockets(scene->background));
+  add(scene->scene_attribute->is_modified(), "scene_attributes");
+  add(scene->object_manager->need_update(), "objects", ModifiedNodes(scene->objects));
+  add(scene->geometry_manager->need_update(), "geometry", ModifiedNodes(scene->geometry));
+  add(scene->light_manager->need_update(), "lights");
+  add(scene->shader_manager->need_update(), "shaders", ModifiedNodes(scene->shaders));
+  add(scene->image_manager->need_update(), "images");
+  add(scene->lookup_tables->need_update(), "lookup_tables");
+  add(scene->particle_system_manager->need_update(), "particles");
+  add(scene->bake_manager->need_update(), "bake");
+  add(scene->procedural_manager->need_update(), "procedurals");
+  LOG_WARNING << "HD_CYCLES_DEBUG_RESTART: reset by"
+              << (scene->need_reset() ? " need_reset" : "")
+              << (sceneChanged ? " sceneChanged" : "") << (settingsChanged ? " settings" : "")
+              << (displayChanged ? " display" : "")
+              << "; modified:" << (parts.empty() ? std::string(" none") : parts);
+}
 
 /* The rprims of Selected to Active bake sources: prim paths and their descendants (a group), or
  * USD collections "/prim.collection:name", separated by spaces. */
@@ -364,6 +437,11 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     const bool reset = scene->need_reset() || sceneChanged ||
                        settingsVersion != _lastSettingsVersion || displayChanged;
     if (reset) {
+      static const bool debugRestart = TfGetenvBool("HD_CYCLES_DEBUG_RESTART", false);
+      if (debugRestart) {
+        LogRestart(
+            scene, sceneChanged, settingsVersion != _lastSettingsVersion, displayChanged);
+      }
       _lastSettingsVersion = settingsVersion;
 
       // Reset convergence state of all render buffers

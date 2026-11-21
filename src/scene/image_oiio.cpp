@@ -50,7 +50,7 @@ bool OIIOImageLoader::load_metadata(ImageMetaData &metadata,
                                   params.texture_cache_path,
                                   params.colorspace,
                                   params.alpha_type,
-                                  params.udim_tile,
+                                  params.decode_srgb,
                                   IMAGE_FORMAT_PLAIN,
                                   texture_cache_filepath_,
                                   metadata);
@@ -73,7 +73,7 @@ bool OIIOImageLoader::load_metadata(ImageMetaData &metadata,
                    texture_cache_filepath_,
                    params.colorspace,
                    params.alpha_type,
-                   params.udim_tile,
+                   params.decode_srgb,
                    IMAGE_FORMAT_PLAIN,
                    cancel))
       {

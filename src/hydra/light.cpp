@@ -998,6 +998,18 @@ static void BuildGoboNodes(ShaderGraph *graph,
   if (filename.empty()) {
     return;
   }
+  /* A missing map would load as the magenta missing texture and tint the whole light. */
+  if (filename.find("<UDIM>") != std::string::npos ||
+      filename.find("<UVTILE>") != std::string::npos || !path_exists(filename))
+  {
+    if (FirstLightWarning(filter.path.GetString() + "
+gobo map")) {
+      TF_WARN("Light filter %s: gobo map %s not found (UDIM maps are not supported), no gobo",
+              filter.path.GetText(),
+              filename.c_str());
+    }
+    return;
+  }
   const LightProjection projection = BuildLightProjectionNodes(
       graph,
       halfAngleDeg,

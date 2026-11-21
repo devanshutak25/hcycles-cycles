@@ -219,7 +219,9 @@ class Translator {
   mx::DocumentPtr _doc;
   SdfPath _materialId;
   std::deque<Scope> _scopes;
-  std::map<std::tuple<const Scope *, const mx::Element *, std::string>, Val> _evaluated;
+  /* Evaluations for a thin-walled surface (thin_surface, surface thin_walled) are their own. */
+  std::map<std::tuple<const Scope *, const mx::Element *, std::string, bool>, Val> _evaluated;
+  bool _thin = false;
   std::map<ShaderOutput *, ShaderNode *> _separated;
   std::set<std::string> _warned;
 
@@ -806,7 +808,7 @@ class Translator {
 
   Val Eval(const mx::NodePtr &node, const std::string &output, const Scope *scope)
   {
-    const auto key = std::make_tuple(scope, node.get(), output);
+    const auto key = std::make_tuple(scope, node.get(), output, _thin);
     const auto it = _evaluated.find(key);
     if (it != _evaluated.end()) {
       return it->second;
@@ -867,6 +869,37 @@ class Translator {
       }
       _scopes.push_back({node, scope});
       return Cast(Resolve(graphOutput, &_scopes.back(), outType), kind);
+    }
+
+    /* MaterialX 1.38's thin film: a thin_film_bsdf layered over a microfacet BSDF is the base
+     * with the film of the top. Not cached, as other uses of the base have no film. shortcut:
+     * the layer's inputs are followed by node name only, not through node graph interfaces;
+     * enough for Houdini's flat networks. */
+    if (category == "layer") {
+      const auto named = [&](const char *name) {
+        const mx::InputPtr in = node->getInput(name);
+        return in && in->hasNodeName() ? node->getConnectedNode(name) : nullptr;
+      };
+      const mx::NodePtr top = named("top");
+      const mx::NodePtr base = top && top->getCategory() == "thin_film_bsdf" ? named("base") :
+                                                                               nullptr;
+      if (base) {
+        const std::string &baseCategory = base->getCategory();
+        if (baseCategory == "dielectric_bsdf" || baseCategory == "conductor_bsdf" ||
+            baseCategory == "generalized_schlick_bsdf")
+        {
+          const auto baseInput = [&](const char *name) {
+            const std::string n = name;
+            return n == "thinfilm_thickness" ? Input(top, "thickness", scope) :
+                   n == "thinfilm_ior"       ? Input(top, "ior", scope) :
+                                               Input(base, n, scope);
+          };
+          bool supported = true;
+          return Closure(baseCategory, outType, baseInput, supported);
+        }
+        Warn("thin_film_bsdf over " + baseCategory + " is not supported: ignored");
+        return input("base");
+      }
     }
 
     bool supported = true;
@@ -1735,6 +1768,16 @@ class Translator {
         Warn(category + " retroreflective is not supported: ignored");
       }
     }
+    /* Thin film, in nanometers in MaterialX and Cycles. */
+    const auto linkThinFilm = [&](ShaderNode *bsdf) {
+      Link(input("thinfilm_thickness"), In(bsdf, "Thin Film Thickness"));
+      Link(input("thinfilm_ior"), In(bsdf, "Thin Film IOR"));
+    };
+    const auto warnThinFilmT = [&]() {
+      if (!IsZero(input("thinfilm_thickness"))) {
+        Warn(category + " thin film on transmission only is not supported: ignored");
+      }
+    };
     if (category == "dielectric_bsdf") {
       const std::string mode = input("scatter_mode").str;
       if (mode == "R") {
@@ -1746,20 +1789,38 @@ class Translator {
         Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
         LinkGeom(input("normal"), In(bsdf, "Normal"));
         LinkGeom(input("tangent"), In(bsdf, "Tangent"));
+        linkThinFilm(bsdf);
         return Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
       }
       if (mode == "T") {
         /* Not the Glass BSDF, which also reflects (double reflection under an R layer). */
+        warnThinFilmT();
         return Refraction(Mul(Kind::Vec3, input("tint"), input("weight")),
                           input("ior"),
                           input("roughness"),
-                          input("normal"));
+                          input("normal"),
+                          _thin);
+      }
+      if (_thin) {
+        /* Cycles' thin glass: the Principled BSDF's thin wall transmission. */
+        ShaderNode *bsdf = Create("principled_bsdf");
+        Link(input("tint"), In(bsdf, "Base Color"));
+        Link(input("tint"), In(bsdf, "Specular Tint"));
+        Link(input("ior"), In(bsdf, "IOR"));
+        Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
+        Link(Const(1.0f), In(bsdf, "Transmission Weight"));
+        Link(Const(1.0f), In(bsdf, "Thin Wall"));
+        LinkGeom(input("normal"), In(bsdf, "Normal"));
+        LinkGeom(input("tangent"), In(bsdf, "Tangent"));
+        linkThinFilm(bsdf);
+        return Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
       }
       ShaderNode *bsdf = Create("glass_bsdf");
       Link(Mul(Kind::Vec3, input("tint"), input("weight")), In(bsdf, "Color"));
       Link(input("ior"), In(bsdf, "IOR"));
       Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
       LinkGeom(input("normal"), In(bsdf, "Normal"));
+      linkThinFilm(bsdf);
       return Of(Out(bsdf, "BSDF"), Kind::Closure);
     }
     if (category == "conductor_bsdf" || category == "generalized_schlick_bsdf") {
@@ -1782,10 +1843,14 @@ class Translator {
         Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
         LinkGeom(input("normal"), In(bsdf, "Normal"));
         LinkGeom(input("tangent"), In(bsdf, "Tangent"));
+        linkThinFilm(bsdf);
         reflection = Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
       }
       if (mode != "T" && mode != "RT") {
         return reflection;
+      }
+      if (mode == "T") {
+        warnThinFilmT();
       }
       /* MaterialX refracts untinted, with the IOR of the average color0 (mx_f0_to_ior). */
       const Val f0 = Math(
@@ -1793,8 +1858,8 @@ class Translator {
       const Val f0Sqrt = Math("sqrt", f0);
       const Val ior = Math(
           "divide", Math("add", Const(1.0f), f0Sqrt), Math("subtract", Const(1.0f), f0Sqrt));
-      return AddClosures(reflection,
-                         Refraction(input("weight"), ior, input("roughness"), input("normal")));
+      return AddClosures(
+          reflection, Refraction(input("weight"), ior, input("roughness"), input("normal"), _thin));
     }
     if (category == "sheen_bsdf") {
       ShaderNode *bsdf = Create("sheen_bsdf");
@@ -1953,8 +2018,27 @@ class Translator {
       return outType == "EDF" ? TintEmission(input("in1"), input("in2")) :
                                 Weighted(input("in1"), Average(input("in2")));
     }
+    if (category == "thin_film_bsdf") {
+      /* Only a film over the base of a layer (EvalNode), alone it has no effect. */
+      Warn("thin_film_bsdf not on top of a layer: ignored");
+      return Val();
+    }
     if (category == "surface") {
-      return Opacity(AddClosures(input("bsdf"), input("edf")), input("opacity"));
+      const bool thin = _thin;
+      _thin |= !IsZero(input("thin_walled"));
+      const Val bsdf = input("bsdf");
+      _thin = thin;
+      return Opacity(AddClosures(bsdf, input("edf")), input("opacity"));
+    }
+    if (category == "thin_surface") {
+      const bool thin = _thin;
+      _thin = true;
+      const Val front = AddClosures(input("front_bsdf"), input("front_edf"));
+      const Val back = AddClosures(input("back_bsdf"), input("back_edf"));
+      _thin = thin;
+      /* An empty side mixes in black, MaterialX shows nothing there. */
+      const Val backfacing = Of(Out(Create("geometry"), "Backfacing"), Kind::Float);
+      return Opacity(Mix(Kind::Closure, backfacing, front, back), input("opacity"));
     }
     if (category == "surface_unlit") {
       ShaderNode *emission = Create("emission");
@@ -1989,12 +2073,16 @@ class Translator {
   }
 
   /* Transmission of a dielectric: Cycles' Refraction BSDF has no Fresnel, so it is weighted by
-   * the transmitted part, 1 - Fresnel. */
-  Val Refraction(const Val &color, const Val &ior, const Val &roughness, const Val &normal)
+   * the transmitted part, 1 - Fresnel. A thin wall transmits straight through (IOR 1). */
+  Val Refraction(const Val &color,
+                 const Val &ior,
+                 const Val &roughness,
+                 const Val &normal,
+                 const bool thin)
   {
     ShaderNode *bsdf = Create("refraction_bsdf");
     Link(Cast(color, Kind::Vec3), In(bsdf, "Color"));
-    Link(ior, In(bsdf, "IOR"));
+    Link(thin ? Const(1.0f) : ior, In(bsdf, "IOR"));
     Link(RoughnessFromAlpha(roughness), In(bsdf, "Roughness"));
     LinkGeom(normal, In(bsdf, "Normal"));
     ShaderNode *fresnel = Create("fresnel");

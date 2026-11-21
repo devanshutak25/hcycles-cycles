@@ -2146,14 +2146,29 @@ class Translator {
   {
     Principled p;
     p.baseColor = input("diffuseColor");
-    p.metallic = input("metallic");
+    const Val workflow = input("useSpecularWorkflow");
+    if (workflow.isConstant() && workflow.c.x != 0.0f) {
+      /* specularColor is the reflectance at normal incidence, Cycles reflects the Specular Tint
+       * times the reflectance of the IOR: 0.04 for 1.5. Metallic and ior do not apply. */
+      p.specularTint = Mul(Kind::Vec3, input("specularColor"), Const(25.0f));
+      p.ior = Const(1.5f);
+    }
+    else {
+      p.metallic = input("metallic");
+      p.ior = input("ior");
+    }
     p.roughness = input("roughness");
-    p.ior = input("ior");
     p.coatWeight = input("clearcoat");
     p.coatRoughness = input("clearcoatRoughness");
     p.emissionColor = input("emissiveColor");
     p.emissionStrength = Const(1.0f);
-    p.alpha = input("opacity");
+    /* An opacityThreshold above 0 makes a cutout. opacityMode is not used: opacity is always
+     * presence, like on the USD path.
+     * shortcut: a linked threshold always cuts out, also where it is 0. */
+    const Val opacity = input("opacity"), threshold = input("opacityThreshold");
+    p.alpha = threshold.isConstant() && threshold.c.x <= 0.0f ?
+                  opacity :
+                  Math("subtract", Const(1.0f), Math("less_than", opacity, threshold));
     p.normal = input("normal");
     return CreatePrincipled(p);
   }

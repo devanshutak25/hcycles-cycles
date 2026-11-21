@@ -219,7 +219,7 @@ node and UsdPrimvarReader to an Attribute node. The results match Karma within a
 | `metallic`, `roughness`, `ior` | Metallic, Roughness, IOR (metallic workflow) |
 | `useSpecularWorkflow`, `specularColor` | Specular workflow: specularColor is the reflectance at normal incidence (F0) and becomes the Specular Tint; metallic and ior are not used |
 | `clearcoat`, `clearcoatRoughness` | Coat Weight, Coat Roughness (USD's default 0.01) |
-| `opacity`, `opacityThreshold` | Alpha; an opacityThreshold above 0 makes a cutout |
+| `opacity`, `opacityThreshold` | Alpha; an opacityThreshold above 0 makes a cutout. `opacityMode` is not used: opacity is always presence (no refraction for `transparent`). In MaterialX materials the threshold and the specular workflow are applied the same way (untested) |
 | `normal` | Tangent space normal, through a Normal Map node |
 | `displacement` | Displacement node in object space: Height = displacement, Midlevel 0, Scale 1. How it is used follows the material's Displacement setting (Bump Only by default) |
 | `occlusion` | Not translated |

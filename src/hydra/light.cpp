@@ -188,13 +188,15 @@ static std::string FilterString(const HdCyclesLightFilter &filter, const TfToken
  * attenuation, blocker, RenderMan's) are warned about and left out. The filter prims are not
  * synced: they stay in the scene index as "lightFilter" prims, with the filter as the
  * "lightFilter" terminal of their "kma" material network. */
-static std::vector<HdCyclesLightFilter> ReadLightFilters(
+std::vector<HdCyclesLightFilter> ReadLightFilters(
     HdSceneDelegate *sceneDelegate,
     const HdContainerDataSourceHandle &lightDs,
     const SdfPath &id,
     const TfToken &lightType)
 {
   std::vector<HdCyclesLightFilter> filters;
+  /* Cylinder lights (HdCyclesCylinderLight) only take the constant color of the filters. */
+  const bool cylinder = lightType == HdPrimTypeTokens->cylinderLight;
   for (const SdfPath &path : LightFilterPaths(lightDs)) {
     const auto warn = [&](const std::string &message) {
       if (FirstLightWarning(path.GetString() + "\n" + message)) {
@@ -259,17 +261,18 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
     for (const auto &link : filter.links) {
 #ifdef WITH_HYDRA_MATERIALX
       /* MaterialX nodes in the light shader (PopulateShaderGraph). */
-      if (link.first == _tokens->tint || link.first == _tokens->intensity) {
+      if ((link.first == _tokens->tint || link.first == _tokens->intensity) && !cylinder) {
         continue;
       }
 #endif
       warn("connected input " + link.first.GetString() + " is not supported, its default is used");
     }
     if (filterId == _tokens->gobo) {
-      if (lightType == HdPrimTypeTokens->domeLight || lightType == HdPrimTypeTokens->distantLight)
+      if (lightType == HdPrimTypeTokens->domeLight ||
+          lightType == HdPrimTypeTokens->distantLight || cylinder)
       {
-        warn("a gobo of a dome or distant light is not projected: only its tint, intensity and "
-             "exposure apply");
+        warn("a gobo of a dome, distant or cylinder light is not projected: only its tint, "
+             "intensity and exposure apply");
       }
       else if (FilterString(filter, _tokens->map).empty()) {
         warn("gobo without a map: only its tint, intensity and exposure apply");
@@ -280,8 +283,9 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
     }
     for (const TfToken &name : {_tokens->diffuse, _tokens->specular}) {
       const float value = FilterFloat(filter, name);
-      if (value != 0.0f && value != 1.0f) {
-        warn("a " + name.GetString() + " multiplier other than 0 or 1 is not supported: it is 1");
+      if (value != 1.0f && (value != 0.0f || cylinder)) {
+        warn("a " + name.GetString() + " multiplier other than " + (cylinder ? "1" : "0 or 1") +
+             " is not supported: it is 1");
       }
     }
   }
@@ -314,7 +318,7 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
  * exposure. A gel first raises it to its gamma and applies its contrast around 0.5, and after
  * the tint scales its HSV saturation and adds its brightness. Connected inputs are linked in the
  * shader instead. */
-static float3 ApplyLightFilterColor(float3 light, const std::vector<HdCyclesLightFilter> &filters)
+float3 ApplyLightFilterColor(float3 light, const std::vector<HdCyclesLightFilter> &filters)
 {
   for (const HdCyclesLightFilter &filter : filters) {
     const auto value = [&](const TfToken &name, const float unlinked) {

@@ -2161,6 +2161,40 @@ class Translator {
       const Val distance = Of(Out(raycast, "Hit Distance"), Kind::Float);
       return input("normalize").c.x != 0.0f ? Math("divide", distance, maxDistance) : distance;
     }
+    if (category == "kma_curvature") {
+      /* shortcut: Karma's curvature is native code. Like its probe rays this is the occlusion by
+       * the object itself within the max distance (Cycles' AO): outside the surface it is
+       * occluded in concave areas, inside it in convex ones (the other side of an edge). Compare
+       * with Karma renders. */
+      const auto amount = [&](const bool convex, const char *scale, const char *bias) {
+        ShaderNode *ao = Create("ambient_occlusion");
+        SetInt(ao, "samples", int(input("samples").c.x));
+        SetBool(ao, "inside", convex);
+        SetBool(ao, "only_local", true);
+        LinkGeom(input("nN"), In(ao, "Normal"));
+        Link(input("maxdistance"), In(ao, "Distance"));
+        /* Scaled and clamped, then Houdini's bias(): x^(log(bias) / log(0.5)). */
+        const Val occlusion = Math("subtract", Const(1.0f), Of(Out(ao, "AO"), Kind::Float));
+        const Val scaled = Math("multiply", occlusion, input(scale));
+        SetBool(scaled.out->parent, "use_clamp", true);
+        const Val b = input(bias);
+        if (b.isConstant() && b.c.x == 0.5f) {
+          return scaled;
+        }
+        return Math("power", scaled, Math("logarithm", b, Const(0.5f)));
+      };
+      if (output == "convex") {
+        return amount(true, "convexscale", "convexbias");
+      }
+      if (output == "concave") {
+        return amount(false, "concavescale", "concavebias");
+      }
+      const Val k = Math("subtract",
+                         amount(true, "convexscale", "convexbias"),
+                         amount(false, "concavescale", "concavebias"));
+      /* Space 0 is "0 to 1" (flat is 0.5), 1 is "-1 to 1". */
+      return int(input("space").c.x) == 1 ? k : Math("multiply_add", k, Const(0.5f), Const(0.5f));
+    }
     if (category == "kma_melanin") {
       /* shortcut: Karma's formula is not known (native code). This is Cycles' melanin model of
        * the Principled Hair BSDF, and the color of that absorption at azimuthal roughness 0
@@ -3628,6 +3662,19 @@ const char *const kKarmaDefinitions = R"(<?xml version="1.0"?>
     <input name="normalize" type="integer" value="1" />
     <output name="dist" type="float" />
     <output name="dir" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_curvature" node="kma_curvature" nodegroup="karma">
+    <input name="nN" type="vector3" defaultgeomprop="Nworld" />
+    <input name="samples" type="integer" value="16" />
+    <input name="maxdistance" type="float" value="0.1" />
+    <input name="space" type="integer" value="0" />
+    <input name="convexscale" type="float" value="1" />
+    <input name="convexbias" type="float" value="0.5" />
+    <input name="concavescale" type="float" value="1" />
+    <input name="concavebias" type="float" value="0.5" />
+    <output name="curvature" type="float" />
+    <output name="convex" type="float" />
+    <output name="concave" type="float" />
   </nodedef>
   <nodedef name="kma_melanin" node="kma_melanin" nodegroup="karma">
     <input name="melanin" type="float" value="0" />

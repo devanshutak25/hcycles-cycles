@@ -321,6 +321,20 @@ it into a Cycles shader graph.
 - `scatter_mode`: `dielectric_bsdf` T is a Refraction BSDF weighted by 1 - Fresnel and RT a Glass
   BSDF. `generalized_schlick_bsdf` T is that refraction with the IOR of the average `color0`, RT
   the Metallic BSDF (F82) plus that refraction (untested).
+- Thin film (untested): `thinfilm_thickness` (nanometers) and `thinfilm_ior` of `dielectric_bsdf`,
+  `conductor_bsdf` and `generalized_schlick_bsdf` map to the thin film of the Cycles BSDF, so
+  **LamaIridescence** renders iridescent. Against a uniform environment its film is invisible, as
+  in Karma: it only shows in reflections of lights and objects. On `dielectric_bsdf` and
+  `generalized_schlick_bsdf` T alone the film is ignored with a warning (the Refraction BSDF has no
+  film). The F82 film of `generalized_schlick_bsdf` can differ slightly in hue from MaterialX's.
+  MaterialX 1.38's `thin_film_bsdf` on top of a `layer` applies its film to the base BSDF; over
+  other bases, or not on top of a layer, it is ignored with a warning. It is found by node name
+  only, not through the inputs of a node graph.
+- Thin walls (untested): 1.38's `thin_surface` shows `front_bsdf`/`front_edf` on front faces and
+  `back_bsdf`/`back_edf` on back faces (a missing side is black). Under it, and under a `surface`
+  with `thin_walled` on, `dielectric_bsdf` RT is Cycles' thin glass (the Principled BSDF's Thin Wall
+  transmission) and T refracts straight through. Subsurface and translucent BSDFs are unchanged.
+  MaterialX's GLSL and OSL ignore `thin_walled`; Karma's behaviour is not verified.
 - `retroreflective` on `dielectric_bsdf`, `conductor_bsdf` and `generalized_schlick_bsdf` is
   ignored with a warning: Cycles has no retroreflective lobe (untested).
 - `chiang_hair_bsdf`: the TT and TRT roughness follow the R roughness with the default scales (0.5

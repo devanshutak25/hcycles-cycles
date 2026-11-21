@@ -231,7 +231,7 @@ node and UsdPrimvarReader to an Attribute node. The results match Karma within a
 | `scale`, `bias` | Applied to the outputs (for example to unpack normal maps), only when authored as values; connected scale or bias inputs are ignored |
 | `fallback` | Color for missing files and UDIM tiles (black by default, like Karma), and for geometry without the primvar of a primvar reader |
 | r, g, b outputs | Luminance of the texture, not the single channels |
-| `UsdTransform2d` | Mapping node (Point): `in` times `scale`, rotated counterclockwise by `rotation` degrees, both about the UV origin (0, 0), plus `translation` (untested) |
+| `UsdTransform2d` | Mapping node (Point): `in` times `scale`, rotated counterclockwise by `rotation` degrees, both about the UV origin (0, 0), plus `translation` (untested). Connected `rotation`, `scale` and `translation` are ignored with a warning: their authored values are used |
 
 ## MaterialX and Karma materials
 

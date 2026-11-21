@@ -26,6 +26,7 @@
 #include "scene/shader_nodes.h"
 #include "scene/shader_nodes_mx.h"
 #include "util/colorspace.h"
+#include "util/image_metadata.h"
 #include "util/md5.h"
 #include "util/path.h"
 #include "util/string.h"
@@ -552,11 +553,10 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
      * needs it. */
     const GfVec4f scale = GetParameter(params, CyclesMaterialTokens->scale, GfVec4f(1.0f));
     const GfVec4f bias = GetParameter(params, CyclesMaterialTokens->bias, GfVec4f(0.0f));
-    if (scale == GfVec4f(1.0f) && bias == GfVec4f(0.0f)) {
-      return;
-    }
+    const bool scaled = scale != GfVec4f(1.0f) || bias != GfVec4f(0.0f);
     ShaderOutput *color = node->output("Color");
-    if (!color->links.empty()) {
+    ShaderOutput *alpha = node->output("Alpha");
+    if (scaled && !color->links.empty()) {
       VectorMathNode *math = graph->create_node<VectorMathNode>();
       math->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
       math->set_vector2(make_float3(scale[0], scale[1], scale[2]));
@@ -564,14 +564,29 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
       graph->relink(color, math->output("Vector"));
       graph->connect(color, math->input("Vector1"));
     }
-    ShaderOutput *alpha = node->output("Alpha");
-    if (!alpha->links.empty()) {
+    if (scaled && !alpha->links.empty()) {
       MathNode *math = graph->create_node<MathNode>();
       math->set_math_type(NODE_MATH_MULTIPLY_ADD);
       math->set_value2(scale[3]);
       math->set_value3(bias[3]);
       graph->relink(alpha, math->output("Value"));
       graph->connect(alpha, math->input("Value1"));
+    }
+
+    /* Karma's colors have associated alpha, straight files premultiplied in linear space. Cycles'
+     * automatic alpha premultiplies 8 bit files in their sRGB encoding, and unassociates the color
+     * when the alpha is used: read the raw channels, and premultiply here. After the scale and
+     * bias, which apply to the premultiplied color and the raw alpha. */
+    image->set_alpha_type(IMAGE_ALPHA_CHANNEL_PACKED);
+    if (!color->links.empty() &&
+        HdCyclesMaterial::IsStraightAlpha(image->get_filename().string(),
+                                          image->get_colorspace().string()))
+    {
+      VectorMathNode *math = graph->create_node<VectorMathNode>();
+      math->set_math_type(NODE_VECTOR_MATH_SCALE);
+      graph->relink(color, math->output("Vector"));
+      graph->connect(color, math->input("Vector1"));
+      graph->connect(alpha, math->input("Scale"));
     }
   }
 };
@@ -1426,6 +1441,26 @@ void HdCyclesMaterial::SetUdimTiles(ShaderGraph *graph)
       image->set_tiles(tiles);
     }
   }
+}
+
+bool HdCyclesMaterial::IsStraightAlpha(const std::string &filename, const std::string &colorspace)
+{
+  /* Houdini's own images are converted later (houdini_image.cpp) and have associated alpha.
+   * shortcut: a UDIM set is probed by its first tile (1001, u1_v1), probe the tiles found on disk
+   * when a set starts later. */
+  string file = filename;
+  if (string_startswith(file, "op:") || string_endswith(string_to_lower(file), ".rat")) {
+    return false;
+  }
+  string_replace(file, "<UDIM>", "1001");
+  string_replace(file, "<UVTILE>", "u1_v1");
+  ImageMetaData metadata;
+  if (!path_exists(file) || !metadata.oiio_load_metadata(file)) {
+    return false;
+  }
+  metadata.colorspace = ustring(colorspace);
+  metadata.finalize(IMAGE_ALPHA_AUTO);
+  return metadata.is_unassociated_alpha && metadata.channels != 1 && metadata.channels != 3;
 }
 
 HdCyclesMaterial::HdCyclesMaterial(const SdfPath &sprimId) : HdMaterial(sprimId) {}

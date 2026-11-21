@@ -278,7 +278,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       HdChangeTracker::IsInstancerDirty(*dirtyBits, id) ||
       (*dirtyBits & HdChangeTracker::DirtyPrimvar))
   {
-    UpdateObjectSettings(primDs);
+    UpdateObjectSettings(lock.scene, primDs);
   }
 
   // Must happen after material ID update, so that attribute decisions can be made
@@ -297,7 +297,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                   _geom,
                   _instances))
   {
-    UpdateObjectSettings(primDs);
+    UpdateObjectSettings(lock.scene, primDs);
   }
 
   if (_geom->is_modified() || rebuild) {
@@ -327,7 +327,7 @@ void HdCyclesGeometry<Base, CyclesBase>::SetRenderTagVisible(Scene *scene, const
 
 template<typename Base, typename CyclesBase>
 void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
-    const HdContainerDataSourceHandle &primDs)
+    Scene *scene, const HdContainerDataSourceHandle &primDs)
 {
   // Per-object settings from constant "cycles:object:<setting>" primvars, like Blender's object
   // Visibility panel. "visible_<ray>" hides the object from a ray type, the others set the
@@ -351,6 +351,7 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
       ustring("ao_distance"),
       ustring("lightgroup"),
       ustring("pass_id"),
+      ustring("dielectric_priority"),
   };
   // Settings of the geometry, read where it is synced
   static const std::string geometrySettings[] = {
@@ -463,6 +464,18 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   else if (holdout == 2 && !authored("is_shadow_catcher")) {
     values.emplace_back(Object::get_node_type()->find_input(ustring("is_shadow_catcher")),
                         VtValue(true));
+  }
+  /* Karma's Dielectric Priority (nested dielectrics). Once Karma priorities are used, dielectrics
+   * without one take Karma's default 0, the highest priority, as in Karma. */
+  static const TfToken karmaPriority("karma:object:dielectricpriority");
+  const VtValue priority = VtValue::Cast<int>(ReadPrimvar(primvars, karmaPriority));
+  if (!priority.IsEmpty()) {
+    if (!authored("dielectric_priority")) {
+      values.emplace_back(Object::get_node_type()->find_input(ustring("dielectric_priority")),
+                          VtValue(KarmaDielectricPriority(priority.UncheckedGet<int>())));
+    }
+    // shortcut: sticky, stays on when the Karma priorities are removed in IPR until a new scene.
+    scene->integrator->set_dielectric_default_priority(KarmaDielectricPriority(0));
   }
 
   /* Selected to Active, like Blender: the bake target (the baked instance) and the cage are

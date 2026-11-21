@@ -181,6 +181,14 @@ PXR_NS::SdfPathVector LightFilterPaths(const PXR_NS::HdContainerDataSourceHandle
  * volume scatter bits. */
 unsigned int KarmaRenderVisibility(const std::string &pattern);
 
+/* Cycles nested dielectric priority of Karma's Dielectric Priority (karma:object:dielectricpriority,
+ * karma:dielectricpriority): Karma's 0 is the highest and larger numbers are lower, Cycles' larger
+ * numbers are higher and 0 is none. */
+inline int KarmaDielectricPriority(const int priority)
+{
+  return priority < 999 ? 1000 - priority : 1;
+}
+
 /* Karma's Velocity Blur (karma:object:vblur, karma:object:instance_vblur): 0 none, 1 velocity,
  * 2 acceleration blur, from the menu index (geometry settings) or its label (render settings);
  * -1 when empty or unknown. */

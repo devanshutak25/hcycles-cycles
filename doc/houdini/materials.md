@@ -276,7 +276,21 @@ it into a Cycles shader graph.
   Texture (F1 and F2, position * frequency - offset, all four metrics); Karma Ray Switch
   (`kma_rayswitch`) from the Light Path node; Karma Distance (`kma_distance`) as one Raycast along
   the normal; Karma Melanin (`kma_melanin`) with Cycles' melanin model; Karma Tangent Rotate
-  (`kma_tangentrotate`) as Vector Rotate; Karma Camera Falloff (its ray direction and normal).
+  (`kma_tangentrotate`) as Vector Rotate; Karma Camera Falloff (its ray direction and normal);
+  Karma Curvature (`kma_curvature`) from two Ambient Occlusion nodes of the object itself within
+  Max Distance, one outside the surface (Concave) and one inside it (Convex), each times its
+  scale, clamped to 0..1 and with Houdini's bias; Curvature is Convex - Concave, mapped to 0..1
+  (flat 0.5) unless Space is -1 to 1.
+- Karma Material Properties (untested): of the Karma Material Properties node (`karma:<property>`
+  inputs that the Material Library LOP authors on the surface shader), Efficient Emissive Sampling
+  sets the Emission Sampling (No: None, Yes: Front and Back, Auto: Auto) and Volume Step Rate the
+  volume Step Rate (1 / Karma's rate: Karma's is samples per voxel, Cycles' is voxels per step, and
+  Cycles only uses it with Biased volumes). The `config:cycles:` settings win over them. The other
+  properties have no per-material Cycles setting and are ignored with a warning: the sampling
+  qualities, light sampling quality and diffuse/specular multipliers, the limits (Cycles' bounce
+  limits are global, see the render settings), uniform volume, LPE tag, MtlX image width and blur,
+  thin wall at refract limit, caustics and their roughness clamp, internal reflection, the fake
+  caustics settings, and the Dielectric Priority (see [Nested dielectrics](#nested-dielectrics)).
 - Karma AOVs (untested): the Karma AOV node (an `aov:<name>` input of the surface shader) and the
   legacy Karma AOV 1.0 (a `dot` node with the note `aov:<name>`) write their input to the shader
   AOV `<name>`, so the render var Houdini creates for it (source type `raw`) gets it. Not with
@@ -299,7 +313,9 @@ it into a Cycles shader graph.
   one ray along the normal (samples, cone angle, mode, object space and trace set are ignored with a
   warning); the Melanin color, the Tangent Rotate direction and the Voronoi frequency and offset
   order are not verified against Karma; Ray Switch sees subsurface exit rays as diffuse
-  reflection.
+  reflection; Curvature only finds edges and creases closer than Max Distance (convexity needs a
+  closed surface behind the edge), and its scale, bias and occlusion weighting are not verified
+  against Karma.
 - MtlX Curve Adjust (`curveadjust`) is not supported: Houdini's USD libraries do not pass its knots
   to the delegate.
 - Directional EDFs (untested): only MDL defines `conical_edf` and `measured_edf`, so Karma may not

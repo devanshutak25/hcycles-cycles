@@ -313,6 +313,10 @@ it into a Cycles shader graph.
   is subsurface scattering with Cycles' default radius. `disney_bsdf_2015`: a scatter distance above 0
   turns on subsurface scattering, `diffTrans` applies to thin surfaces only, and `flatness` is ignored
   with a warning. Transmission uses the shared roughness (the graph refracts with roughness 0).
+  `disney_principled` tints the transmission by `baseColor` at every interface, as its graph and
+  Karma do (`baseColor` squared through a closed object); `disney_bsdf_2015` tints by its square
+  root, as pbrt-v3. A partly transmissive `disney_principled` also squares the base color of its
+  diffuse, subsurface and metal in proportion to `specTrans`.
 - BSDF layering (`layer`) is approximated by adding the layers.
 - `scatter_mode`: `dielectric_bsdf` T is a Refraction BSDF weighted by 1 - Fresnel and RT a Glass
   BSDF. `generalized_schlick_bsdf` T is that refraction with the IOR of the average `color0`, RT

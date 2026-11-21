@@ -2305,6 +2305,15 @@ class Translator {
       if (!brdf2012) {
         p.subsurfaceRadius = input("subsurfaceDistance");
         p.subsurfaceScale = Const(1.0f);
+        /* The graph tints the transmission by baseColor at every interface (dielectric_bsdf),
+         * Cycles by the square root of its base color (pbrt-v3, as disney_bsdf_2015): square it. */
+        if (p.transmissionWeight.kind != Kind::None) {
+          p.baseColor = BaseColor(baseColor,
+                                  Const(0.0f),
+                                  baseColor,
+                                  p.transmissionWeight,
+                                  Mul(Kind::Vec3, baseColor, baseColor));
+        }
       }
       return CreatePrincipled(p);
     }

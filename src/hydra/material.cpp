@@ -1649,6 +1649,8 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
   ParallaxOcclusionNode::get_node_type();
   DomeTextureNode::get_node_type();
   MxNoiseNode::get_node_type();
+  MxFlakeNode::get_node_type();
+  MxHextileNode::get_node_type();
 
   HdMaterialNodeContainerSchema nodes = network.GetNodes();
 

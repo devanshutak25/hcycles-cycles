@@ -1253,6 +1253,9 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
 
           textureNode = graph->create_node<EnvironmentTextureNode>();
           static_cast<EnvironmentTextureNode *>(textureNode)->set_filename(ustring(filename));
+          /* In the file's color space (8-bit sRGB), as in Karma; image nodes start with scene
+           * linear. */
+          static_cast<EnvironmentTextureNode *>(textureNode)->set_colorspace(u_colorspace_auto);
 
           graph->connect(coordNode->output("Object"), textureNode->input("Vector"));
 
@@ -1273,6 +1276,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
 
           textureNode = graph->create_node<ImageTextureNode>();
           static_cast<ImageTextureNode *>(textureNode)->set_filename(ustring(filename));
+          static_cast<ImageTextureNode *>(textureNode)->set_colorspace(u_colorspace_auto);
           graph->connect(mappingNode->output("Vector"), textureNode->input("Vector"));
         }
 

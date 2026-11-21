@@ -1534,6 +1534,9 @@ struct KernelObject {
   uint visibility;
   int primitive_type;
 
+  /* Nested dielectric priority overriding the shader's, -1 for none. */
+  int dielectric_priority;
+
   /* TODO: separate array to avoid memory overhead when not used. */
   uint64_t light_set_membership;
   uint receiver_light_set;

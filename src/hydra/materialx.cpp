@@ -2032,6 +2032,14 @@ class Translator {
       const Val fac = Math("multiply", coatWeight, input("coat_darkening"));
       p.baseColor = Mul(Kind::Vec3, p.baseColor, Mix(Kind::Vec3, fac, Const(1.0f), darkening));
     }
+    /* specular_weight also weights the metal lobe. Scaling its F0 is exact at normal incidence
+     * only, as the F82 Fresnel is not linear in F0. */
+    const Val specularWeight = input("specular_weight");
+    if (!specularWeight.isConstant() || specularWeight.c.x != 1.0f) {
+      p.baseColor = Mul(Kind::Vec3,
+                        p.baseColor,
+                        Mix(Kind::Float, input("base_metalness"), Const(1.0f), specularWeight));
+    }
     p.metallic = input("base_metalness");
     p.diffuseRoughness = input("base_diffuse_roughness");
     p.roughness = input("specular_roughness");

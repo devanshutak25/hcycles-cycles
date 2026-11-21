@@ -333,8 +333,7 @@ float3 ApplyLightFilterColor(float3 light, const std::vector<HdCyclesLightFilter
     }
     const float contrast = gel ? value(_tokens->contrast, 0.0f) : 0.0f;
     if (contrast != 0.0f) {
-      light = max((light - make_float3(0.5f)) * (1.0f + contrast) + make_float3(0.5f),
-                  zero_float3());
+      light = (light - make_float3(0.5f)) * (1.0f + contrast) + make_float3(0.5f);
     }
     if (!filter.links.count(_tokens->tint)) {
       light *= FilterColor(filter, _tokens->tint);
@@ -343,11 +342,10 @@ float3 ApplyLightFilterColor(float3 light, const std::vector<HdCyclesLightFilter
     const float saturation = gel ? value(_tokens->saturation, 1.0f) : 1.0f;
     if (saturation != 1.0f) {
       const float v = reduce_max(light);
-      light = max(make_float3(v) + saturation * (light - make_float3(v)), zero_float3());
+      light = make_float3(v) + saturation * (light - make_float3(v));
     }
     if (gel) {
-      /* No negative (light subtracting) emitters. shortcut: Karma's clamping is not verified. */
-      light = max(light + make_float3(value(_tokens->brightness, 0.0f)), zero_float3());
+      light += make_float3(value(_tokens->brightness, 0.0f));
     }
   }
   return light;

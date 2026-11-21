@@ -402,7 +402,8 @@ packed_float3 osl_eval_camera(const ThreadKernelGlobalsCPU *kg,
                               packed_float3 &dPdy,
                               packed_float3 &D,
                               packed_float3 &dDdx,
-                              packed_float3 &dDdy)
+                              packed_float3 &dDdy,
+                              float2 &clip)
 {
   if (!kg || !kg->osl.globals->camera_state) {
     return zero_spectrum();
@@ -422,7 +423,7 @@ packed_float3 osl_eval_camera(const ThreadKernelGlobalsCPU *kg,
   OSL::ShaderGlobals *globals = reinterpret_cast<OSL::ShaderGlobals *>(&kg->osl.shader_globals);
   OSL::ShadingContext *octx = kg->osl.context;
 
-  float output[21] = {0.0f};
+  float output[24] = {0.0f};
 
   ss->execute(
       *octx, *kg->osl.globals->camera_state, kg->osl.thread_index, 0, *globals, nullptr, output);
@@ -433,6 +434,7 @@ packed_float3 osl_eval_camera(const ThreadKernelGlobalsCPU *kg,
   D = make_float3(output[9], output[10], output[11]);
   dDdx = make_float3(output[12], output[13], output[14]);
   dDdy = make_float3(output[15], output[16], output[17]);
+  clip = make_float2(output[21], output[22]);
   return make_float3(output[18], output[19], output[20]);
 }
 

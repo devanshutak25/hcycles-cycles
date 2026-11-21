@@ -41,7 +41,8 @@ packed_float3 osl_eval_camera(KernelGlobals kg,
                               packed_float3 &dPdy,
                               packed_float3 &D,
                               packed_float3 &dDdx,
-                              packed_float3 &dDdy);
+                              packed_float3 &dDdy,
+                              float2 &clip);
 
 #else
 
@@ -56,12 +57,13 @@ ccl_device_inline packed_float3 osl_eval_camera(KernelGlobals kg,
                                                 packed_float3 &dPdy,
                                                 packed_float3 &D,
                                                 packed_float3 &dDdx,
-                                                packed_float3 &dDdy)
+                                                packed_float3 &dDdy,
+                                                float2 &clip)
 {
   ShaderGlobals globals;
   cameradata_to_shaderglobals(sd, sensor, dSdx, dSdy, rand_lens, &globals);
 
-  float output[21] = {0.0f};
+  float output[24] = {0.0f};
 #  ifdef __KERNEL_OPTIX__
   optixDirectCall<void>(/*NUM_CALLABLE_PROGRAM_GROUPS*/ 2,
                         /*shaderglobals_ptr*/ &globals,
@@ -78,6 +80,7 @@ ccl_device_inline packed_float3 osl_eval_camera(KernelGlobals kg,
   D = make_float3(output[9], output[10], output[11]);
   dDdx = make_float3(output[12], output[13], output[14]);
   dDdy = make_float3(output[15], output[16], output[17]);
+  clip = make_float2(output[21], output[22]);
   return make_float3(output[18], output[19], output[20]);
 }
 

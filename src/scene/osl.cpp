@@ -259,7 +259,7 @@ void OSLManager::device_update_post(Device *device,
       og->camera_state = group;
       og->use_camera = true;
 
-      /* Memory layout is {P, dPdx, dPdy, D, dDdx, dDdy, T}.
+      /* Memory layout is {P, dPdx, dPdy, D, dDdx, dDdy, T, clip_range}.
        * If we request derivs from OSL, it will automatically output them after the main parameter.
        * However, some scripts might have more efficient ways to compute them explicitly, so if a
        * script has any of the derivative outputs we use those instead. */
@@ -291,6 +291,7 @@ void OSLManager::device_update_post(Device *device,
       add_param("position", OIIO::TypePoint, !explicit_derivs, 0);
       add_param("direction", OIIO::TypeVector, !explicit_derivs, 9);
       add_param("throughput", OIIO::TypeColor, false, 18);
+      add_param("clip_range", OIIO::TypeVector, false, 21);
     });
   }
   else if (need_update()) {

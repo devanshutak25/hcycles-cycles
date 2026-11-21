@@ -16,6 +16,7 @@
 #include <pxr/imaging/hd/sceneIndex.h>
 #include <pxr/imaging/hd/timeSampleArray.h>
 #include <pxr/imaging/hd/types.h>
+#include <pxr/usd/sdf/path.h>
 
 #include <functional>
 #include <vector>
@@ -169,6 +170,9 @@ void ApplyPrimvars(CCL_NS::AttributeSet &attributes,
 /* Ray visibility of a light from USD's diffuse and specular multipliers: Cycles lights have no
  * multipliers, a multiplier of 0 turns off the diffuse or glossy rays. */
 unsigned int LightMultiplierVisibility(const PXR_NS::HdContainerDataSourceHandle &light);
+
+/* Paths of the light filters of a light ("light:filters", HdTokens->filters), in order. */
+PXR_NS::SdfPathVector LightFilterPaths(const PXR_NS::HdContainerDataSourceHandle &light);
 
 /* Cycles ray visibility of Karma's object Render Visibility ("karma:object:rendervisibility"):
  * ray types (primary, shadow, diffuse, reflect, refract, volume, sss) or "*" combined with "|"

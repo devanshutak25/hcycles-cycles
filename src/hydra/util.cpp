@@ -389,6 +389,22 @@ unsigned int LightMultiplierVisibility(const HdContainerDataSourceHandle &light)
   return visibility;
 }
 
+SdfPathVector LightFilterPaths(const HdContainerDataSourceHandle &light)
+{
+  const HdSampledDataSourceHandle ds = light ? HdSampledDataSource::Cast(
+                                                   light->Get(HdTokens->filters)) :
+                                               nullptr;
+  const VtValue value = ds ? ds->GetValue(0.0f) : VtValue();
+  if (value.IsHolding<SdfPathVector>()) {
+    return value.UncheckedGet<SdfPathVector>();
+  }
+  if (value.IsHolding<VtArray<SdfPath>>()) {
+    const VtArray<SdfPath> &paths = value.UncheckedGet<VtArray<SdfPath>>();
+    return SdfPathVector(paths.begin(), paths.end());
+  }
+  return {};
+}
+
 static bool KarmaRayVisible(const std::string &pattern, const std::string &ray)
 {
   const auto trim = [](std::string text) {

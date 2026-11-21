@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/cylinder_light.h"
+#include "hydra/light.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
 #include "kernel/types.h"
@@ -17,6 +18,7 @@
 
 #include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
+#include <pxr/imaging/hd/tokens.h>
 #include <pxr/imaging/hd/visibilitySchema.h>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -133,6 +135,9 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     float3 strength = make_float3(color[0], color[1], color[2]) *
                       exp2f(GetTypedValue<float>(lightDs, HdLightTokens->exposure, 0.0f)) *
                       GetTypedValue<float>(lightDs, HdLightTokens->intensity, 1.0f);
+    strength = ApplyLightFilterColor(
+        strength,
+        ReadLightFilters(sceneDelegate, lightDs, GetId(), HdPrimTypeTokens->cylinderLight));
     if (GetTypedValue<bool>(lightDs, HdLightTokens->normalize, false)) {
       /* The world space area of the side. */
       const Transform &tfm = _object->get_tfm();

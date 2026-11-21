@@ -1,0 +1,113 @@
+/* SPDX-FileCopyrightText: Contributors to the MaterialX Project
+ * SPDX-FileCopyrightText: 2026 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+/* MaterialX perlin, fractal, cell and worley noise with OSL's noise functions, which MaterialX's
+ * own OSL implementation uses (genosl include/mx_funcs.h). Same patterns as the SVM node in
+ * kernel/svm/mx_pattern.h. */
+
+#include "stdcycles.h"
+
+vector mx_perlin(int is2d, point p)
+{
+  if (is2d) {
+    return (vector)noise("perlin", p[0], p[1]);
+  }
+  return (vector)noise("perlin", p);
+}
+
+void mx_sort_distance(float dist, output vector result)
+{
+  if (dist < result[0]) {
+    result[2] = result[1];
+    result[1] = result[0];
+    result[0] = dist;
+  }
+  else if (dist < result[1]) {
+    result[2] = result[1];
+    result[1] = dist;
+  }
+  else if (dist < result[2]) {
+    result[2] = dist;
+  }
+}
+
+/* The squared distances to the 3 nearest cell points, and the nearest one relative to p. */
+vector mx_worley(int is2d, point p, float jitter, output vector minpos)
+{
+  int X = (int)floor(p[0]);
+  int Y = (int)floor(p[1]);
+  int Z = (int)floor(p[2]);
+  vector localpos = vector(p[0] - X, p[1] - Y, is2d ? 0.0 : p[2] - Z);
+  vector sqdist = vector(1e6);
+  minpos = vector(0.0);
+  for (int x = -1; x <= 1; x++) {
+    for (int y = -1; y <= 1; y++) {
+      for (int z = (is2d ? 0 : -1); z <= (is2d ? 0 : 1); z++) {
+        vector off = is2d ? (vector)cellnoise(X + x, Y + y) :
+                            (vector)cellnoise(point(X + x, Y + y, Z + z));
+        off = (off - 0.5) * jitter + 0.5;
+        if (is2d) {
+          off[2] = 0.0;
+        }
+        vector cellpos = (vector(x, y, z) + off) - localpos;
+        float dist = dot(cellpos, cellpos);
+        if (dist < sqdist[0]) {
+          minpos = cellpos;
+        }
+        mx_sort_distance(dist, sqdist);
+      }
+    }
+  }
+  return sqdist;
+}
+
+shader node_mx_noise(string noise_type = "perlin",
+                     string dimensions = "3D",
+                     string style = "distance",
+                     point Position = P,
+                     float Octaves = 3.0,
+                     float Lacunarity = 2.0,
+                     float Diminish = 0.5,
+                     float Jitter = 1.0,
+                     output float Value = 0.0,
+                     output vector Vector = vector(0.0))
+{
+  int is2d = dimensions == "2D";
+  point p = Position;
+  if (is2d) {
+    p[2] = 0.0;
+  }
+  if (noise_type == "perlin") {
+    Vector = mx_perlin(is2d, p);
+    Value = Vector[0];
+  }
+  else if (noise_type == "fractal") {
+    float amplitude = 1.0;
+    int octaves = min((int)Octaves, 64);
+    for (int i = 0; i < octaves; i++) {
+      Vector += amplitude * mx_perlin(is2d, p);
+      amplitude *= Diminish;
+      p *= Lacunarity;
+    }
+    Value = Vector[0];
+  }
+  else if (noise_type == "cell") {
+    Value = is2d ? (float)cellnoise(p[0], p[1]) : (float)cellnoise(p);
+    Vector = is2d ? (vector)cellnoise(p[0], p[1]) : (vector)cellnoise(p);
+  }
+  else {
+    vector minpos;
+    vector sqdist = mx_worley(is2d, p, Jitter, minpos);
+    if (style == "solid") {
+      point q = minpos + p;
+      Value = is2d ? (float)cellnoise(q[0], q[1]) : (float)cellnoise(q);
+      Vector = is2d ? (vector)cellnoise(q[0], q[1]) : (vector)cellnoise(q);
+    }
+    else {
+      Vector = vector(sqrt(sqdist[0]), sqrt(sqdist[1]), sqrt(sqdist[2]));
+      Value = Vector[0];
+    }
+  }
+}

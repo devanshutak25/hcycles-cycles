@@ -1,0 +1,180 @@
+/* SPDX-FileCopyrightText: Contributors to the MaterialX Project
+ * SPDX-FileCopyrightText: 2022 mmikk
+ * SPDX-FileCopyrightText: 2026 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 AND MIT */
+
+/* Hex tiling coordinates and blend weights: MaterialX's mx_hextile_coord (Houdini's VEX
+ * mxstd.h) or Karma's hex tiling (Houdini's glsl houlib hextiling.func, from
+ * https://github.com/mmikk/hextile-demo, MIT license). Same as the SVM node in
+ * kernel/svm/mx_pattern.h, see there. */
+
+#include "stdcycles.h"
+
+float mx_fmod1(float x)
+{
+  return x - trunc(x);
+}
+
+/* https://www.shadertoy.com/view/4djSRW, with VEX's truncating fmod. */
+vector mx_hextile_hash(float px, float py)
+{
+  vector p3 = vector(mx_fmod1(px * 0.1031), mx_fmod1(py * 0.1030), mx_fmod1(px * 0.0973));
+  p3 += dot(p3, vector(p3[1], p3[2], p3[0]) + 33.33);
+  return vector(mx_fmod1((p3[0] + p3[1]) * p3[2]), mx_fmod1((p3[0] + p3[2]) * p3[1]), 0.0);
+}
+
+float mx_schlick_gain(float x, float r)
+{
+  float rr = clamp(r, 0.001, 0.999);
+  float a = (1.0 / rr - 2.0) * (1.0 - 2.0 * x);
+  return (x < 0.5) ? x / (a + 1.0) : (a - x) / (a - 1.0);
+}
+
+float mx_karma_gain(float x, float k)
+{
+  return x < 0.5 ? 0.5 * pow(2.0 * x, k) : 1.0 - 0.5 * pow(max(0.0, 2.0 - 2.0 * x), k);
+}
+
+vector mx_normalize_sum(vector w)
+{
+  float sum = w[0] + w[1] + w[2];
+  return sum > 0.0 ? w / sum : w;
+}
+
+shader node_mx_hextile(string mode = "materialx",
+                       point Vector = point(0.0),
+                       float Rotation = 1.0,
+                       vector RotationRange = vector(0.0, 360.0, 0.0),
+                       float RandRotation = 0.5,
+                       float Scale = 1.0,
+                       vector ScaleRange = vector(0.5, 2.0, 0.0),
+                       float RandScale = 0.0,
+                       float Offset = 1.0,
+                       vector OffsetRange = vector(0.0, 1.0, 0.0),
+                       float Seed = 0.0,
+                       float DirectionAngle = 0.0,
+                       vector Luminance = vector(1.0),
+                       float Falloff = 0.5,
+                       float FalloffContrast = 0.5,
+                       float Exponent = 7.0,
+                       output point Coord1 = point(0.0),
+                       output point Coord2 = point(0.0),
+                       output point Coord3 = point(0.0),
+                       output vector Weights = vector(0.0),
+                       output vector Rotations = vector(0.0),
+                       output vector Blend = vector(0.0),
+                       output vector HexWeights = vector(0.0))
+{
+  int karma = mode == "karma";
+
+  /* Skew into the simplex triangle grid: MaterialX skews x by y, Karma y by x. */
+  float sx = Vector[0] * (karma ? 3.4641016151377544 : sqrt(3.0) * 2.0);
+  float sy = Vector[1] * (karma ? 3.4641016151377544 : sqrt(3.0) * 2.0);
+  float kx = karma ? sx : sx + sy * -0.57735027;
+  float ky = karma ? -0.57735027 * sx + 1.15470054 * sy : sy * 1.15470054;
+  float base_x = floor(kx);
+  float base_y = floor(ky);
+  float fx = kx - base_x;
+  float fy = ky - base_y;
+  float fz = 1.0 - fx - fy;
+  float s = (-fz < 0.0) ? 0.0 : 1.0;
+  float s2 = 2.0 * s - 1.0;
+  Weights = vector(-fz * s2, s - fy * s2, s - fx * s2);
+  float ids_x[3] = {base_x + s, base_x + s, base_x + 1.0 - s};
+  float ids_y[3] = {base_y + s, base_y + 1.0 - s, base_y + s};
+
+  point coords[3];
+  if (karma) {
+    int seed = (int)Seed;
+    float angle_offset = Rotation * (M_PI / 180.0) + DirectionAngle;
+    float glob_scale = 1.0 / max(0.0001, Scale);
+    for (int i = 0; i < 3; i++) {
+      float vx = ids_x[i];
+      float vy = ids_y[i];
+      float rand_angle = abs(vx * vy) + abs(vx + vy) + M_PI +
+                         (float)cellnoise(point(vx, vy, seed & 8388607)) * M_2PI;
+      rand_angle = rand_angle - M_2PI * floor(rand_angle / M_2PI);
+      if (rand_angle < 0.0) {
+        rand_angle += M_2PI;
+      }
+      if (rand_angle > M_PI) {
+        rand_angle -= M_2PI;
+      }
+      float angle = angle_offset + rand_angle * RandRotation;
+      float cen_x = vx * 0.2886751345948129;
+      float cen_y = (0.5 * vx + 0.866025402569 * vy) * 0.2886751345948129;
+      float tile_scale = (1.0 + (float)cellnoise(point(vx, vy, (seed + 1) & 8388607)) *
+                                    RandScale) *
+                         glob_scale;
+      vector off = (vector)cellnoise(point(vx, vy, (seed + 2) & 8388607));
+      float dx = Vector[0] - cen_x;
+      float dy = Vector[1] - cen_y;
+      float cs = cos(angle);
+      float si = sin(angle);
+      /* GLSL mat2(cs, -si, si, cs) * d: a rotation of the coordinates by -angle. */
+      coords[i] = point((cs * dx + si * dy) * tile_scale + cen_x + off[0],
+                        (-si * dx + cs * dy) * tile_scale + cen_y + off[1],
+                        0.0);
+      Rotations[i] = -angle;
+    }
+  }
+  else {
+    float sqrt3_2 = sqrt(3.0) * 2.0;
+    float rmin = RotationRange[0] * (M_PI / 180.0);
+    float rmax = RotationRange[1] * (M_PI / 180.0);
+    for (int i = 0; i < 3; i++) {
+      float ctr_x = (ids_x[i] + ids_y[i] * 0.5) / sqrt3_2;
+      float ctr_y = (ids_y[i] / 1.15470054) / sqrt3_2;
+      /* The seed offset avoids some zeros. */
+      vector rnd = mx_hextile_hash(ids_x[i] + 0.12345, ids_y[i] + 0.12345);
+      float angle = mix(rmin, rmax, rnd[0] * Rotation);
+      float tile_scale = mix(1.0, mix(ScaleRange[0], ScaleRange[1], rnd[1]), Scale);
+      float off_x = mix(OffsetRange[0], OffsetRange[1], rnd[0] * Offset);
+      float off_y = mix(OffsetRange[0], OffsetRange[1], rnd[1] * Offset);
+      float dx = Vector[0] - ctr_x;
+      float dy = Vector[1] - ctr_y;
+      float cs = cos(angle);
+      float si = sin(angle);
+      coords[i] = point((dx * cs - dy * si) / tile_scale + ctr_x + off_x,
+                        (dx * si + dy * cs) / tile_scale + ctr_y + off_y,
+                        0.0);
+      Rotations[i] = angle;
+    }
+  }
+  Coord1 = coords[0];
+  Coord2 = coords[1];
+  Coord3 = coords[2];
+
+  /* Blend weights from the luminance weights of the 3 lookups. */
+  vector lum = mix(vector(1.0), Luminance, FalloffContrast);
+  vector w = mx_normalize_sum(lum * pow(Weights, Exponent));
+  if (Falloff != 0.5) {
+    if (karma) {
+      float k = -log2(max(1.0 - Falloff, 0.0001));
+      w = mx_normalize_sum(
+          vector(mx_karma_gain(w[0], k), mx_karma_gain(w[1], k), mx_karma_gain(w[2], k)));
+    }
+    else {
+      w = mx_normalize_sum(vector(mx_schlick_gain(w[0], Falloff),
+                                  mx_schlick_gain(w[1], Falloff),
+                                  mx_schlick_gain(w[2], Falloff)));
+    }
+  }
+  Blend = w;
+  HexWeights = w;
+  if (karma) {
+    /* Karma's weights output: tile i writes channel ch[i], so each hex keeps one channel. */
+    float v1 = fmod(ids_x[0] - ids_y[0], 3.0);
+    if (v1 < 0.0) {
+      v1 += 3.0;
+    }
+    float vh = v1 < 2.0 ? v1 + 1.0 : 0.0;
+    float vl = v1 > 0.0 ? v1 - 1.0 : 2.0;
+    float v2 = ids_x[0] < ids_x[2] ? vl : vh;
+    float v3 = ids_x[0] < ids_x[2] ? vh : vl;
+    for (int c = 0; c < 3; c++) {
+      HexWeights[c] = v3 == c ? w[2] : (v2 == c ? w[1] : w[0]);
+    }
+  }
+}

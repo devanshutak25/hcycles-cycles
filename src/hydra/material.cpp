@@ -1049,8 +1049,14 @@ ShaderNode *HdCyclesMaterial::AddKarmaAOV(ShaderGraph *graph, const string &name
   /* The render var of the AOV would show that pass (also with source type "raw", which the
    * Cycles render vars use for their passes), and the AOV output is removed. */
   if (HdCyclesSession::GetPassType(TfToken(name)) != PASS_NONE) {
-    TF_WARN("AOV '%s' has the name of a Cycles or Hydra pass, which its render var shows",
-            name.c_str());
+    /* Once per name, not on every rebuild of every material. */
+    static thread_mutex mutex;
+    static std::set<string> warned;
+    const std::lock_guard<thread_mutex> lock(mutex);
+    if (warned.insert(name).second) {
+      TF_WARN("AOV '%s' has the name of a Cycles or Hydra pass, which its render var shows",
+              name.c_str());
+    }
   }
   OutputAOVNode *aov = graph->create_node<OutputAOVNode>();
   aov->set_name(ustring(name));

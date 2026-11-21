@@ -47,6 +47,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <map>
 #include <set>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -986,15 +987,78 @@ static ShaderOutput *FindOutput(ShaderNode *node, const std::string &name)
 
 }  // namespace
 
+/* Karma Material Properties (kma_material_properties): Houdini's Material Library LOP authors them
+ * as "karma:<property>" inputs on the shaders of the terminals. Returns the Cycles material
+ * settings of those that have one, used when the setting is not authored; the others are ignored
+ * with a warning, once per property. */
+static std::map<std::string, VtValue> GetKarmaMaterialSettings(
+    const SdfPath &id, const HdMaterialNetworkSchema &network)
+{
+  std::map<std::string, VtValue> settings;
+  const HdMaterialNodeContainerSchema nodes = network.GetNodes();
+  const HdMaterialConnectionContainerSchema terminals = network.GetTerminals();
+  if (!nodes || !terminals) {
+    return settings;
+  }
+  for (const TfToken &terminal : terminals.GetNames()) {
+    const HdTokenDataSourceHandle upstream = terminals.Get(terminal).GetUpstreamNodePath();
+    const HdMaterialNodeParameterContainerSchema params =
+        upstream ? nodes.Get(upstream->GetTypedValue(0.0f)).GetParameters() :
+                   HdMaterialNodeParameterContainerSchema(nullptr);
+    if (!params) {
+      continue;
+    }
+    for (const TfToken &name : params.GetNames()) {
+      if (!name.GetString().starts_with("karma:")) {
+        continue;
+      }
+      const HdSampledDataSourceHandle ds = params.Get(name).GetValue();
+      const VtValue value = ds ? ds->GetValue(0.0f) : VtValue();
+      const std::string property = name.GetString().substr(6);
+      if (property == "treat_as_lightsource" && value.CanCast<int>()) {
+        /* Efficient Emission Sampling: No, Yes (as a light, both sides), Auto. */
+        static const char *const methods[] = {"none", "front_back", "auto"};
+        const int method = VtValue::Cast<int>(value).UncheckedGet<int>();
+        if (method >= 0 && method <= 2) {
+          settings["emission_sampling_method"] = VtValue(std::string(methods[method]));
+        }
+        continue;
+      }
+      if (property == "volumesteprate" && value.CanCast<float>()) {
+        /* Karma samples `rate` times per voxel, Cycles steps `rate` voxels. */
+        const float rate = VtValue::Cast<float>(value).UncheckedGet<float>();
+        if (rate > 0.0f) {
+          settings["volume_step_rate"] = VtValue(1.0f / rate);
+        }
+        continue;
+      }
+      static thread_mutex mutex;
+      static std::set<std::string> warned;
+      const std::lock_guard<thread_mutex> lock(mutex);
+      if (warned.insert(property).second) {
+        TF_WARN("Material %s: Karma material property %s is ignored (%s)",
+                id.GetText(),
+                name.GetText(),
+                property == "dielectricpriority" ?
+                    "per-object dielectric priority is not supported yet" :
+                    "no Cycles equivalent");
+      }
+    }
+  }
+  return settings;
+}
+
 /* Settings like Blender's Material Properties > Settings, from "config:cycles:<socket>"
- * attributes of the material prim (Houdini's Cycles Material Builder authors them). Unset
- * settings get the Cycles defaults, which are Blender's, except that the displacement of
- * non-Cycles networks (MaterialX, UsdPreviewSurface) displaces the surface as in Karma (with
- * bump mapping for details finer than the dicing). */
+ * attributes of the material prim (Houdini's Cycles Material Builder authors them), else from
+ * Karma Material Properties. Unset settings get the Cycles defaults, which are Blender's, except
+ * that the displacement of non-Cycles networks (MaterialX, UsdPreviewSurface) displaces the
+ * surface as in Karma (with bump mapping for details finer than the dicing). */
 static void ApplyMaterialSettings(Shader *shader,
+                                  const SdfPath &id,
                                   const HdMaterialNetworkSchema &network,
                                   const bool cyclesNetwork)
 {
+  const std::map<std::string, VtValue> karma = GetKarmaMaterialSettings(id, network);
   static const char *const settings[] = {"pass_id",
                                          "volume_stack_priority",
                                          "displacement_method",
@@ -1010,8 +1074,12 @@ static void ApplyMaterialSettings(Shader *shader,
     const HdSampledDataSourceHandle value = config ?
                                                 config.Get(TfToken(string("cycles:") + name)) :
                                                 nullptr;
+    const auto karmaIt = karma.find(name);
     if (value) {
       SetNodeValue(shader, *socket, value->GetValue(0.0f));
+    }
+    else if (karmaIt != karma.end()) {
+      SetNodeValue(shader, *socket, karmaIt->second);
     }
     else if (!cyclesNetwork && socket->name == "displacement_method") {
       shader->set_displacement_method(DISPLACE_BOTH);
@@ -1379,7 +1447,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     const AttributeRequestSet attributes = _shader->attributes;
     /* Before the graph: set_graph() hashes the displacement for the displacement method. */
     ApplyMaterialSettings(
-        _shader, network, bool(matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles)));
+        _shader, id, network, bool(matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles)));
     if (worldRotation) {
       static_cast<HdCyclesSession *>(renderParam)->SetWorldSource(_shader, *graph);
     }
@@ -1406,6 +1474,9 @@ void HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
     }
     if (paramName == kScriptFilepath && nodeDesc.node->special_type == SHADER_SPECIAL_TYPE_OSL) {
       continue; /* Used to create the node. */
+    }
+    if (paramName.GetString().starts_with("karma:")) {
+      continue; /* Karma Material Properties, see GetKarmaMaterialSettings(). */
     }
     if (IsRaycastAttribute(nodeDesc.node, paramName)) {
       continue; /* Used to create the outputs. */

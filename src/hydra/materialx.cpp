@@ -787,6 +787,11 @@ class Translator {
     if (category == "gltf_pbr") {
       return GltfPbr(input);
     }
+    if (category == "disney_principled" || category == "disney_brdf_2012" ||
+        category == "disney_bsdf_2015")
+    {
+      return Disney(category, input);
+    }
 
     /* Nodes defined as node graphs are expanded. */
     const mx::InterfaceElementPtr implementation = nodeDef->getImplementation();
@@ -2057,6 +2062,83 @@ class Translator {
     p.thinWall = input("geometry_thin_walled");
     p.normal = input("geometry_normal");
     p.tangent = input("geometry_tangent");
+    return CreatePrincipled(p);
+  }
+
+  /* Normal incidence reflectance of a dielectric, ((ior - 1) / (ior + 1))^2. */
+  Val IorToF0(const Val &ior)
+  {
+    const Val f0Sqrt = Math(
+        "divide", Math("subtract", ior, Const(1.0f)), Math("add", ior, Const(1.0f)));
+    return Math("multiply", f0Sqrt, f0Sqrt);
+  }
+
+  /* Disney's BRDF (2012) and BSDF (2015), merged into disney_principled in MaterialX 1.39.2.
+   * Tints mix from white to the base color and the coat roughness is 1 - gloss, as in
+   * MaterialX's disney_principled node graph. */
+  template<typename InputFn> Val Disney(const std::string &category, const InputFn &input)
+  {
+    const bool brdf2012 = category == "disney_brdf_2012";
+    const bool bsdf2015 = category == "disney_bsdf_2015";
+    const Val white = Const(1.0f, 1.0f, 1.0f);
+    const Val baseColor = input("baseColor");
+    Principled p;
+    p.baseColor = baseColor;
+    p.metallic = input("metallic");
+    p.roughness = input("roughness");
+    p.anisotropic = input("anisotropic");
+    /* Cycles uses the specular tint as the metal edge tint, which Disney metals do not have. */
+    p.specularTint = Mix(Kind::Vec3,
+                         p.metallic,
+                         Mix(Kind::Vec3, input("specularTint"), white, baseColor),
+                         white);
+    p.sheenWeight = input("sheen");
+    p.sheenTint = Mix(Kind::Vec3, input("sheenTint"), white, baseColor);
+    /* Coat IOR stays 1.5: reflectance 0.04 at normal incidence, as in the graph. */
+    p.coatWeight = input("clearcoat");
+    p.coatRoughness = Math("subtract", Const(1.0f), input("clearcoatGloss"));
+    if (!brdf2012) {
+      p.ior = input("ior");
+      p.transmissionWeight = input("specTrans");
+    }
+    if (!bsdf2015) {
+      /* Reflectance 0.08 * specular at normal incidence: scale the F0 of the IOR to it. */
+      p.specularLevel = brdf2012 ? input("specular") :
+                                   Math("divide",
+                                        Math("multiply", input("specular"), Const(0.04f)),
+                                        IorToF0(p.ior));
+      p.subsurfaceWeight = input("subsurface");
+      if (!brdf2012) {
+        p.subsurfaceRadius = input("subsurfaceDistance");
+        p.subsurfaceScale = Const(1.0f);
+      }
+      return CreatePrincipled(p);
+    }
+    p.thinWall = input("thin");
+    if (p.thinWall.c.x != 0.0f) {
+      /* Diffuse transmission of diffTrans / 2 (pbrt-v3), as the thin wall subsurface lobe
+       * transmits 0.5 (1 + anisotropy). */
+      const Val diffTrans = input("diffTrans");
+      if (!IsZero(diffTrans)) {
+        p.subsurfaceWeight = Const(1.0f);
+        p.subsurfaceAnisotropy = Math("subtract", diffTrans, Const(1.0f));
+      }
+      if (!IsZero(input("flatness"))) {
+        Warn(category + " flatness is not supported: ignored");
+      }
+    }
+    else {
+      /* Subsurface scattering replaces the diffuse when there is a scatter distance (pbrt-v3). */
+      const Val scatter = input("scatterDistance");
+      p.subsurfaceWeight = Math(
+          "greater_than",
+          Math("maximum",
+               Component(scatter, 0),
+               Math("maximum", Component(scatter, 1), Component(scatter, 2))),
+          Const(0.0f));
+      p.subsurfaceRadius = scatter;
+      p.subsurfaceScale = Const(1.0f);
+    }
     return CreatePrincipled(p);
   }
 

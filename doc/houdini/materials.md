@@ -425,7 +425,7 @@ it into a Cycles shader graph.
   Houdini's viewport port of Karma's code (its own grid, cell noise and contrast curve; its normal
   map blends the normals linearly, unnormalized, scaled by Height) and the triplanar node graphs
   Karma runs. The 3 lookups of each tile are filtered with the ray differentials turned and
-  scaled with the tile, as in MaterialX. A negative Karma `contrast` or `weightexp` counts as 0. Not verified
+  scaled with the tile, as in MaterialX, and read as stored in the file (a color4 alpha does not unpremultiply the color). A negative Karma `contrast` or `weightexp` counts as 0. Not verified
   against Karma: a connected tangent (taken negated, as in Houdini's port), the Direction input
   (its angle is computed in an orthonormal shading frame), the object space normal map, and the
   tangents of the triplanar normal map planes. Without a texture file the MaterialX nodes output

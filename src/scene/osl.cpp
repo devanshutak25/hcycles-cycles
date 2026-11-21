@@ -827,10 +827,6 @@ void OSLShaderManager::device_update_specific(Device *device,
           }
         });
 
-    if (shader->emission_sampling != EMISSION_SAMPLING_NONE) {
-      scene->light_manager->tag_update(scene, LightManager::SHADER_COMPILED);
-    }
-
     scene->osl_manager->tag_update();
   }
 
@@ -840,6 +836,8 @@ void OSLShaderManager::device_update_specific(Device *device,
   OSLManager::foreach_osl_device(device, [background_id](Device *, OSLGlobals *og) {
     og->background_state = og->surface_state[background_id & SHADER_MASK];
   });
+
+  tag_lights_for_compiled_shaders(scene);
 
   for (Shader *shader : scene->shaders) {
     shader->clear_modified();

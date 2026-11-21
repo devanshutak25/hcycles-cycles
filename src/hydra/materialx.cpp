@@ -251,6 +251,19 @@ class Translator {
   std::set<std::tuple<const Scope *, const mx::Element *, std::string, bool>> _evaluating;
   bool _thin = false;
   std::map<ShaderOutput *, ShaderNode *> _separated;
+  /* kma_curvature amounts, see AtomicKarma. */
+  std::map<std::tuple<const mx::Element *,
+                      bool,
+                      ShaderOutput *,
+                      ShaderOutput *,
+                      float,
+                      ShaderOutput *,
+                      float,
+                      ShaderOutput *,
+                      float,
+                      int>,
+           Val>
+      _curvature;
   std::set<std::string> _warned;
 
   void Warn(const std::string &message)
@@ -1507,13 +1520,13 @@ class Translator {
       return Cast(input("in"), kind);
     }
     if (category == "extract") {
-      /* An index past the channels of the input's type is 0. */
+      /* An index outside the channels of the input's type is 0. */
       const mx::NodeDefPtr nodeDef = NodeDef(node);
       const mx::InputPtr in = nodeDef ? nodeDef->getActiveInput("in") : nullptr;
       const std::string type = in ? in->getType() : std::string();
       const int channels = type.empty() ? 4 : std::isdigit(type.back()) ? type.back() - '0' : 1;
       const int index = int(input("index").c.x);
-      return index >= channels ? Const(0.0f) : Component(input("in"), index);
+      return index < 0 || index >= channels ? Const(0.0f) : Component(input("in"), index);
     }
     if (category == "swizzle") {
       /* Removed in MaterialX 1.39, still defined by Houdini for old USD files: each character of
@@ -2172,22 +2185,47 @@ class Translator {
        * the object itself within the max distance (Cycles' AO): outside the surface it is
        * occluded in concave areas, inside it in convex ones (the other side of an edge). Compare
        * with Karma renders. */
+      const Val maxDistance = input("maxdistance");
+      if (maxDistance.isConstant() && maxDistance.c.x <= 0.0f) {
+        /* Nothing occludes within no distance: flat (an AO distance of 0 is Cycles' global). */
+        return Const(output == "curvature" && int(input("space").c.x) != 1 ? 0.5f : 0.0f);
+      }
       const auto amount = [&](const bool convex, const char *scale, const char *bias) {
+        const Val normal = input("nN"), s = input(scale), b = input(bias);
+        const int samples = int(input("samples").c.x);
+        /* One AO node per side for all outputs of the node (curvature, convex, concave): the
+         * inputs' outputs and constants identify it. */
+        const auto key = std::make_tuple(node.get(),
+                                         convex,
+                                         normal.geomDefault ? nullptr : normal.out,
+                                         maxDistance.out,
+                                         maxDistance.c.x,
+                                         s.out,
+                                         s.c.x,
+                                         b.out,
+                                         b.c.x,
+                                         samples);
+        const auto cached = _curvature.find(key);
+        if (cached != _curvature.end()) {
+          return cached->second;
+        }
         ShaderNode *ao = Create("ambient_occlusion");
-        SetInt(ao, "samples", int(input("samples").c.x));
+        SetInt(ao, "samples", samples);
         SetBool(ao, "inside", convex);
         SetBool(ao, "only_local", true);
-        LinkGeom(input("nN"), In(ao, "Normal"));
-        Link(input("maxdistance"), In(ao, "Distance"));
-        /* Scaled and clamped, then Houdini's bias(): x^(log(bias) / log(0.5)). */
+        LinkGeom(normal, In(ao, "Normal"));
+        Link(maxDistance, In(ao, "Distance"));
+        /* Scaled and clamped, then Houdini's bias(): x^(log(bias) / log(0.5)), with the bias in
+         * (0, 1) (0 and 1 would give an exponent of 0 or infinity). */
         const Val occlusion = Math("subtract", Const(1.0f), Of(Out(ao, "AO"), Kind::Float));
-        const Val scaled = Math("multiply", occlusion, input(scale));
-        SetBool(scaled.out->parent, "use_clamp", true);
-        const Val b = input(bias);
-        if (b.isConstant() && b.c.x == 0.5f) {
-          return scaled;
+        Val result = Math("multiply", occlusion, s);
+        SetBool(result.out->parent, "use_clamp", true);
+        if (!b.isConstant() || b.c.x != 0.5f) {
+          const Val clamped = Math(
+              "minimum", Math("maximum", b, Const(1e-4f)), Const(1.0f - 1e-4f));
+          result = Math("power", result, Math("logarithm", clamped, Const(0.5f)));
         }
-        return Math("power", scaled, Math("logarithm", b, Const(0.5f)));
+        return _curvature[key] = result;
       };
       if (output == "convex") {
         return amount(true, "convexscale", "convexbias");

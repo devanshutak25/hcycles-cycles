@@ -120,6 +120,13 @@ A farm abort applied (Performance > Farm, or Karma's abort settings on a Karma R
 LOP): the line before it, `ERROR: Cycles render aborted: ...`, names the missing texture or says
 that no GPU works. See [render-settings.md](render-settings.md#performance--farm).
 
+### The render keeps restarting without edits
+
+Set the environment variable `HD_CYCLES_DEBUG_RESTART=1` before starting Houdini or husk. Every
+restart then writes a `HD_CYCLES_DEBUG_RESTART: reset by ...` line to the Cycles log (husk prints
+it): the trigger, and the scene parts that changed, with the changed camera, film, integrator and
+background settings and the first changed object, geometry and shader. Include it in a bug report.
+
 ### A scene set up for Karma renders differently
 
 Cycles reads Karma's common render, object and light settings when the Cycles ones are not

@@ -7,7 +7,7 @@ shaders can read, instancing, implicit shapes, curves, points and subdivision.
 
 | USD prim | Cycles geometry |
 |---|---|
-| Mesh | Triangle mesh, with optional subdivision; face sets (geometry subsets) with their own materials. Normals: vertex and face-varying normals are used, uniform (per face) normals shade the faces flat, without normals the mesh is smooth |
+| Mesh | Triangle mesh, with optional subdivision; face sets (geometry subsets) with their own materials. Normals: vertex and face-varying normals are used, uniform (per face) normals shade the faces flat, without normals the mesh is smooth. Subdivision scheme meshes (catmullClark, loop) ignore authored normals, also when not refined |
 | BasisCurves | Curves (hair), rendered as ribbons or 3D curves |
 | Points | Spheres, one per point, sized by `widths` |
 | ParticleField3DGaussianSplat | Gaussian splats (see [Gaussian splats](#gaussian-splats)) |

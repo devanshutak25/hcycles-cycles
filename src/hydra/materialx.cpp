@@ -2157,7 +2157,9 @@ class Translator {
       p.baseColor = Mul(Kind::Vec3, p.baseColor, Mix(Kind::Vec3, fac, Const(1.0f), darkening));
     }
     /* specular_weight also weights the metal lobe. Scaling its F0 is exact at normal incidence
-     * only, as the F82 Fresnel is not linear in F0. */
+     * only, as the F82 Fresnel is not linear in F0. Principled has a single base color, so for
+     * 0 < base_metalness < 1 this also darkens the dielectric diffuse, subsurface and
+     * transmission, which OpenPBR does not weight: exact at metalness 0 and 1 only. */
     const Val specularWeight = input("specular_weight");
     if (!specularWeight.isConstant() || specularWeight.c.x != 1.0f) {
       p.baseColor = Mul(Kind::Vec3,

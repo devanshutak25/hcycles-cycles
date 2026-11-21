@@ -1518,6 +1518,12 @@ void HdCyclesMaterial::UpdateConnections(
     if (!aov && inputMapping &&
         !inputMapping->isInputUsed(dstSocketName, nodeSchema.GetParameters()))
     {
+      /* UsdTransform2d reads rotation, scale and translation as values only (finalize()). */
+      if (nodeDesc.node->type->name == "mapping") {
+        TF_WARN("Connection to '%s.%s' is not supported: its authored value is used",
+                nodePath.GetText(),
+                dstSocketName.GetText());
+      }
       continue;
     }
     const std::string inputName = inputMapping ?

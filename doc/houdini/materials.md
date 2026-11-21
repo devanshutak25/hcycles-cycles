@@ -243,7 +243,10 @@ it into a Cycles shader graph.
 
 - Surface shaders: `standard_surface`, `open_pbr_surface`, `UsdPreviewSurface`, `gltf_pbr` and the
   Disney shaders (`disney_principled`, `disney_brdf_2012`, `disney_bsdf_2015`; untested), all mapped
-  to the Principled BSDF.
+  to the Principled BSDF. The `standard_surface` and `open_pbr_surface` `transmission_color` tints
+  every interface, as their graphs and Karma do, so a closed object transmits it squared; a thin-walled
+  surface tints it once per crossing. The Principled BSDF has one base color, so a partly transmissive
+  surface mixes the squared color into it by the transmission weight.
 - About 100 nodes of the MaterialX standard and PBR libraries: images (`image`, with UDIM file
   names), math (add, multiply, mix, clamp, power, dot, cross product, normalize, transforms,
   comparisons, ...), noise (`noise2d/3d`, `fractal2d/3d`, `cellnoise2d/3d`, `worleynoise2d/3d`),

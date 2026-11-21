@@ -279,13 +279,15 @@ it into a Cycles shader graph.
   (`kma_tangentrotate`) as Vector Rotate; Karma Camera Falloff (its ray direction and normal);
   Karma Curvature (`kma_curvature`) from two Ambient Occlusion nodes of the object itself within
   Max Distance, one outside the surface (Concave) and one inside it (Convex), each times its
-  scale, clamped to 0..1 and with Houdini's bias; Curvature is Convex - Concave, mapped to 0..1
-  (flat 0.5) unless Space is -1 to 1.
+  scale, clamped to 0..1 and with Houdini's bias (kept just inside 0..1); Curvature is Convex -
+  Concave, mapped to 0..1 (flat 0.5) unless Space is -1 to 1. A Max Distance of 0 or less is flat.
 - Karma Material Properties (untested): of the Karma Material Properties node (`karma:<property>`
   inputs that the Material Library LOP authors on the surface shader), Efficient Emissive Sampling
   sets the Emission Sampling (No: None, Yes: Front and Back, Auto: Auto) and Volume Step Rate the
   volume Step Rate (1 / Karma's rate: Karma's is samples per voxel, Cycles' is voxels per step, and
-  Cycles only uses it with Biased volumes). The `config:cycles:` settings win over them. The other
+  Cycles only uses it with Biased volumes). An invalid value (Efficient Emissive Sampling other
+  than 0, 1 or 2, a rate of 0 or less) is ignored with a warning. The `config:cycles:` settings win
+  over them, and the surface shader's properties over those of the volume shader. The other
   properties have no per-material Cycles setting and are ignored with a warning: the sampling
   qualities, light sampling quality and diffuse/specular multipliers, the limits (Cycles' bounce
   limits are global, see the render settings), uniform volume, LPE tag, MtlX image width and blur,

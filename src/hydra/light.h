@@ -13,7 +13,9 @@
 #include <pxr/imaging/hd/changeTracker.h>
 #include <pxr/imaging/hd/dataSource.h>
 #include <pxr/imaging/hd/light.h>
+#include <pxr/usd/sdf/path.h>
 
+#include <map>
 #include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -52,6 +54,18 @@ class HdCyclesLightInstances {
   PXR_NS::HdChangeTracker *_tracker = nullptr;
 };
 
+/* A Karma light filter of a light (kma_lfilter_gobo or kma_lfilter_gel, "light:filters"). */
+struct HdCyclesLightFilter {
+  PXR_NS::SdfPath path;
+  PXR_NS::TfToken id;
+  /* Authored values over the schema defaults. */
+  std::map<PXR_NS::TfToken, PXR_NS::VtValue> params;
+  /* Connected inputs: upstream node and output. */
+  std::map<PXR_NS::TfToken, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> links;
+  /* Material network of the filter and its prim, for the connected inputs. */
+  PXR_NS::HdContainerDataSourceHandle network, primDs;
+};
+
 class HdCyclesLight final : public PXR_NS::HdLight {
  public:
   HdCyclesLight(const PXR_NS::SdfPath &sprimId, const PXR_NS::TfToken &lightType);
@@ -84,6 +98,7 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   float _worldExposure = 0.0f;
   float _worldSaturation = 1.0f;
   float _worldRotation = 0.0f;
+  std::vector<HdCyclesLightFilter> _filters;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

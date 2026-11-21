@@ -317,7 +317,8 @@ ccl_device_inline void dielectric_stack_setup_surface(KernelGlobals kg,
   }
 
   /* The highest priority medium other than this surface's own is on its other side: the one the
-   * path is in when entering, the one it gets into when leaving. */
+   * path is in when entering, the one it gets into when leaving. Media of the same priority do
+   * not nest (as in Karma): overlapping glass objects refract at each surface. */
   int active_priority = 0;
   float active_ior = 1.0f;
   for (int i = 0; i < MAX_DIELECTRIC_STACK_SIZE; i++) {
@@ -332,7 +333,7 @@ ccl_device_inline void dielectric_stack_setup_surface(KernelGlobals kg,
     }
     const int entry_priority = dielectric_priority(
         kg, INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, object), shader);
-    if (entry_priority > active_priority) {
+    if (entry_priority > active_priority && entry_priority != priority) {
       active_priority = entry_priority;
       active_ior = INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, ior);
     }

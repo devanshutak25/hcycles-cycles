@@ -251,7 +251,9 @@ it into a Cycles shader graph.
   `geompropvalue`, `geomcolor`, position, normal, tangent, bitangent, `time`), normal maps and
   height to normal, and closures (`dielectric_bsdf`, `conductor_bsdf`, `generalized_schlick_bsdf`,
   `subsurface_bsdf`, `sheen_bsdf`, `burley_diffuse_bsdf`, `translucent_bsdf`, `uniform_edf`,
-  `surface`, `surface_unlit`, `displacement`), hair (`chiang_hair_bsdf` as the Principled Hair BSDF
+  `surface`, `surface_unlit`, `displacement`), `artistic_ior` (reflectivity and edge color to the
+  complex IOR, used by the artistic Fresnel mode of Lama Conductor and Lama Dielectric; untested),
+  hair (`chiang_hair_bsdf` as the Principled Hair BSDF
   with the Chiang model, `chiang_hair_roughness`, `chiang_hair_absorption_from_color`,
   `deon_hair_absorption_from_melanin`), and volumes (`volumematerial`, `volume`,
   `anisotropic_vdf` and `absorption_vdf` as Cycles' Volume Coefficients, with `uniform_edf` as

@@ -231,26 +231,31 @@ node and UsdPrimvarReader to an Attribute node. The results match Karma within a
 | `scale`, `bias` | Applied to the outputs (for example to unpack normal maps), only when authored as values; connected scale or bias inputs are ignored |
 | `fallback` | Color for missing files and UDIM tiles (black by default, like Karma), and for geometry without the primvar of a primvar reader |
 | `rgb`, `a` | Color with associated alpha, and the file's alpha, as in Karma (see [Image alpha](#image-alpha)) |
+| r, g, b outputs | Luminance of the texture, not the single channels |
+| `UsdTransform2d` | Mapping node (Point): `in` times `scale`, rotated counterclockwise by `rotation` degrees, both about the UV origin (0, 0), plus `translation` (untested). Connected `rotation`, `scale` and `translation` are ignored with a warning: their authored values are used |
 
 ### Image alpha
 
 UsdUVTexture and the MaterialX image nodes (`image`, `tiledimage`, the hex tiled images) return the
-color with associated (premultiplied) alpha, as Karma does, whether the alpha output is used or not:
+color with associated (premultiplied) alpha, as Karma does, whether the alpha output is used or not.
+The alpha output is the file's alpha.
 
-- Files with associated alpha (EXR, float TIFF) are read as stored, as are Houdini's `.rat` and
-  `op:` images.
-- Files with straight alpha (PNG, TGA, straight TIFF) are premultiplied in linear space: the color
-  space conversion first, then times alpha. The alpha output is the file's alpha.
+- Files with straight alpha (PNG, TGA, straight TIFF) are premultiplied per texel in linear space
+  when the image is loaded: the color space conversion first, then times alpha, before any filtering
+  or mipmaps, so hard alpha edges (cutouts) have no colored fringe. 8- and 16-bit files with straight
+  alpha are then stored as half float (twice the memory of an 8-bit RGBA image).
+- Files with associated alpha (EXR, associated TIFF, Houdini's `.rat` and `op:` images) are converted
+  as stored, without unpremultiplying first, as Karma does for `.rat` and sRGB-tagged EXR files. So an
+  8-bit `.rat` (premultiplied in its sRGB encoding) reads darker at alpha < 1 than with Cycles'
+  Automatic alpha.
 
-The delegate reads the file header when it translates the material to know which kind it is (for a
-UDIM set, the first tile, 1001). The Cycles Image Texture node of Cycles shader networks keeps
-Blender's behavior: its Alpha Type setting, where `Automatic` premultiplies 8-bit files in their sRGB
-encoding and unpremultiplies the color when the Alpha output is connected.
+These nodes use the Cycles alpha type `auto_scene_linear`. The Cycles Image Texture node of Cycles
+shader networks and the light textures (rect light, dome) keep Blender's Automatic alpha, where 8-bit
+files are premultiplied in their sRGB encoding and the color is unpremultiplied when the Alpha output
+is connected. A file that is read by both kinds is loaded twice, once per alpha type.
 
 Not like Karma: data images (MaterialX `vector`/`float` outputs, or the `raw` color space) with
 straight alpha are read unpremultiplied; Karma premultiplies 8-bit ones in their sRGB encoding.
-| r, g, b outputs | Luminance of the texture, not the single channels |
-| `UsdTransform2d` | Mapping node (Point): `in` times `scale`, rotated counterclockwise by `rotation` degrees, both about the UV origin (0, 0), plus `translation` (untested). Connected `rotation`, `scale` and `translation` are ignored with a warning: their authored values are used |
 
 ## MaterialX and Karma materials
 

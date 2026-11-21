@@ -20,7 +20,7 @@ const PXR_NS::TfTokenVector &MaterialXRenderContexts();
  * ("kma_ao", ...), that HdMtlx translates with the definitions of the delegate. */
 bool IsMaterialXNodeId(const std::string &id);
 
-/* Whether the terminals of a network connect to MaterialX nodes ("ND_..." node ids). */
+/* Whether all terminals of a network connect to MaterialX nodes (IsMaterialXNodeId). */
 bool IsMaterialXNetwork(const PXR_NS::HdMaterialNetworkSchema &network);
 
 /* Translate a MaterialX material network (shader nodes with MaterialX node definition ids, like

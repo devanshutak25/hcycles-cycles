@@ -279,7 +279,7 @@ it into a Cycles shader graph.
   (`kma_tangentrotate`) as Vector Rotate; Karma Camera Falloff (its ray direction and normal);
   Karma Curvature (`kma_curvature`) from two Ambient Occlusion nodes of the object itself within
   Max Distance, one outside the surface (Concave) and one inside it (Convex), each times its
-  scale, clamped to 0..1 and with Houdini's bias (kept just inside 0..1); Curvature is Convex -
+  scale, clamped to 0..1 and with Houdini's `bias()` (the bias kept just inside 0..1); Curvature is Convex -
   Concave, mapped to 0..1 (flat 0.5) unless Space is -1 to 1. A Max Distance of 0 or less is flat.
 - Karma Material Properties (untested): of the Karma Material Properties node (`karma:<property>`
   inputs that the Material Library LOP authors on the surface shader), Efficient Emissive Sampling

@@ -151,9 +151,8 @@ These are the open limits of the current version that affect users.
 - UsdPreviewSurface: `occlusion` is not translated; `opacityMode` is ignored; `ior` is ignored in the
   specular workflow; UsdUVTexture scale and bias only apply when authored as values; its r, g and b
   outputs are the luminance; UsdTransform2d uses only authored values (connected inputs are ignored).
-- MaterialX: Cycles' noise instead of MaterialX's noise patterns, approximated OpenPBR coat, layering
-  from fitted albedos, no matrix nodes, hex tiling, some compositing nodes or volume materials. Editing a
-  parameter rebuilds the whole shader.
+- MaterialX: approximated OpenPBR coat, layering from fitted albedos, unfiltered hex tiling; some
+  compositing nodes and volume materials are not supported. Editing a parameter rebuilds the whole shader.
 - Copernicus (`op:`) textures follow COP changes in the viewport (*untested*); husk renders of USD
   files cannot read them.
 - Ramps: Houdini's monotone cubic keys approximate Blender's curve handles; Min X and Max X stay

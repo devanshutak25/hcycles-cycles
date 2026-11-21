@@ -376,7 +376,20 @@ it into a Cycles shader graph.
   vector math nodes that Cycles folds when they are constant; a matrix cannot be read from a primvar. Karma
   22.0.429 renders `divide`, `subtract` of a float and the `vector2` `transformmatrix` differently from
   MaterialX's GLSL and OSL code, which the delegate follows.
-- Hex tiling (`hextiledimage`) is rendered as a plain image, and arrays (`arrayappend`) are not supported.
+- Hex tiling (untested): MtlX Hex Tiled Image (`hextiledimage`, color3 and color4) and MtlX Hex
+  Tiled Normal Map (`hextilednormalmap`) follow MaterialX's code as Karma runs it (the same tiles,
+  rotations, scales, offsets and luminance blend; the normal map blends the surface gradients of
+  the 3 normals). Karma Hex Tiled Texture (`kma_color_hextiling`, `kma_normalmap_hextiling`, both
+  signatures) and Karma Hex Tiled Triplanar (`kma_hextiled_triplanar_color/normal`) follow
+  Houdini's viewport port of Karma's code (its own grid, cell noise and contrast curve; its normal
+  map blends the normals linearly, unnormalized, scaled by Height) and the triplanar node graphs
+  Karma runs. The 3 lookups of each tile sample the full resolution texture without filtering
+  (no mip map level from ray differentials), so distant hex tiled textures alias. Not verified
+  against Karma: a connected tangent (taken negated, as in Houdini's port), the Direction input
+  (its angle is computed in an orthonormal shading frame), the object space normal map, and the
+  tangents of the triplanar normal map planes. Without a texture file the MaterialX nodes output
+  their `default`, Karma's color 0 and the unchanged normal.
+- Arrays (`arrayappend`) are not supported.
   Unsupported nodes output zero (an unsupported matrix node outputs the identity) and print a warning. A
   matrix value that does not parse is also read as the identity, with a warning.
 - Editing any parameter of a MaterialX material rebuilds the whole Cycles shader.

@@ -1426,8 +1426,18 @@ void HdCyclesMaterial::UpdateConnections(
       continue;
     }
 
+    /* Karma's AOVs (kma_aov): an input "aov:<name>" of the surface shader (a kma_hair) is
+     * written to that AOV, as a color and as a value for the pass type. */
+    OutputAOVNode *aov = nullptr;
+    if (TfStringStartsWith(dstSocketName.GetString(), "aov:")) {
+      aov = shaderGraph->create_node<OutputAOVNode>();
+      aov->set_name(ustring(dstSocketName.GetString().substr(4)));
+    }
+
     const UsdToCyclesMapping *inputMapping = nodeDesc.mapping;
-    if (inputMapping && !inputMapping->isInputUsed(dstSocketName, nodeSchema.GetParameters())) {
+    if (!aov && inputMapping &&
+        !inputMapping->isInputUsed(dstSocketName, nodeSchema.GetParameters()))
+    {
       continue;
     }
     const std::string inputName = inputMapping ?
@@ -1435,7 +1445,7 @@ void HdCyclesMaterial::UpdateConnections(
                                       dstSocketName.GetString();
 
     /* Find the input to connect to on the passed in node. */
-    ShaderInput *input = FindInput(nodeDesc.node, inputName);
+    ShaderInput *input = aov ? aov->input("Color") : FindInput(nodeDesc.node, inputName);
 
     if (!input) {
       if (inputMapping) {
@@ -1485,6 +1495,11 @@ void HdCyclesMaterial::UpdateConnections(
         linkOther(
             connSchema.GetUpstreamNodePath()->GetTypedValue(0.0f), upstreamOutputName, input))
     {
+      if (aov) {
+        linkOther(connSchema.GetUpstreamNodePath()->GetTypedValue(0.0f),
+                  upstreamOutputName,
+                  aov->input("Value"));
+      }
       continue;
     }
     if (srcNodeIt == _nodes.end()) {
@@ -1515,6 +1530,9 @@ void HdCyclesMaterial::UpdateConnections(
     }
 
     shaderGraph->connect(output, input);
+    if (aov) {
+      shaderGraph->connect(output, aov->input("Value"));
+    }
   }
 }
 

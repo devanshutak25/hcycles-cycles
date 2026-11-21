@@ -746,6 +746,16 @@ class UsdToCyclesTransform2d : public UsdToCyclesMapping {
   }
 };
 
+/* True the first time for a key, process-wide: warnings once, not on every rebuild of a
+ * material. */
+static bool FirstWarning(const std::string &key)
+{
+  static thread_mutex mutex;
+  static std::set<std::string> warned;
+  const std::lock_guard<thread_mutex> lock(mutex);
+  return warned.insert(key).second;
+}
+
 /* Karma Hair (kma_hair, Chiang et al.) as the Chiang Principled Hair BSDF with melanin, with
  * Karma's defaults. Base Color is a dye like the Principled Hair Tint, Base darkens it, Thickness
  * Scale scales the absorption, Diffuse mixes in a Diffuse BSDF and Tint weights the result.
@@ -797,7 +807,9 @@ class UsdToCyclesKarmaHair : public UsdToCyclesMapping {
         graph->connect(link, hair->input("Radial Roughness"));
       }
     }
-    if (GetParameter(params, CyclesMaterialTokens->roughness_advanced, 0) != 0) {
+    if (GetParameter(params, CyclesMaterialTokens->roughness_advanced, 0) != 0 &&
+        FirstWarning("kma_hair.roughness_advanced"))
+    {
       TF_WARN("Karma Hair TT and TRT roughness scales are fixed at 0.25 and 4 in Cycles");
     }
 
@@ -901,11 +913,15 @@ class UsdToCyclesKarmaFur : public UsdToCyclesKarmaHair {
                            param(CyclesMaterialTokens->medulla_opacity, 1.0f);
     for (const char *name : {"cuticle_reflectance", "cortex_blendN", "medulla_blendN"}) {
       const float fallback = string(name) == "cuticle_reflectance" ? 1.0f : 0.0f;
-      if (GetParameter(params, TfToken(name), fallback) != fallback) {
+      if (GetParameter(params, TfToken(name), fallback) != fallback &&
+          FirstWarning(string("kma_fur.") + name))
+      {
         TF_WARN("Karma Fur input '%s' is not supported in Cycles and is ignored", name);
       }
     }
-    if (GetParameter(params, TfToken("color_R2"), GfVec3f(0.0f)) != GfVec3f(0.0f)) {
+    if (GetParameter(params, TfToken("color_R2"), GfVec3f(0.0f)) != GfVec3f(0.0f) &&
+        FirstWarning("kma_fur.color_R2"))
+    {
       TF_WARN("Karma Fur extra R lobe (color_R2) is not supported in Cycles and is ignored");
     }
     if (fraction <= 0.0f) {
@@ -1183,6 +1199,11 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
       const HdSampledDataSourceHandle ds = params.Get(name).GetValue();
       const VtValue value = ds ? ds->GetValue(0.0f) : VtValue();
       const std::string property = name.GetString().substr(6);
+      if (value.IsEmpty() && (property == "treat_as_lightsource" || property == "volumesteprate"))
+      {
+        warn(property + ":connected", name, "a connection is not supported");
+        continue;
+      }
       if (property == "treat_as_lightsource") {
         /* Efficient Emission Sampling: No, Yes (as a light, both sides), Auto. */
         static const char *const methods[] = {"none", "front_back", "auto"};
@@ -1762,16 +1783,16 @@ void HdCyclesMaterial::UpdateConnections(
     if (!aov && inputMapping &&
         !inputMapping->isInputUsed(dstSocketName, nodeSchema.GetParameters()))
     {
-      /* UsdTransform2d reads rotation, scale and translation as values only (finalize()), and
-       * UsdPreviewSurface its useSpecularWorkflow (isSpecularWorkflow()). */
+      /* UsdTransform2d reads rotation, scale and translation as values only (finalize()),
+       * UsdPreviewSurface its useSpecularWorkflow (isSpecularWorkflow()) and Karma Fur its
+       * medulla and wetness inputs (medulla(), wetness()). */
       if (nodeDesc.node->type->name == "mapping" ||
-          dstSocketName == CyclesMaterialTokens->useSpecularWorkflow)
+          dstSocketName == CyclesMaterialTokens->useSpecularWorkflow ||
+          TfStringStartsWith(dstSocketName.GetString(), "medulla_") ||
+          TfStringStartsWith(dstSocketName.GetString(), "wetness"))
       {
         /* Once per node and input, not on every rebuild of the material. */
-        static thread_mutex mutex;
-        static std::set<string> warned;
-        const std::lock_guard<thread_mutex> lock(mutex);
-        if (warned.insert(nodePath.GetString() + "." + dstSocketName.GetString()).second) {
+        if (FirstWarning(nodePath.GetString() + "." + dstSocketName.GetString())) {
           TF_WARN("Connection to '%s.%s' is not supported: its authored value is used",
                   nodePath.GetText(),
                   dstSocketName.GetText());
@@ -2118,13 +2139,29 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
      * Builder with a Karma Hair surface). */
     const auto nameIt = nodeNames.find(upstreamNodePath);
     if (nameIt != nodeNames.end() && materialXNodes.count(nameIt->second)) {
-      const char *graphInput = terminalName == HdMaterialTerminalTokens->surface ? "Surface" :
-                               terminalName == HdMaterialTerminalTokens->displacement ?
-                                                                                   "Displacement" :
-                               terminalName == HdMaterialTerminalTokens->volume ? "Volume" :
-                                                                                  nullptr;
-      if (graphInput) {
-        linkMaterialX(nameIt->second, upstreamOutputName, graph->output()->input(graphInput));
+      const char *graphInput =
+          terminalName == HdMaterialTerminalTokens->surface ||
+                  terminalName == CyclesMaterialTokens->cyclesSurface ?
+              "Surface" :
+          terminalName == HdMaterialTerminalTokens->displacement ||
+                  terminalName == CyclesMaterialTokens->cyclesDisplacement ?
+              "Displacement" :
+          terminalName == HdMaterialTerminalTokens->volume ||
+                  terminalName == CyclesMaterialTokens->cyclesVolume ?
+              "Volume" :
+              nullptr;
+      if (!graphInput) {
+        TF_WARN("Material %s: MaterialX node on the terminal '%s' is not supported",
+                materialId.GetText(),
+                terminalName.GetText());
+      }
+      else if (!linkMaterialX(
+                   nameIt->second, upstreamOutputName, graph->output()->input(graphInput)))
+      {
+        TF_WARN("Material %s: the MaterialX %s '%s' could not be translated",
+                materialId.GetText(),
+                terminalName.GetText(),
+                nameIt->second.GetText());
       }
       continue;
     }

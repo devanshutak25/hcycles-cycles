@@ -180,6 +180,16 @@ class Translator {
     return v.kind != Kind::None;
   }
 
+  /* Karma's AOVs (kma_aov): the inputs "aov:<name>" of a surface shader node. */
+  void OutputAovInputs(const mx::NodePtr &node)
+  {
+    for (const mx::InputPtr &input : node->getInputs()) {
+      if (TfStringStartsWith(input->getName(), "aov:")) {
+        OutputAov(input->getName().substr(4), Input(node, input->getName(), nullptr));
+      }
+    }
+  }
+
  private:
   /* Expansion of a node defined by a node graph: interface inputs of the graph resolve to the
    * inputs of the node, in the scope of the node. */
@@ -309,6 +319,15 @@ class Translator {
       default:
         break;
     }
+  }
+
+  /* Write a value to a shader AOV, as a color and as a value for the pass type. */
+  void OutputAov(const std::string &name, const Val &v)
+  {
+    ShaderNode *aov = Create("aov_output");
+    SetString(aov, "name", name);
+    Link(Cast(v, Kind::Vec3), In(aov, "Color"));
+    Link(Cast(v, Kind::Float), In(aov, "Value"));
   }
 
   /* Link unless the value is the default geometric property, that Cycles uses already. */
@@ -901,13 +920,17 @@ class Translator {
       return VMath("length", input("in"), Const(0.0f), Const(0.0f), true);
     }
     if (category == "dot") {
-      /* Karma's ray data, read by Houdini's kma_camerafalloff node graph. */
+      /* Notes of Karma: ray data, read by Houdini's kma_camerafalloff node graph, and AOVs. */
       const std::string note = input("note").str;
       if (note == "ray:direction") {
         return Scale(Geometry("Incoming"), Const(-1.0f));
       }
       if (note == "ray:hitN") {
         return Geometry("Normal");
+      }
+      /* Karma's legacy AOV node (kma_aov 1.0) passes its input through. */
+      if (TfStringStartsWith(note, "aov:")) {
+        OutputAov(note.substr(4), input("in"));
       }
       return input("in");
     }
@@ -2388,6 +2411,7 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
 
     Translator translator(graph.get(), doc, materialId);
     const Val result = translator.Eval(node, "out");
+    translator.OutputAovInputs(node);
     if (result.out) {
       graph->connect(result.out, graph->output()->input(graphInput));
       anyLinked = true;

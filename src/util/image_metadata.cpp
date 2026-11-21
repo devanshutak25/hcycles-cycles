@@ -127,6 +127,15 @@ void ImageMetaData::finalize(const ImageAlphaType alpha_type)
   /* Convert used specified color spaces to one we know how to handle. */
   colorspace = ColorSpaceManager::detect_known_colorspace(
       colorspace, colorspace_file_hint.c_str(), colorspace_file_format, is_float());
+  /* A Blender tx file is stored as make_tx tagged it: half and float files as scene linear (or
+   * scene linear sRGB). Byte files (TIFF) can not keep the tag, they are as the image would be
+   * loaded: sRGB compressed or not by the color space. */
+  if (!tile_need_conform && !ColorSpaceManager::colorspace_is_data(colorspace) &&
+      (colorspace_file_hint == u_colorspace_scene_linear.string() ||
+       colorspace_file_hint == u_colorspace_scene_linear_srgb.string()))
+  {
+    colorspace = ustring(colorspace_file_hint);
+  }
 
   /* Convert the colors as stored, like OpenImageIO texture lookups do for associated alpha too,
    * then associate unassociated alpha in scene linear. Not for Blender tx files, which are
@@ -136,9 +145,9 @@ void ImageMetaData::finalize(const ImageAlphaType alpha_type)
                                   !ColorSpaceManager::colorspace_is_data(colorspace);
   associate_alpha_scene_linear = scene_linear_alpha && is_unassociated_alpha;
   /* Premultiplied colors can not be stored sRGB encoded: decode on load, to half float like
-   * other conversions. Whatever the channels and alpha, so that plain files, the tx files
-   * (which lost them) and all UDIM tiles agree. */
-  const bool decode_srgb = alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR &&
+   * other conversions. Whatever the channels and alpha, so that plain files and all UDIM tiles
+   * agree. Not tx files, which are stored converted. */
+  const bool decode_srgb = alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR && tile_need_conform &&
                            colorspace == u_colorspace_scene_linear_srgb;
 
   if ((colorspace == u_colorspace_scene_linear && !associate_alpha_scene_linear) ||

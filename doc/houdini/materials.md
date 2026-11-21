@@ -221,7 +221,8 @@ node and UsdPrimvarReader to an Attribute node. The results match Karma within a
 | `clearcoat`, `clearcoatRoughness` | Coat Weight, Coat Roughness (USD's default 0.01) |
 | `opacity`, `opacityThreshold` | Alpha; an opacityThreshold above 0 makes a cutout |
 | `normal` | Tangent space normal, through a Normal Map node |
-| `occlusion`, `displacement` | Not translated |
+| `displacement` | Displacement node in object space: Height = displacement, Midlevel 0, Scale 1. How it is used follows the material's Displacement setting (Bump Only by default) |
+| `occlusion` | Not translated |
 
 | UsdUVTexture / UsdPrimvarReader | Cycles translation |
 |---|---|

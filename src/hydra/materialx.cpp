@@ -1894,6 +1894,185 @@ class Translator {
   }
 };
 
+/* Node definitions of Karma's pattern nodes (Houdini's kma_* VOPs), named like their Hydra node
+ * ids, so that HdMtlx keeps the nodes and the Translator maps them. Karma implements them
+ * natively, so they have no implementation. Inputs are from their Sdr entries; unconnected
+ * normals and tangents are the shading normal and tangent, as in Karma. */
+const char *const kKarmaDefinitions = R"(<?xml version="1.0"?>
+<materialx version="1.39">
+  <nodedef name="kma_ao" node="kma_ao" nodegroup="karma">
+    <input name="nN" type="vector3" defaultgeomprop="Nworld" />
+    <input name="samples" type="integer" value="4" />
+    <input name="coneangle" type="float" value="90" />
+    <input name="maxdistance" type="float" value="1e38" />
+    <input name="traceset" type="string" value="*" />
+    <input name="frontface" type="integer" value="1" />
+    <output name="visibility" type="float" />
+  </nodedef>
+  <nodedef name="kma_roundededge" node="kma_roundededge" nodegroup="karma">
+    <input name="nN" type="vector3" defaultgeomprop="Nworld" />
+    <input name="mode" type="integer" value="0" />
+    <input name="samples" type="integer" value="4" />
+    <input name="radius" type="float" value="0.01" />
+    <input name="cuspangle" type="float" value="30" />
+    <input name="scope" type="string" value="scope:self" />
+    <output name="roundN" type="vector3" />
+    <output name="roundMask" type="float" />
+  </nodedef>
+  <nodedef name="kma_distance" node="kma_distance" nodegroup="karma">
+    <input name="mode" type="integer" value="0" />
+    <input name="nN" type="vector3" defaultgeomprop="Nworld" />
+    <input name="samples" type="integer" value="16" />
+    <input name="coneangle" type="float" value="90" />
+    <input name="maxdistance" type="float" value="1" />
+    <input name="traceset" type="string" value="*" />
+    <input name="frontface" type="integer" value="1" />
+    <input name="objectspace" type="integer" value="0" />
+    <input name="normalize" type="integer" value="1" />
+    <output name="dist" type="float" />
+    <output name="dir" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_melanin" node="kma_melanin" nodegroup="karma">
+    <input name="melanin" type="float" value="0" />
+    <input name="redness" type="float" value="0" />
+    <input name="pheomelanin" type="float" value="0" />
+    <input name="scale" type="float" value="1" />
+    <input name="mode" type="integer" value="0" />
+    <output name="color" type="color3" />
+    <output name="absorp" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_tangentrotate" node="kma_tangentrotate" nodegroup="karma">
+    <input name="amount" type="float" value="0" />
+    <input name="tangent" type="vector3" defaultgeomprop="Tworld" />
+    <input name="axis" type="vector3" defaultgeomprop="Nworld" />
+    <output name="out" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_rayswitch_float" node="kma_rayswitch" nodegroup="karma">
+    <input name="camera" type="float" value="1" />
+    <input name="diffuse" type="float" value="1" />
+    <input name="glossy_reflection" type="float" value="1" />
+    <input name="sss" type="float" value="1" />
+    <input name="glossy_transmission" type="float" value="1" />
+    <input name="volume" type="float" value="1" />
+    <input name="shadow" type="float" value="1" />
+    <output name="result" type="float" />
+    <output name="raytype" type="integer" />
+  </nodedef>
+  <nodedef name="kma_rayswitch_color" node="kma_rayswitch" nodegroup="karma">
+    <input name="camera" type="color3" value="1, 1, 1" />
+    <input name="diffuse" type="color3" value="1, 1, 1" />
+    <input name="glossy_reflection" type="color3" value="1, 1, 1" />
+    <input name="sss" type="color3" value="1, 1, 1" />
+    <input name="glossy_transmission" type="color3" value="1, 1, 1" />
+    <input name="volume" type="color3" value="1, 1, 1" />
+    <input name="shadow" type="color3" value="1, 1, 1" />
+    <output name="result" type="color3" />
+    <output name="raytype" type="integer" />
+  </nodedef>
+  <nodedef name="kma_voronoinoise2d_float" node="kma_voronoinoise2d" nodegroup="karma">
+    <input name="texcoord" type="vector2" value="0, 0" />
+    <input name="jitter" type="float" value="1" />
+    <input name="metric" type="integer" value="0" />
+    <input name="freq" type="vector2" value="1, 1" />
+    <input name="offset" type="vector2" value="0, 0" />
+    <output name="distance" type="float" />
+    <output name="p1" type="vector2" />
+    <output name="p2" type="vector2" />
+    <output name="p3" type="vector2" />
+  </nodedef>
+  <nodedef name="kma_voronoinoise2d_vector2" node="kma_voronoinoise2d" nodegroup="karma">
+    <input name="texcoord" type="vector2" value="0, 0" />
+    <input name="jitter" type="float" value="1" />
+    <input name="metric" type="integer" value="0" />
+    <input name="freq" type="vector2" value="1, 1" />
+    <input name="offset" type="vector2" value="0, 0" />
+    <output name="distance" type="vector2" />
+    <output name="p1" type="vector2" />
+    <output name="p2" type="vector2" />
+    <output name="p3" type="vector2" />
+  </nodedef>
+  <nodedef name="kma_voronoinoise2d_vector3" node="kma_voronoinoise2d" nodegroup="karma">
+    <input name="texcoord" type="vector2" value="0, 0" />
+    <input name="jitter" type="float" value="1" />
+    <input name="metric" type="integer" value="0" />
+    <input name="freq" type="vector2" value="1, 1" />
+    <input name="offset" type="vector2" value="0, 0" />
+    <output name="distance" type="vector3" />
+    <output name="p1" type="vector2" />
+    <output name="p2" type="vector2" />
+    <output name="p3" type="vector2" />
+  </nodedef>
+  <nodedef name="kma_voronoinoise3d_float" node="kma_voronoinoise3d" nodegroup="karma">
+    <input name="position" type="vector3" value="0, 0, 0" />
+    <input name="jitter" type="float" value="1" />
+    <input name="metric" type="integer" value="0" />
+    <input name="freq" type="vector3" value="1, 1, 1" />
+    <input name="offset" type="vector3" value="0, 0, 0" />
+    <output name="distance" type="float" />
+    <output name="p1" type="vector3" />
+    <output name="p2" type="vector3" />
+    <output name="p3" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_voronoinoise3d_vector2" node="kma_voronoinoise3d" nodegroup="karma">
+    <input name="position" type="vector3" value="0, 0, 0" />
+    <input name="jitter" type="float" value="1" />
+    <input name="metric" type="integer" value="0" />
+    <input name="freq" type="vector3" value="1, 1, 1" />
+    <input name="offset" type="vector3" value="0, 0, 0" />
+    <output name="distance" type="vector2" />
+    <output name="p1" type="vector3" />
+    <output name="p2" type="vector3" />
+    <output name="p3" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_voronoinoise3d_vector3" node="kma_voronoinoise3d" nodegroup="karma">
+    <input name="position" type="vector3" value="0, 0, 0" />
+    <input name="jitter" type="float" value="1" />
+    <input name="metric" type="integer" value="0" />
+    <input name="freq" type="vector3" value="1, 1, 1" />
+    <input name="offset" type="vector3" value="0, 0, 0" />
+    <output name="distance" type="vector3" />
+    <output name="p1" type="vector3" />
+    <output name="p2" type="vector3" />
+    <output name="p3" type="vector3" />
+  </nodedef>
+</materialx>
+)";
+
+/* Karma's node definitions (kKarmaDefinitions), nothing if they could not be read. */
+const mx::DocumentPtr &KarmaDefinitions()
+{
+  static const mx::DocumentPtr karma = [] {
+    mx::DocumentPtr doc = mx::createDocument();
+    try {
+      mx::readFromXmlString(doc, kKarmaDefinitions);
+    }
+    catch (const mx::Exception &e) {
+      TF_CODING_ERROR("Could not read the Karma MaterialX node definitions: %s", e.what());
+      return mx::DocumentPtr();
+    }
+    /* Not printed in the HD_CYCLES_MTLX_DEBUG documents, like the libraries from files. */
+    doc->setSourceUri("hdCycles Karma definitions");
+    return doc;
+  }();
+  return karma;
+}
+
+/* The standard MaterialX libraries with Karma's node definitions. */
+const mx::DocumentPtr &Libraries()
+{
+  static const mx::DocumentPtr libraries = []() -> mx::DocumentPtr {
+    const mx::DocumentPtr &stdLibraries = HdMtlxStdLibraries();
+    if (!stdLibraries || !KarmaDefinitions()) {
+      return stdLibraries;
+    }
+    mx::DocumentPtr doc = mx::createDocument();
+    doc->importLibrary(stdLibraries);
+    doc->importLibrary(KarmaDefinitions());
+    return doc;
+  }();
+  return libraries;
+}
+
 /* The node of the document that the terminal connects to. */
 mx::NodePtr FindTerminalNode(const mx::DocumentPtr &doc, const std::string &name)
 {
@@ -1962,6 +2141,12 @@ const TfTokenVector &MaterialXRenderContexts()
   return contexts;
 }
 
+bool IsMaterialXNodeId(const std::string &id)
+{
+  return TfStringStartsWith(id, "ND_") ||
+         (KarmaDefinitions() && KarmaDefinitions()->getNodeDef(id) != nullptr);
+}
+
 bool IsMaterialXNetwork(const HdMaterialNetworkSchema &network)
 {
   HdMaterialNodeContainerSchema nodes = network.GetNodes();
@@ -1985,7 +2170,7 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
                                                   const HdMaterialNetworkSchema &network,
                                                   const HdContainerDataSourceHandle &primContainer)
 {
-  const mx::DocumentPtr &libraries = HdMtlxStdLibraries();
+  const mx::DocumentPtr &libraries = Libraries();
   if (!libraries) {
     TF_WARN("MaterialX libraries not found, can not translate %s", materialId.GetText());
     return nullptr;
@@ -2050,7 +2235,7 @@ bool LinkMaterialXNode(ShaderGraph *graph,
                        ShaderInput *input,
                        std::shared_ptr<MaterialXLinkCache> &cache)
 {
-  const mx::DocumentPtr &libraries = HdMtlxStdLibraries();
+  const mx::DocumentPtr &libraries = Libraries();
   if (!libraries) {
     return false;
   }

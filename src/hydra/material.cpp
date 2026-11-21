@@ -1550,7 +1550,12 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
       const std::string &nodeTypeId = nodeTypeIdToken.GetString();
       /* MaterialX nodes in a network of other nodes (a kma_hair in a Karma Material Builder)
        * are translated where they are linked. */
-      if (nodeTypeId.starts_with("ND_")) {
+#ifdef WITH_HYDRA_MATERIALX
+      const bool isMaterialX = IsMaterialXNodeId(nodeTypeId);
+#else
+      const bool isMaterialX = nodeTypeId.starts_with("ND_");
+#endif
+      if (isMaterialX) {
         materialXNodes.insert(nodeName);
         continue;
       }

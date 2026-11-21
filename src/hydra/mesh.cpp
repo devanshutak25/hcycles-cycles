@@ -319,7 +319,11 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
-  const HdInterpolation interpolation = ReadPrimvarInterpolation(primvars, HdTokens->normals);
+  /* Subdivision schemes ignore authored normals (also at refine level 0, where Karma renders the
+   * smooth limit surface). */
+  const HdInterpolation interpolation = _topology.GetScheme() == PxOsdOpenSubdivTokens->none ?
+                                            ReadPrimvarInterpolation(primvars, HdTokens->normals) :
+                                            HdInterpolationCount;
   /* Uniform normals are the faces' own (Cycles computes them in the kernel): flat faces. */
   const bool smooth = !_flatShading && interpolation != HdInterpolationUniform;
   if (std::ranges::any_of(_geom->get_smooth(), [&](const bool s) { return s != smooth; })) {

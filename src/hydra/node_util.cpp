@@ -4,11 +4,14 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/node_util.h"
+#include "scene/shader_graph.h"
+#include "scene/shader_nodes.h"
 #include "util/transform.h"
 
 #include <pxr/base/gf/matrix3d.h>
 #include <pxr/base/gf/matrix3f.h>
 #include <pxr/base/gf/matrix4d.h>
+#include <pxr/base/gf/math.h>
 #include <pxr/base/gf/matrix4f.h>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec3f.h>
@@ -571,6 +574,74 @@ VtValue GetNodeValue(const Node *node, const SocketType &socket)
       return VtValue();
     }
   }
+}
+
+LightProjection BuildLightProjectionNodes(ShaderGraph *graph,
+                                          const float halfAngleDeg,
+                                          const float uscale,
+                                          const float vscale,
+                                          const float uoffset,
+                                          const float voffset)
+{
+  /* The shading point: a light shader is evaluated at the light, from the shading point along
+   * Incoming at the ray length. */
+  GeometryNode *geometry = graph->create_node<GeometryNode>();
+  LightPathNode *lightPath = graph->create_node<LightPathNode>();
+  VectorMathNode *receiver = graph->create_node<VectorMathNode>();
+  receiver->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
+  graph->connect(geometry->output("Incoming"), receiver->input("Vector1"));
+  graph->connect(lightPath->output("Ray Length"), receiver->input("Vector2"));
+  graph->connect(geometry->output("Position"), receiver->input("Vector3"));
+
+  VectorTransformNode *local = graph->create_node<VectorTransformNode>();
+  local->set_transform_type(NODE_VECTOR_TRANSFORM_TYPE_POINT);
+  local->set_convert_from(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
+  local->set_convert_to(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_OBJECT);
+  graph->connect(receiver->output("Vector"), local->input("Vector"));
+
+  SeparateXYZNode *separate = graph->create_node<SeparateXYZNode>();
+  graph->connect(local->output("Vector"), separate->input("Vector"));
+
+  /* The light emits along -Z. */
+  MathNode *depth = graph->create_node<MathNode>();
+  depth->set_math_type(NODE_MATH_MULTIPLY);
+  depth->set_value2(-1.0f);
+  graph->connect(separate->output("Z"), depth->input("Value1"));
+
+  MathNode *valid = graph->create_node<MathNode>();
+  valid->set_math_type(NODE_MATH_GREATER_THAN);
+  valid->set_value2(0.0f);
+  graph->connect(depth->output("Value"), valid->input("Value1"));
+
+  /* The image spans the tangent of the half angle times the scale, around 0.5 moved by minus the
+   * offset over the scale (Karma: uscale 2, uoffset 0.25 centers u 0.375).
+   * shortcut: measured at one scale, the alternative of minus half the offset whatever the scale
+   * gives the same there; verify with another scale. */
+  const float tanHalf = tanf(GfDegreesToRadians(clamp(halfAngleDeg, 0.01f, 89.9f)));
+  CombineXYZNode *uv = graph->create_node<CombineXYZNode>();
+  uv->set_z(0.0f);
+  const auto axis = [&](const char *name, const float scale, const float offset) {
+    MathNode *ratio = graph->create_node<MathNode>();
+    ratio->set_math_type(NODE_MATH_DIVIDE);
+    graph->connect(separate->output(name), ratio->input("Value1"));
+    graph->connect(depth->output("Value"), ratio->input("Value2"));
+
+    MathNode *coordinate = graph->create_node<MathNode>();
+    coordinate->set_math_type(NODE_MATH_MULTIPLY_ADD);
+    coordinate->set_value2(scale != 0.0f ? 0.5f / (tanHalf * scale) : 0.0f);
+    coordinate->set_value3(scale != 0.0f ? 0.5f - offset / scale : 0.5f);
+    graph->connect(ratio->output("Value"), coordinate->input("Value1"));
+    graph->connect(coordinate->output("Value"), uv->input(name));
+  };
+  axis("X", uscale, uoffset);
+  axis("Y", vscale, voffset);
+
+  /* z is the distance from the light, as in Karma. */
+  VectorMathNode *distance = graph->create_node<VectorMathNode>();
+  distance->set_math_type(NODE_VECTOR_MATH_LENGTH);
+  graph->connect(local->output("Vector"), distance->input("Vector1"));
+
+  return {uv->output("Vector"), distance->output("Value"), valid->output("Value")};
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

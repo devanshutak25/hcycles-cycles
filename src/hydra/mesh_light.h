@@ -81,6 +81,8 @@ class HdCyclesGeometryLight {
   float _key[5] = {-1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
   bool _isLight = false;
   bool _lightGroup = false;
+  /* Light filters are not supported: warned about once. */
+  bool _warnedFilters = false;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

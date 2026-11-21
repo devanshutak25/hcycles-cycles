@@ -21,11 +21,17 @@
 #include "util/hash.h"
 #include "util/ies.h"
 #include "util/path.h"
+#include "util/thread.h"
 #include "util/transform.h"
 
+#include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/materialBindingSchema.h>
 #include <pxr/imaging/hd/materialBindingsSchema.h>
+#include <pxr/imaging/hd/materialConnectionSchema.h>
+#include <pxr/imaging/hd/materialNetworkSchema.h>
+#include <pxr/imaging/hd/materialNodeParameterSchema.h>
+#include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
@@ -35,6 +41,7 @@
 #include <pxr/usd/usdLux/tokens.h>
 
 #include <algorithm>
+#include <set>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -60,8 +67,222 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((worldSaturation, "inputs:cycles:light:world_saturation"))
     ((worldRotation, "inputs:cycles:light:world_rotation"))
     (cycles)
+    (kma)
+    ((gobo, "kma_lfilter_gobo"))
+    ((gel, "kma_lfilter_gel"))
+    (map)
+    (wrap)
+    (decal)
+    (repeat)
+    (streak)
+    (border)
+    (tint)
+    (intensity)
+    (exposure)
+    (diffuse)
+    (specular)
+    (uscale)
+    (vscale)
+    (uoffset)
+    (voffset)
+    (effect)
+    (invert)
+    (blur)
+    (saturation)
+    (gamma)
+    (brightness)
+    (contrast)
 );
 // clang-format on
+
+/* True the first time for a key, process-wide: warnings once, not on every sync of a light. */
+static bool FirstLightWarning(const std::string &key)
+{
+  static thread_mutex mutex;
+  static std::set<std::string> warned;
+  const std::lock_guard<thread_mutex> lock(mutex);
+  return warned.insert(key).second;
+}
+
+/* The inputs of Karma's gobo and gel light filters with their schema defaults: only authored
+ * inputs reach Hydra. */
+static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
+{
+  static const std::map<TfToken, VtValue> gel = {
+      {_tokens->tint, VtValue(GfVec3f(1.0f))},
+      {_tokens->intensity, VtValue(1.0f)},
+      {_tokens->exposure, VtValue(0.0f)},
+      {_tokens->diffuse, VtValue(1.0f)},
+      {_tokens->specular, VtValue(1.0f)},
+      {_tokens->saturation, VtValue(1.0f)},
+      {_tokens->gamma, VtValue(1.0f)},
+      {_tokens->brightness, VtValue(0.0f)},
+      {_tokens->contrast, VtValue(0.0f)},
+  };
+  static const std::map<TfToken, VtValue> gobo = {
+      {_tokens->map, VtValue(SdfAssetPath())},
+      {_tokens->wrap, VtValue(_tokens->decal)},
+      {_tokens->border, VtValue(GfVec3f(0.0f))},
+      {_tokens->tint, VtValue(GfVec3f(1.0f))},
+      {_tokens->intensity, VtValue(1.0f)},
+      {_tokens->exposure, VtValue(0.0f)},
+      {_tokens->diffuse, VtValue(1.0f)},
+      {_tokens->specular, VtValue(1.0f)},
+      {_tokens->uscale, VtValue(1.0f)},
+      {_tokens->vscale, VtValue(1.0f)},
+      {_tokens->uoffset, VtValue(0.0f)},
+      {_tokens->voffset, VtValue(0.0f)},
+      {_tokens->effect, VtValue(1.0f)},
+      {_tokens->invert, VtValue(0)},
+      {_tokens->blur, VtValue(0.0f)},
+  };
+  return id == _tokens->gobo ? gobo : gel;
+}
+
+static float FilterFloat(const HdCyclesLightFilter &filter, const TfToken &name)
+{
+  const auto it = filter.params.find(name);
+  const VtValue value = it != filter.params.end() ? VtValue::Cast<float>(it->second) : VtValue();
+  return value.IsHolding<float>() ? value.UncheckedGet<float>() : 0.0f;
+}
+
+static float3 FilterColor(const HdCyclesLightFilter &filter, const TfToken &name)
+{
+  const auto it = filter.params.find(name);
+  const VtValue value = it != filter.params.end() ? VtValue::Cast<GfVec3f>(it->second) :
+                                                    VtValue();
+  if (!value.IsHolding<GfVec3f>()) {
+    return make_float3(FilterFloat(filter, name));
+  }
+  const GfVec3f &c = value.UncheckedGet<GfVec3f>();
+  return make_float3(c[0], c[1], c[2]);
+}
+
+/* A token, string or asset path (resolved, else as authored) input. */
+static std::string FilterString(const HdCyclesLightFilter &filter, const TfToken &name)
+{
+  const auto it = filter.params.find(name);
+  if (it == filter.params.end()) {
+    return "";
+  }
+  const VtValue &value = it->second;
+  if (value.IsHolding<TfToken>()) {
+    return value.UncheckedGet<TfToken>().GetString();
+  }
+  if (value.IsHolding<std::string>()) {
+    return value.UncheckedGet<std::string>();
+  }
+  if (value.IsHolding<SdfAssetPath>()) {
+    const SdfAssetPath &path = value.UncheckedGet<SdfAssetPath>();
+    return path.GetResolvedPath().empty() ? path.GetAssetPath() : path.GetResolvedPath();
+  }
+  return "";
+}
+
+/* The gobo and gel light filters of a light ("light:filters"), in order. Other filters (barndoor,
+ * attenuation, blocker, RenderMan's) are warned about and left out. The filter prims are not
+ * synced: they stay in the scene index as "lightFilter" prims, with the filter as the
+ * "lightFilter" terminal of their "kma" material network. */
+static std::vector<HdCyclesLightFilter> ReadLightFilters(
+    HdSceneDelegate *sceneDelegate,
+    const HdContainerDataSourceHandle &lightDs,
+    const SdfPath &id,
+    const TfToken &lightType)
+{
+  std::vector<HdCyclesLightFilter> filters;
+  for (const SdfPath &path : LightFilterPaths(lightDs)) {
+    const auto warn = [&](const std::string &message) {
+      if (FirstLightWarning(path.GetString() + "\n" + message)) {
+        TF_WARN("Light filter %s: %s", path.GetText(), message.c_str());
+      }
+    };
+    const HdSceneIndexPrim prim = GetPrim(sceneDelegate, path);
+    if (prim.primType != HdPrimTypeTokens->lightFilter) {
+      warn("not found, ignored (a filter of " + id.GetString() + ")");
+      continue;
+    }
+    const HdMaterialNetworkSchema network = HdMaterialSchema::GetFromParent(prim.dataSource)
+                                                .GetMaterialNetwork(TfTokenVector{_tokens->kma});
+    const HdTokenDataSourceHandle nodePath =
+        network.GetTerminals().Get(HdMaterialTerminalTokens->lightFilter).GetUpstreamNodePath();
+    const HdMaterialNodeSchema node = network.GetNodes().Get(
+        nodePath ? nodePath->GetTypedValue(0.0f) : TfToken());
+    TfToken filterId;
+    if (const HdTokenDataSourceHandle ds = node.GetNodeIdentifier()) {
+      filterId = ds->GetTypedValue(0.0f);
+    }
+    if (filterId.IsEmpty()) {
+      filterId = GetTypedValue<TfToken>(node.GetRenderContextNodeIdentifiers(), _tokens->kma);
+    }
+    if (filterId != _tokens->gobo && filterId != _tokens->gel) {
+      warn((filterId.IsEmpty() ? std::string("this light filter") : filterId.GetString()) +
+           " is not supported, ignored");
+      continue;
+    }
+
+    HdCyclesLightFilter &filter = filters.emplace_back();
+    filter.path = path;
+    filter.id = filterId;
+    filter.params = LightFilterDefaults(filterId);
+    filter.network = network.GetContainer();
+    filter.primDs = prim.dataSource;
+    const auto inputName = [](const TfToken &name) {
+      const std::string &text = name.GetString();
+      return TfStringStartsWith(text, "inputs:") ? TfToken(text.substr(7)) : name;
+    };
+    const HdMaterialNodeParameterContainerSchema params = node.GetParameters();
+    for (const TfToken &name : params.GetNames()) {
+      if (const HdSampledDataSourceHandle value = params.Get(name).GetValue()) {
+        filter.params[inputName(name)] = value->GetValue(0.0f);
+      }
+    }
+    const HdMaterialConnectionVectorContainerSchema connections = node.GetInputConnections();
+    for (const TfToken &name : connections.GetNames()) {
+      const HdMaterialConnectionVectorSchema vector = connections.Get(name);
+      if (vector.GetNumElements() == 0) {
+        continue;
+      }
+      const HdMaterialConnectionSchema connection = vector.GetElement(0);
+      const HdTokenDataSourceHandle upstream = connection.GetUpstreamNodePath();
+      const HdTokenDataSourceHandle output = connection.GetUpstreamNodeOutputName();
+      if (upstream) {
+        filter.links[inputName(name)] = {upstream->GetTypedValue(0.0f),
+                                         output ? output->GetTypedValue(0.0f) : TfToken()};
+      }
+    }
+
+    for (const auto &link : filter.links) {
+      warn("connected input " + link.first.GetString() + " is not supported, its default is used");
+    }
+    if (filterId == _tokens->gobo) {
+      if (lightType == HdPrimTypeTokens->domeLight || lightType == HdPrimTypeTokens->distantLight)
+      {
+        warn("a gobo of a dome or distant light is not projected: only its tint, intensity and "
+             "exposure apply");
+      }
+      else if (FilterString(filter, _tokens->map).empty()) {
+        warn("gobo without a map: only its tint, intensity and exposure apply");
+      }
+      if (FilterFloat(filter, _tokens->blur) > 0.0f) {
+        warn("gobo blur is approximated with cubic interpolation");
+      }
+    }
+    for (const TfToken &name : {_tokens->diffuse, _tokens->specular}) {
+      const float value = FilterFloat(filter, name);
+      if (value != 0.0f && value != 1.0f) {
+        warn("a " + name.GetString() + " multiplier other than 0 or 1 is not supported: it is 1");
+      }
+    }
+  }
+
+  if (!filters.empty() && !GetTypedValue<TfToken>(lightDs, HdTokens->lightFilterLink).IsEmpty() &&
+      FirstLightWarning(id.GetString() + "\nlightFilterLink"))
+  {
+    TF_WARN("Light %s: light filter linking is not supported, its filters apply to all objects",
+            id.GetText());
+  }
+  return filters;
+}
 
 /* A material bound to the light (Assign Material) with a Cycles network, empty for none. Others
  * are skipped, so a material assigned to the whole stage does not become the world. */
@@ -130,6 +351,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
 
   /* Normalization depends on the light size in world space. */
   if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyTransform)) {
+    _filters = ReadLightFilters(sceneDelegate, lightDs, id, _lightType);
+
     float3 strength = make_float3(1.0f, 1.0f, 1.0f);
 
     {

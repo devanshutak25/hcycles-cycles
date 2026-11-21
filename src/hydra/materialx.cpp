@@ -1275,7 +1275,8 @@ class Translator {
                                &Translator::AtomicTexture<InputFn>,
                                &Translator::AtomicCompositing<InputFn>,
                                &Translator::AtomicPhysics<InputFn>,
-                               &Translator::AtomicKarma<InputFn>})
+                               &Translator::AtomicKarma<InputFn>,
+                               &Translator::AtomicHextile<InputFn>})
     {
       if (std::optional<Val> v = (this->*section)(
               category, node, output, kind, outType, input, supported))
@@ -1641,10 +1642,7 @@ class Translator {
     }
 
     /* Textures. */
-    if (category == "image" || category == "hextiledimage") {
-      if (category == "hextiledimage") {
-        Warn("hex tiled image is rendered as a plain image");
-      }
+    if (category == "image") {
       return Image(input, kind, outType);
     }
     if (category == "normalmap" || category == "normalmap_1_38") {
@@ -2203,6 +2201,384 @@ class Translator {
 
     (void)output;
     return std::nullopt;
+  }
+
+  /* Hex tiling: MaterialX's hextiledimage and hextilednormalmap (as Karma runs them, VEX
+   * mxstd.h) and Karma's own (kma_*_hextiling, Houdini's GLSL port hextiling.func, and the
+   * triplanar node graphs of karmaNodeGraphs.json). An mx_hextile node gives the coordinates of
+   * the 3 image lookups, a second one their blend weights from the looked up values.
+   * shortcut: mx_hextile has no derivatives, so the lookups sample the full resolution image
+   * (aliasing, larger texture cache loads); a kernel derivative variant would filter them. */
+  template<typename InputFn>
+  ccl_never_inline std::optional<Val> AtomicHextile(const std::string &category,
+                                                    const mx::NodePtr &node,
+                                                    const std::string &output,
+                                                    const Kind kind,
+                                                    const std::string &outType,
+                                                    const InputFn &input,
+                                                    bool &supported)
+  {
+    if (category == "hextiledimage" || category == "hextilednormalmap") {
+      const Val file = input("file");
+      if (file.str.empty()) {
+        return input("default");
+      }
+      std::vector<std::pair<const char *, Val>> params = {
+          {"Vector", VMath("multiply", input("texcoord"), input("tiling"))},
+          {"Rotation", input("rotation")},
+          {"Rotation Range", input("rotationrange")},
+          {"Scale", input("scale")},
+          {"Scale Range", input("scalerange")},
+          {"Offset", input("offset")},
+          {"Offset Range", input("offsetrange")},
+          {"Falloff", input("falloff")}};
+      if (category == "hextilednormalmap") {
+        return MxHextiledNormal(params,
+                                file.str,
+                                input("strength"),
+                                input("flip_g").c.x != 0.0f,
+                                input("normal"),
+                                input("tangent"),
+                                input("bitangent"));
+      }
+      params.push_back({"Falloff Contrast", input("falloffcontrast")});
+      return MxHextiledImage(params, file, input("lumacoeffs"), kind);
+    }
+
+    const bool normalMap = category == "kma_normalmap_hextiling" ||
+                           category == "kma_hextiled_triplanar_normal";
+    const bool triplanar = TfStringStartsWith(category, "kma_hextiled_triplanar_");
+    if (!normalMap && !triplanar && category != "kma_color_hextiling") {
+      return std::nullopt;
+    }
+    KarmaHextileInputs in;
+    in.file = input("file").str;
+    if (in.file.empty()) {
+      /* No texture: no color, the unchanged normal. */
+      if (normalMap && output != "weights") {
+        return Geometry("Normal");
+      }
+      Val zero;
+      zero.kind = kind;
+      return zero;
+    }
+    in.colorspace = input("sourceColorSpace").str;
+    in.size = input("size");
+    in.scale = input("scale");
+    in.randScale = input("rand_scale");
+    in.rot = input("rot");
+    in.randRot = input("rand_rot");
+    in.contrast = input("contrast");
+    in.contrastFalloff = input("contrast_falloff");
+    in.weightexp = input("weightexp");
+    in.seed = input("seed");
+    in.height = input("height");
+    in.invert = input("invert");
+    std::pair<Val, Val> result;
+    if (triplanar) {
+      result = KarmaTriplanar(in, input("position"), input("normal"), input("blend"), normalMap);
+    }
+    else {
+      in.texcoord = input("texcoord");
+      in.normal = input("normal");
+      in.tangent = input("tangent");
+      in.bitangent = input("bitangent");
+      in.direction = input("direction");
+      in.space = input("space").str;
+      result = KarmaHextile(in, normalMap);
+    }
+    return output == "weights" ? result.second : result.first;
+  }
+
+  Val Dot(const Val &a, const Val &b)
+  {
+    return VMath("dot_product", a, b, Const(0.0f), true);
+  }
+
+  /* Rotation about an axis, counterclockwise (clockwise inverted). */
+  Val Rotate(const Val &v, const Val &axis, const Val &angle, const bool invert)
+  {
+    ShaderNode *node = Create("vector_rotate");
+    SetEnum(node, "rotate_type", "axis");
+    SetBool(node, "invert", invert);
+    Link(Cast(v, Kind::Vec3), In(node, "Vector"));
+    Link(Cast(axis, Kind::Vec3), In(node, "Axis"));
+    Link(Cast(angle, Kind::Float), In(node, "Angle"));
+    return Of(Out(node, "Vector"), Kind::Vec3);
+  }
+
+  /* The tangent of the UV map, along which normal maps are oriented. */
+  Val UvTangent()
+  {
+    ShaderNode *node = Create("tangent");
+    SetEnum(node, "direction_type", "uv_map");
+    return Of(Out(node, "Tangent"), Kind::Vec3);
+  }
+
+  /* Sum of 3 values weighted by the components of a vector. */
+  Val WeightedSum(const Val &weights, const std::vector<Val> &v, const Kind kind)
+  {
+    return RowTimes({Component(weights, 0), Component(weights, 1), Component(weights, 2)},
+                    Matrix(kind == Kind::Vec4 ? Kind::Mat4 : Kind::Mat3, v));
+  }
+
+  ShaderNode *Hextile(const bool karma, const std::vector<std::pair<const char *, Val>> &inputs)
+  {
+    ShaderNode *node = Create("mx_hextile");
+    SetEnum(node, "mode", karma ? "karma" : "materialx");
+    for (const auto &[name, v] : inputs) {
+      Link(v, In(node, name));
+    }
+    return node;
+  }
+
+  /* The 3 lookups of a texture at the coordinates of an mx_hextile node, colors with alpha. */
+  std::vector<Val> HextileLookups(ShaderNode *tiles,
+                                  const std::string &file,
+                                  const ustring colorspace)
+  {
+    std::vector<Val> c;
+    for (const char *coord : {"Coord1", "Coord2", "Coord3"}) {
+      ShaderNode *image = Create("image_texture");
+      SetString(image, "filename", file);
+      image->set(*image->type->find_input(ustring("colorspace")), colorspace);
+      SetEnum(image, "extension", "periodic");
+      _graph->connect(Out(tiles, coord), In(image, "Vector"));
+      c.push_back(
+          WithAlpha(Of(Out(image, "Color"), Kind::Vec3), Of(Out(image, "Alpha"), Kind::Float)));
+    }
+    return c;
+  }
+
+  /* MaterialX's hextiledimage: the colors blended by the luminance weights, the alpha (color4)
+   * by the tile weights alone. */
+  ccl_never_inline Val MxHextiledImage(std::vector<std::pair<const char *, Val>> params,
+                                       const Val &file,
+                                       const Val &lumacoeffs,
+                                       const Kind kind)
+  {
+    ShaderNode *tiles = Hextile(false, params);
+    const std::vector<Val> c = HextileLookups(
+        tiles,
+        file.str,
+        file.colorspace.empty() ? u_colorspace_auto : ustring(CyclesColorSpace(file.colorspace)));
+    params.push_back(
+        {"Luminance",
+         Combine(Dot(c[0], lumacoeffs), Dot(c[1], lumacoeffs), Dot(c[2], lumacoeffs))});
+    const Val rgb = WeightedSum(
+        Of(Out(Hextile(false, params), "Blend"), Kind::Vec3), c, Kind::Vec3);
+    if (kind != Kind::Vec4) {
+      return rgb;
+    }
+    /* Without Luminance, the first node's blend has the luminance weights 1. */
+    const Val w = Of(Out(tiles, "Blend"), Kind::Vec3);
+    Val alpha = Math("multiply", Component(w, 0), Component(c[0], 3));
+    for (int i = 1; i < 3; i++) {
+      alpha = Math("multiply_add", Component(w, i), Component(c[i], 3), alpha);
+    }
+    return WithAlpha(rgb, alpha);
+  }
+
+  /* MaterialX's hextilednormalmap: each lookup is a tangent space normal in the frame turned with
+   * its coordinates, the normals are blended by their surface gradients (Mikkelsen 2020). */
+  ccl_never_inline Val MxHextiledNormal(const std::vector<std::pair<const char *, Val>> &params,
+                                        const std::string &file,
+                                        const Val &strength,
+                                        const bool flipG,
+                                        const Val &normal,
+                                        const Val &tangent,
+                                        const Val &bitangent)
+  {
+    ShaderNode *tiles = Hextile(false, params);
+    const std::vector<Val> c = HextileLookups(tiles, file, u_colorspace_data);
+    const Val n = normal;
+    const Val t = tangent.geomDefault ? UvTangent() : tangent;
+    const Val b = bitangent.geomDefault ? VMath("cross_product", n, t) : bitangent;
+    const Val rotations = Of(Out(tiles, "Rotations"), Kind::Vec3);
+    /* v - (v.a) a */
+    const auto orthogonal = [&](const Val &v, const Val &a) {
+      return VMath("multiply_add", a, Math("multiply", Dot(v, a), Const(-1.0f)), v);
+    };
+    /* VEX normalizes after the strength: only its sign matters. */
+    const auto strengthen = [&](const Val &v) {
+      return strength.isConstant() && strength.c.x > 0.0f ? v : Scale(v, strength);
+    };
+    std::vector<Val> gradients;
+    for (int i = 0; i < 3; i++) {
+      const Val m = VMath("multiply_add",
+                          c[i],
+                          Const(2.0f, flipG ? -2.0f : 2.0f, 2.0f),
+                          Const(-1.0f, flipG ? 1.0f : -1.0f, -1.0f));
+      /* vtransform by mx_axis_rotation_matrix(N, rotation) turns the frame clockwise. */
+      const Val angle = Component(rotations, i);
+      const Val ti = strengthen(Rotate(t, n, angle, true));
+      const Val bi = strengthen(Rotate(b, n, angle, true));
+      const Val tn = VMath("normalize", orthogonal(ti, n));
+      const Val bn = VMath("normalize", orthogonal(orthogonal(bi, n), tn));
+      const Val ni = VMath("normalize",
+                           RowTimes({Component(m, 0), Component(m, 1), Component(m, 2)},
+                                    Matrix(Kind::Mat3, {tn, bn, n})));
+      /* (d n - ni) / max(|d|, 1e-8), d = n.ni */
+      const Val d = Dot(n, ni);
+      gradients.push_back(
+          Scale(VMath("subtract", Scale(n, d), ni),
+                Math("divide", Const(1.0f), Math("maximum", Math("absolute", d), Const(1e-8f)))));
+    }
+    /* The blend weights are normalized, MaterialX's clamp to 0..1 changes nothing. */
+    const Val g = WeightedSum(Of(Out(tiles, "Blend"), Kind::Vec3), gradients, Kind::Vec3);
+    return VMath("normalize", VMath("subtract", n, g));
+  }
+
+  /* Inputs of Karma's kma_color_hextiling and kma_normalmap_hextiling. */
+  struct KarmaHextileInputs {
+    std::string file, colorspace, space;
+    Val texcoord, size, scale, randScale, rot, randRot, contrast, contrastFalloff, weightexp, seed;
+    Val normal, tangent, bitangent, direction, height, invert;
+  };
+
+  /* Karma's hex tiling: its out and weights outputs. Its normal map blends linearly, without the
+   * surface gradients of MaterialX's. */
+  ccl_never_inline std::pair<Val, Val> KarmaHextile(const KarmaHextileInputs &in,
+                                                    const bool normalMap)
+  {
+    const Val &dir = in.direction;
+    const bool directed = !dir.isConstant() || dir.c.x != 0.0f || dir.c.y != 0.0f ||
+                          dir.c.z != 0.0f;
+    /* The shading frame of hextiling.func: the normal, and minus the tangent when one is
+     * connected, else the UV tangent (screen derivatives of the UVs there). */
+    Val n, t;
+    if (normalMap || directed) {
+      n = in.normal.geomDefault ? in.normal : VMath("normalize", in.normal);
+      t = in.tangent.geomDefault ? UvTangent() :
+                                   Scale(VMath("normalize", in.tangent), Const(-1.0f));
+    }
+    Val directionAngle = Const(0.0f);
+    if (directed) {
+      /* _mxstd_align_direction: the angle from the tangent to the direction in the frame,
+       * negative towards minus the bitangent, whatever the handedness. shortcut: the frame
+       * coordinates are dot products, exact for an orthonormal frame. */
+      const Val b = in.bitangent.geomDefault ? VMath("cross_product", n, t) :
+                                               VMath("normalize", in.bitangent);
+      const Val angle = Math(
+          "arccosine",
+          Math("divide", Dot(dir, t), VMath("length", dir, Const(0.0f), Const(0.0f), true)));
+      const Val below = Math("less_than", Dot(dir, b), Const(0.0f));
+      directionAngle = Math(
+          "multiply", angle, Math("multiply_add", below, Const(-2.0f), Const(1.0f)));
+    }
+    std::vector<std::pair<const char *, Val>> params = {
+        {"Vector", VMath("divide", in.texcoord, Cast(in.size, Kind::Vec3))},
+        {"Rotation", in.rot},
+        {"Rand Rotation", in.randRot},
+        {"Scale", in.scale},
+        {"Rand Scale", in.randScale},
+        {"Seed", in.seed},
+        {"Direction Angle", directionAngle},
+        {"Falloff", in.contrast},
+        {"Falloff Contrast", in.contrastFalloff},
+        {"Exponent", in.weightexp}};
+    ShaderNode *tiles = Hextile(true, params);
+    const std::string &cs = in.colorspace;
+    const ustring colorspace = normalMap                  ? u_colorspace_data :
+                               cs.empty() || cs == "auto" ? u_colorspace_auto :
+                                                            ustring(CyclesColorSpace(cs));
+    const std::vector<Val> c = HextileLookups(tiles, in.file, colorspace);
+    std::vector<Val> values = c, luminance;
+    if (!normalMap) {
+      for (const Val &ci : c) {
+        luminance.push_back(Dot(ci, Const(0.299f, 0.587f, 0.114f)));
+      }
+    }
+    else {
+      const bool object = in.space == "object";
+      /* T = normalize(t - (t.n) n), B = normalize(n x t), both flipped by invert. */
+      const Val sign = Math("multiply_add", in.invert, Const(-2.0f), Const(1.0f));
+      const Val tx = Scale(
+          VMath("normalize",
+                VMath("multiply_add", n, Math("multiply", Dot(t, n), Const(-1.0f)), t)),
+          sign);
+      const Val bx = Scale(VMath("normalize", VMath("cross_product", n, t)), sign);
+      const Val rotations = Of(Out(tiles, "Rotations"), Kind::Vec3);
+      for (int i = 0; i < 3; i++) {
+        const Val v = VMath("multiply_add", c[i], Const(2.0f), Const(-1.0f));
+        Val d;
+        if (object) {
+          d = Transform(VMath("normalize", v), "normal", "object", "world");
+        }
+        else {
+          /* The map turns with its coordinates (counterclockwise by minus the rotation). */
+          const Val r = Rotate(v, Const(0.0f, 0.0f, 1.0f), Component(rotations, i), true);
+          d = VMath("normalize",
+                    RowTimes({Component(r, 0), Component(r, 1), Component(r, 2)},
+                             Matrix(Kind::Mat3, {tx, bx, n})));
+        }
+        /* Not normalized: the height is a strength. */
+        values[i] = Mix(Kind::Vec3, in.height, n, d);
+        const Val dd = Dot(values[i], values[i]);
+        luminance.push_back(Math("sqrt", Math("divide", dd, Math("add", dd, Const(1.0f)))));
+      }
+    }
+    params.push_back({"Luminance", Combine(luminance[0], luminance[1], luminance[2])});
+    ShaderNode *blend = Hextile(true, params);
+    return {WeightedSum(
+                Of(Out(blend, "Blend"), Kind::Vec3), values, normalMap ? Kind::Vec3 : Kind::Vec4),
+            Of(Out(blend, "Hex Weights"), Kind::Vec3)};
+  }
+
+  /* Karma's triplanar hex tiling, as its node graphs NG_kma_hextiled_triplanar_color/normal in
+   * karmaNodeGraphs.json: 3 planar hex tilings of the object position, blended by the object
+   * normal. */
+  ccl_never_inline std::pair<Val, Val> KarmaTriplanar(KarmaHextileInputs in,
+                                                      const Val &position,
+                                                      const Val &normal,
+                                                      const Val &blend,
+                                                      const bool normalMap)
+  {
+    const Val n = VMath("normalize", normal);
+    const Val one = Const(1.0f, 1.0f, 1.0f);
+    const Val a = VMath("absolute", n);
+    Val bw = VMath("power",
+                   VMath("divide", a, Dot(a, one)),
+                   Math("divide",
+                        Const(1.0f),
+                        Math("minimum", Math("maximum", blend, Const(0.02f)), Const(1.0f))));
+    bw = VMath("divide", bw, Dot(bw, one));
+    const Val px = Component(position, 0), py = Component(position, 1),
+              pz = Component(position, 2);
+    const auto flip = [&](const Val &x) { return Math("subtract", Const(1.0f), x); };
+    const Val planes[3] = {Combine(pz, flip(py), Const(0.0f)),
+                           Combine(px, flip(pz), Const(0.0f)),
+                           Combine(px, py, Const(0.0f))};
+    /* kma_deriv_2d_vector(P, plane): dP along the first plane coordinate, which the graph signs
+     * by the side the normal faces, so the sign cancels. shortcut: in closed form, taking the
+     * derivative as the tangent of P at a constant second coordinate (not verified). */
+    const Val tangents[3] = {VMath("cross_product", n, Const(0.0f, 1.0f, 0.0f)),
+                             VMath("cross_product", n, Const(0.0f, 0.0f, 1.0f)),
+                             VMath("cross_product", Const(0.0f, 1.0f, 0.0f), n)};
+    in.direction = Const(0.0f, 0.0f, 0.0f);
+    in.space = "tangent";
+    std::vector<Val> outs, weights;
+    for (int k = 0; k < 3; k++) {
+      in.texcoord = planes[k];
+      Val side;
+      if (normalMap) {
+        /* Each plane's normal faces its axis, its result is turned back. */
+        side = Math("multiply_add",
+                    Math("greater_than", Component(n, k), Const(0.0f)),
+                    Const(2.0f),
+                    Const(-1.0f));
+        in.normal = Scale(n, side);
+        in.tangent = VMath("normalize", tangents[k]);
+      }
+      const auto [out, w] = KarmaHextile(in, normalMap);
+      outs.push_back(normalMap ? Scale(out, side) : out);
+      weights.push_back(w);
+    }
+    Val out = WeightedSum(bw, outs, normalMap ? Kind::Vec3 : Kind::Vec4);
+    if (normalMap) {
+      out = Transform(out, "vector", "object", "world");
+    }
+    return {out, WeightedSum(bw, weights, Kind::Vec3)};
   }
 
   Val MapRange(const Val &in,
@@ -3354,6 +3730,87 @@ const char *const kKarmaDefinitions = R"(<?xml version="1.0"?>
     <output name="p1" type="vector3" />
     <output name="p2" type="vector3" />
     <output name="p3" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_color_hextiling" node="kma_color_hextiling" nodegroup="karma">
+    <input name="file" type="filename" value="" />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" />
+    <input name="size" type="float" value="1" />
+    <input name="scale" type="float" value="1" />
+    <input name="rand_scale" type="float" value="0" />
+    <input name="rot" type="float" value="0" />
+    <input name="rand_rot" type="float" value="0.5" />
+    <input name="contrast" type="float" value="0.5" />
+    <input name="contrast_falloff" type="float" value="0.6" />
+    <input name="weightexp" type="float" value="7" />
+    <input name="seed" type="integer" value="0" />
+    <input name="sourceColorSpace" type="string" value="auto" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <input name="tangent" type="vector3" defaultgeomprop="Tworld" />
+    <input name="bitangent" type="vector3" defaultgeomprop="Bworld" />
+    <input name="direction" type="vector3" value="0, 0, 0" />
+    <output name="out" type="vector4" />
+    <output name="weights" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_normalmap_hextiling" node="kma_normalmap_hextiling" nodegroup="karma">
+    <input name="file" type="filename" value="" />
+    <input name="texcoord" type="vector2" defaultgeomprop="UV0" />
+    <input name="size" type="float" value="1" />
+    <input name="scale" type="float" value="1" />
+    <input name="rand_scale" type="float" value="0" />
+    <input name="rot" type="float" value="0" />
+    <input name="rand_rot" type="float" value="0.5" />
+    <input name="contrast" type="float" value="0.5" />
+    <input name="contrast_falloff" type="float" value="0.6" />
+    <input name="weightexp" type="float" value="7" />
+    <input name="seed" type="integer" value="0" />
+    <input name="height" type="float" value="0.1" />
+    <input name="invert" type="integer" value="0" />
+    <input name="space" type="string" value="tangent" />
+    <input name="normal" type="vector3" defaultgeomprop="Nworld" />
+    <input name="tangent" type="vector3" defaultgeomprop="Tworld" />
+    <input name="bitangent" type="vector3" defaultgeomprop="Bworld" />
+    <input name="direction" type="vector3" value="0, 0, 0" />
+    <output name="out" type="vector3" />
+    <output name="weights" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_hextiled_triplanar_color" node="kma_hextiled_triplanar_color" nodegroup="karma">
+    <input name="file" type="filename" value="" />
+    <input name="size" type="float" value="1" />
+    <input name="scale" type="float" value="1" />
+    <input name="rand_scale" type="float" value="0" />
+    <input name="rot" type="float" value="0" />
+    <input name="rand_rot" type="float" value="0.5" />
+    <input name="seed" type="integer" value="0" />
+    <input name="contrast" type="float" value="0.5" />
+    <input name="contrast_falloff" type="float" value="0.6" />
+    <input name="weightexp" type="float" value="7" />
+    <input name="blend" type="float" value="0.02" />
+    <input name="sourceColorSpace" type="string" value="auto" />
+    <input name="position" type="vector3" defaultgeomprop="Pobject" />
+    <input name="normal" type="vector3" defaultgeomprop="Nobject" />
+    <input name="tangent" type="vector3" defaultgeomprop="Tobject" />
+    <input name="bitangent" type="vector3" defaultgeomprop="Bobject" />
+    <output name="out" type="vector4" />
+    <output name="weights" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_hextiled_triplanar_normal" node="kma_hextiled_triplanar_normal" nodegroup="karma">
+    <input name="file" type="filename" value="" />
+    <input name="size" type="float" value="1" />
+    <input name="scale" type="float" value="1" />
+    <input name="rand_scale" type="float" value="0" />
+    <input name="rot" type="float" value="0" />
+    <input name="rand_rot" type="float" value="0.5" />
+    <input name="seed" type="integer" value="0" />
+    <input name="contrast" type="float" value="0.5" />
+    <input name="contrast_falloff" type="float" value="0.6" />
+    <input name="weightexp" type="float" value="7" />
+    <input name="blend" type="float" value="0.02" />
+    <input name="height" type="float" value="0.1" />
+    <input name="invert" type="integer" value="0" />
+    <input name="normal" type="vector3" defaultgeomprop="Nobject" />
+    <input name="position" type="vector3" defaultgeomprop="Pobject" />
+    <output name="out" type="vector3" />
+    <output name="weights" type="vector3" />
   </nodedef>
 </materialx>
 )";

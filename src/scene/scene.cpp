@@ -672,6 +672,9 @@ bool Scene::update_camera_resolution(Progress &progress, int width, int height)
 
   if (camera->set_screen_size(width, height)) {
     camera->device_update(device, &dscene, this);
+    /* With motion blur the camera re-adds its shutter table: upload it, else the tables stay
+     * tagged and need_reset() resets the render after every resolution change. */
+    lookup_tables->device_update(device, &dscene, this);
     update_data = true;
   }
 

@@ -49,10 +49,6 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
   // Tiles of the image textures with "<UDIM>" in the file name, found on disk
   static void SetUdimTiles(CCL_NS::ShaderGraph *graph);
 
-  /* Whether the image file has straight (unassociated) alpha that Cycles' automatic alpha
-   * premultiplies, in the given (Cycles) color space. */
-  static bool IsStraightAlpha(const std::string &filename, const std::string &colorspace);
-
  private:
   struct NodeDesc {
     CCL_NS::ShaderNode *node;

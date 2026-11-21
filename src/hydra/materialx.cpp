@@ -108,6 +108,8 @@ struct Val {
   /* Reflection and transmission of a Fresnel interface (dielectric_bsdf, generalized_schlick_bsdf
    * R and T): the transmission already carries 1 - Fresnel, so the reflection over it adds. */
   bool fresnelR = false, fresnelT = false;
+  /* That interface: its IOR (dielectric_bsdf) or color0 (generalized_schlick_bsdf), and normal. */
+  std::vector<Val> fresnel;
   /* Rows of a matrix, in MaterialX's row-major order; none for the identity. */
   std::vector<Val> rows;
 
@@ -723,6 +725,24 @@ class Translator {
     return Of(Out(node, "Closure"), Kind::Closure);
   }
 
+  /* The same value: the same output, or equal constants. Default geometric properties are new
+   * nodes for every input, but the same value. */
+  static bool SameValue(const Val &a, const Val &b)
+  {
+    if (a.geomDefault || b.geomDefault) {
+      return a.geomDefault && b.geomDefault;
+    }
+    return a.kind == b.kind && a.out == b.out && a.alpha == b.alpha &&
+           (a.out || (a.c.x == b.c.x && a.c.y == b.c.y && a.c.z == b.c.z && a.c.w == b.c.w));
+  }
+
+  /* Closures of the same Fresnel interface (category, IOR and normal). */
+  static bool SameInterface(const Val &a, const Val &b)
+  {
+    return a.fresnel.size() == 2 && b.fresnel.size() == 2 &&
+           SameValue(a.fresnel[0], b.fresnel[0]) && SameValue(a.fresnel[1], b.fresnel[1]);
+  }
+
   static Val Throughput(const Val &closure)
   {
     return closure.throughput ? Of(closure.throughput, Kind::Float) : Const(closure.throughputC);
@@ -1040,12 +1060,19 @@ class Translator {
    * MaterialX's linear unit conversion. */
   Val ConvertUnit(const Val &v, const mx::InputPtr &input, const mx::InputPtr &def)
   {
-    if (!def || !input->hasUnit() || !def->hasUnit() || input->getUnit() == def->getUnit()) {
+    if (!def || !input->hasUnit() || input->getUnit() == def->getUnit()) {
       return v;
     }
-    const mx::DocumentPtr &libraries = HdMtlxStdLibraries();
-    const mx::UnitTypeDefPtr unitType = libraries ? libraries->getUnitTypeDef(def->getUnitType()) :
-                                                    nullptr;
+    if (!def->hasUnit()) {
+      Warn("unit " + input->getUnit() + " of " + input->getNamePath() +
+           " without a unit in its definition: ignored");
+      return v;
+    }
+    const std::string &typeName = def->hasUnitType() ? def->getUnitType() : input->getUnitType();
+    mx::UnitTypeDefPtr unitType = _doc->getUnitTypeDef(typeName);
+    if (!unitType && HdMtlxStdLibraries()) {
+      unitType = HdMtlxStdLibraries()->getUnitTypeDef(typeName);
+    }
     const mx::LinearUnitConverterPtr converter = unitType ?
                                                      mx::LinearUnitConverter::create(unitType) :
                                                      nullptr;
@@ -2159,6 +2186,7 @@ class Translator {
                           Const(0.0f));
         closure.fresnelR = mode == "R";
         closure.fresnelT = mode == "T";
+        closure.fresnel = {input("ior"), input("normal")};
         return closure;
       };
       if (mode == "R") {
@@ -2196,20 +2224,11 @@ class Translator {
         linkThinFilm(bsdf);
         return layered(Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight")));
       }
-      /* Near IOR 1 (LamaIridescence) Cycles samples the refraction straight through but
-       * evaluates a rough lobe for light samples (bsdf_microfacet.h): smooth glass, where the
-       * refraction does not spread anyway, and the reflection of a film stays sharp. */
       const Val ior = input("ior");
-      const bool unitIor = ior.isConstant() && fabsf(ior.c.x - 1.0f) < 1e-3f;
-      const Val roughness = input("roughness");
-      /* shortcut: no warning for a connected roughness, as LamaIridescence's (nearly 0). */
-      if (unitIor && roughness.isConstant() && roughness.c.x * roughness.c.y > 1e-6f) {
-        Warn("dielectric_bsdf RT roughness at IOR 1 is not supported: smooth");
-      }
       ShaderNode *bsdf = Create("glass_bsdf");
       Link(Mul(Kind::Vec3, input("tint"), input("weight")), In(bsdf, "Color"));
       Link(ior, In(bsdf, "IOR"));
-      Link(unitIor ? Const(0.0f) : RoughnessFromAlpha(roughness), In(bsdf, "Roughness"));
+      Link(RefractionRoughness(ior, input("roughness")), In(bsdf, "Roughness"));
       LinkGeom(input("normal"), In(bsdf, "Normal"));
       linkThinFilm(bsdf);
       return layered(Of(Out(bsdf, "BSDF"), Kind::Closure));
@@ -2231,6 +2250,7 @@ class Translator {
                 Const(0.0f));
         closure.fresnelR = r;
         closure.fresnelT = mode == "T";
+        closure.fresnel = {input("color0"), input("normal")};
         return closure;
       };
       Val reflection;
@@ -2319,7 +2339,7 @@ class Translator {
         white &= t.isConstant() && t.c.x == 1.0f && t.c.y == 1.0f && t.c.z == 1.0f;
         tint = Math("multiply_add", Average(t), Const(1.0f / 3.0f), tint);
       }
-      return white ? closure : Weighted(closure, tint);
+      return WithThroughput(white ? closure : Weighted(closure, tint), Const(0.0f));
     }
     if (category == "uniform_edf") {
       ShaderNode *emission = Create("emission");
@@ -2420,7 +2440,10 @@ class Translator {
       const Val top = input("top"), base = input("base");
       const Val throughput = Throughput(top);
       return WithThroughput(
-          AddClosures(top, top.fresnelR && base.fresnelT ? base : Weighted(base, throughput)),
+          AddClosures(top,
+                      top.fresnelR && base.fresnelT && SameInterface(top, base) ?
+                          base :
+                          Weighted(base, throughput)),
           Math("multiply", throughput, Throughput(base)));
     }
     if (category == "add") {
@@ -2446,10 +2469,16 @@ class Translator {
       if (outType == "EDF") {
         return TintEmission(input("in1"), input("in2"));
       }
-      const Val in1 = input("in1"), weight = Average(input("in2"));
+      /* Clamped as MaterialX's GLSL, so the throughput stays in 0..1. */
+      const Val average = Average(input("in2"));
+      const Val weight = average.isConstant() ?
+                             Const(std::clamp(average.c.x, 0.0f, 1.0f)) :
+                             Math("maximum", Math("minimum", average, Const(1.0f)), Const(0.0f));
+      const Val in1 = input("in1");
       Val result = Weighted(in1, weight);
       result.fresnelR = in1.fresnelR;
       result.fresnelT = in1.fresnelT;
+      result.fresnel = in1.fresnel;
       /* Open choice: MaterialX's GLSL keeps the throughput of in1, its OSL (and Karma's mul_bsdf
        * in mxtypes.h) scale the albedo, so that LamaLayer's topMix 0 is the base alone. Karma
        * 22.0.429 renders that black: it passes the base into the top BSDF, then multiplies. */
@@ -2517,6 +2546,21 @@ class Translator {
    * the transmitted part, 1 - Fresnel. A thin wall is Cycles' thin glass without its reflection
    * (the Principled BSDF's thin wall transmission, with the roughness, which the Refraction BSDF
    * at IOR 1 ignores). */
+  /* Cycles roughness of a refraction. Near IOR 1 (LamaIridescence) Cycles samples it straight
+   * through but evaluates a rough lobe for light samples (bsdf_microfacet.h): smooth, where the
+   * refraction does not spread anyway, and the reflection of a film stays sharp. */
+  Val RefractionRoughness(const Val &ior, const Val &roughness)
+  {
+    if (!ior.isConstant() || fabsf(ior.c.x - 1.0f) >= 1e-3f) {
+      return RoughnessFromAlpha(roughness);
+    }
+    /* shortcut: no warning for a connected roughness, as LamaIridescence's (nearly 0). */
+    if (roughness.isConstant() && roughness.c.x * roughness.c.y > 1e-6f) {
+      Warn("dielectric_bsdf refraction roughness at IOR 1 is not supported: smooth");
+    }
+    return Const(0.0f);
+  }
+
   Val Refraction(const Val &color,
                  const Val &ior,
                  const Val &roughness,
@@ -2537,7 +2581,7 @@ class Translator {
     ShaderNode *bsdf = Create("refraction_bsdf");
     Link(Cast(color, Kind::Vec3), In(bsdf, "Color"));
     Link(ior, In(bsdf, "IOR"));
-    Link(RoughnessFromAlpha(roughness), In(bsdf, "Roughness"));
+    Link(RefractionRoughness(ior, roughness), In(bsdf, "Roughness"));
     LinkGeom(normal, In(bsdf, "Normal"));
     ShaderNode *fresnel = Create("fresnel");
     Link(ior, In(fresnel, "IOR"));

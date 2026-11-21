@@ -322,9 +322,9 @@ it into a Cycles shader graph.
   Zeltner for `sheen_bsdf`, without tint or color). Conductor, diffuse, translucent and subsurface tops
   hide the base. As in Karma, a base under `dielectric_bsdf` or `generalized_schlick_bsdf` T or RT is not
   seen: LamaLayer of a LamaDielectric over another material renders as the LamaDielectric glass. A
-  reflection over the transmission of the same interface (LamaDielectric) adds. `mix` and `add` combine
+  reflection over the transmission of the same interface (LamaDielectric: the same IOR and normal) adds. Hair tops hide the base. `mix` and `add` combine
   the throughputs as MaterialX; `multiply` (LamaLayer's `topMix`) scales the albedo of the top as
-  MaterialX's OSL, so `topMix` 0 is the base alone (Karma 22.0.429 renders black there). Cycles'
+  MaterialX's OSL, with the weight clamped to 0..1, so `topMix` 0 is the base alone (Karma 22.0.429 renders black there). Cycles'
   multiscatter GGX can differ from the fit by a few % at high roughness (untested).
 - `scatter_mode`: `dielectric_bsdf` T is a Refraction BSDF weighted by 1 - Fresnel and RT a Glass
   BSDF. `generalized_schlick_bsdf` T is that refraction with the IOR of the average `color0`, RT
@@ -334,10 +334,10 @@ it into a Cycles shader graph.
   **LamaIridescence** renders iridescent. Against a uniform environment its film is invisible, as
   in Karma: it only shows in reflections of lights and objects. On `dielectric_bsdf` and
   `generalized_schlick_bsdf` T alone the film is ignored with a warning (the Refraction BSDF has no
-  film); on `generalized_schlick_bsdf` RT only the reflection has it (warned). A `dielectric_bsdf` RT
+  film); on `generalized_schlick_bsdf` RT only the reflection has it (warned). A `dielectric_bsdf` RT or T
   of IOR 1 (LamaIridescence) is smooth, a constant roughness is ignored with a warning (Cycles cannot
   evaluate a rough refraction at IOR 1). Thicknesses authored in another `unit` than nanometers
-  are converted. The F82 film of `generalized_schlick_bsdf` can differ slightly in hue from MaterialX's.
+  are converted; a `unit` on an input whose definition has none is ignored with a warning. The F82 film of `generalized_schlick_bsdf` can differ slightly in hue from MaterialX's.
   MaterialX 1.38's `thin_film_bsdf` on top of a `layer` applies its film to the base BSDF; over
   other bases, over a base not connected by node name, or not on top of a layer, it is ignored with
   a warning. It is found by node name

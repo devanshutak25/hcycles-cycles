@@ -777,21 +777,14 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
 {
   const bool panorama = ApplyCyclesSettings(
       _settings, cam, static_cast<HdCyclesSession *>(renderParam)->session->scene.get());
-  ApplyCameraSettings(renderParam, _data, windowPolicy, cam, aspectRatio, panorama);
+  ApplyCameraSettings(
+      renderParam, _data, windowPolicy, cam, aspectRatio, panorama, _zoomPre, _zoomPost);
 
   array<Transform> motion(_transformSamples.count);
   for (size_t i = 0; i < _transformSamples.count; ++i) {
     motion[i] = convert_camera_transform(_transformSamples.values[i], cam);
   }
   cam->set_motion(motion);
-
-  /* The projection at the first and last motion step: the Cycles field of view is the vertical
-   * one, its tangent scales with the inverse focal length. */
-  if (cam->get_camera_type() == CAMERA_PERSPECTIVE) {
-    const float tanHalfFov = tanf(cam->get_fov() * 0.5f);
-    cam->set_fov_pre(2.0f * atanf(tanHalfFov * _zoomPre));
-    cam->set_fov_post(2.0f * atanf(tanHalfFov * _zoomPost));
-  }
   cam->set_use_perspective_motion(cam->get_fov_pre() != cam->get_fov() ||
                                   cam->get_fov_post() != cam->get_fov());
 
@@ -816,7 +809,9 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
                                          CameraUtilConformWindowPolicy windowPolicy,
                                          Camera *cam,
                                          float aspectRatio,
-                                         const bool panorama)
+                                         const bool panorama,
+                                         const float zoomPre,
+                                         const float zoomPost)
 {
   const float width = cam->get_full_width();
   const float height = cam->get_full_height();
@@ -844,11 +839,17 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
     viewplane *= 2.0 / viewplane.GetSize()[1];  // Normalize viewplane
     focalLength = data.GetFocalLength() * GfCamera::FOCAL_LENGTH_UNIT;
 
-    cam->set_fov(GfDegreesToRadians(data.GetFieldOfView(GfCamera::FOVVertical)));
+    const float fov = GfDegreesToRadians(data.GetFieldOfView(GfCamera::FOVVertical));
+    cam->set_fov(fov);
     /* The motion pass projects with these at the previous and next frame, motion blur at the
-     * shutter ends: no zoom here, a camera prim sets its zoom after this. */
-    cam->set_fov_pre(cam->get_fov());
-    cam->set_fov_post(cam->get_fov());
+     * shutter ends. The Cycles field of view is the vertical one, its tangent scales with the
+     * inverse focal length. Exactly the field of view without zoom: 2 atan(tan(fov / 2)) can be
+     * 1 ulp off, and a value that differs from the last pass restarts the render. */
+    const auto zoomedFov = [&](const float zoom) {
+      return (panorama || zoom == 1.0f) ? fov : 2.0f * atanf(tanf(fov * 0.5f) * zoom);
+    };
+    cam->set_fov_pre(zoomedFov(zoomPre));
+    cam->set_fov_post(zoomedFov(zoomPost));
   }
 
   /* Lens properties are in tenths of a scene unit, convert sensor size to meters. Panoramic

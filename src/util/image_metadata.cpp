@@ -128,23 +128,24 @@ void ImageMetaData::finalize(const ImageAlphaType alpha_type)
       colorspace, colorspace_file_hint.c_str(), colorspace_file_format, is_float());
 
   /* Convert the colors as stored, like OpenImageIO texture lookups do for associated alpha too,
-   * then associate unassociated alpha in scene linear. These colors can not be stored sRGB
-   * encoded: decode on load, to half float like other conversions. Not for Blender tx files,
-   * which are already converted. */
+   * then associate unassociated alpha in scene linear. Not for Blender tx files, which are
+   * already converted. */
   const bool scene_linear_alpha = alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR &&
                                   channels != 1 && channels != 3 && tile_need_conform &&
                                   !ColorSpaceManager::colorspace_is_data(colorspace);
   associate_alpha_scene_linear = scene_linear_alpha && is_unassociated_alpha;
-  if (associate_alpha_scene_linear && colorspace == u_colorspace_scene_linear_srgb) {
-    colorspace = u_colorspace_srgb;
-  }
+  /* Premultiplied colors can not be stored sRGB encoded: decode on load, to half float like
+   * other conversions. Whatever the channels and alpha, so that plain files, the tx files
+   * (which lost them) and all UDIM tiles agree. */
+  const bool decode_srgb = alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR &&
+                           colorspace == u_colorspace_scene_linear_srgb;
 
   if ((colorspace == u_colorspace_scene_linear && !associate_alpha_scene_linear) ||
       colorspace == u_colorspace_data)
   {
     /* Nothing to do. */
   }
-  else if (colorspace == u_colorspace_scene_linear_srgb) {
+  else if (colorspace == u_colorspace_scene_linear_srgb && !decode_srgb) {
     /* Keep sRGB colorspace stored as sRGB, to save memory and/or loading time
      * for the common case of 8bit sRGB images like PNG. */
     is_compressible_as_srgb = true;
@@ -582,7 +583,8 @@ static void conform_pixels_to_metadata_type(const ImageMetaData &metadata,
   }
 
   if (metadata.colorspace != u_colorspace_scene_linear &&
-      metadata.colorspace != u_colorspace_scene_linear_srgb &&
+      !(metadata.colorspace == u_colorspace_scene_linear_srgb &&
+        metadata.is_compressible_as_srgb) &&
       metadata.colorspace != u_colorspace_data)
   {
     /* Convert to scene linear. */

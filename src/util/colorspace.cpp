@@ -688,11 +688,15 @@ void ColorSpaceManager::to_scene_linear(ustring colorspace,
                                         bool ignore_alpha)
 {
 #ifdef WITH_OCIO
-  const OCIO::Processor *processor = (const OCIO::Processor *)get_processor(colorspace);
+  /* Scene linear sRGB is only the sRGB transfer function, on the scene linear primaries. */
+  const bool is_scene_linear_srgb = (colorspace == u_colorspace_scene_linear_srgb);
+  const OCIO::Processor *processor = is_scene_linear_srgb ?
+                                         nullptr :
+                                         (const OCIO::Processor *)get_processor(colorspace);
 
   /* The processor for sRGB is only a matrix on the primaries, so the sRGB transfer
    * function has to be undone before it. */
-  const bool expand_from_srgb = (colorspace == u_colorspace_srgb);
+  const bool expand_from_srgb = (colorspace == u_colorspace_srgb) || is_scene_linear_srgb;
 
   if (expand_from_srgb) {
     if (compress_as_srgb) {

@@ -33,7 +33,7 @@ float mx_schlick_gain(float x, float r)
 
 float mx_karma_gain(float x, float k)
 {
-  return x < 0.5 ? 0.5 * pow(2.0 * x, k) : 1.0 - 0.5 * pow(max(0.0, 2.0 - 2.0 * x), k);
+  return x < 0.5 ? 0.5 * pow(max(0.0, 2.0 * x), k) : 1.0 - 0.5 * pow(max(0.0, 2.0 - 2.0 * x), k);
 }
 
 vector mx_normalize_sum(vector w)
@@ -148,10 +148,11 @@ shader node_mx_hextile(string mode = "materialx",
 
   /* Blend weights from the luminance weights of the 3 lookups. */
   vector lum = mix(vector(1.0), Luminance, FalloffContrast);
-  vector w = mx_normalize_sum(lum * pow(Weights, Exponent));
+  /* A negative exponent or falloff (Karma's weightexp, contrast) would give inf / inf = NaN. */
+  vector w = mx_normalize_sum(lum * pow(Weights, max(Exponent, 0.0)));
   if (Falloff != 0.5) {
     if (karma) {
-      float k = -log2(max(1.0 - Falloff, 0.0001));
+      float k = max(-log2(max(1.0 - Falloff, 0.0001)), 0.0);
       w = mx_normalize_sum(
           vector(mx_karma_gain(w[0], k), mx_karma_gain(w[1], k), mx_karma_gain(w[2], k)));
     }

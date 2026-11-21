@@ -33,9 +33,6 @@ set(SRC_OSL
   node_float_curve.osl
   node_fresnel.osl
   node_gabor_texture.osl
-  node_mx_flake.osl
-  node_mx_hextile.osl
-  node_mx_noise.osl
   node_gamma.osl
   node_geometry.osl
   node_get_vector_component.osl
@@ -69,6 +66,9 @@ set(SRC_OSL
   node_mix_float.osl
   node_mix_vector.osl
   node_mix_vector_non_uniform.osl
+  node_mx_flake.osl
+  node_mx_hextile.osl
+  node_mx_noise.osl
   node_noise_texture.osl
   node_normal.osl
   node_normal_map.osl

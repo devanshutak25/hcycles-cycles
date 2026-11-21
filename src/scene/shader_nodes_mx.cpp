@@ -32,7 +32,7 @@ NODE_DEFINE(MxNoiseNode)
   style_enum.insert("solid", 1);
   SOCKET_ENUM(style, "Style", style_enum, 0);
 
-  SOCKET_IN_POINT(position, "Position", zero_float3());
+  SOCKET_IN_POINT(position, "Position", zero_float3(), SocketType::LINK_TEXTURE_GENERATED);
   SOCKET_IN_FLOAT(octaves, "Octaves", 3.0f);
   SOCKET_IN_FLOAT(lacunarity, "Lacunarity", 2.0f);
   SOCKET_IN_FLOAT(diminish, "Diminish", 0.5f);
@@ -81,10 +81,11 @@ NODE_DEFINE(MxFlakeNode)
   SOCKET_IN_FLOAT(size, "Size", 0.01f);
   SOCKET_IN_FLOAT(roughness, "Roughness", 0.1f);
   SOCKET_IN_FLOAT(coverage, "Coverage", 0.5f);
-  SOCKET_IN_POINT(position, "Position", zero_float3());
-  SOCKET_IN_NORMAL(normal, "Normal", make_float3(0.0f, 0.0f, 1.0f));
-  SOCKET_IN_VECTOR(tangent, "Tangent", make_float3(1.0f, 0.0f, 0.0f));
-  SOCKET_IN_VECTOR(bitangent, "Bitangent", make_float3(0.0f, 1.0f, 0.0f));
+  SOCKET_IN_POINT(position, "Position", zero_float3(), SocketType::LINK_TEXTURE_GENERATED);
+  SOCKET_IN_NORMAL(normal, "Normal", make_float3(0.0f, 0.0f, 1.0f), SocketType::LINK_NORMAL);
+  SOCKET_IN_VECTOR(tangent, "Tangent", make_float3(1.0f, 0.0f, 0.0f), SocketType::LINK_TANGENT);
+  /* Zero: cross(Normal, Tangent). */
+  SOCKET_IN_VECTOR(bitangent, "Bitangent", zero_float3());
 
   SOCKET_OUT_FLOAT(id, "ID");
   SOCKET_OUT_FLOAT(rand, "Rand");
@@ -131,7 +132,7 @@ NODE_DEFINE(MxHextileNode)
   mode_enum.insert("karma", NODE_MX_HEXTILE_KARMA);
   SOCKET_ENUM(mode, "Mode", mode_enum, NODE_MX_HEXTILE_MATERIALX);
 
-  SOCKET_IN_POINT(vector, "Vector", zero_float3());
+  SOCKET_IN_POINT(vector, "Vector", zero_float3(), SocketType::LINK_TEXTURE_UV);
   SOCKET_IN_FLOAT(rotation, "Rotation", 1.0f);
   SOCKET_IN_VECTOR(rotation_range, "Rotation Range", make_float3(0.0f, 360.0f, 0.0f));
   SOCKET_IN_FLOAT(rand_rotation, "Rand Rotation", 0.5f);

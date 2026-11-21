@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "kernel/svm/mx_node_types.h"
 #include "kernel/svm/types.h"
 
 CCL_NAMESPACE_BEGIN
@@ -1343,5 +1344,3 @@ static_assert(alignof(SVMNodeSceneTime) <= alignof(uint));
 static_assert(sizeof(SVMNodeSceneTime) % sizeof(uint) == 0);
 
 CCL_NAMESPACE_END
-
-#include "kernel/svm/mx_node_types.h"

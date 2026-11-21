@@ -18,6 +18,7 @@
 #include <pxr/imaging/hdMtlx/hdMtlx.h>
 
 #include <MaterialXCore/Document.h>
+#include <MaterialXCore/Unit.h>
 #include <MaterialXFormat/XmlIo.h>
 
 #include <algorithm>
@@ -867,7 +868,7 @@ class Translator {
     if (input) {
       const Val v = Resolve(input, scope, type);
       if (v.kind != Kind::None) {
-        return Cast(v, KindOf(type));
+        return Cast(ConvertUnit(v, input, def), KindOf(type));
       }
     }
     if (!def) {
@@ -877,6 +878,31 @@ class Translator {
       return GeomProp(def->getDefaultGeomProp(), KindOf(type));
     }
     return ValueOf(def, type);
+  }
+
+  /* An input authored in another unit than its definition's (thin film thickness in nanometers):
+   * MaterialX's linear unit conversion. */
+  Val ConvertUnit(const Val &v, const mx::InputPtr &input, const mx::InputPtr &def)
+  {
+    if (!def || !input->hasUnit() || !def->hasUnit() || input->getUnit() == def->getUnit()) {
+      return v;
+    }
+    const mx::DocumentPtr &libraries = HdMtlxStdLibraries();
+    const mx::UnitTypeDefPtr unitType = libraries ? libraries->getUnitTypeDef(def->getUnitType()) :
+                                                    nullptr;
+    const mx::LinearUnitConverterPtr converter = unitType ?
+                                                     mx::LinearUnitConverter::create(unitType) :
+                                                     nullptr;
+    const auto &scales = converter ? converter->getUnitScale() :
+                                     std::unordered_map<std::string, float>();
+    if (!scales.count(input->getUnit()) || !scales.count(def->getUnit())) {
+      Warn("unknown unit " + input->getUnit() + " of " + input->getNamePath() + ": ignored");
+      return v;
+    }
+    const float ratio = converter->conversionRatio(input->getUnit(), def->getUnit());
+    return v.kind == Kind::Float || v.kind == Kind::Vec3 || v.kind == Kind::Vec4 ?
+               Mul(v.kind, v, Const(ratio)) :
+               v;
   }
 
   /* Value an input or output refers to: an interface input, an output of a node or node graph,
@@ -992,8 +1018,12 @@ class Translator {
         return in && in->hasNodeName() ? node->getConnectedNode(name) : nullptr;
       };
       const mx::NodePtr top = named("top");
-      const mx::NodePtr base = top && top->getCategory() == "thin_film_bsdf" ? named("base") :
-                                                                               nullptr;
+      const bool film = top && top->getCategory() == "thin_film_bsdf";
+      const mx::NodePtr base = film ? named("base") : nullptr;
+      if (film && !base) {
+        Warn("thin_film_bsdf over a base not connected by node name is not supported: ignored");
+        return input("base");
+      }
       if (base) {
         const std::string &baseCategory = base->getCategory();
         if (baseCategory == "dielectric_bsdf" || baseCategory == "conductor_bsdf" ||
@@ -1894,9 +1924,11 @@ class Translator {
       Link(input("thinfilm_thickness"), In(bsdf, "Thin Film Thickness"));
       Link(input("thinfilm_ior"), In(bsdf, "Thin Film IOR"));
     };
-    const auto warnThinFilmT = [&]() {
+    const auto warnThinFilmT = [&](const std::string &mode) {
       if (!IsZero(input("thinfilm_thickness"))) {
-        Warn(category + " thin film on transmission only is not supported: ignored");
+        Warn(category + (mode == "T" ? " thin film on transmission only is not supported: ignored" :
+                                       " thin film on the transmission is not supported: only the "
+                                       "reflection has it"));
       }
     };
     if (category == "dielectric_bsdf") {
@@ -1931,7 +1963,7 @@ class Translator {
       }
       if (mode == "T") {
         /* Not the Glass BSDF, which also reflects (double reflection under an R layer). */
-        warnThinFilmT();
+        warnThinFilmT(mode);
         return layered(Refraction(Mul(Kind::Vec3, input("tint"), input("weight")),
                                   input("ior"),
                                   input("roughness"),
@@ -1952,10 +1984,20 @@ class Translator {
         linkThinFilm(bsdf);
         return layered(Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight")));
       }
+      /* Near IOR 1 (LamaIridescence) Cycles samples the refraction straight through but
+       * evaluates a rough lobe for light samples (bsdf_microfacet.h): smooth glass, where the
+       * refraction does not spread anyway, and the reflection of a film stays sharp. */
+      const Val ior = input("ior");
+      const bool unitIor = ior.isConstant() && fabsf(ior.c.x - 1.0f) < 1e-3f;
+      const Val roughness = input("roughness");
+      /* shortcut: no warning for a connected roughness, as LamaIridescence's (nearly 0). */
+      if (unitIor && roughness.isConstant() && roughness.c.x * roughness.c.y > 1e-6f) {
+        Warn("dielectric_bsdf RT roughness at IOR 1 is not supported: smooth");
+      }
       ShaderNode *bsdf = Create("glass_bsdf");
       Link(Mul(Kind::Vec3, input("tint"), input("weight")), In(bsdf, "Color"));
-      Link(input("ior"), In(bsdf, "IOR"));
-      Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
+      Link(ior, In(bsdf, "IOR"));
+      Link(unitIor ? Const(0.0f) : RoughnessFromAlpha(roughness), In(bsdf, "Roughness"));
       LinkGeom(input("normal"), In(bsdf, "Normal"));
       linkThinFilm(bsdf);
       return layered(Of(Out(bsdf, "BSDF"), Kind::Closure));
@@ -2002,9 +2044,7 @@ class Translator {
       if (mode != "T" && mode != "RT") {
         return layered(reflection);
       }
-      if (mode == "T") {
-        warnThinFilmT();
-      }
+      warnThinFilmT(mode);
       /* MaterialX refracts untinted, with the IOR of the average color0 (mx_f0_to_ior). */
       const Val f0 = Math(
           "minimum", Math("maximum", Average(input("color0")), Const(0.01f)), Const(0.99f));
@@ -2209,7 +2249,7 @@ class Translator {
     }
     if (category == "thin_film_bsdf") {
       /* Only a film over the base of a layer (EvalNode), alone it has no effect. */
-      Warn("thin_film_bsdf not on top of a layer: ignored");
+      Warn("thin_film_bsdf not on top of a layer by node name: ignored");
       return Val();
     }
     if (category == "surface") {
@@ -2262,16 +2302,29 @@ class Translator {
   }
 
   /* Transmission of a dielectric: Cycles' Refraction BSDF has no Fresnel, so it is weighted by
-   * the transmitted part, 1 - Fresnel. A thin wall transmits straight through (IOR 1). */
+   * the transmitted part, 1 - Fresnel. A thin wall is Cycles' thin glass without its reflection
+   * (the Principled BSDF's thin wall transmission, with the roughness, which the Refraction BSDF
+   * at IOR 1 ignores). */
   Val Refraction(const Val &color,
                  const Val &ior,
                  const Val &roughness,
                  const Val &normal,
                  const bool thin)
   {
+    if (thin) {
+      ShaderNode *bsdf = Create("principled_bsdf");
+      Link(Cast(color, Kind::Vec3), In(bsdf, "Base Color"));
+      Link(Const(0.0f, 0.0f, 0.0f), In(bsdf, "Specular Tint"));
+      Link(ior, In(bsdf, "IOR"));
+      Link(RoughnessFromAlpha(roughness), In(bsdf, "Roughness"));
+      Link(Const(1.0f), In(bsdf, "Transmission Weight"));
+      Link(Const(1.0f), In(bsdf, "Thin Wall"));
+      LinkGeom(normal, In(bsdf, "Normal"));
+      return Of(Out(bsdf, "BSDF"), Kind::Closure);
+    }
     ShaderNode *bsdf = Create("refraction_bsdf");
     Link(Cast(color, Kind::Vec3), In(bsdf, "Color"));
-    Link(thin ? Const(1.0f) : ior, In(bsdf, "IOR"));
+    Link(ior, In(bsdf, "IOR"));
     Link(RoughnessFromAlpha(roughness), In(bsdf, "Roughness"));
     LinkGeom(normal, In(bsdf, "Normal"));
     ShaderNode *fresnel = Create("fresnel");
@@ -2548,8 +2601,9 @@ class Translator {
     p.metallic = input("metallic");
     p.roughness = input("roughness");
     p.anisotropic = input("anisotropic");
-    /* Unresolved inputs stay None (the Principled defaults), not the 0.5 default of an unlinked
-     * Mix factor or Math operand. */
+    /* Inputs missing from the node definition (the only case where Input() gives None, an
+     * unsupported upstream node gives a typed zero) stay None, the Principled defaults, not the
+     * 0.5 default of an unlinked Mix factor or Math operand. */
     const Val specularTint = input("specularTint");
     if (specularTint.kind != Kind::None) {
       p.specularTint = Mix(Kind::Vec3, specularTint, white, baseColor);

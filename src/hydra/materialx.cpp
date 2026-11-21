@@ -341,7 +341,8 @@ class Translator {
   /* Write a value to a shader AOV, as a color and as a value for the pass type. */
   void OutputAov(const std::string &name, const Val &v)
   {
-    ShaderNode *aov = HdCyclesMaterial::AddKarmaAOV(_graph, name);
+    /* Without a value the AOV output would claim the name and write nothing. */
+    ShaderNode *aov = v.kind != Kind::None ? HdCyclesMaterial::AddKarmaAOV(_graph, name) : nullptr;
     if (!aov) {
       return;
     }

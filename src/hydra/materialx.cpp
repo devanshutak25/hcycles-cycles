@@ -1130,7 +1130,9 @@ class Translator {
       return Input(scope->instance, input->getInterfaceName(), scope->parent);
     }
     if (port->hasNodeGraphString()) {
-      const mx::NodeGraphPtr nodeGraph = _doc->getNodeGraph(port->getNodeGraphString());
+      /* The document of the port: library graphs are in the data library. */
+      const mx::NodeGraphPtr nodeGraph = port->getDocument()->getNodeGraph(
+          port->getNodeGraphString());
       if (!nodeGraph) {
         Warn("missing node graph " + port->getNodeGraphString());
         return Val();
@@ -1219,8 +1221,14 @@ class Translator {
       return Disney(category, input);
     }
 
-    /* Nodes defined as node graphs are expanded. */
-    const mx::InterfaceElementPtr implementation = nodeDef->getImplementation();
+    /* Nodes defined as node graphs are expanded. An implementation's node graph is in the
+     * implementation's document, the data library, not in the node definition's. */
+    mx::InterfaceElementPtr implementation = nodeDef->getImplementation();
+    const mx::ImplementationPtr impl = implementation ? implementation->asA<mx::Implementation>() :
+                                                        nullptr;
+    if (impl && impl->hasNodeGraph()) {
+      implementation = impl->getDocument()->getNodeGraph(impl->getNodeGraph());
+    }
     if (implementation && implementation->isA<mx::NodeGraph>()) {
       const mx::NodeGraphPtr nodeGraph = implementation->asA<mx::NodeGraph>();
       mx::OutputPtr graphOutput = defOutput ? nodeGraph->getOutput(defOutput->getName()) : nullptr;
@@ -4036,9 +4044,57 @@ const mx::DocumentPtr &Libraries()
     mx::DocumentPtr doc = mx::createDocument();
     doc->importLibrary(stdLibraries);
     doc->importLibrary(KarmaDefinitions());
+    /* Build the lookup cache now: the documents share it, read only. */
+    doc->getMatchingNodeDefs("");
     return doc;
   }();
   return libraries;
+}
+
+/* The libraries without node definitions and implementations, except the material ones. */
+const mx::DocumentPtr &LibraryBase()
+{
+  static const mx::DocumentPtr base = [] {
+    mx::DocumentPtr doc = mx::createDocument();
+    if (!Libraries()) {
+      return doc;
+    }
+    for (const mx::ElementPtr &e : Libraries()->getChildren()) {
+      const std::string &name = e->getName();
+      if (!(e->isA<mx::NodeDef>() || e->isA<mx::NodeGraph>() || e->isA<mx::Implementation>()) ||
+          name == "ND_surface" || name == "ND_surfacematerial" || name == "ND_volumematerial")
+      {
+        doc->addChildOfCategory(e->getCategory(), name)->copyContentFrom(e);
+      }
+    }
+    return doc;
+  }();
+  return base;
+}
+
+/* What HdMtlx copies into the document and validates, instead of the whole libraries (~70 ms
+ * per material): the base and all node definitions of the categories of the network's nodes,
+ * with their inherited ones. The document then refers to the libraries as its data library,
+ * where the definitions and implementations of library node graphs are found. */
+mx::DocumentPtr NetworkLibrary(HdMaterialNetworkInterface &networkInterface,
+                               const mx::DocumentPtr &libraries)
+{
+  mx::DocumentPtr lib = mx::createDocument();
+  lib->importLibrary(LibraryBase());
+  for (const TfToken &nodeName : networkInterface.GetNodeNames()) {
+    const mx::NodeDefPtr nodeDef = libraries->getNodeDef(
+        HdMtlxGetNodeDefName(networkInterface.GetNodeType(nodeName).GetString()));
+    if (!nodeDef) {
+      continue;
+    }
+    /* All of the category, as HdMtlx and the validation match nodes to them. */
+    for (const mx::NodeDefPtr &def : libraries->getMatchingNodeDefs(nodeDef->getNodeString())) {
+      for (mx::ElementPtr e = def; e && !lib->getChild(e->getName()); e = e->getInheritsFrom()) {
+        lib->addChildOfCategory(e->getCategory(), e->getName())->copyContentFrom(e);
+      }
+    }
+  }
+  return lib;
 }
 
 /* The node of the document that the terminal connects to. */
@@ -4082,7 +4138,7 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
         &networkInterface,
         terminalNode,
         networkInterface.GetNodeInputConnectionNames(terminalNode),
-        libraries);
+        NetworkLibrary(networkInterface, libraries));
   }
   catch (const mx::Exception &e) {
     TF_WARN("Could not create a MaterialX document for %s: %s", materialId.GetText(), e.what());
@@ -4091,6 +4147,7 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
   if (!doc) {
     return nullptr;
   }
+  doc->setDataLibrary(libraries);
   if (debug) {
     mx::XmlWriteOptions options;
     options.writeXIncludeEnable = false;

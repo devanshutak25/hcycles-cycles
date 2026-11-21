@@ -1151,7 +1151,24 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
   if (!nodes || !terminals) {
     return settings;
   }
-  for (const TfToken &terminal : terminals.GetNames()) {
+  /* Once per property (and kind of message), process-wide. */
+  const auto warn = [&](const std::string &key, const TfToken &name, const char *reason) {
+    static thread_mutex mutex;
+    static std::set<std::string> warned;
+    const std::lock_guard<thread_mutex> lock(mutex);
+    if (warned.insert(key).second) {
+      TF_WARN("Material %s: Karma material property %s is ignored (%s)",
+              id.GetText(),
+              name.GetText(),
+              reason);
+    }
+  };
+  /* The surface shader's properties win over the volume's and displacement's. */
+  TfTokenVector order = terminals.GetNames();
+  std::stable_partition(order.begin(), order.end(), [](const TfToken &terminal) {
+    return terminal == HdMaterialTerminalTokens->surface;
+  });
+  for (const TfToken &terminal : order) {
     const HdTokenDataSourceHandle upstream = terminals.Get(terminal).GetUpstreamNodePath();
     const HdMaterialNodeParameterContainerSchema params =
         upstream ? nodes.Get(upstream->GetTypedValue(0.0f)).GetParameters() :
@@ -1166,34 +1183,36 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
       const HdSampledDataSourceHandle ds = params.Get(name).GetValue();
       const VtValue value = ds ? ds->GetValue(0.0f) : VtValue();
       const std::string property = name.GetString().substr(6);
-      if (property == "treat_as_lightsource" && value.CanCast<int>()) {
+      if (property == "treat_as_lightsource") {
         /* Efficient Emission Sampling: No, Yes (as a light, both sides), Auto. */
         static const char *const methods[] = {"none", "front_back", "auto"};
-        const int method = VtValue::Cast<int>(value).UncheckedGet<int>();
+        const int method = value.CanCast<int>() ? VtValue::Cast<int>(value).UncheckedGet<int>() :
+                                                  -1;
         if (method >= 0 && method <= 2) {
-          settings["emission_sampling_method"] = VtValue(std::string(methods[method]));
+          settings.emplace("emission_sampling_method", VtValue(std::string(methods[method])));
+        }
+        else {
+          warn(property + ":invalid", name, "not an integer 0 (No), 1 (Yes) or 2 (Auto)");
         }
         continue;
       }
-      if (property == "volumesteprate" && value.CanCast<float>()) {
+      if (property == "volumesteprate") {
         /* Karma samples `rate` times per voxel, Cycles steps `rate` voxels. */
-        const float rate = VtValue::Cast<float>(value).UncheckedGet<float>();
+        const float rate = value.CanCast<float>() ?
+                               VtValue::Cast<float>(value).UncheckedGet<float>() :
+                               0.0f;
         if (rate > 0.0f) {
-          settings["volume_step_rate"] = VtValue(1.0f / rate);
+          settings.emplace("volume_step_rate", VtValue(1.0f / rate));
+        }
+        else {
+          warn(property + ":invalid", name, "not a number above 0");
         }
         continue;
       }
-      static thread_mutex mutex;
-      static std::set<std::string> warned;
-      const std::lock_guard<thread_mutex> lock(mutex);
-      if (warned.insert(property).second) {
-        TF_WARN("Material %s: Karma material property %s is ignored (%s)",
-                id.GetText(),
-                name.GetText(),
-                property == "dielectricpriority" ?
-                    "per-object dielectric priority is not supported yet" :
-                    "no Cycles equivalent");
-      }
+      warn(property,
+           name,
+           property == "dielectricpriority" ? "per-object dielectric priority is not supported yet" :
+                                              "no Cycles equivalent");
     }
   }
   return settings;

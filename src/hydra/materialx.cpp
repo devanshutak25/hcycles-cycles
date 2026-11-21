@@ -2752,11 +2752,19 @@ class Translator {
 
   static std::string CyclesColorSpace(const std::string &colorspace)
   {
-    if (colorspace == "srgb_texture" || colorspace == "srgb_displayp3") {
+    if (colorspace == "srgb_texture") {
       return u_colorspace_srgb.string();
     }
+    if (colorspace == "srgb_displayp3") {
+      /* By its interop ID: __builtin_srgb has the Rec.709 primaries. */
+      return "srgb_p3d65_scene";
+    }
     if (colorspace == "lin_rec709" || colorspace == "lin_srgb") {
-      return u_colorspace_scene_linear_srgb.string();
+      /* Linear Rec.709 by its interop ID: no-op in Rec.709 configs, a matrix in others. Not
+       * scene_linear_srgb, which is the sRGB curve. */
+      return std::string(ColorSpaceManager::get_scene_linear_interop_id()) == "lin_rec709_scene" ?
+                 u_colorspace_scene_linear.string() :
+                 "lin_rec709_scene";
     }
     if (colorspace == "raw") {
       return u_colorspace_data.string();

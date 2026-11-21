@@ -1520,8 +1520,11 @@ void HdCyclesMaterial::UpdateConnections(
     if (!aov && inputMapping &&
         !inputMapping->isInputUsed(dstSocketName, nodeSchema.GetParameters()))
     {
-      /* UsdTransform2d reads rotation, scale and translation as values only (finalize()). */
-      if (nodeDesc.node->type->name == "mapping") {
+      /* UsdTransform2d reads rotation, scale and translation as values only (finalize()), and
+       * UsdPreviewSurface its useSpecularWorkflow (isSpecularWorkflow()). */
+      if (nodeDesc.node->type->name == "mapping" ||
+          dstSocketName == CyclesMaterialTokens->useSpecularWorkflow)
+      {
         /* Once per node and input, not on every rebuild of the material. */
         static thread_mutex mutex;
         static std::set<string> warned;

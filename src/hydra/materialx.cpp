@@ -2359,11 +2359,16 @@ class Translator {
     p.metallic = input("metallic");
     p.roughness = input("roughness");
     p.anisotropic = input("anisotropic");
-    /* Cycles uses the specular tint as the metal edge tint, which Disney metals do not have. */
-    p.specularTint = Mix(Kind::Vec3,
-                         p.metallic,
-                         Mix(Kind::Vec3, input("specularTint"), white, baseColor),
-                         white);
+    /* Unresolved inputs stay None (the Principled defaults), not the 0.5 default of an unlinked
+     * Mix factor or Math operand. */
+    const Val specularTint = input("specularTint");
+    if (specularTint.kind != Kind::None) {
+      p.specularTint = Mix(Kind::Vec3, specularTint, white, baseColor);
+      /* Cycles uses the specular tint as the metal edge tint, which Disney metals do not have. */
+      if (p.metallic.kind != Kind::None) {
+        p.specularTint = Mix(Kind::Vec3, p.metallic, p.specularTint, white);
+      }
+    }
     /* Disney's sheen is under the metal and the transmission, Cycles' covers the whole BSDF. */
     p.sheenWeight = input("sheen");
     /* An unresolved input stays None (the Principled default), not Math's default 0.5. */
@@ -2371,10 +2376,16 @@ class Translator {
       p.sheenWeight = Math(
           "multiply", p.sheenWeight, Math("subtract", Const(1.0f), p.metallic));
     }
-    p.sheenTint = Mix(Kind::Vec3, input("sheenTint"), white, baseColor);
+    const Val sheenTint = input("sheenTint");
+    if (sheenTint.kind != Kind::None) {
+      p.sheenTint = Mix(Kind::Vec3, sheenTint, white, baseColor);
+    }
     /* Coat IOR stays 1.5: reflectance 0.04 at normal incidence, as in the graph. */
     p.coatWeight = input("clearcoat");
-    p.coatRoughness = Math("subtract", Const(1.0f), input("clearcoatGloss"));
+    const Val clearcoatGloss = input("clearcoatGloss");
+    if (clearcoatGloss.kind != Kind::None) {
+      p.coatRoughness = Math("subtract", Const(1.0f), clearcoatGloss);
+    }
     if (!brdf2012) {
       p.ior = input("ior");
       p.transmissionWeight = input("specTrans");
@@ -2395,7 +2406,7 @@ class Translator {
         p.subsurfaceScale = Const(1.0f);
         /* The graph tints the transmission by baseColor at every interface (dielectric_bsdf),
          * Cycles by the square root of its base color (pbrt-v3, as disney_bsdf_2015): square it. */
-        if (p.transmissionWeight.kind != Kind::None) {
+        if (p.transmissionWeight.kind != Kind::None && baseColor.kind != Kind::None) {
           p.baseColor = BaseColor(baseColor,
                                   Const(0.0f),
                                   baseColor,

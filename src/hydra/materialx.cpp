@@ -1896,7 +1896,7 @@ class Translator {
     Val baseColor, metallic, roughness, ior, alpha, normal, diffuseRoughness;
     Val subsurfaceWeight, subsurfaceRadius, subsurfaceScale, subsurfaceAnisotropy;
     Val specularLevel, specularTint, anisotropic, anisotropicRotation, tangent;
-    Val transmissionWeight;
+    Val transmissionWeight, transmissionDispersionScale, transmissionDispersionAbbe;
     Val coatWeight, coatRoughness, coatIor, coatTint, coatNormal;
     Val sheenWeight, sheenRoughness, sheenTint;
     Val emissionColor, emissionStrength;
@@ -1925,6 +1925,8 @@ class Translator {
     set(p.anisotropicRotation, "Anisotropic Rotation");
     LinkGeom(p.tangent, In(bsdf, "Tangent"));
     set(p.transmissionWeight, "Transmission Weight");
+    set(p.transmissionDispersionScale, "Transmission Dispersion Scale");
+    set(p.transmissionDispersionAbbe, "Transmission Dispersion Abbe Number");
     set(p.coatWeight, "Coat Weight");
     set(p.coatRoughness, "Coat Roughness");
     set(p.coatIor, "Coat IOR");
@@ -2038,6 +2040,8 @@ class Translator {
     p.specularTint = input("specular_color");
     p.anisotropic = input("specular_roughness_anisotropy");
     p.transmissionWeight = input("transmission_weight");
+    p.transmissionDispersionScale = input("transmission_dispersion_scale");
+    p.transmissionDispersionAbbe = input("transmission_dispersion_abbe_number");
     p.subsurfaceWeight = input("subsurface_weight");
     p.subsurfaceRadius = Mul(
         Kind::Vec3, input("subsurface_radius_scale"), input("subsurface_radius"));

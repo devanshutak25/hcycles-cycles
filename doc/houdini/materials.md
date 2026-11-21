@@ -66,7 +66,8 @@ little into the glass wall, and the ice cubes go a little out of the water. Give
 (and the MaterialX and OSL dielectric closures) of a lower priority material are skipped like a
 Transparent BSDF. The others refract with the IOR relative to the medium on the other side
 (water to glass: 1.5 / 1.33), so there is no dark ring of total internal reflection at the
-interfaces. Like Blender's proposed Volume Stack Priority (PR #118478). Limits: the camera must
+interfaces. Media of the same priority do not nest: overlapping objects of equal priority refract
+at each of their surfaces, as in Karma. Like Blender's proposed Volume Stack Priority (PR #118478). Limits: the camera must
 start outside the media, at most 3 nested media are tracked, volume absorption of a masked
 medium still applies where media overlap, and shadow rays ignore priorities. Nested dielectrics
 are *untested*.

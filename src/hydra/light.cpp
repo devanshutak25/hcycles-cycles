@@ -5,6 +5,7 @@
 
 #include "hydra/light.h"
 #include "hydra/instancer.h"
+#include "hydra/node_util.h"
 #ifdef WITH_HOUDINI_IMAGES
 #  include "hydra/houdini_image.h"
 #endif
@@ -943,6 +944,134 @@ static void BuildFocusShapingNodes(ShaderGraph *graph,
   }
 }
 
+/* Multiply the color of the emission or background by `color`. */
+static void SpliceColorMultiply(ShaderGraph *graph, ShaderNode *outputNode, ShaderOutput *color)
+{
+  ShaderInput *const colorInput = outputNode->input("Color");
+  if (ShaderOutput *const previous = colorInput->link) {
+    graph->disconnect(colorInput);
+    VectorMathNode *multiply = graph->create_node<VectorMathNode>();
+    multiply->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+    graph->connect(previous, multiply->input("Vector1"));
+    graph->connect(color, multiply->input("Vector2"));
+    graph->connect(multiply->output("Vector"), colorInput);
+  }
+  else {
+    /* An emission's color is 1 (the light color is in its strength), a dome's its strength. */
+    const float3 value = outputNode->get_float3(colorInput->socket_type);
+    if (value == one_float3()) {
+      graph->connect(color, colorInput);
+      return;
+    }
+    VectorMathNode *multiply = graph->create_node<VectorMathNode>();
+    multiply->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+    multiply->set_vector2(value);
+    graph->connect(color, multiply->input("Vector1"));
+    graph->connect(multiply->output("Vector"), colorInput);
+  }
+}
+
+/* Karma's gobo light filter: its map projected from the light (kma_light_projection with the
+ * light's cone, or 45 degrees), inverted and scaled by its effect, multiplies the light color. Its
+ * tint, intensity and exposure are in the light strength (ApplyLightFilterColor). */
+static void BuildGoboNodes(ShaderGraph *graph,
+                           const HdCyclesLightFilter &filter,
+                           const float halfAngleDeg,
+                           ShaderNode *outputNode)
+{
+  std::string filename = FilterString(filter, _tokens->map);
+#ifdef WITH_HOUDINI_IMAGES
+  filename = HdCycles::ResolveHoudiniImage(filename);
+#endif
+  if (filename.empty()) {
+    return;
+  }
+  const LightProjection projection = BuildLightProjectionNodes(
+      graph,
+      halfAngleDeg,
+      FilterFloat(filter, _tokens->uscale),
+      FilterFloat(filter, _tokens->vscale),
+      FilterFloat(filter, _tokens->uoffset),
+      FilterFloat(filter, _tokens->voffset));
+
+  ImageTextureNode *texture = graph->create_node<ImageTextureNode>();
+  texture->set_filename(ustring(filename));
+  /* Karma reads images with associated alpha, like the surface textures (material.cpp). */
+  texture->set_alpha_type(IMAGE_ALPHA_AUTO_SCENE_LINEAR);
+  const TfToken wrap(FilterString(filter, _tokens->wrap));
+  const bool decal = wrap != _tokens->repeat && wrap != _tokens->streak;
+  texture->set_extension(wrap == _tokens->repeat ? EXTENSION_REPEAT :
+                         wrap == _tokens->streak ? EXTENSION_EXTEND :
+                                                   EXTENSION_CLIP);
+  if (FilterFloat(filter, _tokens->blur) > 0.0f) {
+    texture->set_interpolation(INTERPOLATION_CUBIC);
+  }
+  graph->connect(projection.uv, texture->input("Vector"));
+  ShaderOutput *color = texture->output("Color");
+
+  /* The border color outside a decal. */
+  const float3 border = FilterColor(filter, _tokens->border);
+  if (decal && border != zero_float3()) {
+    SeparateXYZNode *uv = graph->create_node<SeparateXYZNode>();
+    graph->connect(projection.uv, uv->input("Vector"));
+    ShaderOutput *inside = nullptr;
+    for (const char *name : {"X", "Y"}) {
+      for (const NodeMathType type : {NODE_MATH_GREATER_THAN, NODE_MATH_LESS_THAN}) {
+        MathNode *compare = graph->create_node<MathNode>();
+        compare->set_math_type(type);
+        compare->set_value2(type == NODE_MATH_GREATER_THAN ? 0.0f : 1.0f);
+        graph->connect(uv->output(name), compare->input("Value1"));
+        if (inside) {
+          MathNode *both = graph->create_node<MathNode>();
+          both->set_math_type(NODE_MATH_MULTIPLY);
+          graph->connect(inside, both->input("Value1"));
+          graph->connect(compare->output("Value"), both->input("Value2"));
+          inside = both->output("Value");
+        }
+        else {
+          inside = compare->output("Value");
+        }
+      }
+    }
+    MathNode *outside = graph->create_node<MathNode>();
+    outside->set_math_type(NODE_MATH_SUBTRACT);
+    outside->set_value1(1.0f);
+    graph->connect(inside, outside->input("Value2"));
+    VectorMathNode *withBorder = graph->create_node<VectorMathNode>();
+    withBorder->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
+    withBorder->set_vector2(border);
+    graph->connect(outside->output("Value"), withBorder->input("Vector1"));
+    graph->connect(color, withBorder->input("Vector3"));
+    color = withBorder->output("Vector");
+  }
+
+  if (FilterFloat(filter, _tokens->invert) != 0.0f) {
+    VectorMathNode *invert = graph->create_node<VectorMathNode>();
+    invert->set_math_type(NODE_VECTOR_MATH_SUBTRACT);
+    invert->set_vector1(one_float3());
+    graph->connect(color, invert->input("Vector2"));
+    color = invert->output("Vector");
+  }
+
+  /* The effect scales the map (Karma: effect 0.5 halves the lit parts). */
+  const float effect = FilterFloat(filter, _tokens->effect);
+  if (effect != 1.0f) {
+    VectorMathNode *scale = graph->create_node<VectorMathNode>();
+    scale->set_math_type(NODE_VECTOR_MATH_SCALE);
+    scale->set_scale(effect);
+    graph->connect(color, scale->input("Vector1"));
+    color = scale->output("Vector");
+  }
+
+  /* No light behind the light. */
+  VectorMathNode *front = graph->create_node<VectorMathNode>();
+  front->set_math_type(NODE_VECTOR_MATH_SCALE);
+  graph->connect(color, front->input("Vector1"));
+  graph->connect(projection.valid, front->input("Scale"));
+
+  SpliceColorMultiply(graph, outputNode, front->output("Vector"));
+}
+
 void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &lightContainer,
                                         HdRenderParam *renderParam)
 {
@@ -1068,6 +1197,9 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       }
     }
 
+    const float coneAngle = GetTypedValue<float>(
+        lightContainer, HdLightTokens->shapingConeAngle, 90.0f);
+
     if (auto ds = HdAssetPathDataSource::Cast(lightContainer->Get(HdLightTokens->textureFile))) {
       const SdfAssetPath assetPath = ds->GetTypedValue(0.0f);
       std::string filename = assetPath.GetResolvedPath();
@@ -1156,6 +1288,17 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       }
     }
 
+    /* Gobos project from the cone angle, or 45 degrees for none. */
+    if (_lightType != HdPrimTypeTokens->domeLight && _lightType != HdPrimTypeTokens->distantLight)
+    {
+      for (const HdCyclesLightFilter &filter : _filters) {
+        if (filter.id == _tokens->gobo) {
+          BuildGoboNodes(graph.get(), filter, coneAngle < 90.0f ? coneAngle : 45.0f, outputNode);
+          hasSpatialVarying = true;
+        }
+      }
+    }
+
     if (auto ds = GetTypedDataSource<float>(lightContainer, HdLightTokens->shapingFocus)) {
       const float focusShaping = ds->GetTypedValue(0.0f);
 
@@ -1175,8 +1318,6 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       }
     }
 
-    const float coneAngle = GetTypedValue<float>(
-        lightContainer, HdLightTokens->shapingConeAngle, 90.0f);
     const float coneSoftness = clamp(
         GetTypedValue<float>(lightContainer, HdLightTokens->shapingConeSoftness, 0.0f),
         0.0f,

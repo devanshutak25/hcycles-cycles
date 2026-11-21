@@ -2200,8 +2200,9 @@ class Translator {
     const Val anisotropy = input("specular_roughness_anisotropy");
     if (!IsZero(anisotropy)) {
       /* OpenPBR: ay / ax = 1 - a and ax ay = r^4 2 (1 - a) / (1 + (1 - a)^2). Principled:
-       * ay / ax = 1 - 0.9 A and ax ay = r^4. Exact up to a = 0.9. */
-      const Val inv = Math("subtract", Const(1.0f), anisotropy);
+       * ay / ax = 1 - 0.9 A and ax ay = r^4. Exact up to a = 0.9. Above it 1 - a stops at 0.1,
+       * as Anisotropic is 1 already: ax stays within 0.5% of OpenPBR's, ay is 0.1 ax, not 0. */
+      const Val inv = Math("maximum", Math("subtract", Const(1.0f), anisotropy), Const(0.1f));
       p.anisotropic = Math("minimum", Math("divide", anisotropy, Const(0.9f)), Const(1.0f));
       p.roughness = Math("multiply",
                          p.roughness,

@@ -7,6 +7,8 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "util/colorspace.h"
+#include "util/ies.h"
+#include "util/path.h"
 
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
@@ -159,6 +161,20 @@ bool IsSpace(const std::string &space, const char *name)
 {
   return space == name || (std::string(name) == "object" && space == "model");
 }
+
+/* An IES profile with its largest value, by which MDL normalizes light profiles. */
+struct PeakIES : IESFile {
+  float peak() const
+  {
+    float result = 0.0f;
+    for (const auto &values : intensity) {
+      for (const float value : values) {
+        result = std::max(result, value);
+      }
+    }
+    return result;
+  }
+};
 
 class Translator {
  public:
@@ -1860,6 +1876,36 @@ class Translator {
       ShaderNode *emission = Create("emission");
       Link(input("color"), In(emission, "Color"));
       Link(strength, In(emission, "Strength"));
+      return Of(Out(emission, "Emission"), Kind::Closure);
+    }
+    if (category == "measured_edf") {
+      /* The IES node reads the profile with its nadir along -Z: in the frame of the normal and
+       * tangent, with the normal to -Z. */
+      const auto dot = [&](const Val &a, const Val &b) {
+        return VMath("dot_product", a, b, Const(0.0f), true);
+      };
+      const Val normal = input("normal"), tangent = Geometry("Tangent");
+      const Val incoming = Geometry("Incoming");
+      const std::string file = input("file").str;
+      ShaderNode *ies = Create("ies_light");
+      SetString(ies, "filename", file);
+      Link(Combine(dot(incoming, tangent),
+                   dot(incoming, VMath("cross_product", normal, tangent)),
+                   Math("multiply", dot(incoming, normal), Const(-1.0f))),
+           In(ies, "Vector"));
+      /* Cycles' profiles are in radiometric units, MDL's are normalized by their peak, so that
+       * color is the radiance of the peak, as uniform_edf's color. */
+      PeakIES profile;
+      std::string content;
+      if (path_read_text(file, content) && profile.load(content) && profile.peak() > 0.0f) {
+        Link(Const(1.0f / profile.peak()), In(ies, "Strength"));
+      }
+      else {
+        Warn("measured_edf cannot read the IES file \"" + file + "\"");
+      }
+      ShaderNode *emission = Create("emission");
+      Link(input("color"), In(emission, "Color"));
+      Link(Of(Out(ies, "Fac"), Kind::Float), In(emission, "Strength"));
       return Of(Out(emission, "Emission"), Kind::Closure);
     }
     if (category == "generalized_schlick_edf") {

@@ -516,6 +516,23 @@ ccl_device void svm_eval_nodes(KernelGlobals kg,
       SVM_CASE(NODE_TEX_WHITE_NOISE)
       svm_node_tex_white_noise(stack, svm_node_get<SVMNodeTexWhiteNoise>(kg, &offset));
       break;
+      SVM_CASE(NODE_MX_NOISE)
+      svm_node_mx_noise(stack, svm_node_get<SVMNodeMxNoise>(kg, &offset));
+      break;
+      SVM_CASE(NODE_MX_FLAKE)
+      svm_node_mx_flake(stack, svm_node_get<SVMNodeMxFlake>(kg, &offset));
+      break;
+      SVM_CASE(NODE_MX_HEXTILE)
+      svm_node_mx_hextile<float3>(stack, svm_node_get<SVMNodeMxHextile>(kg, &offset));
+      break;
+      SVM_CASE(NODE_MX_HEXTILE_DERIVATIVE)
+      {
+        const ccl_global auto &node = svm_node_get<SVMNodeMxHextile>(kg, &offset);
+        IF_NOT_KERNEL_NODES_FEATURE (VOLUME) {
+          svm_node_mx_hextile<dual3>(stack, node);
+        }
+      }
+      break;
       SVM_CASE(NODE_NORMAL)
       svm_node_normal(stack, svm_node_get<SVMNodeNormal>(kg, &offset));
       break;
@@ -669,15 +686,6 @@ ccl_device void svm_eval_nodes(KernelGlobals kg,
       break;
       SVM_CASE(NODE_SCENE_TIME)
       svm_node_scene_time(kg, stack, svm_node_get<SVMNodeSceneTime>(kg, &offset));
-      break;
-      SVM_CASE(NODE_MX_NOISE)
-      svm_node_mx_noise(stack, svm_node_get<SVMNodeMxNoise>(kg, &offset));
-      break;
-      SVM_CASE(NODE_MX_FLAKE)
-      svm_node_mx_flake(stack, svm_node_get<SVMNodeMxFlake>(kg, &offset));
-      break;
-      SVM_CASE(NODE_MX_HEXTILE)
-      svm_node_mx_hextile(stack, svm_node_get<SVMNodeMxHextile>(kg, &offset));
       break;
       default:
         kernel_assert(!"Unknown node type was passed to the SVM machine");

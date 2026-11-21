@@ -47,6 +47,10 @@ class MxFlakeNode : public ShaderNode {
 class MxHextileNode : public ShaderNode {
  public:
   SHADER_NODE_CLASS(MxHextileNode)
+  ShaderNodeType shader_node_type() const override
+  {
+    return NODE_MX_HEXTILE;
+  }
 
   NODE_SOCKET_API(NodeMxHextileMode, mode)
   NODE_SOCKET_API(float3, vector)

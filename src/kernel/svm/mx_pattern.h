@@ -101,6 +101,12 @@ ccl_device_inline float mx_cell_float(const int x, const int y, const int z, con
   return mx_bits_to_01(hash_uint4(x, y, z, w));
 }
 
+/* The first 2 components of mx_cell_vec3(x, y). */
+ccl_device_inline float2 mx_cell_vec2(const int x, const int y)
+{
+  return make_float2(mx_bits_to_01(hash_uint3(x, y, 0)), mx_bits_to_01(hash_uint3(x, y, 1)));
+}
+
 ccl_device_inline float3 mx_cell_vec3(const int x, const int y)
 {
   return make_float3(mx_bits_to_01(hash_uint3(x, y, 0)),
@@ -263,7 +269,7 @@ ccl_device_noinline float3 mx_worley_2d(const float3 p,
   minpos = zero_float3();
   for (int x = -1; x <= 1; x++) {
     for (int y = -1; y <= 1; y++) {
-      const float3 off = (mx_cell_vec3(X + x, Y + y) - 0.5f) * jitter + 0.5f;
+      const float2 off = (mx_cell_vec2(X + x, Y + y) - 0.5f) * jitter + 0.5f;
       const float cx = (float(x) + off.x) - lx;
       const float cy = (float(y) + off.y) - ly;
       const float dist = cx * cx + cy * cy;
@@ -408,7 +414,7 @@ ccl_device_noinline void svm_node_mx_flake(ccl_private float *ccl_restrict stack
   const float roughness = stack_load(stack, node.roughness);
   const float probability = mx_flake_density_to_probability(
       clamp(stack_load(stack, node.coverage), 0.0f, 1.0f));
-  const float3 N = normalize(stack_load(stack, node.normal));
+  const float3 N = safe_normalize(stack_load(stack, node.normal));
   const float flake_diameter = 1.5f / sqrtf(3.0f);
 
   const float3 fP = stack_load(stack, node.position) / size;
@@ -463,12 +469,16 @@ ccl_device_noinline void svm_node_mx_flake(ccl_private float *ccl_restrict stack
     id = floorf(rand * 16777215.0f);
 
     const float phi = M_2PI_F * xi0;
-    const float tan_theta = roughness * roughness * sqrtf(xi1) / sqrtf(1.0f - xi1);
+    /* xi1 can be exactly 1. */
+    const float tan_theta = roughness * roughness * sqrtf(xi1) / sqrtf(max(1.0f - xi1, 1e-7f));
     const float sin_theta = tan_theta / sqrtf(1.0f + tan_theta * tan_theta);
     const float cos_theta = sqrtf(1.0f - sin_theta * sin_theta);
-    flake_normal = normalize(normalize(stack_load(stack, node.tangent)) * cosf(phi) * sin_theta +
-                             normalize(stack_load(stack, node.bitangent)) * sinf(phi) * sin_theta +
-                             N * cos_theta);
+    /* A zero tangent (no UVs, point clouds) must not give NaN. */
+    const float3 T = safe_normalize(stack_load(stack, node.tangent));
+    float3 B = stack_load(stack, node.bitangent);
+    B = is_zero(B) ? cross(N, T) : safe_normalize(B);
+    flake_normal = safe_normalize(T * cosf(phi) * sin_theta + B * sinf(phi) * sin_theta +
+                                  N * cos_theta);
   }
 
   if (stack_valid(node.id_offset)) {
@@ -511,7 +521,8 @@ ccl_device_inline float mx_schlick_gain(const float x, const float r)
 /* Karma's gain3: an S-curve on the weights, normalized. */
 ccl_device_inline float mx_karma_gain(const float x, const float k)
 {
-  return x < 0.5f ? 0.5f * powf(2.0f * x, k) : 1.0f - 0.5f * powf(max(0.0f, 2.0f - 2.0f * x), k);
+  return x < 0.5f ? 0.5f * powf(max(0.0f, 2.0f * x), k) :
+                    1.0f - 0.5f * powf(max(0.0f, 2.0f - 2.0f * x), k);
 }
 
 ccl_device_inline float3 mx_normalize_sum(const float3 w)
@@ -520,10 +531,51 @@ ccl_device_inline float3 mx_normalize_sum(const float3 w)
   return sum > 0.0f ? w / sum : w;
 }
 
+/* The derivative of a tile coordinate: the 2D rotation by (cs, si) and the scale of the tile. */
+ccl_device_inline float3 mx_hextile_derivative(const float3 d,
+                                               const float cs,
+                                               const float si,
+                                               const float scale)
+{
+  return make_float3((d.x * cs - d.y * si) * scale, (d.x * si + d.y * cs) * scale, 0.0f);
+}
+
+template<typename Float3Type>
+ccl_device_inline void mx_hextile_store(ccl_private float *ccl_restrict stack,
+                                        const uint offset,
+                                        const float3 value,
+                                        const float3 dx = zero_float3(),
+                                        const float3 dy = zero_float3())
+{
+  if (!stack_valid(offset)) {
+    return;
+  }
+  if constexpr (is_dual_v<Float3Type>) {
+    stack_store(stack, offset, dual3(value, dx, dy));
+  }
+  else {
+    stack_store_float3(stack, offset, value);
+  }
+}
+
+/* With dual3, the coordinates get the input's derivatives, so the image lookups filter. The
+ * other outputs get zero derivatives. */
+template<typename Float3Type>
 ccl_device_noinline void svm_node_mx_hextile(ccl_private float *ccl_restrict stack,
                                              const ccl_global SVMNodeMxHextile &ccl_restrict node)
 {
-  const float3 coord = stack_load(stack, node.vector);
+  const Float3Type vector = stack_load<Float3Type>(stack, node.vector);
+  float3 coord;
+  float3 dcoord_dx = zero_float3();
+  float3 dcoord_dy = zero_float3();
+  if constexpr (is_dual_v<Float3Type>) {
+    coord = vector.val;
+    dcoord_dx = vector.dx;
+    dcoord_dy = vector.dy;
+  }
+  else {
+    coord = vector;
+  }
   const bool karma = node.mode == NODE_MX_HEXTILE_KARMA;
   const float rotation = stack_load(stack, node.rotation);
   const float scale = stack_load(stack, node.scale);
@@ -545,6 +597,8 @@ ccl_device_noinline void svm_node_mx_hextile(ccl_private float *ccl_restrict sta
   const float ids_y[3] = {base_y + s, base_y + 1.0f - s, base_y + s};
 
   float3 coords[3];
+  float3 coords_dx[3];
+  float3 coords_dy[3];
   float rotations[3];
   if (karma) {
     const float rand_rotation = stack_load(stack, node.rand_rotation);
@@ -581,6 +635,8 @@ ccl_device_noinline void svm_node_mx_hextile(ccl_private float *ccl_restrict sta
       coords[i] = make_float3((cs * dx + si * dy) * tile_scale + cen_x + off.x,
                               (-si * dx + cs * dy) * tile_scale + cen_y + off.y,
                               0.0f);
+      coords_dx[i] = mx_hextile_derivative(dcoord_dx, cs, -si, tile_scale);
+      coords_dy[i] = mx_hextile_derivative(dcoord_dy, cs, -si, tile_scale);
       rotations[i] = -angle;
     }
   }
@@ -608,26 +664,18 @@ ccl_device_noinline void svm_node_mx_hextile(ccl_private float *ccl_restrict sta
       coords[i] = make_float3((dx * cs - dy * si) / tile_scale + ctr_x + off_x,
                               (dx * si + dy * cs) / tile_scale + ctr_y + off_y,
                               0.0f);
+      coords_dx[i] = mx_hextile_derivative(dcoord_dx, cs, si, 1.0f / tile_scale);
+      coords_dy[i] = mx_hextile_derivative(dcoord_dy, cs, si, 1.0f / tile_scale);
       rotations[i] = angle;
     }
   }
 
-  if (stack_valid(node.coord1_offset)) {
-    stack_store_float3(stack, node.coord1_offset, coords[0]);
-  }
-  if (stack_valid(node.coord2_offset)) {
-    stack_store_float3(stack, node.coord2_offset, coords[1]);
-  }
-  if (stack_valid(node.coord3_offset)) {
-    stack_store_float3(stack, node.coord3_offset, coords[2]);
-  }
-  if (stack_valid(node.weights_offset)) {
-    stack_store_float3(stack, node.weights_offset, weights);
-  }
-  if (stack_valid(node.rotations_offset)) {
-    stack_store_float3(
-        stack, node.rotations_offset, make_float3(rotations[0], rotations[1], rotations[2]));
-  }
+  mx_hextile_store<Float3Type>(stack, node.coord1_offset, coords[0], coords_dx[0], coords_dy[0]);
+  mx_hextile_store<Float3Type>(stack, node.coord2_offset, coords[1], coords_dx[1], coords_dy[1]);
+  mx_hextile_store<Float3Type>(stack, node.coord3_offset, coords[2], coords_dx[2], coords_dy[2]);
+  mx_hextile_store<Float3Type>(stack, node.weights_offset, weights);
+  mx_hextile_store<Float3Type>(
+      stack, node.rotations_offset, make_float3(rotations[0], rotations[1], rotations[2]));
   if (!stack_valid(node.blend_offset) && !stack_valid(node.hex_weights_offset)) {
     return;
   }
@@ -637,10 +685,11 @@ ccl_device_noinline void svm_node_mx_hextile(ccl_private float *ccl_restrict sta
                          stack_load(stack, node.luminance),
                          stack_load(stack, node.falloff_contrast));
   const float falloff = stack_load(stack, node.falloff);
-  float3 w = mx_normalize_sum(lum * power(weights, stack_load(stack, node.exponent)));
+  /* A negative exponent or falloff (Karma's weightexp, contrast) would give inf / inf = NaN. */
+  float3 w = mx_normalize_sum(lum * power(weights, max(stack_load(stack, node.exponent), 0.0f)));
   if (falloff != 0.5f) {
     if (karma) {
-      const float k = -log2f(max(1.0f - falloff, 0.0001f));
+      const float k = max(-log2f(max(1.0f - falloff, 0.0001f)), 0.0f);
       w = mx_normalize_sum(
           make_float3(mx_karma_gain(w.x, k), mx_karma_gain(w.y, k), mx_karma_gain(w.z, k)));
     }
@@ -650,9 +699,7 @@ ccl_device_noinline void svm_node_mx_hextile(ccl_private float *ccl_restrict sta
                                        mx_schlick_gain(w.z, falloff)));
     }
   }
-  if (stack_valid(node.blend_offset)) {
-    stack_store_float3(stack, node.blend_offset, w);
-  }
+  mx_hextile_store<Float3Type>(stack, node.blend_offset, w);
   if (stack_valid(node.hex_weights_offset)) {
     float3 hex = w;
     if (karma) {
@@ -670,7 +717,7 @@ ccl_device_noinline void svm_node_mx_hextile(ccl_private float *ccl_restrict sta
                         v3 == 1.0f ? w.z : (v2 == 1.0f ? w.y : w.x),
                         v3 == 2.0f ? w.z : (v2 == 2.0f ? w.y : w.x));
     }
-    stack_store_float3(stack, node.hex_weights_offset, hex);
+    mx_hextile_store<Float3Type>(stack, node.hex_weights_offset, hex);
   }
 }
 

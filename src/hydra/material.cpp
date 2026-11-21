@@ -32,6 +32,8 @@
 #include "util/string.h"
 
 #include <pxr/base/js/json.h>
+#include <pxr/base/tf/getenv.h>
+#include <pxr/base/tf/stopwatch.h>
 #include <pxr/imaging/hd/material.h>
 #include <pxr/imaging/hd/dataSourceHash.h>
 #include <pxr/imaging/hd/materialConnectionSchema.h>
@@ -1574,6 +1576,12 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
 
     const SceneLock lock(renderParam);
 
+    /* HD_CYCLES_TIMING_MATERIALS: print the translation time of each material sync. */
+    static const bool printTiming = TfGetenvBool("HD_CYCLES_TIMING_MATERIALS", false);
+    TfStopwatch timer;
+    TfStopwatch graphTimer;
+    timer.Start();
+
     const auto buildGraph = [&](const SdfPath &path,
                                 const HdMaterialNetworkSchema &pathNetwork,
                                 const HdContainerDataSourceHandle &primDs) {
@@ -1598,7 +1606,9 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       }
       return graph;
     };
+    graphTimer.Start();
     unique_ptr<ShaderGraph> graph = buildGraph(id, network, prim.dataSource);
+    graphTimer.Stop();
 
     if (!graph) {
       /* Default shader if translation failed, so something is visible. */
@@ -1685,6 +1695,14 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     }
     _shader->set_graph(std::move(graph));
     _shader->tag_update(lock.scene);
+
+    if (printTiming) {
+      timer.Stop();
+      printf("hdCycles timing: material %s synced in %.3f ms (graph %.3f ms)\n",
+             id.GetText(),
+             timer.GetSeconds() * 1000.0,
+             graphTimer.GetSeconds() * 1000.0);
+    }
 
     /* Geometry only exports the primvars that shaders read when it is synced. */
     if (existed && _shader->attributes.modified(attributes)) {

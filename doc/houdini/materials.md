@@ -306,7 +306,8 @@ it into a Cycles shader graph.
   which has MaterialX's hash, the rest with the delegate's MaterialX noise and flake kernel nodes
   (SVM and OSL), ports of MaterialX's reference code. Fractal noise with more than 16 octaves keeps
   16 for the float output; the alpha of `color4`/`vector4` and both channels of `vector2` take their
-  octaves as the vector output does. Karma Voronoi uses Cycles' Voronoi: the same character, but a different
+  octaves as the vector output does. Where the tangent is zero (point clouds), flakes keep the
+  shading normal. Karma Voronoi uses Cycles' Voronoi: the same character, but a different
   pattern than Karma's, and no third nearest point (F3, `p3`): the second is used, with a warning.
 - Karma's pattern nodes are native code in Karma, so these are approximations: Karma AO and
   Ambient Occlusion sample the whole hemisphere (a cone angle other than 90 and the trace set are
@@ -423,8 +424,8 @@ it into a Cycles shader graph.
   signatures) and Karma Hex Tiled Triplanar (`kma_hextiled_triplanar_color/normal`) follow
   Houdini's viewport port of Karma's code (its own grid, cell noise and contrast curve; its normal
   map blends the normals linearly, unnormalized, scaled by Height) and the triplanar node graphs
-  Karma runs. The 3 lookups of each tile sample the full resolution texture without filtering
-  (no mip map level from ray differentials), so distant hex tiled textures alias. Not verified
+  Karma runs. The 3 lookups of each tile are filtered with the ray differentials turned and
+  scaled with the tile, as in MaterialX. A negative Karma `contrast` or `weightexp` counts as 0. Not verified
   against Karma: a connected tangent (taken negated, as in Houdini's port), the Direction input
   (its angle is computed in an orthonormal shading frame), the object space normal map, and the
   tangents of the triplanar normal map planes. Without a texture file the MaterialX nodes output

@@ -2292,9 +2292,7 @@ class Translator {
   /* Hex tiling: MaterialX's hextiledimage and hextilednormalmap (as Karma runs them, VEX
    * mxstd.h) and Karma's own (kma_*_hextiling, Houdini's GLSL port hextiling.func, and the
    * triplanar node graphs of karmaNodeGraphs.json). An mx_hextile node gives the coordinates of
-   * the 3 image lookups, a second one their blend weights from the looked up values.
-   * shortcut: mx_hextile has no derivatives, so the lookups sample the full resolution image
-   * (aliasing, larger texture cache loads); a kernel derivative variant would filter them. */
+   * the 3 image lookups, a second one their blend weights from the looked up values. */
   template<typename InputFn>
   ccl_never_inline std::optional<Val> AtomicHextile(const std::string &category,
                                                     const mx::NodePtr &node,

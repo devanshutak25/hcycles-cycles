@@ -1688,31 +1688,35 @@ class Translator {
         }
         return Of(Out(noise, "Fac"), Kind::Float);
       };
-      /* The vector3 noise splits one hash into 3 gradients: the MaterialX noise node. */
-      const auto vectorNoise = [&]() {
+      /* The vector3 noise splits one hash into 3 gradients: the MaterialX noise node. Its value
+       * is the float noise, with the same octaves as the vector in one output. */
+      const auto mxNoise = [&](const Val &p, const char *output) {
         ShaderNode *noise = Create("mx_noise");
         SetEnum(noise, "noise_type", fractal ? "fractal" : "perlin");
         SetEnum(noise, "dimensions", is2d ? "2D" : "3D");
-        Link(position, In(noise, "Position"));
+        Link(p, In(noise, "Position"));
         if (fractal) {
           Link(input("octaves"), In(noise, "Octaves"));
           Link(input("lacunarity"), In(noise, "Lacunarity"));
           Link(input("diminish"), In(noise, "Diminish"));
         }
-        return Of(Out(noise, "Vector"), Kind::Vec3);
+        return std::string(output) == "Value" ? Of(Out(noise, output), Kind::Float) :
+                                                Of(Out(noise, output), Kind::Vec3);
       };
+      const auto vectorNoise = [&]() { return mxNoise(position, "Vector"); };
       /* The second float of vector2 fractal noise and the fourth of vector4 noise (mxstd.h). */
       const auto offsetNoise = [&]() {
         const Val offset = fractal ? Const(19.0f, 193.0f, is2d ? 0.0f : 17.0f) :
                                      Const(19.0f, 73.0f, is2d ? 0.0f : 29.0f);
-        return floatNoise(VMath("add", position, offset));
+        return mxNoise(VMath("add", position, offset), "Value");
       };
       Val v;
       if (kind == Kind::Float) {
         v = floatNoise(position);
       }
       else if (outType == "vector2") {
-        v = fractal ? Combine(floatNoise(position), offsetNoise(), Const(0.0f)) : vectorNoise();
+        v = fractal ? Combine(mxNoise(position, "Value"), offsetNoise(), Const(0.0f)) :
+                      vectorNoise();
       }
       else {
         v = kind == Kind::Vec4 ? WithAlpha(vectorNoise(), offsetNoise()) : vectorNoise();

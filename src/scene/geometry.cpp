@@ -208,6 +208,10 @@ void Geometry::tag_update(Scene *scene, bool rebuild)
     need_update_rebuild = true;
     scene->light_manager->tag_update(scene, LightManager::MESH_NEED_REBUILD);
   }
+  else if (used_shaders_is_modified()) {
+    /* The previously used shaders may have been emissive. */
+    scene->light_manager->tag_update(scene, LightManager::EMISSIVE_MESH_MODIFIED);
+  }
   else {
     for (Node *node : used_shaders) {
       Shader *shader = static_cast<Shader *>(node);

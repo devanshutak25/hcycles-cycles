@@ -127,7 +127,21 @@ void ImageMetaData::finalize(const ImageAlphaType alpha_type)
   colorspace = ColorSpaceManager::detect_known_colorspace(
       colorspace, colorspace_file_hint.c_str(), colorspace_file_format, is_float());
 
-  if (colorspace == u_colorspace_scene_linear || colorspace == u_colorspace_data) {
+  /* Convert the colors as stored, like OpenImageIO texture lookups do for associated alpha too,
+   * then associate unassociated alpha in scene linear. These colors can not be stored sRGB
+   * encoded: decode on load, to half float like other conversions. Not for Blender tx files,
+   * which are already converted. */
+  const bool scene_linear_alpha = alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR &&
+                                  channels != 1 && channels != 3 && tile_need_conform &&
+                                  !ColorSpaceManager::colorspace_is_data(colorspace);
+  associate_alpha_scene_linear = scene_linear_alpha && is_unassociated_alpha;
+  if (associate_alpha_scene_linear && colorspace == u_colorspace_scene_linear_srgb) {
+    colorspace = u_colorspace_srgb;
+  }
+
+  if ((colorspace == u_colorspace_scene_linear && !associate_alpha_scene_linear) ||
+      colorspace == u_colorspace_data)
+  {
     /* Nothing to do. */
   }
   else if (colorspace == u_colorspace_scene_linear_srgb) {
@@ -153,7 +167,7 @@ void ImageMetaData::finalize(const ImageAlphaType alpha_type)
   }
 
   ignore_alpha = alpha_type == IMAGE_ALPHA_IGNORE;
-  is_channel_packed = alpha_type == IMAGE_ALPHA_CHANNEL_PACKED;
+  is_channel_packed = alpha_type == IMAGE_ALPHA_CHANNEL_PACKED || scene_linear_alpha;
 
   /* No alpha conversion needed for data, associated, no alpha or channel packed. */
   if (ColorSpaceManager::colorspace_is_data(colorspace) || alpha_type == IMAGE_ALPHA_ASSOCIATED ||
@@ -180,6 +194,9 @@ void ImageMetaData::finalize(const ImageAlphaType alpha_type)
       ColorSpaceManager::to_scene_linear(
           colorspace, &average_color.x, 1, 1, 0, true, false, ignore_alpha || is_channel_packed);
     }
+  }
+  if (associate_alpha_scene_linear) {
+    average_color *= make_float4(average_color.w, average_color.w, average_color.w, 1.0f);
   }
 }
 
@@ -540,7 +557,8 @@ static void conform_pixels_to_metadata_type(const ImageMetaData &metadata,
 
     /* Associate alpha, after conversion to RGBA so it works for
      * grayscale + alpha too. */
-    if (metadata.is_unassociated_alpha && channels != 3) {
+    if (metadata.is_unassociated_alpha && !metadata.associate_alpha_scene_linear && channels != 3)
+    {
       for (int64_t j = 0; j < height; j++) {
         StorageType *pixel = pixels + j * out_y_stride;
         for (int64_t i = 0; i < width; i++, pixel += 4) {
@@ -576,6 +594,19 @@ static void conform_pixels_to_metadata_type(const ImageMetaData &metadata,
                                        is_rgba,
                                        metadata.is_compressible_as_srgb,
                                        metadata.ignore_alpha || metadata.is_channel_packed);
+  }
+
+  /* Associate alpha in scene linear, the storage type is half or float. */
+  if (metadata.associate_alpha_scene_linear) {
+    for (int64_t j = 0; j < height; j++) {
+      StorageType *pixel = pixels + j * out_y_stride;
+      for (int64_t i = 0; i < width; i++, pixel += 4) {
+        const StorageType alpha = pixel[3];
+        pixel[0] = util_image_multiply_native(pixel[0], alpha);
+        pixel[1] = util_image_multiply_native(pixel[1], alpha);
+        pixel[2] = util_image_multiply_native(pixel[2], alpha);
+      }
+    }
   }
 
   /* Make sure we don't have buggy values. */

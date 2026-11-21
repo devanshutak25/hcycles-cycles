@@ -4054,6 +4054,16 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
                            mx::DocumentPtr &doc)
 {
   static const bool debug = TfGetenvBool("HD_CYCLES_MTLX_DEBUG", false);
+  /* Karma Material Properties (karma:<property>, read from the network, see
+   * GetKarmaMaterialSettings()) are no inputs of the node definitions: HdMtlx would add them to
+   * the document, and its validation warns about the ones it declares otherwise. */
+  for (const TfToken &nodeName : networkInterface.GetNodeNames()) {
+    for (const TfToken &param : networkInterface.GetAuthoredNodeParameterNames(nodeName)) {
+      if (param.GetString().starts_with("karma:")) {
+        networkInterface.DeleteNodeParameter(nodeName, param);
+      }
+    }
+  }
   try {
     doc = HdMtlxCreateMtlxDocumentFromHdMaterialNetworkInterface(
         &networkInterface,

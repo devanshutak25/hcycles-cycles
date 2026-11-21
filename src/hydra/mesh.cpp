@@ -244,7 +244,8 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
                  HdChangeTracker::DirtyNormals;
   }
 
-  if (HdChangeTracker::IsTopologyDirty(dirtyBits, GetId())) {
+  const bool topologyDirty = HdChangeTracker::IsTopologyDirty(dirtyBits, GetId());
+  if (topologyDirty) {
     PopulateTopology(sceneDelegate);
   }
 
@@ -254,8 +255,11 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
 
   // Must happen after topology update, so that normals attribute size can be calculated. Moved
   // points need it too: Cycles computes the normals of meshes without authored ones only when
-  // the attribute is missing, and Hydra sends no DirtyNormals for them.
-  if (dirtyBits & (HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyPoints)) {
+  // the attribute is missing, and Hydra sends no DirtyNormals for them. A new topology resets
+  // the flat faces of uniform normals.
+  if (topologyDirty ||
+      (dirtyBits & (HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyPoints)))
+  {
     PopulateNormals(sceneDelegate);
   }
 
@@ -316,6 +320,12 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   const HdInterpolation interpolation = ReadPrimvarInterpolation(primvars, HdTokens->normals);
+  /* Uniform normals are the faces' own (Cycles computes them in the kernel): flat faces. */
+  const bool smooth = !_flatShading && interpolation != HdInterpolationUniform;
+  if (std::ranges::any_of(_geom->get_smooth(), [&](const bool s) { return s != smooth; })) {
+    std::ranges::fill(_geom->get_smooth(), smooth);
+    _geom->tag_smooth_modified();
+  }
   if (interpolation == HdInterpolationCount) {
     return;  // Ignore missing normals
   }
@@ -341,7 +351,7 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
   }
   else if (interpolation == HdInterpolationUniform) {
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumFaces()));
-    /* Nothing to do, face normals are computed on demand in the kernel. */
+    /* Nothing more to do, face normals are computed on demand in the kernel. */
   }
   else if (interpolation == HdInterpolationVertex || interpolation == HdInterpolationVarying) {
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumPoints()) &&
@@ -545,6 +555,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
   if (auto ds = displayStyleSchema.GetFlatShadingEnabled()) {
     flatShadingEnabled = ds->GetTypedValue(0.0f);
   }
+  _flatShading = flatShadingEnabled;
 
   const HdMeshSchema meshSchema = HdMeshSchema::GetFromParent(prim.dataSource);
   const HdMeshTopologySchema topoSchema = meshSchema.GetTopology();

@@ -2318,6 +2318,12 @@ class Translator {
           break;
         }
       }
+      if (_lightCone < 0.0f) {
+        /* A dome or distant light: no position to project from. */
+        Warn("kma_light_projection of a dome or distant light is not supported: uv 0.5, z 1, "
+             "valid 1");
+        return output == "z" || output == "valid" ? Const(1.0f) : Const(0.5f, 0.5f, 0.0f);
+      }
       if (input("ortho").c.x != 0.0f) {
         Warn("kma_light_projection orthographic projection is not supported: it is perspective");
       }

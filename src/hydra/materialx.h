@@ -41,7 +41,7 @@ struct MaterialXLinkCache;
  * Material Builder, or the inputs of Karma light filters. Returns false if the output could not be
  * translated. `cache` (empty at first, one per graph) translates a node feeding several inputs
  * once. `lightConeAngleDeg` is the cone angle of the light a light filter network projects from
- * (kma_light_projection), 90 for none. */
+ * (kma_light_projection), 90 for none, negative for a dome or distant light (no projection). */
 bool LinkMaterialXNode(CCL_NS::ShaderGraph *graph,
                        const PXR_NS::SdfPath &materialId,
                        const PXR_NS::HdMaterialNetworkSchema &network,

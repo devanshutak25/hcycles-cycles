@@ -1350,7 +1350,10 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
                               link.second,
                               value->input("Vector1"),
                               cache,
-                              coneAngle))
+                              _lightType == HdPrimTypeTokens->domeLight ||
+                                      _lightType == HdPrimTypeTokens->distantLight ?
+                                  -1.0f :
+                                  coneAngle))
         {
           SpliceColorMultiply(graph.get(), outputNode, value->output("Vector"));
           hasSpatialVarying = true;

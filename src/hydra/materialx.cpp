@@ -385,6 +385,13 @@ class Translator {
     }
   }
 
+  /* Link to an input that Cycles links to a default (SocketType::LINK_*) when it is unlinked:
+   * a constant goes through a node that constant folding removes after the default links. */
+  void LinkKeepConstant(const Val &v, ShaderInput *in)
+  {
+    Link(v.out || v.kind == Kind::None ? v : VMath("add", v), in);
+  }
+
   /* Write a value to a shader AOV, as a color and as a value for the pass type. */
   void OutputAov(const std::string &name, const Val &v)
   {
@@ -1712,7 +1719,7 @@ class Translator {
         ShaderNode *noise = Create("mx_noise");
         SetEnum(noise, "noise_type", fractal ? "fractal" : "perlin");
         SetEnum(noise, "dimensions", is2d ? "2D" : "3D");
-        Link(p, In(noise, "Position"));
+        LinkKeepConstant(p, In(noise, "Position"));
         if (fractal) {
           Link(input("octaves"), In(noise, "Octaves"));
           Link(input("lacunarity"), In(noise, "Lacunarity"));
@@ -1751,7 +1758,7 @@ class Translator {
       const bool is2d = category == "cellnoise2d" || category == "worleynoise2d";
       ShaderNode *noise = Create("mx_noise");
       SetEnum(noise, "dimensions", is2d ? "2D" : "3D");
-      Link(input(is2d ? "texcoord" : "position"), In(noise, "Position"));
+      LinkKeepConstant(input(is2d ? "texcoord" : "position"), In(noise, "Position"));
       if (category.rfind("worley", 0) == 0) {
         SetEnum(noise, "noise_type", "worley");
         SetEnum(noise, "style", int(input("style").c.x) == 1 ? "solid" : "distance");
@@ -1773,12 +1780,12 @@ class Translator {
       Link(input("roughness"), In(flake, "Roughness"));
       Link(input("coverage"), In(flake, "Coverage"));
       /* flake2d: (u, v, 0). */
-      Link(category == "flake2d" ?
-               VMath("multiply", input("texcoord"), Const(1.0f, 1.0f, 0.0f)) :
-               input("position"),
-           In(flake, "Position"));
-      Link(input("normal"), In(flake, "Normal"));
-      Link(input("tangent"), In(flake, "Tangent"));
+      LinkKeepConstant(category == "flake2d" ?
+                           VMath("multiply", input("texcoord"), Const(1.0f, 1.0f, 0.0f)) :
+                           input("position"),
+                       In(flake, "Position"));
+      LinkKeepConstant(input("normal"), In(flake, "Normal"));
+      LinkKeepConstant(input("tangent"), In(flake, "Tangent"));
       Link(input("bitangent"), In(flake, "Bitangent"));
       if (output == "flakenormal") {
         return Of(Out(flake, "Flake Normal"), Kind::Vec3);

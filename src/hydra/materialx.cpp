@@ -1881,31 +1881,35 @@ class Translator {
     }
     if (category == "measured_edf") {
       /* The IES node reads the profile with its nadir along -Z: in the frame of the normal and
-       * tangent, with the normal to -Z. */
+       * tangent, with the normal to -Z: the right-handed frame (T, T x N, -N) of a Cycles light,
+       * with the tangent made orthogonal to the normal. */
       const auto dot = [&](const Val &a, const Val &b) {
         return VMath("dot_product", a, b, Const(0.0f), true);
       };
-      const Val normal = input("normal"), tangent = Geometry("Tangent");
-      const Val incoming = Geometry("Incoming");
       const std::string file = input("file").str;
-      ShaderNode *ies = Create("ies_light");
-      SetString(ies, "filename", file);
-      Link(Combine(dot(incoming, tangent),
-                   dot(incoming, VMath("cross_product", normal, tangent)),
-                   Math("multiply", dot(incoming, normal), Const(-1.0f))),
-           In(ies, "Vector"));
+      ShaderNode *emission = Create("emission");
+      Link(input("color"), In(emission, "Color"));
       /* Cycles' profiles are in radiometric units, MDL's are normalized by their peak, so that
        * color is the radiance of the peak, as uniform_edf's color. */
       PeakIES profile;
       std::string content;
-      if (path_read_text(file, content) && profile.load(content) && profile.peak() > 0.0f) {
-        Link(Const(1.0f / profile.peak()), In(ies, "Strength"));
+      if (!path_read_text(file, content) || !profile.load(content) || profile.peak() <= 0.0f) {
+        /* An IES node without a profile reads 100 in the kernel: emit uniformly instead. */
+        Warn("measured_edf cannot read the IES file \"" + file + "\", it emits uniformly");
+        Link(Const(1.0f), In(emission, "Strength"));
+        return Of(Out(emission, "Emission"), Kind::Closure);
       }
-      else {
-        Warn("measured_edf cannot read the IES file \"" + file + "\"");
-      }
-      ShaderNode *emission = Create("emission");
-      Link(input("color"), In(emission, "Color"));
+      const Val normal = input("normal"), incoming = Geometry("Incoming");
+      const Val raw = Geometry("Tangent");
+      const Val tangent = VMath("normalize",
+                                VMath("subtract", raw, VMath("project", raw, normal)));
+      ShaderNode *ies = Create("ies_light");
+      SetString(ies, "filename", file);
+      Link(Combine(dot(incoming, tangent),
+                   dot(incoming, VMath("cross_product", tangent, normal)),
+                   Math("multiply", dot(incoming, normal), Const(-1.0f))),
+           In(ies, "Vector"));
+      Link(Const(1.0f / profile.peak()), In(ies, "Strength"));
       Link(Of(Out(ies, "Fac"), Kind::Float), In(emission, "Strength"));
       return Of(Out(emission, "Emission"), Kind::Closure);
     }

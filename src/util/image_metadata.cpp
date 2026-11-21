@@ -18,6 +18,7 @@
 #include "util/log.h"
 #include "util/param.h"
 #include "util/path.h"
+#include "util/tbb.h"
 #include "util/types_image.h"
 
 CCL_NAMESPACE_BEGIN
@@ -600,7 +601,7 @@ static void conform_pixels_to_metadata_type(const ImageMetaData &metadata,
 
   /* Associate alpha in scene linear, the storage type is half or float. */
   if (metadata.associate_alpha_scene_linear) {
-    for (int64_t j = 0; j < height; j++) {
+    parallel_for((int64_t)0, height, [&](const int64_t j) {
       StorageType *pixel = pixels + j * out_y_stride;
       for (int64_t i = 0; i < width; i++, pixel += 4) {
         const StorageType alpha = pixel[3];
@@ -608,7 +609,7 @@ static void conform_pixels_to_metadata_type(const ImageMetaData &metadata,
         pixel[1] = util_image_multiply_native(pixel[1], alpha);
         pixel[2] = util_image_multiply_native(pixel[2], alpha);
       }
-    }
+    });
   }
 
   /* Make sure we don't have buggy values. */

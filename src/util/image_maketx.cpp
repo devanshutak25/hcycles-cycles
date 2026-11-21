@@ -341,6 +341,8 @@ static std::string alpha_type_string(const ImageAlphaType alpha_type)
       break;
     case IMAGE_ALPHA_AUTO:
       return "auto";
+    case IMAGE_ALPHA_AUTO_SCENE_LINEAR:
+      return "auto_scene_linear";
     case IMAGE_ALPHA_NUM_TYPES:
       break;
   }

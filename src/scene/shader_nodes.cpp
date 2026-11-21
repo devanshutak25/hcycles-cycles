@@ -258,6 +258,7 @@ NODE_DEFINE(ImageTextureNode)
   alpha_type_enum.insert("associated", IMAGE_ALPHA_ASSOCIATED);
   alpha_type_enum.insert("channel_packed", IMAGE_ALPHA_CHANNEL_PACKED);
   alpha_type_enum.insert("ignore", IMAGE_ALPHA_IGNORE);
+  alpha_type_enum.insert("auto_scene_linear", IMAGE_ALPHA_AUTO_SCENE_LINEAR);
   SOCKET_ENUM(alpha_type, "Alpha Type", alpha_type_enum, IMAGE_ALPHA_AUTO);
 
   static NodeEnum interpolation_enum;
@@ -453,6 +454,7 @@ void ImageTextureNode::compile(SVMCompiler &compiler)
   if (!alpha_out->links.empty()) {
     const bool unassociate_alpha = !(ColorSpaceManager::colorspace_is_data(colorspace) ||
                                      alpha_type == IMAGE_ALPHA_CHANNEL_PACKED ||
+                                     alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR ||
                                      alpha_type == IMAGE_ALPHA_IGNORE);
 
     if (unassociate_alpha) {
@@ -524,6 +526,7 @@ void ImageTextureNode::compile(OSLCompiler &compiler)
 
   const bool unassociate_alpha = !(ColorSpaceManager::colorspace_is_data(colorspace) ||
                                    alpha_type == IMAGE_ALPHA_CHANNEL_PACKED ||
+                                   alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR ||
                                    alpha_type == IMAGE_ALPHA_IGNORE);
 
   compiler.parameter(this, "projection");

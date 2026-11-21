@@ -53,6 +53,8 @@ class ImageMetaData {
   bool is_unassociated_alpha = false;
   bool ignore_alpha = false;
   bool is_channel_packed = false;
+  /* Associate unassociated alpha after the conversion to scene linear, instead of before. */
+  bool associate_alpha_scene_linear = false;
 
   /* Constructor */
   ImageMetaData();

@@ -71,6 +71,10 @@ enum ImageAlphaType {
   IMAGE_ALPHA_CHANNEL_PACKED = 2,
   IMAGE_ALPHA_IGNORE = 3,
   IMAGE_ALPHA_AUTO = 4,
+  /* Like auto, but the colors are converted to scene linear as stored, unassociated alpha is
+   * associated after that, and the color is never unassociated in the shader. Matches
+   * OpenImageIO texture lookups. */
+  IMAGE_ALPHA_AUTO_SCENE_LINEAR = 5,
 
   IMAGE_ALPHA_NUM_TYPES,
 };

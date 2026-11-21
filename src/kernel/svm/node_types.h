@@ -1343,3 +1343,5 @@ static_assert(alignof(SVMNodeSceneTime) <= alignof(uint));
 static_assert(sizeof(SVMNodeSceneTime) % sizeof(uint) == 0);
 
 CCL_NAMESPACE_END
+
+#include "kernel/svm/mx_node_types.h"

@@ -1,0 +1,111 @@
+/* SPDX-FileCopyrightText: Contributors to the MaterialX Project
+ * SPDX-FileCopyrightText: 2026 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+/* MaterialX flake2d / flake3d (MaterialX genosl lib/mx_flake.osl, with the normalized shading
+ * frame of Houdini's VEX mxstd.h). Same pattern as the SVM node in kernel/svm/mx_pattern.h. */
+
+#include "stdcycles.h"
+
+/* "Fast Random Rotation Matrices" by James Arvo, Graphics Gems3 P.117 */
+vector mx_rotate_flake(vector p, vector i)
+{
+  float theta = M_2PI * i[0];
+  float phi = M_2PI * i[1];
+  float z = i[2] * 2.0;
+
+  float r = sqrt(z);
+  float vx = sin(phi) * r;
+  float vy = cos(phi) * r;
+  float vz = sqrt(2.0 - z);
+
+  float s_theta = sin(theta);
+  float c_theta = cos(theta);
+  float sx = vx * c_theta - vy * s_theta;
+  float sy = vx * s_theta + vy * c_theta;
+
+  return vector((vx * sx - c_theta) * p[0] + (vy * sx + s_theta) * p[1] + (vz * sx) * p[2],
+                (vx * sy - s_theta) * p[0] + (vy * sy - c_theta) * p[1] + (vz * sy) * p[2],
+                (vx * vz) * p[0] + (vy * vz) * p[1] + (1.0 - z) * p[2]);
+}
+
+float mx_flake_density_to_probability(float x)
+{
+  /* Constants for a numerically fitted curve to the observed flake noise density. */
+  float a = -26.19771808;
+  float b = 26.39663835;
+  float c = 85.53857017;
+  float d = -102.35069432;
+  float e = -101.42634862;
+  float f = 118.45082288;
+  float xx = x * x;
+  return (a * xx + b * x) / (c * xx * x + d * xx + e * x + f);
+}
+
+shader node_mx_flake(float Size = 0.01,
+                     float Roughness = 0.1,
+                     float Coverage = 0.5,
+                     point Position = P,
+                     normal Normal = N,
+                     vector Tangent = vector(1.0, 0.0, 0.0),
+                     vector Bitangent = vector(0.0, 1.0, 0.0),
+                     output float ID = 0.0,
+                     output float Rand = 0.0,
+                     output float Presence = 0.0,
+                     output normal FlakeNormal = N)
+{
+  float probability = mx_flake_density_to_probability(clamp(Coverage, 0.0, 1.0));
+  float flake_diameter = 1.5 / sqrt(3.0);
+  normal Nn = normalize(Normal);
+
+  point fP = Position / Size;
+  point base_P = floor(fP);
+
+  /* Flake priority in [0..1], 0: no flake; higher priority flakes shadow those below. */
+  float flake_priority = 0.0;
+  point flake_cell = point(0.0);
+  for (int i = -1; i < 2; i++) {
+    for (int j = -1; j < 2; j++) {
+      for (int k = -1; k < 2; k++) {
+        point cell_pos = base_P + vector(i, j, k);
+        vector PP = fP - cell_pos - vector(0.5);
+        if (dot(PP, PP) >= flake_diameter * flake_diameter * 3.0) {
+          continue;
+        }
+        if ((float)cellnoise(cell_pos) > probability) {
+          continue;
+        }
+        float priority = (float)cellnoise(cell_pos, 3.0);
+        if (priority < flake_priority) {
+          continue;
+        }
+        PP = mx_rotate_flake(PP, (vector)cellnoise(cell_pos));
+        if (abs(PP[0]) <= flake_diameter && abs(PP[1]) <= flake_diameter &&
+            abs(PP[2]) <= flake_diameter)
+        {
+          flake_priority = priority;
+          flake_cell = cell_pos;
+        }
+      }
+    }
+  }
+
+  FlakeNormal = Nn;
+  if (flake_priority > 0.0) {
+    /* A flake normal importance sampled from a GGX distribution with the roughness. */
+    vector flake_noise = (vector)cellnoise(flake_cell, 2.0);
+    float xi0 = flake_noise[0];
+    float xi1 = flake_noise[1];
+    Rand = flake_noise[2];
+    ID = floor(Rand * 16777215.0);
+    Presence = flake_priority;
+
+    float phi = M_2PI * xi0;
+    float tan_theta = Roughness * Roughness * sqrt(xi1) / sqrt(1.0 - xi1);
+    float sin_theta = tan_theta / sqrt(1.0 + tan_theta * tan_theta);
+    float cos_theta = sqrt(1.0 - sin_theta * sin_theta);
+    FlakeNormal = normal(normalize(normalize(Tangent) * cos(phi) * sin_theta +
+                                   normalize(Bitangent) * sin(phi) * sin_theta + Nn * cos_theta));
+  }
+}

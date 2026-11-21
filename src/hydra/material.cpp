@@ -1500,6 +1500,13 @@ void HdCyclesMaterial::UpdateConnections(
         continue;
       }
     }
+    /* The AOV output claims its name: remove it when its connection does not resolve, so that a
+     * later writer of the name gets it. */
+    const auto removeAov = [&]() {
+      if (aov) {
+        shaderGraph->nodes.erase(aov);
+      }
+    };
 
     const UsdToCyclesMapping *inputMapping = nodeDesc.mapping;
     if (!aov && inputMapping &&
@@ -1576,6 +1583,7 @@ void HdCyclesMaterial::UpdateConnections(
               nodePath.GetText(),
               dstSocketName.GetText(),
               upstreamNodePath.GetText());
+      removeAov();
       continue;
     }
 
@@ -1593,6 +1601,7 @@ void HdCyclesMaterial::UpdateConnections(
               nodePath.GetText(),
               dstSocketName.GetText(),
               outputName.c_str());
+      removeAov();
       continue;
     }
 

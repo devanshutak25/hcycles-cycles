@@ -264,12 +264,35 @@ it into a Cycles shader graph.
 - MaterialX 1.38 nodes of old USD files that Houdini still defines: `swizzle`, `atan2_1_38` and
   `atan2` with the old `in1`/`in2` inputs, and `normalmap_1_38` or `normalmap` with the old `space`
   input (object space as Cycles' object space normal map) (untested).
+- Karma's pattern nodes in a Karma Material Builder (untested), linked into a MaterialX surface
+  or into a Karma Hair: Karma AO (`kma_ao`) and MtlX Ambient Occlusion as Cycles' Ambient
+  Occlusion node; Karma Rounded Edge (`kma_roundededge`) as the Bevel node, Round Mask where the
+  rounded normal differs; Karma Voronoi Noise 2D/3D (`kma_voronoinoise2d/3d`) as the Voronoi
+  Texture (F1 and F2, position * frequency - offset, all four metrics); Karma Ray Switch
+  (`kma_rayswitch`) from the Light Path node; Karma Distance (`kma_distance`) as one Raycast along
+  the normal; Karma Melanin (`kma_melanin`) with Cycles' melanin model; Karma Tangent Rotate
+  (`kma_tangentrotate`) as Vector Rotate; Karma Camera Falloff (its ray direction and normal).
+- Karma AOVs (untested): the Karma AOV node (an `aov:<name>` input of the surface shader) and the
+  legacy Karma AOV 1.0 (a `dot` node with the note `aov:<name>`) write their input to the shader
+  AOV `<name>`, so the render var Houdini creates for it (source type `raw`) gets it. Not with
+  OSL shading, which writes no shader AOVs.
 - Geometry nodes read primvars with the same rules as the Cycles Attribute node.
 
 **Limits:**
 
-- Noise, fractal and Worley nodes use Cycles' noise: the same character, but a different pattern
-  than Karma's.
+- Noise, fractal, Worley and Karma Voronoi nodes use Cycles' noise: the same character, but a
+  different pattern than Karma's. Karma Voronoi has no third nearest point (F3, `p3`): the second
+  is used, with a warning.
+- Karma's pattern nodes are native code in Karma, so these are approximations: Karma AO and
+  Ambient Occlusion sample the whole hemisphere (a cone angle other than 90 and the trace set are
+  ignored with a warning); Rounded Edge rounds concave and convex edges in the object itself (mode
+  and scope warn, the cusp angle is ignored), and its mask is noisy at the edges; Distance traces
+  one ray along the normal (samples, cone angle, mode, object space and trace set are ignored with a
+  warning); the Melanin color, the Tangent Rotate direction and the Voronoi frequency and offset
+  order are not verified against Karma; Ray Switch sees subsurface exit rays as diffuse
+  reflection.
+- MtlX Curve Adjust (`curveadjust`) is not supported: Houdini's USD libraries do not pass its knots
+  to the delegate.
 - The OpenPBR coat is approximated.
 - BSDF layering (`layer`) is approximated by adding the layers.
 - `scatter_mode`: `dielectric_bsdf` T is a Refraction BSDF weighted by 1 - Fresnel and RT a Glass

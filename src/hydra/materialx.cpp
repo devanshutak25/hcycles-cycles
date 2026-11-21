@@ -4,6 +4,7 @@
 
 #include "hydra/materialx.h"
 #include "hydra/material.h"
+#include "hydra/node_util.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "util/colorspace.h"
@@ -209,8 +210,11 @@ struct PeakIES : IESFile {
 
 class Translator {
  public:
-  Translator(ShaderGraph *graph, mx::DocumentPtr doc, const SdfPath &materialId)
-      : _graph(graph), _doc(std::move(doc)), _materialId(materialId)
+  Translator(ShaderGraph *graph,
+             mx::DocumentPtr doc,
+             const SdfPath &materialId,
+             const float lightCone = 90.0f)
+      : _graph(graph), _doc(std::move(doc)), _materialId(materialId), _lightCone(lightCone)
   {
   }
 
@@ -249,6 +253,8 @@ class Translator {
   ShaderGraph *_graph;
   mx::DocumentPtr _doc;
   SdfPath _materialId;
+  /* Cone angle of the light of a light filter network, 90 for none. */
+  float _lightCone;
   std::deque<Scope> _scopes;
   /* Evaluations for a thin-walled surface (thin_surface, surface thin_walled) are their own. */
   std::map<std::tuple<const Scope *, const mx::Element *, std::string, bool>, Val> _evaluated;
@@ -2302,6 +2308,30 @@ class Translator {
                    Const(2.718281828f),
                    Scale(VMath("power", absorption, Const(0.5f)), Const(-5.969f)));
     }
+    if (category == "kma_light_projection") {
+      /* In a light filter of a light (LinkMaterialXNode): the projection from the light. */
+      const Val usecone = input("usecone"), uscale = input("uscale"), vscale = input("vscale"),
+                uoffset = input("uoffset"), voffset = input("voffset");
+      for (const Val *v : {&usecone, &uscale, &vscale, &uoffset, &voffset}) {
+        if (!v->isConstant()) {
+          Warn("kma_light_projection connected inputs are not supported: they are 0");
+          break;
+        }
+      }
+      if (input("ortho").c.x != 0.0f) {
+        Warn("kma_light_projection orthographic projection is not supported: it is perspective");
+      }
+      const LightProjection projection = BuildLightProjectionNodes(
+          _graph,
+          usecone.c.x != 0.0f && _lightCone < 90.0f ? _lightCone : 45.0f,
+          uscale.c.x,
+          vscale.c.x,
+          uoffset.c.x,
+          voffset.c.x);
+      return output == "z"     ? Of(projection.z, Kind::Float) :
+             output == "valid" ? Of(projection.valid, Kind::Float) :
+                                 Of(projection.uv, Kind::Vec3);
+    }
     if (category == "kma_tangentrotate") {
       /* shortcut: counterclockwise around the axis, Karma's direction is not verified. */
       ShaderNode *rotate = Create("vector_rotate");
@@ -4021,6 +4051,17 @@ const char *const kKarmaDefinitions = R"(<?xml version="1.0"?>
     <output name="out" type="vector3" />
     <output name="weights" type="vector3" />
   </nodedef>
+  <nodedef name="kma_light_projection" node="kma_light_projection" nodegroup="karma">
+    <input name="usecone" type="integer" value="1" />
+    <input name="ortho" type="integer" value="0" />
+    <input name="uscale" type="float" value="1" />
+    <input name="vscale" type="float" value="1" />
+    <input name="uoffset" type="float" value="0" />
+    <input name="voffset" type="float" value="0" />
+    <output name="uv" type="vector2" />
+    <output name="z" type="float" />
+    <output name="valid" type="integer" />
+  </nodedef>
 </materialx>
 )";
 
@@ -4284,7 +4325,8 @@ bool LinkMaterialXNode(ShaderGraph *graph,
                        const TfToken &nodeName,
                        const TfToken &outputName,
                        ShaderInput *input,
-                       std::shared_ptr<MaterialXLinkCache> &cache)
+                       std::shared_ptr<MaterialXLinkCache> &cache,
+                       const float lightConeAngleDeg)
 {
   const mx::DocumentPtr &libraries = Libraries();
   if (!libraries) {
@@ -4301,7 +4343,7 @@ bool LinkMaterialXNode(ShaderGraph *graph,
     mx::DocumentPtr doc;
     node = CreateDocument(networkInterface, libraries, materialId, nodeName, nodeName, doc);
     if (node) {
-      translator = make_unique<Translator>(graph, doc, materialId);
+      translator = make_unique<Translator>(graph, doc, materialId, lightConeAngleDeg);
     }
   }
   if (!translator) {

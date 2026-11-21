@@ -269,6 +269,8 @@ it into a Cycles shader graph.
   than Karma's.
 - The OpenPBR coat is approximated.
 - BSDF layering (`layer`) is approximated by adding the layers.
+- `retroreflective` on `dielectric_bsdf`, `conductor_bsdf` and `generalized_schlick_bsdf` is
+  ignored with a warning: Cycles has no retroreflective lobe (untested).
 - `chiang_hair_bsdf`: the TT and TRT roughness follow the R roughness with the default scales (0.5
   and 2), and the average of the three lobe tints weights the whole BSDF. Karma XPU does not render
   this BSDF; Karma CPU does.

@@ -43,6 +43,8 @@ class ImageParams {
   ImageAlphaType alpha_type = IMAGE_ALPHA_AUTO;
   ustring colorspace;
   float frame = 0.0f;
+  /* A tile of a UDIM image (set by ImageManager::add_image). */
+  bool udim_tile = false;
 
   ImageParams() : colorspace(u_colorspace_scene_linear) {}
 
@@ -50,7 +52,8 @@ class ImageParams {
   {
     return (animated == other.animated && interpolation == other.interpolation &&
             extension == other.extension && alpha_type == other.alpha_type &&
-            colorspace == other.colorspace && frame == other.frame);
+            colorspace == other.colorspace && frame == other.frame &&
+            udim_tile == other.udim_tile);
   }
 };
 

@@ -562,7 +562,7 @@ class Translator {
   /* Row i of a matrix, of the identity without rows (the zero value of an unsupported node). */
   static Val Row(const Val &m, const int i)
   {
-    if (i < int(m.rows.size())) {
+    if (i >= 0 && i < int(m.rows.size())) {
       return m.rows[i];
     }
     const Val row = Const(i == 0, i == 1, i == 2);
@@ -985,6 +985,10 @@ class Translator {
                                                             mx::Value::createValueFromStrings(
                                                                 element->getValueString(), type);
     if (!value) {
+      if (IsMatrix(v.kind) && !element->getValueString().empty()) {
+        Warn("invalid " + type + " value \"" + element->getValueString() + "\" of " +
+             element->getNamePath() + ": identity");
+      }
       return v;
     }
     if (value->isA<float>()) {
@@ -2571,11 +2575,20 @@ class Translator {
       if (outType == "EDF") {
         return TintEmission(input("in1"), input("in2"));
       }
-      /* Clamped as MaterialX's GLSL, so the throughput stays in 0..1. */
-      const Val average = Average(input("in2"));
-      const Val weight = average.isConstant() ?
-                             Const(std::clamp(average.c.x, 0.0f, 1.0f)) :
-                             Math("maximum", Math("minimum", average, Const(1.0f)), Const(0.0f));
+      /* Each channel clamped as MaterialX's GLSL, so the throughput stays in 0..1. */
+      const Val in2 = input("in2");
+      Val clamped = in2;
+      if (in2.isConstant()) {
+        clamped.c = clamp(in2.c, zero_float4(), one_float4());
+      }
+      else {
+        clamped = Op(in2.kind,
+                     "maximum",
+                     "maximum",
+                     Op(in2.kind, "minimum", "minimum", in2, Const(1.0f)),
+                     Const(0.0f));
+      }
+      const Val weight = Average(clamped);
       const Val in1 = input("in1");
       Val result = Weighted(in1, weight);
       result.fresnelR = in1.fresnelR;

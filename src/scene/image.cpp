@@ -268,6 +268,7 @@ void ImageManager::load_image_metadata(ImageSingle *img, Progress &progress)
                                       .texture_cache_path = texture_cache_path,
                                       .colorspace = img->params.colorspace,
                                       .alpha_type = img->params.alpha_type,
+                                      .udim_tile = img->params.udim_tile,
                                       .load_failure_num = load_failure_num,
                                       .tx_failure_num = tx_failure_num,
                                       .metadata_incomplete = metadata_incomplete};
@@ -283,7 +284,7 @@ void ImageManager::load_image_metadata(ImageSingle *img, Progress &progress)
       metadata.type = IMAGE_DATA_TYPE_BYTE4;
     }
 
-    metadata.finalize(img->params.alpha_type);
+    metadata.finalize(img->params.alpha_type, img->params.udim_tile);
 
     /* Load again next update if cancelled, tx generation might be incomplete. */
     if (!metadata_incomplete) {
@@ -306,6 +307,8 @@ ImageHandle ImageManager::add_image(const string &filename,
     return add_image(filename, params);
   }
 
+  ImageParams tile_params = params;
+  tile_params.udim_tile = true;
   vector<std::pair<int, ImageHandle>> udim_tiles;
   for (const int tile : tiles) {
     string tile_filename = filename;
@@ -319,7 +322,7 @@ ImageHandle ImageManager::add_image(const string &filename,
     string_replace(tile_filename, "<UVTILE>", string_printf("u%d_v%d", u + 1, v + 1));
 
     ImageSingle *image = add_image_texture(
-        make_unique<OIIOImageLoader>(tile_filename), params, false);
+        make_unique<OIIOImageLoader>(tile_filename), tile_params, false);
     udim_tiles.emplace_back(tile, ImageHandle(image, this));
   }
 
@@ -338,12 +341,14 @@ ImageHandle ImageManager::add_image(unique_ptr<ImageLoader> &&loader,
 ImageHandle ImageManager::add_image(vector<unique_ptr<ImageLoader>> &&loaders,
                                     const ImageParams &params)
 {
+  ImageParams tile_params = params;
+  tile_params.udim_tile = true;
   vector<std::pair<int, ImageHandle>> udim_tiles;
 
   for (unique_ptr<ImageLoader> &loader : loaders) {
     unique_ptr<ImageLoader> local_loader;
     std::swap(loader, local_loader);
-    ImageSingle *image = add_image_texture(std::move(local_loader), params, true);
+    ImageSingle *image = add_image_texture(std::move(local_loader), tile_params, true);
     udim_tiles.emplace_back(image->loader->get_tile_number(), ImageHandle(image, this));
   }
 

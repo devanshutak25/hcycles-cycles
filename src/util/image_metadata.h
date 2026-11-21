@@ -61,7 +61,7 @@ class ImageMetaData {
   bool operator==(const ImageMetaData &other) const;
 
   /* Finalize image metadata, with optional user provided alpha type and colorspace. */
-  void finalize(const ImageAlphaType alpha_type = IMAGE_ALPHA_AUTO);
+  void finalize(const ImageAlphaType alpha_type = IMAGE_ALPHA_AUTO, bool udim_tile = false);
 
   /* Image info. */
   bool is_float() const;

@@ -122,7 +122,7 @@ size_t ImageMetaData::memory_size() const
   return width * height * pixel_memory_size();
 }
 
-void ImageMetaData::finalize(const ImageAlphaType alpha_type)
+void ImageMetaData::finalize(const ImageAlphaType alpha_type, const bool udim_tile)
 {
   /* Convert used specified color spaces to one we know how to handle. */
   colorspace = ColorSpaceManager::detect_known_colorspace(
@@ -145,10 +145,12 @@ void ImageMetaData::finalize(const ImageAlphaType alpha_type)
                                   !ColorSpaceManager::colorspace_is_data(colorspace);
   associate_alpha_scene_linear = scene_linear_alpha && is_unassociated_alpha;
   /* Premultiplied colors can not be stored sRGB encoded: decode on load, to half float like
-   * other conversions. Whatever the channels and alpha, so that plain files and all UDIM tiles
-   * agree. Not tx files, which are stored converted. */
+   * other conversions. Other images stay sRGB compressed, except UDIM tiles: the kernel takes
+   * the compression from the first tile, and tiles may differ in channels and alpha. Not tx
+   * files, which are stored converted. */
   const bool decode_srgb = alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR && tile_need_conform &&
-                           colorspace == u_colorspace_scene_linear_srgb;
+                           colorspace == u_colorspace_scene_linear_srgb &&
+                           (associate_alpha_scene_linear || udim_tile);
 
   if ((colorspace == u_colorspace_scene_linear && !associate_alpha_scene_linear) ||
       colorspace == u_colorspace_data)

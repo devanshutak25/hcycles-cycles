@@ -16,6 +16,10 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
  * (USD "mtlx:surface" outputs) and Karma (Houdini's Karma Material Builder, "kma:surface"). */
 const PXR_NS::TfTokenVector &MaterialXRenderContexts();
 
+/* Whether a node id is a MaterialX node definition: "ND_..." or one of Karma's pattern nodes
+ * ("kma_ao", ...), that HdMtlx translates with the definitions of the delegate. */
+bool IsMaterialXNodeId(const std::string &id);
+
 /* Whether the terminals of a network connect to MaterialX nodes ("ND_..." node ids). */
 bool IsMaterialXNetwork(const PXR_NS::HdMaterialNetworkSchema &network);
 

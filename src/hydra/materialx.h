@@ -38,8 +38,10 @@ struct MaterialXLinkCache;
 
 /* Link an output of a MaterialX node of a network of other nodes (with its upstream nodes) to a
  * Cycles input, or set it as constant: MaterialX nodes feeding a Karma Hair (kma_hair) in a Karma
- * Material Builder. Returns false if the output could not be translated. `cache` (empty at first,
- * one per graph) translates a node feeding several inputs once. */
+ * Material Builder, or the inputs of Karma light filters. Returns false if the output could not be
+ * translated. `cache` (empty at first, one per graph) translates a node feeding several inputs
+ * once. `lightConeAngleDeg` is the cone angle of the light a light filter network projects from
+ * (kma_light_projection), 90 for none. */
 bool LinkMaterialXNode(CCL_NS::ShaderGraph *graph,
                        const PXR_NS::SdfPath &materialId,
                        const PXR_NS::HdMaterialNetworkSchema &network,
@@ -47,6 +49,7 @@ bool LinkMaterialXNode(CCL_NS::ShaderGraph *graph,
                        const PXR_NS::TfToken &nodeName,
                        const PXR_NS::TfToken &outputName,
                        CCL_NS::ShaderInput *input,
-                       std::shared_ptr<MaterialXLinkCache> &cache);
+                       std::shared_ptr<MaterialXLinkCache> &cache,
+                       float lightConeAngleDeg = 90.0f);
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

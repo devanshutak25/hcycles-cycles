@@ -35,6 +35,8 @@ class ColorSpaceManager {
 
   /* Test if colorspace is for non-color data. */
   static bool colorspace_is_data(ustring colorspace);
+  /* Test if the OpenColorIO configuration has a color space of this name, role or alias. */
+  static bool colorspace_exists(const char *colorspace);
   /* Return color interop forum interop ID. */
   static const char *colorspace_interop_id(ustring colorspace);
 

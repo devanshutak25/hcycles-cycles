@@ -177,6 +177,21 @@ ColorSpaceProcessor *ColorSpaceManager::get_processor(ustring colorspace)
 #endif
 }
 
+bool ColorSpaceManager::colorspace_exists(const char *colorspace)
+{
+#ifdef WITH_OCIO
+  try {
+    const OCIO::ConstConfigRcPtr config = OCIO::GetCurrentConfig();
+    return config && config->getColorSpace(colorspace);
+  }
+  catch (const OCIO::Exception &exception) {
+    LOG_WARNING << "OCIO config error: " << exception.what();
+  }
+#endif
+  (void)colorspace;
+  return false;
+}
+
 bool ColorSpaceManager::colorspace_is_data(ustring colorspace)
 {
   if (colorspace == u_colorspace_data) {

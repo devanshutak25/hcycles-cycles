@@ -532,9 +532,10 @@ void ShaderManager::device_update_pre(Device * /*device*/,
     return;
   }
 
-  const scoped_callback_timer timer([scene](double time) {
+  const scoped_callback_timer timer([this, scene](double time) {
     if (scene->update_stats) {
-      scene->update_stats->svm.times.add_entry({"device_update_pre", time});
+      UpdateTimeStats &stats = use_osl() ? scene->update_stats->osl : scene->update_stats->svm;
+      stats.times.add_entry({"device_update_pre", time});
     }
   });
 

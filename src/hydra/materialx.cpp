@@ -2552,13 +2552,13 @@ class Translator {
     const Val &dir = in.direction;
     const bool directed = !dir.isConstant() || dir.c.x != 0.0f || dir.c.y != 0.0f ||
                           dir.c.z != 0.0f;
-    /* The shading frame of hextiling.func: the normal, and minus the tangent when one is
-     * connected, else the UV tangent (screen derivatives of the UVs there). */
+    /* The shading frame of hextiling.func: the normal, and the tangent when one is connected (as
+     * Karma renders it, Houdini's port negates it), else the UV tangent (screen derivatives of the
+     * UVs there). */
     Val n, t;
     if (normalMap || directed) {
       n = in.normal.geomDefault ? in.normal : VMath("normalize", in.normal);
-      t = in.tangent.geomDefault ? UvTangent() :
-                                   Scale(VMath("normalize", in.tangent), Const(-1.0f));
+      t = in.tangent.geomDefault ? UvTangent() : VMath("normalize", in.tangent);
     }
     Val directionAngle = Const(0.0f);
     if (directed) {
@@ -2659,11 +2659,13 @@ class Translator {
                            Combine(px, flip(pz), Const(0.0f)),
                            Combine(px, py, Const(0.0f))};
     /* kma_deriv_2d_vector(P, plane): dP along the first plane coordinate, which the graph signs
-     * by the side the normal faces, so the sign cancels. shortcut: in closed form, taking the
-     * derivative as the tangent of P at a constant second coordinate (not verified). */
-    const Val tangents[3] = {VMath("cross_product", n, Const(0.0f, 1.0f, 0.0f)),
-                             VMath("cross_product", n, Const(0.0f, 0.0f, 1.0f)),
-                             VMath("cross_product", Const(0.0f, 1.0f, 0.0f), n)};
+     * by the side the normal faces, so the sign cancels. In closed form: the tangent of the
+     * surface (its true normal, not the shading one) at a constant second coordinate. shortcut:
+     * the true normal in object space, like the position and normal inputs' defaults. */
+    const Val ng = Transform(Geometry("True Normal"), "normal", "world", "object");
+    const Val tangents[3] = {VMath("cross_product", ng, Const(0.0f, 1.0f, 0.0f)),
+                             VMath("cross_product", ng, Const(0.0f, 0.0f, 1.0f)),
+                             VMath("cross_product", Const(0.0f, 1.0f, 0.0f), ng)};
     in.direction = Const(0.0f, 0.0f, 0.0f);
     in.space = "tangent";
     std::vector<Val> outs, weights;

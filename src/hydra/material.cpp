@@ -365,6 +365,9 @@ TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (tint)
     (diffuse)
     (diffuseColor)
+    (in)
+    (rotation)
+    (translation)
 );
 // clang-format on
 
@@ -686,6 +689,48 @@ class UsdToCyclesPrimvarReader : public UsdToCyclesMapping {
   }
 };
 
+/* UsdTransform2d as a point Mapping node, R * (in * S) + L: scale, then rotate counterclockwise
+ * by `rotation` degrees, both about the UV origin, then translate. */
+class UsdToCyclesTransform2d : public UsdToCyclesMapping {
+ public:
+  using UsdToCyclesMapping::UsdToCyclesMapping;
+
+  bool isInputUsed(const TfToken &name,
+                   const HdMaterialNodeParameterContainerSchema & /*params*/) const override
+  {
+    /* rotation, scale and translation are float2 or float values, applied in finalize(). */
+    return name == CyclesMaterialTokens->in;
+  }
+
+  std::string parameterName(const TfToken &name,
+                            const ShaderInput *inputConnection,
+                            VtValue *value) const override
+  {
+    if (value && name == CyclesMaterialTokens->in) {
+      const GfVec2f in = VtValue::Cast<GfVec2f>(*value).GetWithDefault(GfVec2f(0.0f));
+      *value = VtValue(GfVec3f(in[0], in[1], 0.0f));
+    }
+    if (inputConnection && name == CyclesMaterialTokens->result) {
+      return "vector";
+    }
+    return UsdToCyclesMapping::parameterName(name, inputConnection, value);
+  }
+
+  void finalize(ShaderGraph * /*graph*/,
+                ShaderNode *&node,
+                const HdMaterialNodeParameterContainerSchema &params) const override
+  {
+    MappingNode *mapping = static_cast<MappingNode *>(node);
+    const GfVec2f scale = GetParameter(params, CyclesMaterialTokens->scale, GfVec2f(1.0f));
+    const float rotation = GetParameter(params, CyclesMaterialTokens->rotation, 0.0f);
+    const GfVec2f translation = GetParameter(
+        params, CyclesMaterialTokens->translation, GfVec2f(0.0f));
+    mapping->set_scale(make_float3(scale[0], scale[1], 1.0f));
+    mapping->set_rotation(make_float3(0.0f, 0.0f, rotation * (M_PI_F / 180.0f)));
+    mapping->set_location(make_float3(translation[0], translation[1], 0.0f));
+  }
+};
+
 /* Karma Hair (kma_hair, Chiang et al.) as the Chiang Principled Hair BSDF with melanin, with
  * Karma's defaults. Base Color is a dye like the Principled Hair Tint, Base darkens it, Thickness
  * Scale scales the absorption, Diffuse mixes in a Diffuse BSDF and Tint weights the result.
@@ -817,6 +862,8 @@ class UsdToCycles {
       }};
   const UsdToCyclesPrimvarReader UsdPrimvarReader = {
       "attribute", {{TfToken("varname"), ustring("attribute")}}};
+  const UsdToCyclesTransform2d UsdTransform2d = {"mapping",
+                                                 {{CyclesMaterialTokens->in, ustring("vector")}}};
   const UsdToCyclesKarmaHair KarmaHair = {
       "principled_hair_bsdf",
       {
@@ -843,6 +890,9 @@ class UsdToCycles {
     }
     if (usdNodeType == CyclesMaterialTokens->kma_hair) {
       return &KarmaHair;
+    }
+    if (usdNodeType == CyclesMaterialTokens->UsdTransform2d) {
+      return &UsdTransform2d;
     }
     if (usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float ||
         usdNodeType == CyclesMaterialTokens->UsdPrimvarReader_float2 ||

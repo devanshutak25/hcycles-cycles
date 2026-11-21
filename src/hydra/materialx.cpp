@@ -2227,7 +2227,9 @@ class Translator {
         SetInt(ao, "samples", samples);
         SetBool(ao, "inside", convex);
         SetBool(ao, "only_local", true);
-        LinkGeom(normal, In(ao, "Normal"));
+        /* By default about the true normal, as Karma: about a smooth normal, the rays near a
+         * convex edge go into the surface and the edge reads concave. */
+        Link(normal.geomDefault ? Geometry("True Normal") : normal, In(ao, "Normal"));
         Link(maxDistance, In(ao, "Distance"));
         /* Scaled and clamped, then Houdini's bias() (vop_bias, Schlick's):
          * b / ((1/x - 2)(1 - b) + 1), as b x / ((1 - 2x)(1 - b) + x): 0 at x = 0, 1 at x = 1. The

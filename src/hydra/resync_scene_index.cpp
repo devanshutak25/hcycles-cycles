@@ -13,7 +13,6 @@
 #include <pxr/imaging/hd/cameraSchema.h>
 #include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/materialBindingsSchema.h>
-#include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/primvarSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
@@ -230,8 +229,8 @@ const std::unordered_map<SdfPath, SdfPathVector, SdfPath::Hash> &HdCyclesResyncS
 void HdCyclesResyncSceneIndex::_PrimsAdded(const HdSceneIndexBase & /*sender*/,
                                            const HdSceneIndexObserver::AddedPrimEntries &entries)
 {
-  /* The lights of an added light filter sync again, it may replace a removed one. */
-  HdSceneIndexObserver::DirtiedPrimEntries dirtied;
+  /* The lights first, so a batch of interleaved lights and filters rebuilds the lights of the
+   * filters once. */
   for (const HdSceneIndexObserver::AddedPrimEntry &entry : entries) {
     if (HdPrimTypeIsLight(entry.primType)) {
       UpdateLightFilters(entry.primPath);
@@ -239,9 +238,15 @@ void HdCyclesResyncSceneIndex::_PrimsAdded(const HdSceneIndexBase & /*sender*/,
     else if (_lightFilters.erase(entry.primPath)) {
       _filterLightsValid = false;
     }
-    if (entry.primType == HdPrimTypeTokens->lightFilter && !_lightFilters.empty()) {
-      const auto it = FilterLights().find(entry.primPath);
-      if (it != FilterLights().end()) {
+  }
+  /* The lights of a filter added at a path sync again, whatever its type now: it may replace a
+   * removed filter, or a prim retyped to or from a light filter. */
+  HdSceneIndexObserver::DirtiedPrimEntries dirtied;
+  if (!_lightFilters.empty()) {
+    const auto &filterLights = FilterLights();
+    for (const HdSceneIndexObserver::AddedPrimEntry &entry : entries) {
+      const auto it = filterLights.find(entry.primPath);
+      if (it != filterLights.end()) {
         for (const SdfPath &light : it->second) {
           dirtied.emplace_back(light, HdLightSchema::GetDefaultLocator());
         }
@@ -304,11 +309,12 @@ void HdCyclesResyncSceneIndex::_PrimsDirtied(
   std::optional<HdSceneIndexObserver::DirtiedPrimEntries> mapped;
   for (size_t i = 0; i < entries.size(); ++i) {
     const HdDataSourceLocatorSet &locators = entries[i].dirtyLocators;
-    /* Nor light filters (their material network) to their lights: dirty the lights. */
+    /* Nor light filters to their lights: dirty the lights for any change of a filter (its
+     * material network, or another locator its adapter reports). */
     if (locators.Intersects(HdLightSchema::GetDefaultLocator())) {
       UpdateLightFilters(entries[i].primPath);
     }
-    if (!_lightFilters.empty() && locators.Intersects(HdMaterialSchema::GetDefaultLocator())) {
+    if (!_lightFilters.empty()) {
       const auto it = FilterLights().find(entries[i].primPath);
       if (it != FilterLights().end()) {
         if (!mapped) {

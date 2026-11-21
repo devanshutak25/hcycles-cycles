@@ -324,7 +324,7 @@ it into a Cycles shader graph.
   seen: LamaLayer of a LamaDielectric over another material renders as the LamaDielectric glass. A
   reflection over the transmission of the same interface (LamaDielectric: the same IOR and normal) adds. Hair tops hide the base. `mix` and `add` combine
   the throughputs as MaterialX; `multiply` (LamaLayer's `topMix`) scales the albedo of the top as
-  MaterialX's OSL, with the weight clamped to 0..1, so `topMix` 0 is the base alone (Karma 22.0.429 renders black there). Cycles'
+  MaterialX's OSL, with each channel of the weight clamped to 0..1 (then averaged), so `topMix` 0 is the base alone (Karma 22.0.429 renders black there). Cycles'
   multiscatter GGX can differ from the fit by a few % at high roughness (untested).
 - `scatter_mode`: `dielectric_bsdf` T is a Refraction BSDF weighted by 1 - Fresnel and RT a Glass
   BSDF. `generalized_schlick_bsdf` T is that refraction with the IOR of the average `color0`, RT
@@ -370,7 +370,8 @@ it into a Cycles shader graph.
   22.0.429 renders `divide`, `subtract` of a float and the `vector2` `transformmatrix` differently from
   MaterialX's GLSL and OSL code, which the delegate follows.
 - Hex tiling (`hextiledimage`) is rendered as a plain image, and arrays (`arrayappend`) are not supported.
-  Unsupported nodes output zero and print a warning.
+  Unsupported nodes output zero (an unsupported matrix node outputs the identity) and print a warning. A
+  matrix value that does not parse is also read as the identity, with a warning.
 - Editing any parameter of a MaterialX material rebuilds the whole Cycles shader.
 
 To see what the delegate receives, set the environment variable `HD_CYCLES_MTLX_DEBUG=1`; each

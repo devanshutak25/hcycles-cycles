@@ -24,6 +24,7 @@
 #include "scene/background.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
+#include "scene/shader_nodes_mx.h"
 #include "util/colorspace.h"
 #include "util/md5.h"
 #include "util/path.h"
@@ -1647,6 +1648,7 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
   /* Register the delegate's node types for NodeType::find. */
   ParallaxOcclusionNode::get_node_type();
   DomeTextureNode::get_node_type();
+  MxNoiseNode::get_node_type();
 
   HdMaterialNodeContainerSchema nodes = network.GetNodes();
 

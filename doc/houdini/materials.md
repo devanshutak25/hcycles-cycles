@@ -241,8 +241,9 @@ it into a Cycles shader graph.
 
 **Supported:**
 
-- Surface shaders: `standard_surface`, `open_pbr_surface`, `UsdPreviewSurface` and `gltf_pbr`, all
-  mapped to the Principled BSDF.
+- Surface shaders: `standard_surface`, `open_pbr_surface`, `UsdPreviewSurface`, `gltf_pbr` and the
+  Disney shaders (`disney_principled`, `disney_brdf_2012`, `disney_bsdf_2015`; untested), all mapped
+  to the Principled BSDF.
 - About 100 nodes of the MaterialX standard and PBR libraries: images (`image`, with UDIM file
   names), math (add, multiply, mix, clamp, power, dot, cross product, normalize, transforms,
   comparisons, ...), noise (`noise2d/3d`, `fractal2d/3d`, `cellnoise2d/3d`, `worleynoise2d/3d`),
@@ -294,6 +295,11 @@ it into a Cycles shader graph.
 - MtlX Curve Adjust (`curveadjust`) is not supported: Houdini's USD libraries do not pass its knots
   to the delegate.
 - The OpenPBR coat is approximated.
+- Disney shaders (untested): the sheen is Cycles' microfiber sheen, the clearcoat a coat of IOR 1.5
+  with roughness 1 - gloss (as MaterialX's `disney_principled` graph), and `disney_brdf_2012`'s subsurface
+  is subsurface scattering with Cycles' default radius. `disney_bsdf_2015`: a scatter distance above 0
+  turns on subsurface scattering, `diffTrans` applies to thin surfaces only, and `flatness` is ignored
+  with a warning. Transmission uses the shared roughness (the graph refracts with roughness 0).
 - BSDF layering (`layer`) is approximated by adding the layers.
 - `scatter_mode`: `dielectric_bsdf` T is a Refraction BSDF weighted by 1 - Fresnel and RT a Glass
   BSDF. `generalized_schlick_bsdf` T is that refraction with the IOR of the average `color0`, RT

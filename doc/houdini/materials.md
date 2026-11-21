@@ -249,7 +249,7 @@ it into a Cycles shader graph.
   surface mixes the squared color into it by the transmission weight.
 - About 100 nodes of the MaterialX standard and PBR libraries: images (`image`, with UDIM file
   names), math (add, multiply, mix, clamp, power, dot, cross product, normalize, transforms,
-  comparisons, ...), noise (`noise2d/3d`, `fractal2d/3d`, `cellnoise2d/3d`, `worleynoise2d/3d`),
+  comparisons, ...), noise (`noise2d/3d`, `fractal2d/3d`, `cellnoise2d/3d`, `worleynoise2d/3d`), `flake2d/3d`,
   color (luminance, HSV conversion, premultiply, blackbody), compositing (blend modes, `over`,
   `in`, `out`, `mask`, `matte`, `disjointover`), geometry (`texcoord`,
   `geompropvalue`, `geomcolor`, position, normal, tangent, bitangent, `time`), normal maps and
@@ -285,9 +285,12 @@ it into a Cycles shader graph.
 
 **Limits:**
 
-- Noise, fractal, Worley and Karma Voronoi nodes use Cycles' noise: the same character, but a
-  different pattern than Karma's. Karma Voronoi has no third nearest point (F3, `p3`): the second
-  is used, with a warning.
+- Noise, fractal, cell and Worley noise (all output types, Worley's F1, F2, F3 distances and solid
+  style) and flake render the same pattern as Karma CPU: the float noise with Cycles' Noise Texture,
+  which has MaterialX's hash, the rest with the delegate's MaterialX noise and flake kernel nodes
+  (SVM and OSL), ports of MaterialX's reference code. Fractal noise with more than 16 octaves keeps
+  16 for the float output. Karma Voronoi uses Cycles' Voronoi: the same character, but a different
+  pattern than Karma's, and no third nearest point (F3, `p3`): the second is used, with a warning.
 - Karma's pattern nodes are native code in Karma, so these are approximations: Karma AO and
   Ambient Occlusion sample the whole hemisphere (a cone angle other than 90 and the trace set are
   ignored with a warning); Rounded Edge rounds concave and convex edges in the object itself (mode

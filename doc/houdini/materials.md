@@ -385,7 +385,26 @@ it into a Cycles shader graph.
   apply when they are values; linked, they keep their authored value. MaterialX nodes linked into
   other Karma Hair inputs (for example an image into Base Color) are translated like in a MaterialX
   material. Roughness Advanced is not supported (a warning says so): Cycles' TT and TRT roughness
-  scales are fixed at Karma's defaults.
+  scales are fixed at Karma's defaults. A Karma Material Builder's MaterialX displacement next to a
+  Karma Hair surface is translated on its own, so the hair keeps its surface.
+- **Karma Fur** (`kma_fur` 1.0 and 2.0, untested): Karma Hair plus an approximation of the medulla.
+  A part min(Medulla Radius x IOR, 1) x Medulla Opacity of each fiber keeps only the cuticle
+  reflection and scatters in a medulla lobe instead of Chiang's transmission lobes: a Diffuse BSDF
+  (back) and a Translucent BSDF (forward), split by Medulla Phase as (1 - phase) / 2 back, with
+  Medulla Diffuse moving it to the back. The lobe's color is Karma Melanin's color of the melanin
+  (after Thickness Scale) times the dye, darker with Medulla Pigment. Fur 2.0's Wetness is a GGX
+  layer of Wetness Color and Roughness over everything, weighted by its Fresnel (Wetness IOR).
+  Medulla Radius 0 is Karma Hair. The medulla and wetness inputs apply when they are values (linked:
+  their authored value), per-strand randomness does not reach the medulla lobe, and the medulla is
+  not verified against Karma (Karma's is an analytic double cylinder). Cuticle Reflectance, Fur
+  1.0's extra R lobe (Extra R Color) and the cortex and medulla normals are ignored with a warning.
+- **Karma Volume** (`kma_volume`, untested): Cycles' Volume Coefficients of its Absorption,
+  Scattering and Emission (per unit length, as `anisotropic_vdf`) and Anisotropy. Secondary Mix
+  blends a second Henyey-Greenstein phase of Secondary Anisotropy linearly (two closures, mixed).
+  Fields are read by MaterialX nodes linked into these inputs (MtlX Geometry Property Value with
+  the field name). The Extinction and Contribution Modifiers (Karma scales them
+  after Modifier Start Level volume bounces) have no Cycles equivalent and are ignored with a
+  warning.
 - Matrix nodes (untested): `matrix33` and `matrix44` values and `constant`s, `transformmatrix` (all four
   signatures, row vector times matrix as in MaterialX), `creatematrix`, `invertmatrix`, `determinant`,
   `transpose`, `add` and `subtract` (also with a float added to every element), `multiply` (matrix product),

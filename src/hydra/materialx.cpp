@@ -1144,10 +1144,11 @@ class Translator {
       return it->second;
     }
     /* Every level recurses through the translation of a node: stop at a cycle, and at a depth
-     * that would overflow the stack. */
+     * that would overflow the stack. A level takes ~8.2 KB of stack, so a 1 MB stack holds ~120
+     * levels: 100 keeps a margin for the caller's frames. */
     const bool cyclic = _evaluating.count(key) != 0;
-    if (cyclic || _evaluating.size() >= 256) {
-      Warn(std::string(cyclic ? "cyclic node graph" : "node graph deeper than 256 nodes") +
+    if (cyclic || _evaluating.size() >= 100) {
+      Warn(std::string(cyclic ? "cyclic node graph" : "node graph deeper than 100 nodes") +
            " at node " + node->getName() + ": not translated");
       return Val();
     }

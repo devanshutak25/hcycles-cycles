@@ -1520,9 +1520,15 @@ void HdCyclesMaterial::UpdateConnections(
     {
       /* UsdTransform2d reads rotation, scale and translation as values only (finalize()). */
       if (nodeDesc.node->type->name == "mapping") {
-        TF_WARN("Connection to '%s.%s' is not supported: its authored value is used",
-                nodePath.GetText(),
-                dstSocketName.GetText());
+        /* Once per node and input, not on every rebuild of the material. */
+        static thread_mutex mutex;
+        static std::set<string> warned;
+        const std::lock_guard<thread_mutex> lock(mutex);
+        if (warned.insert(nodePath.GetString() + "." + dstSocketName.GetString()).second) {
+          TF_WARN("Connection to '%s.%s' is not supported: its authored value is used",
+                  nodePath.GetText(),
+                  dstSocketName.GetText());
+        }
       }
       continue;
     }

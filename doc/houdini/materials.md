@@ -252,7 +252,8 @@ it into a Cycles shader graph.
   `geompropvalue`, `geomcolor`, position, normal, tangent, bitangent, `time`), normal maps and
   height to normal, and closures (`dielectric_bsdf`, `conductor_bsdf`, `generalized_schlick_bsdf`,
   `subsurface_bsdf`, `sheen_bsdf`, `burley_diffuse_bsdf`, `translucent_bsdf`, `uniform_edf`,
-  `surface`, `surface_unlit`, `displacement`), `artistic_ior` (reflectivity and edge color to the
+  `conical_edf`, `measured_edf`, `generalized_schlick_edf` (untested), `multiply` of an EDF by a
+  color (keeps the color), `surface`, `surface_unlit`, `displacement`), `artistic_ior` (reflectivity and edge color to the
   complex IOR, used by the artistic Fresnel mode of Lama Conductor and Lama Dielectric; untested),
   hair (`chiang_hair_bsdf` as the Principled Hair BSDF
   with the Chiang model, `chiang_hair_roughness`, `chiang_hair_absorption_from_color`,
@@ -294,6 +295,13 @@ it into a Cycles shader graph.
   reflection.
 - MtlX Curve Adjust (`curveadjust`) is not supported: Houdini's USD libraries do not pass its knots
   to the delegate.
+- Directional EDFs (untested): only MDL defines `conical_edf` and `measured_edf`, so Karma may not
+  render them. Their color is the radiance at the peak, as for `uniform_edf` (MDL's factor pi is
+  left out). `conical_edf` angles are full cone angles, as MDL uses them; with `outer_angle` above
+  `inner_angle` a smoothstep falls off from the inner to the outer cone (MDL's falloff differs).
+  `measured_edf` reads the IES profile with its nadir along the normal, normalized by its largest
+  value. The direction is evaluated per shading point: the light tree does not know it, so these
+  emitters are noisier than lights.
 - The OpenPBR coat is approximated: the base specular under the coat is roughened and reflects
   against the coat IOR as in the OpenPBR graph (untested), but the refraction keeps `specular_ior`,
   and `coat_roughness_anisotropy` is ignored (the coat is isotropic). `specular_weight` also scales

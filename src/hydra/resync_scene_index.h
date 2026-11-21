@@ -7,9 +7,11 @@
 #include "hydra/config.h"
 
 #include <pxr/imaging/hd/filteringSceneIndex.h>
+#include <pxr/usd/sdf/path.h>
 
 #include <atomic>
 #include <memory>
+#include <unordered_map>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -26,7 +28,10 @@ TF_DECLARE_WEAK_AND_REF_PTRS(HdCyclesResyncSceneIndex);
  * scene globals, where husk has 24 whatever the stage's frame rate, so the render delegate sets
  * the one it renders with here (houdini:fps). Before that, HdsiRenderSettingsFilteringSceneIndex
  * marks the render settings prim of the scene globals active (HdRenderSettings::IsActive), which
- * nothing else does for Cycles. */
+ * nothing else does for Cycles.
+ *
+ * Nothing forwards an edit of a light filter to the lights that use it ("light:filters"): this
+ * dirties their light, which HdCyclesLight::Sync reads the filters with. */
 class HdCyclesResyncSceneIndex final : public HdSingleInputFilteringSceneIndexBase {
  public:
   static HdCyclesResyncSceneIndexRefPtr New(const HdSceneIndexBaseRefPtr &inputSceneIndex);
@@ -51,7 +56,16 @@ class HdCyclesResyncSceneIndex final : public HdSingleInputFilteringSceneIndexBa
                      const HdSceneIndexObserver::DirtiedPrimEntries &entries) override;
 
  private:
+  /* Reads the light filters of a light again. */
+  void UpdateLightFilters(const SdfPath &light);
+  /* The lights of each light filter. */
+  const std::unordered_map<SdfPath, SdfPathVector, SdfPath::Hash> &FilterLights();
+
   std::shared_ptr<std::atomic<double>> _timeCodesPerSecond;
+  /* Light filters of the lights that have any, and their inverse, rebuilt when invalid. */
+  std::unordered_map<SdfPath, SdfPathVector, SdfPath::Hash> _lightFilters;
+  std::unordered_map<SdfPath, SdfPathVector, SdfPath::Hash> _filterLights;
+  bool _filterLightsValid = true;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

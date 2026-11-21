@@ -13,6 +13,7 @@
 #include <pxr/imaging/hd/cameraSchema.h>
 #include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/materialBindingsSchema.h>
+#include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/primvarSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
@@ -193,16 +194,98 @@ void HdCyclesResyncSceneIndex::Resync(const HdSceneIndexObserver::DirtiedPrimEnt
   _SendPrimsDirtied(entries);
 }
 
+void HdCyclesResyncSceneIndex::UpdateLightFilters(const SdfPath &light)
+{
+  SdfPathVector filters = LightFilterPaths(
+      HdLightSchema::GetFromParent(_GetInputSceneIndex()->GetPrim(light).dataSource)
+          .GetContainer());
+  const auto it = _lightFilters.find(light);
+  if (filters.empty()) {
+    if (it != _lightFilters.end()) {
+      _lightFilters.erase(it);
+      _filterLightsValid = false;
+    }
+  }
+  else if (it == _lightFilters.end() || it->second != filters) {
+    _lightFilters[light] = std::move(filters);
+    _filterLightsValid = false;
+  }
+}
+
+const std::unordered_map<SdfPath, SdfPathVector, SdfPath::Hash> &HdCyclesResyncSceneIndex::
+    FilterLights()
+{
+  if (!_filterLightsValid) {
+    _filterLights.clear();
+    for (const auto &[light, filters] : _lightFilters) {
+      for (const SdfPath &filter : filters) {
+        _filterLights[filter].push_back(light);
+      }
+    }
+    _filterLightsValid = true;
+  }
+  return _filterLights;
+}
+
 void HdCyclesResyncSceneIndex::_PrimsAdded(const HdSceneIndexBase & /*sender*/,
                                            const HdSceneIndexObserver::AddedPrimEntries &entries)
 {
+  /* The lights of an added light filter sync again, it may replace a removed one. */
+  HdSceneIndexObserver::DirtiedPrimEntries dirtied;
+  for (const HdSceneIndexObserver::AddedPrimEntry &entry : entries) {
+    if (HdPrimTypeIsLight(entry.primType)) {
+      UpdateLightFilters(entry.primPath);
+    }
+    else if (_lightFilters.erase(entry.primPath)) {
+      _filterLightsValid = false;
+    }
+    if (entry.primType == HdPrimTypeTokens->lightFilter && !_lightFilters.empty()) {
+      const auto it = FilterLights().find(entry.primPath);
+      if (it != FilterLights().end()) {
+        for (const SdfPath &light : it->second) {
+          dirtied.emplace_back(light, HdLightSchema::GetDefaultLocator());
+        }
+      }
+    }
+  }
   _SendPrimsAdded(entries);
+  if (!dirtied.empty()) {
+    _SendPrimsDirtied(dirtied);
+  }
 }
 
 void HdCyclesResyncSceneIndex::_PrimsRemoved(
     const HdSceneIndexBase & /*sender*/, const HdSceneIndexObserver::RemovedPrimEntries &entries)
 {
+  /* Removed lights are forgotten, the remaining lights of removed light filters sync again. */
+  HdSceneIndexObserver::DirtiedPrimEntries dirtied;
+  if (!_lightFilters.empty()) {
+    for (const HdSceneIndexObserver::RemovedPrimEntry &entry : entries) {
+      for (auto it = _lightFilters.begin(); it != _lightFilters.end();) {
+        if (it->first.HasPrefix(entry.primPath)) {
+          it = _lightFilters.erase(it);
+          _filterLightsValid = false;
+        }
+        else {
+          ++it;
+        }
+      }
+    }
+    for (const auto &[filter, lights] : FilterLights()) {
+      for (const HdSceneIndexObserver::RemovedPrimEntry &entry : entries) {
+        if (filter.HasPrefix(entry.primPath)) {
+          for (const SdfPath &light : lights) {
+            dirtied.emplace_back(light, HdLightSchema::GetDefaultLocator());
+          }
+          break;
+        }
+      }
+    }
+  }
   _SendPrimsRemoved(entries);
+  if (!dirtied.empty()) {
+    _SendPrimsDirtied(dirtied);
+  }
 }
 
 /* True for a locator of a Cycles camera setting ("primvars:cycles:camera:<setting>"). */
@@ -221,6 +304,21 @@ void HdCyclesResyncSceneIndex::_PrimsDirtied(
   std::optional<HdSceneIndexObserver::DirtiedPrimEntries> mapped;
   for (size_t i = 0; i < entries.size(); ++i) {
     const HdDataSourceLocatorSet &locators = entries[i].dirtyLocators;
+    /* Nor light filters (their material network) to their lights: dirty the lights. */
+    if (locators.Intersects(HdLightSchema::GetDefaultLocator())) {
+      UpdateLightFilters(entries[i].primPath);
+    }
+    if (!_lightFilters.empty() && locators.Intersects(HdMaterialSchema::GetDefaultLocator())) {
+      const auto it = FilterLights().find(entries[i].primPath);
+      if (it != FilterLights().end()) {
+        if (!mapped) {
+          mapped = entries;
+        }
+        for (const SdfPath &light : it->second) {
+          mapped->emplace_back(light, HdLightSchema::GetDefaultLocator());
+        }
+      }
+    }
     /* Nor the light of geometry lights: dirty the material of the gprim for a change of its
      * light or of its light links (HdCyclesGeometryLight). */
     if (entries[i].primPath.GetNameToken() == GeometryLightChildName() &&

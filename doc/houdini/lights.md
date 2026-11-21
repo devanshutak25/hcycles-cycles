@@ -180,7 +180,7 @@ warning. Gobos of dome, distant and cylinder lights only apply their tint, inten
 exposure, and a Light Projection of a dome or distant light gives uv 0.5, z 1 and valid 1. A gobo
 map that is not found (or a UDIM map) gives no gobo. Diffuse and Specular other than 0 or 1 (other
 than 1 on cylinder lights) count as 1, and connected inputs of cylinder light filters use their
-defaults. Negative results of a gel (contrast, saturation, brightness) are clamped to 0. Light filter linking is not supported: the filters of a
+defaults. A gel can make the light negative (contrast on a dim light): it then subtracts light, as in Karma. Light filter linking is not supported: the filters of a
 light apply to all objects. Editing a filter updates its lights in the viewport.
 
 ## Dome lights

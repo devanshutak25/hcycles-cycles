@@ -358,6 +358,17 @@ TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (fallback)
     (opacityThreshold)
     (kma_hair)
+    (kma_fur)
+    (kma_fur_2)
+    (medulla_radius)
+    (medulla_phase)
+    (medulla_diffuse)
+    (medulla_opacity)
+    (medulla_pigment)
+    (wetness)
+    (wetness_color)
+    (wetness_ior)
+    (wetness_roughness)
     (shift)
     (roughnessAnisotropic)
     (roughnessAzimuthal)
@@ -810,7 +821,7 @@ class UsdToCyclesKarmaHair : public UsdToCyclesMapping {
 
     /* Diffuse moves the hair towards a Diffuse BSDF of Diffuse Color.
      * shortcut: authored values only for Diffuse, Diffuse Color and Tint, like Base. */
-    ShaderOutput *closure = hair->output("BSDF");
+    ShaderOutput *closure = medulla(graph, hair, params, hair->output("BSDF"));
     const float diffuse = std::clamp(
         GetParameter(params, CyclesMaterialTokens->diffuse, 0.0f), 0.0f, 1.0f);
     if (diffuse > 0.0f) {
@@ -823,8 +834,8 @@ class UsdToCyclesKarmaHair : public UsdToCyclesMapping {
       graph->connect(closure, mix->input("Closure1"));
       graph->connect(bsdf->output("BSDF"), mix->input("Closure2"));
       closure = mix->output("Closure");
-      node = mix;
     }
+    closure = wetness(graph, params, closure);
 
     /* Tint multiplies the lighting.
      * shortcut: closures only have scalar weights in Cycles, so the average of Tint weights the
@@ -835,8 +846,142 @@ class UsdToCyclesKarmaHair : public UsdToCyclesMapping {
       MixClosureNode *mix = graph->create_node<MixClosureNode>();
       mix->set_fac(weight);
       graph->connect(closure, mix->input("Closure2"));
-      node = mix;
+      closure = mix->output("Closure");
     }
+    node = closure->parent;
+  }
+
+ protected:
+  /* Karma Fur's layers: under the diffuse and over it. */
+  virtual ShaderOutput *medulla(ShaderGraph * /*graph*/,
+                                PrincipledHairBsdfNode * /*hair*/,
+                                const HdMaterialNodeParameterContainerSchema & /*params*/,
+                                ShaderOutput *closure) const
+  {
+    return closure;
+  }
+  virtual ShaderOutput *wetness(ShaderGraph * /*graph*/,
+                                const HdMaterialNodeParameterContainerSchema & /*params*/,
+                                ShaderOutput *closure) const
+  {
+    return closure;
+  }
+};
+
+/* Karma Fur (kma_fur 1.0 and 2.0) as Karma Hair, plus an approximation of the medulla and the
+ * wetness layer of 2.0. Cuticle Reflectance, the extra R lobe of 1.0 and the custom cortex and
+ * medulla normals have no Cycles input and are ignored (warned). */
+class UsdToCyclesKarmaFur : public UsdToCyclesKarmaHair {
+ public:
+  /* The inputs of Karma Hair. */
+  explicit UsdToCyclesKarmaFur(const UsdToCyclesKarmaHair &hair) : UsdToCyclesKarmaHair(hair) {}
+
+ protected:
+  /* The medulla core, approximated: rays at offset h refract to the inner offset h / IOR, so a
+   * fraction min(Radius x IOR, 1) of the fiber (times Opacity) scatters in the medulla instead of
+   * the Chiang TT and TRT lobes. That part keeps the cuticle reflection R (a copy of the hair that
+   * absorbs everything inside) and adds a medulla lobe: Diffuse (back) and Translucent (forward)
+   * split by the Henyey-Greenstein Phase g as (1 - g) / 2 back, Medulla Diffuse moving it all to
+   * the back. Its color is kma_melanin's color of the cortex melanin times the dye, darkened by
+   * Medulla Pigment.
+   * shortcut: authored values only, a linked Melanin, Base Color or medulla input uses the
+   * authored or default value; per-strand randomness does not reach the medulla lobe. Compare
+   * with Karma renders. */
+  ShaderOutput *medulla(ShaderGraph *graph,
+                        PrincipledHairBsdfNode *hair,
+                        const HdMaterialNodeParameterContainerSchema &params,
+                        ShaderOutput *closure) const override
+  {
+    const auto param = [&](const TfToken &name, const float fallback) {
+      return std::clamp(GetParameter(params, name, fallback), 0.0f, 1.0f);
+    };
+    const float fraction = std::min(param(CyclesMaterialTokens->medulla_radius, 0.5f) *
+                                        std::max(hair->get_ior(), 1.0f),
+                                    1.0f) *
+                           param(CyclesMaterialTokens->medulla_opacity, 1.0f);
+    for (const char *name : {"cuticle_reflectance", "cortex_blendN", "medulla_blendN"}) {
+      const float fallback = string(name) == "cuticle_reflectance" ? 1.0f : 0.0f;
+      if (GetParameter(params, TfToken(name), fallback) != fallback) {
+        TF_WARN("Karma Fur input '%s' is not supported in Cycles and is ignored", name);
+      }
+    }
+    if (GetParameter(params, TfToken("color_R2"), GfVec3f(0.0f)) != GfVec3f(0.0f)) {
+      TF_WARN("Karma Fur extra R lobe (color_R2) is not supported in Cycles and is ignored");
+    }
+    if (fraction <= 0.0f) {
+      return closure;
+    }
+
+    PrincipledHairBsdfNode *cuticle = static_cast<PrincipledHairBsdfNode *>(hair->clone(graph));
+    for (ShaderInput *in : hair->inputs) {
+      if (in->link) {
+        graph->connect(in->link, cuticle->input(in->name()));
+      }
+    }
+    cuticle->set_parametrization(NODE_PRINCIPLED_HAIR_DIRECT_ABSORPTION);
+    cuticle->set_absorption_coefficient(make_float3(1000.0f));
+
+    /* kma_melanin's color (materialx.cpp): exp(-5.969 sqrt(absorption)) of Cycles' melanin. */
+    const float melanin = -logf(std::max(1.0f - hair->get_melanin(), 0.0001f));
+    const float redness = hair->get_melanin_redness();
+    const float3 absorption = melanin * (1.0f - redness) * make_float3(0.506f, 0.841f, 1.653f) +
+                              melanin * redness * make_float3(0.343f, 0.733f, 1.924f);
+    /* Pigment 0: only the cortex absorbs, half of it; 1: the medulla as much again. */
+    const float pigment = 0.5f + 0.5f * param(CyclesMaterialTokens->medulla_pigment, 1.0f);
+    const float3 color = exp(-5.969f * pigment * sqrt(absorption)) * hair->get_tint();
+
+    const float g = std::clamp(GetParameter(params, CyclesMaterialTokens->medulla_phase, 0.0f),
+                               -1.0f,
+                               1.0f);
+    const float forward = (1.0f - param(CyclesMaterialTokens->medulla_diffuse, 0.0f)) *
+                          (1.0f + g) * 0.5f;
+    DiffuseBsdfNode *back = graph->create_node<DiffuseBsdfNode>();
+    back->set_color(color);
+    TranslucentBsdfNode *through = graph->create_node<TranslucentBsdfNode>();
+    through->set_color(color);
+    MixClosureNode *lobe = graph->create_node<MixClosureNode>();
+    lobe->set_fac(forward);
+    graph->connect(back->output("BSDF"), lobe->input("Closure1"));
+    graph->connect(through->output("BSDF"), lobe->input("Closure2"));
+    AddClosureNode *core = graph->create_node<AddClosureNode>();
+    graph->connect(cuticle->output("BSDF"), core->input("Closure1"));
+    graph->connect(lobe->output("Closure"), core->input("Closure2"));
+
+    MixClosureNode *mix = graph->create_node<MixClosureNode>();
+    mix->set_fac(fraction);
+    graph->connect(closure, mix->input("Closure1"));
+    graph->connect(core->output("Closure"), mix->input("Closure2"));
+    return mix->output("Closure");
+  }
+
+  /* Wetness (2.0): a GGX layer over all lobes, weighted by its Fresnel.
+   * shortcut: authored values only, like Diffuse. */
+  ShaderOutput *wetness(ShaderGraph *graph,
+                        const HdMaterialNodeParameterContainerSchema &params,
+                        ShaderOutput *closure) const override
+  {
+    const float weight = std::clamp(
+        GetParameter(params, CyclesMaterialTokens->wetness, 0.0f), 0.0f, 1.0f);
+    if (weight <= 0.0f) {
+      return closure;
+    }
+    const GfVec3f color = GetParameter(
+        params, CyclesMaterialTokens->wetness_color, GfVec3f(1.0f));
+    GlossyBsdfNode *wet = graph->create_node<GlossyBsdfNode>();
+    wet->set_distribution(CLOSURE_BSDF_MICROFACET_GGX_ID);
+    wet->set_color(make_float3(color[0], color[1], color[2]));
+    wet->set_roughness(GetParameter(params, CyclesMaterialTokens->wetness_roughness, 0.01f));
+    FresnelNode *fresnel = graph->create_node<FresnelNode>();
+    fresnel->set_IOR(GetParameter(params, CyclesMaterialTokens->wetness_ior, 1.333f));
+    MathNode *fac = graph->create_node<MathNode>();
+    fac->set_math_type(NODE_MATH_MULTIPLY);
+    fac->set_value2(weight);
+    graph->connect(fresnel->output("Fac"), fac->input("Value1"));
+    MixClosureNode *mix = graph->create_node<MixClosureNode>();
+    graph->connect(fac->output("Value"), mix->input("Fac"));
+    graph->connect(closure, mix->input("Closure1"));
+    graph->connect(wet->output("BSDF"), mix->input("Closure2"));
+    return mix->output("Closure");
   }
 };
 
@@ -882,6 +1027,7 @@ class UsdToCycles {
           {TfToken("roughnessRandomize"), ustring("random_roughness")},
           {TfToken("coat"), ustring("coat")},
       }};
+  const UsdToCyclesKarmaFur KarmaFur{KarmaHair};
 
  public:
   const UsdToCyclesMapping *findUsd(const TfToken &usdNodeType)
@@ -894,6 +1040,11 @@ class UsdToCycles {
     }
     if (usdNodeType == CyclesMaterialTokens->kma_hair) {
       return &KarmaHair;
+    }
+    if (usdNodeType == CyclesMaterialTokens->kma_fur ||
+        usdNodeType == CyclesMaterialTokens->kma_fur_2)
+    {
+      return &KarmaFur;
     }
     if (usdNodeType == CyclesMaterialTokens->UsdTransform2d) {
       return &UsdTransform2d;

@@ -300,7 +300,7 @@ it into a Cycles shader graph.
   left out). `conical_edf` angles are full cone angles, as MDL uses them; with `outer_angle` above
   `inner_angle` a smoothstep falls off from the inner to the outer cone (MDL's falloff differs).
   `measured_edf` reads the IES profile with its nadir along the normal, normalized by its largest
-  value. The direction is evaluated per shading point: the light tree does not know it, so these
+  value; a missing or unreadable IES file emits uniformly, with a warning. The direction is evaluated per shading point: the light tree does not know it, so these
   emitters are noisier than lights.
 - The OpenPBR coat is approximated: the base specular under the coat is roughened and reflects
   against the coat IOR as in the OpenPBR graph (untested), but the refraction keeps `specular_ior`,

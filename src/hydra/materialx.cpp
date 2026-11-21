@@ -1837,6 +1837,12 @@ class Translator {
       Link(Const(1.0f), In(emission, "Strength"));
       return Of(Out(emission, "Emission"), Kind::Closure);
     }
+    if (category == "generalized_schlick_edf") {
+      /* Facing with blend 0.5 is 1 - |N.I|, MaterialX's Schlick factor before the exponent. */
+      ShaderNode *facing = Create("layer_weight");
+      const Val f = Math("power", Of(Out(facing, "Facing"), Kind::Float), input("exponent"));
+      return TintEmission(input("base"), Mix(Kind::Vec3, f, input("color0"), input("color90")));
+    }
     /* Volumes: MaterialX's VDFs are coefficients per unit length, like Cycles' Volume
      * Coefficients node; the volume's EDF is volume emission. */
     if (category == "anisotropic_vdf" || category == "absorption_vdf") {

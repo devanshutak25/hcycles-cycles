@@ -22,6 +22,7 @@
 #include "scene/shader.h"
 // After shader.h, so that Background::set_shader uses the correct set()
 #include "scene/background.h"
+#include "scene/integrator.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "scene/shader_nodes_mx.h"
@@ -1203,7 +1204,8 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
       const HdSampledDataSourceHandle ds = params.Get(name).GetValue();
       const VtValue value = ds ? ds->GetValue(0.0f) : VtValue();
       const std::string property = name.GetString().substr(6);
-      if (value.IsEmpty() && (property == "treat_as_lightsource" || property == "volumesteprate"))
+      if (value.IsEmpty() && (property == "treat_as_lightsource" || property == "volumesteprate" ||
+                              property == "dielectricpriority"))
       {
         warn(property + ":connected", name, "a connection is not supported");
         continue;
@@ -1234,10 +1236,18 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
         }
         continue;
       }
-      warn(property,
-           name,
-           property == "dielectricpriority" ? "per-object dielectric priority is not supported yet" :
-                                              "no Cycles equivalent");
+      if (property == "dielectricpriority") {
+        if (value.CanCast<int>()) {
+          settings.emplace(
+              "volume_stack_priority",
+              VtValue(KarmaDielectricPriority(VtValue::Cast<int>(value).UncheckedGet<int>())));
+        }
+        else {
+          warn(property + ":invalid", name, "not an integer");
+        }
+        continue;
+      }
+      warn(property, name, "no Cycles equivalent");
     }
   }
   return settings;
@@ -1248,7 +1258,8 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
  * Karma Material Properties. Unset settings get the Cycles defaults, which are Blender's, except
  * that the displacement of non-Cycles networks (MaterialX, UsdPreviewSurface) displaces the
  * surface as in Karma (with bump mapping for details finer than the dicing). */
-static void ApplyMaterialSettings(Shader *shader,
+static void ApplyMaterialSettings(Scene *scene,
+                                  Shader *shader,
                                   const SdfPath &id,
                                   const HdMaterialNetworkSchema &network,
                                   const bool cyclesNetwork)
@@ -1275,6 +1286,12 @@ static void ApplyMaterialSettings(Shader *shader,
     }
     else if (karmaIt != karma.end()) {
       SetNodeValue(shader, *socket, karmaIt->second);
+      if (socket->name == "volume_stack_priority") {
+        /* Dielectrics without a Karma priority take Karma's default, see UpdateObjectSettings().
+         * shortcut: sticky, stays on when the Karma priorities are removed in IPR until a new
+         * scene. */
+        scene->integrator->set_dielectric_default_priority(KarmaDielectricPriority(0));
+      }
     }
     else if (!cyclesNetwork && socket->name == "displacement_method") {
       shader->set_displacement_method(DISPLACE_BOTH);
@@ -1649,8 +1666,11 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
 
     const AttributeRequestSet attributes = _shader->attributes;
     /* Before the graph: set_graph() hashes the displacement for the displacement method. */
-    ApplyMaterialSettings(
-        _shader, id, network, bool(matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles)));
+    ApplyMaterialSettings(lock.scene,
+                          _shader,
+                          id,
+                          network,
+                          bool(matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles)));
     if (worldRotation) {
       static_cast<HdCyclesSession *>(renderParam)->SetWorldSource(_shader, *graph);
     }

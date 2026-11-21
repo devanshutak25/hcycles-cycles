@@ -2789,6 +2789,16 @@ class Translator {
     return color;
   }
 
+  /* MaterialX graphs tint the transmission at every interface (dielectric_bsdf), so a closed
+   * object transmits the color squared, as Karma renders it. The Principled BSDF tints each
+   * interface by the square root of its base color: square the color, except for a thin wall,
+   * which Cycles tints by the base color once, as the graph does. */
+  Val TransmissionColor(const Val &color, const Val &thinWall)
+  {
+    const Val squared = Mul(Kind::Vec3, color, color);
+    return IsZero(thinWall) ? squared : Mix(Kind::Vec3, thinWall, squared, color);
+  }
+
   template<typename InputFn> Val StandardSurface(const InputFn &input)
   {
     Principled p;
@@ -2796,7 +2806,7 @@ class Translator {
                             input("subsurface"),
                             input("subsurface_color"),
                             input("transmission"),
-                            input("transmission_color"));
+                            TransmissionColor(input("transmission_color"), input("thin_walled")));
     p.metallic = input("metalness");
     p.diffuseRoughness = input("diffuse_roughness");
     p.roughness = input("specular_roughness");
@@ -2837,7 +2847,8 @@ class Translator {
                             input("subsurface_weight"),
                             input("subsurface_color"),
                             input("transmission_weight"),
-                            input("transmission_color"));
+                            TransmissionColor(input("transmission_color"),
+                                              input("geometry_thin_walled")));
     const Val coatWeight = input("coat_weight");
     if (!IsZero(coatWeight)) {
       /* Darkening of the base under the coat by internal reflections, as in the OpenPBR node

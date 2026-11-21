@@ -838,8 +838,11 @@ class Translator {
     if (category == "ln") {
       return Op(kind, "logarithm", nullptr, input("in"), Const(2.718281828f));
     }
-    if (category == "atan2") {
-      const bool v139 = NodeDef(node)->getActiveInput("iny") != nullptr;
+    if (category == "atan2" || category == "atan2_1_38") {
+      /* MaterialX 1.38 named iny and inx in1 and in2: a legacy node definition, or old inputs
+       * that the document upgrade did not rename. */
+      const bool v139 = NodeDef(node)->getActiveInput("iny") != nullptr &&
+                        !node->getInput("in1") && !node->getInput("in2");
       return Op(
           kind, "arctan2", nullptr, input(v139 ? "iny" : "in1"), input(v139 ? "inx" : "in2"));
     }
@@ -901,6 +904,25 @@ class Translator {
     }
     if (category == "extract") {
       return Component(input("in"), int(input("index").c.x));
+    }
+    if (category == "swizzle") {
+      /* Removed in MaterialX 1.39, still defined by Houdini for old USD files: each character of
+       * channels picks a channel of the input (rgba or xyzw), or is the constant 0 or 1. */
+      const Val in = input("in");
+      const std::string channels = input("channels").str;
+      Val c[4];
+      for (int i = 0; i < 4; i++) {
+        const char ch = i < int(channels.size()) ? channels[i] : '0';
+        const size_t index = std::string("rgbaxyzw").find(ch);
+        c[i] = ch == '1'                  ? Const(1.0f) :
+               index == std::string::npos ? Const(0.0f) :
+                                            Component(in, int(index % 4));
+      }
+      if (kind == Kind::Float) {
+        return c[0];
+      }
+      const Val rgb = Combine(c[0], c[1], c[2]);
+      return kind == Kind::Vec4 ? WithAlpha(rgb, c[3]) : rgb;
     }
     if (category == "combine2" || category == "combine3" || category == "combine4") {
       const Val in1 = input("in1"), in2 = input("in2");
@@ -1011,10 +1033,14 @@ class Translator {
       }
       return Image(input, kind, outType);
     }
-    if (category == "normalmap") {
+    if (category == "normalmap" || category == "normalmap_1_38") {
       ShaderNode *normalMap = Create("normal_map");
-      SetEnum(normalMap, "space", "tangent");
-      Link(Component(input("scale"), 0), In(normalMap, "Strength"));
+      /* Only MaterialX 1.38 has a space input; its object space maps ignore the scale. */
+      const bool object = input("space").str == "object";
+      SetEnum(normalMap, "space", object ? "object" : "tangent");
+      if (!object) {
+        Link(Component(input("scale"), 0), In(normalMap, "Strength"));
+      }
       Link(Cast(input("in"), Kind::Vec3), In(normalMap, "Color"));
       return Of(Out(normalMap, "Normal"), Kind::Vec3);
     }

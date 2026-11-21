@@ -261,6 +261,9 @@ it into a Cycles shader graph.
 - Nodes that MaterialX defines as node graphs of other nodes (`tiledimage`, `place2d`,
   `colorcorrect`, `hsvadjust`, `checkerboard`, Houdini's `hmtlx` nodes and others) are expanded and translated node
   by node.
+- MaterialX 1.38 nodes of old USD files that Houdini still defines: `swizzle`, `atan2_1_38` and
+  `atan2` with the old `in1`/`in2` inputs, and `normalmap_1_38` or `normalmap` with the old `space`
+  input (object space as Cycles' object space normal map) (untested).
 - Geometry nodes read primvars with the same rules as the Cycles Attribute node.
 
 **Limits:**

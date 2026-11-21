@@ -2268,36 +2268,6 @@ class Translator {
                    Const(2.718281828f),
                    Scale(VMath("power", absorption, Const(0.5f)), Const(-5.969f)));
     }
-    if (category == "kma_volume") {
-      /* Karma Volume: anisotropic_vdf and uniform_edf in one, coefficients per unit length as
-       * Cycles' Volume Coefficients. Secondary Mix blends a second Henyey-Greenstein phase
-       * linearly: two closures of the same coefficients, mixed. */
-      const auto vdf = [&](const Val &anisotropy) {
-        ShaderNode *volume = Create("volume_coefficients");
-        Link(input("absorption"), In(volume, "Absorption Coefficients"));
-        Link(input("scattering"), In(volume, "Scatter Coefficients"));
-        Link(input("emission"), In(volume, "Emission Coefficients"));
-        Link(anisotropy, In(volume, "Anisotropy"));
-        return Of(Out(volume, "Volume"), Kind::Closure);
-      };
-      const Val extinction = input("extinctionmodifier"), contribution = input(
-                                                               "contributionmodifier");
-      if (!extinction.isConstant() || extinction.c.x != 0.0f || !contribution.isConstant() ||
-          contribution.c.x != 1.0f)
-      {
-        Warn("kma_volume extinction and contribution modifiers are not supported: ignored");
-      }
-      const Val primary = vdf(input("anisotropy"));
-      const Val secondary = input("secondarymix");
-      if (secondary.isConstant() && secondary.c.x <= 0.0f) {
-        return primary;
-      }
-      ShaderNode *mix = Create("mix_closure");
-      Link(secondary, In(mix, "Fac"));
-      Link(primary, In(mix, "Closure1"));
-      Link(vdf(input("secondaryanisotropy")), In(mix, "Closure2"));
-      return Of(Out(mix, "Closure"), Kind::Closure);
-    }
     if (category == "kma_tangentrotate") {
       /* shortcut: counterclockwise around the axis, Karma's direction is not verified. */
       ShaderNode *rotate = Create("vector_rotate");
@@ -3106,6 +3076,36 @@ class Translator {
     }
     if (category == "volume") {
       return AddClosures(input("vdf"), input("edf"));
+    }
+    if (category == "kma_volume") {
+      /* Karma Volume: anisotropic_vdf and uniform_edf in one, coefficients per unit length as
+       * Cycles' Volume Coefficients. Secondary Mix blends a second Henyey-Greenstein phase
+       * linearly: two closures of the same coefficients, mixed. */
+      const auto vdf = [&](const Val &anisotropy) {
+        ShaderNode *volume = Create("volume_coefficients");
+        Link(input("absorption"), In(volume, "Absorption Coefficients"));
+        Link(input("scattering"), In(volume, "Scatter Coefficients"));
+        Link(input("emission"), In(volume, "Emission Coefficients"));
+        Link(anisotropy, In(volume, "Anisotropy"));
+        return Of(Out(volume, "Volume"), Kind::Closure);
+      };
+      const Val extinction = input("extinctionmodifier"), contribution = input(
+                                                               "contributionmodifier");
+      if (!extinction.isConstant() || extinction.c.x != 0.0f || !contribution.isConstant() ||
+          contribution.c.x != 1.0f)
+      {
+        Warn("kma_volume extinction and contribution modifiers are not supported: ignored");
+      }
+      const Val primary = vdf(input("anisotropy"));
+      const Val secondary = input("secondarymix");
+      if (secondary.isConstant() && secondary.c.x <= 0.0f) {
+        return primary;
+      }
+      ShaderNode *mix = Create("mix_closure");
+      Link(secondary, In(mix, "Fac"));
+      Link(primary, In(mix, "Closure1"));
+      Link(vdf(input("secondaryanisotropy")), In(mix, "Closure2"));
+      return Of(Out(mix, "Closure"), Kind::Closure);
     }
     if (category == "volumematerial") {
       return input("volumeshader");

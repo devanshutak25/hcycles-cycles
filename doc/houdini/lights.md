@@ -157,8 +157,9 @@ Limits:
 ## Light filters
 
 Karma's **gobo** and **gel** light filters (Light Filter Library LOP, assigned with the light's
-Light Filters parameter, `light:filters`) are supported on all lights except geometry lights,
-matched against Karma CPU renders:
+Light Filters parameter, `light:filters`) are supported on all lights except geometry lights
+(cylinder lights only take the gel and the constant tint, intensity and exposure), matched against
+Karma CPU renders:
 
 - **Gel**: Tint, Intensity, Exposure, Diffuse and Specular as multipliers of the light. Gamma
   raises the light (color times intensity and exposure) to the power and Contrast scales it around
@@ -175,8 +176,11 @@ matched against Karma CPU renders:
   node gives `uv`, `z` (the distance from the light) and `valid`; Orthographic is not supported.
 
 Limits: barndoor, attenuation and blocker filters and RenderMan's filters are ignored with a
-warning. Gobos of dome and distant lights only apply their tint, intensity and exposure. Diffuse and
-Specular other than 0 or 1 count as 1. Light filter linking is not supported: the filters of a
+warning. Gobos of dome, distant and cylinder lights only apply their tint, intensity and
+exposure, and a Light Projection of a dome or distant light gives uv 0.5, z 1 and valid 1. A gobo
+map that is not found (or a UDIM map) gives no gobo. Diffuse and Specular other than 0 or 1 (other
+than 1 on cylinder lights) count as 1, and connected inputs of cylinder light filters use their
+defaults. Negative results of a gel (contrast, saturation, brightness) are clamped to 0. Light filter linking is not supported: the filters of a
 light apply to all objects. Editing a filter updates its lights in the viewport.
 
 ## Dome lights

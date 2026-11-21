@@ -16,6 +16,7 @@
 #include "scene/shader.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
+#include "scene/stats.h"
 #include "scene/svm.h"
 #include "scene/tables.h"
 #include "scene/volume.h"
@@ -23,6 +24,7 @@
 #include "util/colorspace.h"
 #include "util/log.h"
 #include "util/murmurhash.h"
+#include "util/time.h"
 #include "util/transform.h"
 
 #include "scene/shader.tables"
@@ -529,6 +531,12 @@ void ShaderManager::device_update_pre(Device * /*device*/,
   if (!need_update()) {
     return;
   }
+
+  const scoped_callback_timer timer([scene](double time) {
+    if (scene->update_stats) {
+      scene->update_stats->svm.times.add_entry({"device_update_pre", time});
+    }
+  });
 
   uint id = 0;
   for (Shader *shader : scene->shaders) {

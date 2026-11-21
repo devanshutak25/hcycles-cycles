@@ -36,7 +36,9 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
                                   PXR_NS::CameraUtilConformWindowPolicy windowPolicy,
                                   CCL_NS::Camera *cam,
                                   float aspectRatio = 0.0f,
-                                  bool panorama = false);
+                                  bool panorama = false,
+                                  float zoomPre = 1.0f,
+                                  float zoomPost = 1.0f);
   static void ApplyCameraSettings(PXR_NS::HdRenderParam *renderParam,
                                   const PXR_NS::GfMatrix4d &worldToViewMatrix,
                                   const PXR_NS::GfMatrix4d &projectionMatrix,

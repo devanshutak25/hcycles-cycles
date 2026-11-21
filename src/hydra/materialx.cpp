@@ -1271,6 +1271,27 @@ class Translator {
       Link(input("temperature"), In(blackbody, "Temperature"));
       return Of(Out(blackbody, "Color"), Kind::Vec3);
     }
+    if (category == "artistic_ior") {
+      /* Complex IOR from reflectivity and edge color, as MaterialX's mx_artistic_ior (Gulbrandsen
+       * 2014, "Artist Friendly Metallic Fresnel"). */
+      const Val one = Const(1.0f);
+      const Val r = VMath(
+          "minimum", VMath("maximum", input("reflectivity"), Const(0.0f)), Const(0.99f));
+      const Val rSqrt = VMath("power", r, Const(0.5f));
+      const Val nMin = VMath("divide", VMath("subtract", one, r), VMath("add", one, r));
+      const Val nMax = VMath("divide", VMath("add", one, rSqrt), VMath("subtract", one, rSqrt));
+      const Val ior = Mix(Kind::Vec3, input("edge_color"), nMax, nMin);
+      if (output != "extinction") {
+        return ior;
+      }
+      const Val np1 = VMath("add", ior, one), nm1 = VMath("subtract", ior, one);
+      const Val k2 = VMath("divide",
+                           VMath("subtract",
+                                 VMath("multiply", VMath("multiply", np1, np1), r),
+                                 VMath("multiply", nm1, nm1)),
+                           VMath("subtract", one, r));
+      return VMath("power", VMath("maximum", k2, Const(0.0f)), Const(0.5f));
+    }
     if (category == "roughness_anisotropy") {
       const Val roughness = input("roughness");
       const Val alpha = Math("multiply", roughness, roughness);

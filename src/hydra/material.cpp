@@ -2095,6 +2095,21 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
       continue; /* Only an AOV Output node, nothing to shade with. */
     }
 
+    /* A MaterialX terminal in a native network (the MaterialX displacement of a Karma Material
+     * Builder with a Karma Hair surface). */
+    const auto nameIt = nodeNames.find(upstreamNodePath);
+    if (nameIt != nodeNames.end() && materialXNodes.count(nameIt->second)) {
+      const char *graphInput = terminalName == HdMaterialTerminalTokens->surface ? "Surface" :
+                               terminalName == HdMaterialTerminalTokens->displacement ?
+                                                                                   "Displacement" :
+                               terminalName == HdMaterialTerminalTokens->volume ? "Volume" :
+                                                                                  nullptr;
+      if (graphInput) {
+        linkMaterialX(nameIt->second, upstreamOutputName, graph->output()->input(graphInput));
+      }
+      continue;
+    }
+
     const auto nodeIt = _nodes.find(upstreamNodePath);
     if (nodeIt == _nodes.end()) {
       TF_RUNTIME_ERROR("Could not find terminal node '%s'", upstreamNodePath.GetText());

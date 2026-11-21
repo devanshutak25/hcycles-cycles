@@ -3998,23 +3998,28 @@ bool IsMaterialXNodeId(const std::string &id)
          (KarmaDefinitions() && KarmaDefinitions()->getNodeDef(id) != nullptr);
 }
 
+/* A Karma Material Builder's MaterialX displacement under a native Karma Hair surface is a native
+ * network, which links the MaterialX terminal. */
 bool IsMaterialXNetwork(const HdMaterialNetworkSchema &network)
 {
   HdMaterialNodeContainerSchema nodes = network.GetNodes();
   HdMaterialConnectionContainerSchema terminals = network.GetTerminals();
+  bool any = false;
   for (const TfToken &terminalName : terminals.GetNames()) {
     HdMaterialConnectionSchema terminal = terminals.Get(terminalName);
     if (!terminal.GetUpstreamNodePath()) {
       continue;
     }
     HdMaterialNodeSchema node = nodes.Get(terminal.GetUpstreamNodePath()->GetTypedValue(0.0f));
-    if (node && node.GetNodeIdentifier() &&
-        TfStringStartsWith(node.GetNodeIdentifier()->GetTypedValue(0.0f).GetString(), "ND_"))
-    {
-      return true;
+    if (!node || !node.GetNodeIdentifier()) {
+      continue;
     }
+    if (!IsMaterialXNodeId(node.GetNodeIdentifier()->GetTypedValue(0.0f).GetString())) {
+      return false;
+    }
+    any = true;
   }
-  return false;
+  return any;
 }
 
 unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,

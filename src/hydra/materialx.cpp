@@ -2073,7 +2073,20 @@ class Translator {
           "multiply", p.specularLevel, Math("divide", IorToF0(eta), IorToF0(p.ior)));
     }
     p.specularTint = input("specular_color");
-    p.anisotropic = input("specular_roughness_anisotropy");
+    const Val anisotropy = input("specular_roughness_anisotropy");
+    if (!IsZero(anisotropy)) {
+      /* OpenPBR: ay / ax = 1 - a and ax ay = r^4 2 (1 - a) / (1 + (1 - a)^2). Principled:
+       * ay / ax = 1 - 0.9 A and ax ay = r^4. Exact up to a = 0.9. */
+      const Val inv = Math("subtract", Const(1.0f), anisotropy);
+      p.anisotropic = Math("minimum", Math("divide", anisotropy, Const(0.9f)), Const(1.0f));
+      p.roughness = Math("multiply",
+                         p.roughness,
+                         Math("power",
+                              Math("divide",
+                                   Math("multiply", inv, Const(2.0f)),
+                                   Math("multiply_add", inv, inv, Const(1.0f))),
+                              Const(0.25f)));
+    }
     p.transmissionWeight = input("transmission_weight");
     p.transmissionDispersionScale = input("transmission_dispersion_scale");
     p.transmissionDispersionAbbe = input("transmission_dispersion_abbe_number");

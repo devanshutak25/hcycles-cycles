@@ -1426,6 +1426,14 @@ class Translator {
       LinkGeom(input("normal"), In(bsdf, "Normal"));
       return Of(Out(bsdf, "BSDF"), Kind::Closure);
     }
+    if (category == "dielectric_bsdf" || category == "conductor_bsdf" ||
+        category == "generalized_schlick_bsdf")
+    {
+      const Val retroreflective = input("retroreflective");
+      if (!retroreflective.isConstant() || retroreflective.c.x != 0.0f) {
+        Warn(category + " retroreflective is not supported: ignored");
+      }
+    }
     if (category == "dielectric_bsdf") {
       const std::string mode = input("scatter_mode").str;
       if (mode == "R") {

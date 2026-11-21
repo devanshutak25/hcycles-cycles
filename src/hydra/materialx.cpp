@@ -2229,15 +2229,20 @@ class Translator {
         SetBool(ao, "only_local", true);
         LinkGeom(normal, In(ao, "Normal"));
         Link(maxDistance, In(ao, "Distance"));
-        /* Scaled and clamped, then Houdini's bias(): x^(log(bias) / log(0.5)), with the bias in
-         * (0, 1) (0 and 1 would give an exponent of 0 or infinity). */
+        /* Scaled and clamped, then Houdini's bias() (vop_bias, Schlick's):
+         * b / ((1/x - 2)(1 - b) + 1), as b x / ((1 - 2x)(1 - b) + x): 0 at x = 0, 1 at x = 1. The
+         * bias is kept in (0, 1), where the denominator is positive. */
         const Val occlusion = Math("subtract", Const(1.0f), Of(Out(ao, "AO"), Kind::Float));
         Val result = Math("multiply", occlusion, s);
         SetBool(result.out->parent, "use_clamp", true);
         if (!b.isConstant() || b.c.x != 0.5f) {
           const Val clamped = Math(
               "minimum", Math("maximum", b, Const(1e-4f)), Const(1.0f - 1e-4f));
-          result = Math("power", result, Math("logarithm", clamped, Const(0.5f)));
+          const Val denominator = Math("multiply_add",
+                                       Math("multiply_add", result, Const(-2.0f), Const(1.0f)),
+                                       Math("subtract", Const(1.0f), clamped),
+                                       result);
+          result = Math("divide", Math("multiply", result, clamped), denominator);
         }
         return _curvature[key] = result;
       };

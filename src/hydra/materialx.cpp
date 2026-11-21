@@ -2763,14 +2763,19 @@ class Translator {
     if (colorspace == "srgb_texture") {
       return u_colorspace_srgb.string();
     }
+    /* The interop IDs are aliases in Houdini's configurations, other configurations (ACES 1.x,
+     * older OpenColorIO 2) may not have them. */
     if (colorspace == "srgb_displayp3") {
-      /* By its interop ID: __builtin_srgb has the Rec.709 primaries. */
-      return "srgb_p3d65_scene";
+      /* By its interop ID: __builtin_srgb has the Rec.709 primaries, but the right curve. */
+      static const bool p3 = ColorSpaceManager::colorspace_exists("srgb_p3d65_scene");
+      return p3 ? "srgb_p3d65_scene" : u_colorspace_srgb.string();
     }
     if (colorspace == "lin_rec709" || colorspace == "lin_srgb") {
       /* Linear Rec.709 by its interop ID: no-op in Rec.709 configs, a matrix in others. Not
        * scene_linear_srgb, which is the sRGB curve. */
-      return std::string(ColorSpaceManager::get_scene_linear_interop_id()) == "lin_rec709_scene" ?
+      static const bool rec709 = ColorSpaceManager::colorspace_exists("lin_rec709_scene");
+      return std::string(ColorSpaceManager::get_scene_linear_interop_id()) == "lin_rec709_scene" ||
+                     !rec709 ?
                  u_colorspace_scene_linear.string() :
                  "lin_rec709_scene";
     }

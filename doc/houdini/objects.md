@@ -144,6 +144,7 @@ setting of the same object is not authored:
 |---|---|---|
 | Render Visibility | `primvars:karma:object:rendervisibility` | Ray Visibility (above) |
 | Holdout Mode | `primvars:karma:object:holdoutmode` | Holdout (Matte) or Shadow Catcher (Background) |
+| Dielectric Priority | `primvars:karma:object:dielectricpriority` | Nested dielectric priority of the object (`primvars:cycles:object:dielectric_priority`), see [materials.md](materials.md#nested-dielectrics). *Untested* |
 | Enable Motion Blur | `primvars:karma:object:mblur` | Motion Blur. *Untested* |
 | Dicing Quality | `primvars:karma:object:dicingquality` | Dicing Scale (inverse: quality 2 dices twice as finely; approximate). *Untested* |
 | Transform Time Samples, Geometry Time Samples, Motion Samples from Stage | `primvars:karma:object:xformsamples`, `geosamples`, `samplesfromstage` | Transform Samples, Deformation Samples, Samples from Stage. *Untested* |

@@ -42,7 +42,10 @@ render.
 primvars on the camera (add them with an Edit Properties or Attribute Wrangle LOP, for example a
 float `primvars:cycles:camera:script:distortion`); unset parameters use the script's defaults.
 Parameters of type float, int (or bool), float vectors and colors, and string work. Editing them
-updates a running render. See Blender's manual for writing OSL camera shaders.
+updates a running render. See Blender's manual for writing OSL camera shaders. Besides
+`position`, `direction` and `throughput`, a script can output `vector clip_range`: the near and
+far distance along each ray from its position, replacing the camera's clipping range for that ray
+(for example to look through a wall). Leave it at (0, 0, 0) to use the clipping range. *Untested.*
 
 Panoramic cameras look down the camera's -Z axis like any USD camera; an equirectangular camera
 sees all around it (render it at a 2:1 resolution). The fisheye types use the camera's aperture as

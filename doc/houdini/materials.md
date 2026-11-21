@@ -317,7 +317,15 @@ it into a Cycles shader graph.
   Karma do (`baseColor` squared through a closed object); `disney_bsdf_2015` tints by its square
   root, as pbrt-v3. A partly transmissive `disney_principled` also squares the base color of its
   diffuse, subsurface and metal in proportion to `specTrans`.
-- BSDF layering (`layer`) is approximated by adding the layers.
+- BSDF layering (`layer`, LamaLayer): the base is weighted by the throughput of the top, 1 - its
+  directional albedo from MaterialX's fits (GGX for `dielectric_bsdf` and `generalized_schlick_bsdf` R,
+  Zeltner for `sheen_bsdf`, without tint or color). Conductor, diffuse, translucent and subsurface tops
+  hide the base. As in Karma, a base under `dielectric_bsdf` or `generalized_schlick_bsdf` T or RT is not
+  seen: LamaLayer of a LamaDielectric over another material renders as the LamaDielectric glass. A
+  reflection over the transmission of the same interface (LamaDielectric) adds. `mix` and `add` combine
+  the throughputs as MaterialX; `multiply` (LamaLayer's `topMix`) scales the albedo of the top as
+  MaterialX's OSL, so `topMix` 0 is the base alone (Karma 22.0.429 renders black there). Cycles'
+  multiscatter GGX can differ from the fit by a few % at high roughness (untested).
 - `scatter_mode`: `dielectric_bsdf` T is a Refraction BSDF weighted by 1 - Fresnel and RT a Glass
   BSDF. `generalized_schlick_bsdf` T is that refraction with the IOR of the average `color0`, RT
   the Metallic BSDF (F82) plus that refraction (untested).

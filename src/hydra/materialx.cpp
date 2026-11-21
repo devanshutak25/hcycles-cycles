@@ -87,6 +87,14 @@ struct Val {
   /* Output of chiang_hair_roughness: the Cycles hair roughnesses (longitudinal, azimuthal), from
    * which Cycles computes the variance and logistic scale itself, instead of those. */
   bool hairRoughness = false;
+  /* Throughput of a BSDF: the part of the light it lets through to a base it is layered over,
+   * 1 - its directional albedo as in MaterialX's GLSL. The output, or else the constant; 1 by
+   * default, a plain add. */
+  ShaderOutput *throughput = nullptr;
+  float throughputC = 1.0f;
+  /* Reflection and transmission of a Fresnel interface (dielectric_bsdf, generalized_schlick_bsdf
+   * R and T): the transmission already carries 1 - Fresnel, so the reflection over it adds. */
+  bool fresnelR = false, fresnelT = false;
 
   bool isConstant() const
   {
@@ -570,6 +578,109 @@ class Translator {
     return Of(Out(node, "Closure"), Kind::Closure);
   }
 
+  static Val Throughput(const Val &closure)
+  {
+    return closure.throughput ? Of(closure.throughput, Kind::Float) : Const(closure.throughputC);
+  }
+
+  static Val WithThroughput(Val closure, const Val &throughput)
+  {
+    closure.throughput = throughput.out;
+    closure.throughputC = throughput.c.x;
+    return closure;
+  }
+
+  /* 1 - weight * albedo. */
+  Val Transmitted(const Val &weight, const Val &albedo)
+  {
+    return Math("subtract", Const(1.0f), Math("multiply", Cast(weight, Kind::Float), albedo));
+  }
+
+  /* c[0] + x c[1] + x^2 c[2] + ... */
+  Val Poly(const Val &x, const std::vector<Val> &c)
+  {
+    Val result = c.back();
+    for (auto it = c.rbegin() + 1; it != c.rend(); ++it) {
+      result = Math("multiply_add", result, x, *it);
+    }
+    return result;
+  }
+
+  Val Poly(const Val &x, const std::initializer_list<float> c)
+  {
+    std::vector<Val> v;
+    for (const float f : c) {
+      v.push_back(Const(f));
+    }
+    return Poly(x, v);
+  }
+
+  /* MaterialX's NdotV, |N.I|: Layer Weight's Facing with blend 0.5 is 1 - |N.I|. */
+  Val NdotV(const Val &normal)
+  {
+    ShaderNode *node = Create("layer_weight");
+    LinkGeom(normal, In(node, "Normal"));
+    const Val facing = Of(Out(node, "Facing"), Kind::Float);
+    return Math("maximum", Math("subtract", Const(1.0f), facing), Const(1e-4f));
+  }
+
+  /* MaterialX's directional albedo of a GGX lobe of Fresnel f0 to f90 and MaterialX roughness
+   * (alpha): mx_ggx_dir_albedo_analytic times mx_ggx_energy_compensation. With constant
+   * roughness Cycles folds the polynomials in alpha. shortcut: the compensation uses f0 instead
+   * of the Fresnel at NdotV, a few % at grazing angles. */
+  Val GgxAlbedo(const Val &normal, const Val &roughness, const Val &f0, const Val &f90)
+  {
+    /* Coefficients of r.x, r.y, r.z, r.w for 1, x, y, xy, x^2, y^2, x^2 y, x y^2, x^2 y^2. */
+    static const float k[4][9] = {
+        {0.1003f, -0.6303f, 9.748f, -2.038f, 29.34f, -8.245f, -26.44f, 19.99f, -5.448f},
+        {0.9345f, -2.323f, 2.229f, -3.748f, 1.424f, -0.7684f, 1.436f, 0.2913f, 0.6286f},
+        {1.0f, -1.765f, 8.263f, 11.53f, 28.96f, -7.507f, -36.11f, 15.86f, 33.37f},
+        {1.0f, 0.2281f, 15.94f, -55.83f, 13.08f, 41.26f, 54.9f, 300.2f, -285.1f}};
+    const Val x = NdotV(normal);
+    const Val alpha = Math("sqrt",
+                           Math("multiply", Component(roughness, 0), Component(roughness, 1)));
+    const Val y = Math("minimum", Math("maximum", alpha, Const(1e-6f)), Const(1.0f));
+    Val r[4];
+    for (int i = 0; i < 4; i++) {
+      const float *c = k[i];
+      r[i] = Poly(x,
+                  {Poly(y, {c[0], c[2], c[5]}), Poly(y, {c[1], c[3], c[7]}),
+                   Poly(y, {c[4], c[6], c[8]})});
+    }
+    const auto saturatedRatio = [&](const Val &a, const Val &b) {
+      const Val v = Math("divide", a, b);
+      SetBool(v.out->parent, "use_clamp", true);
+      return v;
+    };
+    const Val a = saturatedRatio(r[0], r[2]), b = saturatedRatio(r[1], r[3]);
+    const Val ess = Math("add", a, b);
+    const Val comp = Math(
+        "multiply_add", f0, Math("divide", Math("subtract", Const(1.0f), ess), ess), Const(1.0f));
+    return Math("multiply", Math("multiply_add", f0, a, Math("multiply", f90, b)), comp);
+  }
+
+  /* MaterialX's directional albedo of the Zeltner sheen (mx_zeltner_sheen_dir_albedo), the
+   * microfiber sheen Cycles renders. */
+  Val SheenAlbedo(const Val &normal, const Val &roughness)
+  {
+    const Val x = NdotV(normal);
+    const Val y = Math("minimum", Math("maximum", roughness, Const(0.01f)), Const(1.0f));
+    const auto ratio = [&](const std::initializer_list<float> n,
+                           const std::initializer_list<float> d) {
+      return Math("divide", Poly(y, n), Poly(y, d));
+    };
+    const Val s = ratio({0.0f, 0.0206607f, 1.58491f}, {0.0379424f, 1.32227f, 1.0f});
+    const Val m = ratio({0.0f, -0.193854f, -1.14885f, 1.7932f, 0.0f, -0.95943f},
+                        {0.046391f, 1.0f});
+    const Val o = ratio({0.0f, 0.000654023f, -0.0207818f, 0.119681f},
+                        {1.26264f, -1.92021f, 1.0f});
+    const Val t = Math("divide", Math("subtract", x, m), s);
+    const Val gauss = Math("exponent", Math("multiply", Math("multiply", t, t), Const(-0.5f)));
+    const Val e = Math(
+        "add", Math("divide", gauss, Math("multiply", s, Const(sqrtf(M_2PI_F)))), o);
+    return Math("minimum", Math("maximum", e, Const(0.0f)), Const(1.0f));
+  }
+
   Val Average(const Val &v)
   {
     if (v.kind != Kind::Vec3 && v.kind != Kind::Vec4) {
@@ -924,6 +1035,16 @@ class Translator {
   {
     /* Closures. */
     if (kind == Kind::Closure) {
+      const mx::NodeDefPtr nodeDef = category == "layer" ? NodeDef(node) : nullptr;
+      const mx::InputPtr base = nodeDef ? nodeDef->getActiveInput("base") : nullptr;
+      if (base && base->getType() == "VDF") {
+        /* A BSDF over a volume (a dielectric's interior): the volume is not weighted, the result
+         * layers as the top. */
+        Val top = input("top");
+        top.out = AddClosures(top, input("base")).out;
+        top.kind = Kind::Closure;
+        return top;
+      }
       return Closure(category, outType, input, supported);
     }
 
@@ -1752,13 +1873,13 @@ class Translator {
       Link(Mul(Kind::Vec3, input("color"), input("weight")), In(bsdf, "Color"));
       Link(input("roughness"), In(bsdf, "Roughness"));
       LinkGeom(input("normal"), In(bsdf, "Normal"));
-      return Of(Out(bsdf, "BSDF"), Kind::Closure);
+      return WithThroughput(Of(Out(bsdf, "BSDF"), Kind::Closure), Const(0.0f));
     }
     if (category == "translucent_bsdf") {
       ShaderNode *bsdf = Create("translucent_bsdf");
       Link(Mul(Kind::Vec3, input("color"), input("weight")), In(bsdf, "Color"));
       LinkGeom(input("normal"), In(bsdf, "Normal"));
-      return Of(Out(bsdf, "BSDF"), Kind::Closure);
+      return WithThroughput(Of(Out(bsdf, "BSDF"), Kind::Closure), Const(0.0f));
     }
     if (category == "dielectric_bsdf" || category == "conductor_bsdf" ||
         category == "generalized_schlick_bsdf")
@@ -1780,6 +1901,22 @@ class Translator {
     };
     if (category == "dielectric_bsdf") {
       const std::string mode = input("scatter_mode").str;
+      /* R lets through 1 - its albedo, without the tint, as MaterialX. T and RT none: their
+       * refraction is the light that would reach the base, and Karma ignores a base under them
+       * (mxpbr_dielectric in $HFS/houdini/vex/include/mxpbr.h). */
+      const auto layered = [&](Val closure) {
+        closure = WithThroughput(
+            closure,
+            mode == "R" ? Transmitted(input("weight"),
+                                      GgxAlbedo(input("normal"),
+                                                input("roughness"),
+                                                IorToF0(input("ior")),
+                                                Const(1.0f))) :
+                          Const(0.0f));
+        closure.fresnelR = mode == "R";
+        closure.fresnelT = mode == "T";
+        return closure;
+      };
       if (mode == "R") {
         /* Fresnel weighted reflection: a Principled BSDF without diffuse. */
         ShaderNode *bsdf = Create("principled_bsdf");
@@ -1790,16 +1927,16 @@ class Translator {
         LinkGeom(input("normal"), In(bsdf, "Normal"));
         LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         linkThinFilm(bsdf);
-        return Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
+        return layered(Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight")));
       }
       if (mode == "T") {
         /* Not the Glass BSDF, which also reflects (double reflection under an R layer). */
         warnThinFilmT();
-        return Refraction(Mul(Kind::Vec3, input("tint"), input("weight")),
-                          input("ior"),
-                          input("roughness"),
-                          input("normal"),
-                          _thin);
+        return layered(Refraction(Mul(Kind::Vec3, input("tint"), input("weight")),
+                                  input("ior"),
+                                  input("roughness"),
+                                  input("normal"),
+                                  _thin));
       }
       if (_thin) {
         /* Cycles' thin glass: the Principled BSDF's thin wall transmission. */
@@ -1813,7 +1950,7 @@ class Translator {
         LinkGeom(input("normal"), In(bsdf, "Normal"));
         LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         linkThinFilm(bsdf);
-        return Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
+        return layered(Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight")));
       }
       ShaderNode *bsdf = Create("glass_bsdf");
       Link(Mul(Kind::Vec3, input("tint"), input("weight")), In(bsdf, "Color"));
@@ -1821,11 +1958,27 @@ class Translator {
       Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
       LinkGeom(input("normal"), In(bsdf, "Normal"));
       linkThinFilm(bsdf);
-      return Of(Out(bsdf, "BSDF"), Kind::Closure);
+      return layered(Of(Out(bsdf, "BSDF"), Kind::Closure));
     }
     if (category == "conductor_bsdf" || category == "generalized_schlick_bsdf") {
       const bool conductor = category == "conductor_bsdf";
       const std::string mode = conductor ? std::string("R") : input("scatter_mode").str;
+      /* A conductor is opaque, generalized_schlick R lets through 1 - its average albedo, T and
+       * RT none (as dielectric_bsdf). */
+      const auto layered = [&](Val closure) {
+        const bool r = !conductor && mode == "R";
+        closure = WithThroughput(
+            closure,
+            r ? Transmitted(input("weight"),
+                            GgxAlbedo(input("normal"),
+                                      input("roughness"),
+                                      Average(input("color0")),
+                                      Average(input("color90")))) :
+                Const(0.0f));
+        closure.fresnelR = r;
+        closure.fresnelT = mode == "T";
+        return closure;
+      };
       Val reflection;
       if (mode != "T") {
         ShaderNode *bsdf = Create("metallic_bsdf");
@@ -1847,7 +2000,7 @@ class Translator {
         reflection = Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
       }
       if (mode != "T" && mode != "RT") {
-        return reflection;
+        return layered(reflection);
       }
       if (mode == "T") {
         warnThinFilmT();
@@ -1858,8 +2011,8 @@ class Translator {
       const Val f0Sqrt = Math("sqrt", f0);
       const Val ior = Math(
           "divide", Math("add", Const(1.0f), f0Sqrt), Math("subtract", Const(1.0f), f0Sqrt));
-      return AddClosures(
-          reflection, Refraction(input("weight"), ior, input("roughness"), input("normal"), _thin));
+      return layered(AddClosures(
+          reflection, Refraction(input("weight"), ior, input("roughness"), input("normal"), _thin)));
     }
     if (category == "sheen_bsdf") {
       ShaderNode *bsdf = Create("sheen_bsdf");
@@ -1867,7 +2020,10 @@ class Translator {
       Link(Mul(Kind::Vec3, input("color"), input("weight")), In(bsdf, "Color"));
       Link(input("roughness"), In(bsdf, "Roughness"));
       LinkGeom(input("normal"), In(bsdf, "Normal"));
-      return Of(Out(bsdf, "BSDF"), Kind::Closure);
+      /* Without the color, as MaterialX. */
+      return WithThroughput(
+          Of(Out(bsdf, "BSDF"), Kind::Closure),
+          Transmitted(input("weight"), SheenAlbedo(input("normal"), input("roughness"))));
     }
     if (category == "subsurface_bsdf") {
       ShaderNode *bssrdf = Create("subsurface_scattering");
@@ -1877,7 +2033,7 @@ class Translator {
       Link(Const(1.0f), In(bssrdf, "Scale"));
       Link(input("anisotropy"), In(bssrdf, "Anisotropy"));
       LinkGeom(input("normal"), In(bssrdf, "Normal"));
-      return Of(Out(bssrdf, "BSSRDF"), Kind::Closure);
+      return WithThroughput(Of(Out(bssrdf, "BSSRDF"), Kind::Closure), Const(0.0f));
     }
     if (category == "chiang_hair_bsdf") {
       ShaderNode *bsdf = Create("principled_hair_bsdf");
@@ -2005,18 +2161,51 @@ class Translator {
     if (category == "volumematerial") {
       return input("volumeshader");
     }
-    if (category == "layer" || category == "add") {
-      /* Cycles has no layering: the top layer is added, which is too bright where the top
-       * reflects. */
-      return AddClosures(input(category == "layer" ? "top" : "in1"),
-                         input(category == "layer" ? "base" : "in2"));
+    if (category == "layer") {
+      /* MaterialX's GLSL layer: the base is weighted by the throughput of the top. A reflection
+       * over the transmission of the same Fresnel interface adds, the transmission already
+       * carries 1 - Fresnel. */
+      const Val top = input("top"), base = input("base");
+      const Val throughput = Throughput(top);
+      return WithThroughput(
+          AddClosures(top, top.fresnelR && base.fresnelT ? base : Weighted(base, throughput)),
+          Math("multiply", throughput, Throughput(base)));
+    }
+    if (category == "add") {
+      const Val a = input("in1"), b = input("in2");
+      if (outType != "BSDF") {
+        return AddClosures(a, b);
+      }
+      return WithThroughput(
+          AddClosures(a, b),
+          Math("maximum",
+               Math("subtract", Math("add", Throughput(a), Throughput(b)), Const(1.0f)),
+               Const(0.0f)));
     }
     if (category == "mix") {
-      return Mix(Kind::Closure, input("mix"), input("bg"), input("fg"));
+      const Val bg = input("bg"), fg = input("fg");
+      const Val mixed = Mix(Kind::Closure, input("mix"), bg, fg);
+      return outType != "BSDF" ?
+                 mixed :
+                 WithThroughput(mixed,
+                                Mix(Kind::Float, input("mix"), Throughput(bg), Throughput(fg)));
     }
     if (category == "multiply") {
-      return outType == "EDF" ? TintEmission(input("in1"), input("in2")) :
-                                Weighted(input("in1"), Average(input("in2")));
+      if (outType == "EDF") {
+        return TintEmission(input("in1"), input("in2"));
+      }
+      const Val in1 = input("in1"), weight = Average(input("in2"));
+      Val result = Weighted(in1, weight);
+      result.fresnelR = in1.fresnelR;
+      result.fresnelT = in1.fresnelT;
+      /* Open choice: MaterialX's GLSL keeps the throughput of in1, its OSL (and Karma's mul_bsdf
+       * in mxtypes.h) scale the albedo, so that LamaLayer's topMix 0 is the base alone. Karma
+       * 22.0.429 renders that black: it passes the base into the top BSDF, then multiplies. */
+      constexpr bool scaleAlbedo = true;
+      return WithThroughput(
+          result,
+          scaleAlbedo ? Transmitted(weight, Math("subtract", Const(1.0f), Throughput(in1))) :
+                        Throughput(in1));
     }
     if (category == "thin_film_bsdf") {
       /* Only a film over the base of a layer (EvalNode), alone it has no effect. */

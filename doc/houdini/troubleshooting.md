@@ -152,7 +152,7 @@ These are the open limits of the current version that affect users.
   specular workflow; UsdUVTexture scale and bias only apply when authored as values; its r, g and b
   outputs are the luminance; UsdTransform2d uses only authored values (connected inputs are ignored).
 - MaterialX: Cycles' noise instead of MaterialX's noise patterns, approximated OpenPBR coat, layering
-  as an add, no matrix nodes, hex tiling, some compositing nodes or volume materials. Editing a
+  from fitted albedos, no matrix nodes, hex tiling, some compositing nodes or volume materials. Editing a
   parameter rebuilds the whole shader.
 - Copernicus (`op:`) textures follow COP changes in the viewport (*untested*); husk renders of USD
   files cannot read them.

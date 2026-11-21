@@ -272,6 +272,9 @@ it into a Cycles shader graph.
   than Karma's.
 - The OpenPBR coat is approximated.
 - BSDF layering (`layer`) is approximated by adding the layers.
+- `scatter_mode`: `dielectric_bsdf` T is a Refraction BSDF weighted by 1 - Fresnel and RT a Glass
+  BSDF. `generalized_schlick_bsdf` T is that refraction with the IOR of the average `color0`, RT
+  the Metallic BSDF (F82) plus that refraction (untested).
 - `retroreflective` on `dielectric_bsdf`, `conductor_bsdf` and `generalized_schlick_bsdf` is
   ignored with a warning: Cycles has no retroreflective lobe (untested).
 - `chiang_hair_bsdf`: the TT and TRT roughness follow the R roughness with the default scales (0.5

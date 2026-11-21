@@ -1473,6 +1473,13 @@ class Translator {
         LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         return Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
       }
+      if (mode == "T") {
+        /* Not the Glass BSDF, which also reflects (double reflection under an R layer). */
+        return Refraction(Mul(Kind::Vec3, input("tint"), input("weight")),
+                          input("ior"),
+                          input("roughness"),
+                          input("normal"));
+      }
       ShaderNode *bsdf = Create("glass_bsdf");
       Link(Mul(Kind::Vec3, input("tint"), input("weight")), In(bsdf, "Color"));
       Link(input("ior"), In(bsdf, "IOR"));
@@ -1481,21 +1488,37 @@ class Translator {
       return Of(Out(bsdf, "BSDF"), Kind::Closure);
     }
     if (category == "conductor_bsdf" || category == "generalized_schlick_bsdf") {
-      ShaderNode *bsdf = Create("metallic_bsdf");
-      if (category == "conductor_bsdf") {
-        SetEnum(bsdf, "fresnel_type", "physical_conductor");
-        Link(input("ior"), In(bsdf, "IOR"));
-        Link(input("extinction"), In(bsdf, "Extinction"));
+      const bool conductor = category == "conductor_bsdf";
+      const std::string mode = conductor ? std::string("R") : input("scatter_mode").str;
+      Val reflection;
+      if (mode != "T") {
+        ShaderNode *bsdf = Create("metallic_bsdf");
+        if (conductor) {
+          SetEnum(bsdf, "fresnel_type", "physical_conductor");
+          Link(input("ior"), In(bsdf, "IOR"));
+          Link(input("extinction"), In(bsdf, "Extinction"));
+        }
+        else {
+          SetEnum(bsdf, "fresnel_type", "f82");
+          Link(input("color0"), In(bsdf, "Base Color"));
+          Link(input("color90"), In(bsdf, "Edge Tint"));
+        }
+        Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
+        LinkGeom(input("normal"), In(bsdf, "Normal"));
+        LinkGeom(input("tangent"), In(bsdf, "Tangent"));
+        reflection = Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
       }
-      else {
-        SetEnum(bsdf, "fresnel_type", "f82");
-        Link(input("color0"), In(bsdf, "Base Color"));
-        Link(input("color90"), In(bsdf, "Edge Tint"));
+      if (mode != "T" && mode != "RT") {
+        return reflection;
       }
-      Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
-      LinkGeom(input("normal"), In(bsdf, "Normal"));
-      LinkGeom(input("tangent"), In(bsdf, "Tangent"));
-      return Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
+      /* MaterialX refracts untinted, with the IOR of the average color0 (mx_f0_to_ior). */
+      const Val f0 = Math(
+          "minimum", Math("maximum", Average(input("color0")), Const(0.01f)), Const(0.99f));
+      const Val f0Sqrt = Math("sqrt", f0);
+      const Val ior = Math(
+          "divide", Math("add", Const(1.0f), f0Sqrt), Math("subtract", Const(1.0f), f0Sqrt));
+      return AddClosures(reflection,
+                         Refraction(input("weight"), ior, input("roughness"), input("normal")));
     }
     if (category == "sheen_bsdf") {
       ShaderNode *bsdf = Create("sheen_bsdf");
@@ -1621,6 +1644,22 @@ class Translator {
     }
     supported = false;
     return Val();
+  }
+
+  /* Transmission of a dielectric: Cycles' Refraction BSDF has no Fresnel, so it is weighted by
+   * the transmitted part, 1 - Fresnel. */
+  Val Refraction(const Val &color, const Val &ior, const Val &roughness, const Val &normal)
+  {
+    ShaderNode *bsdf = Create("refraction_bsdf");
+    Link(Cast(color, Kind::Vec3), In(bsdf, "Color"));
+    Link(ior, In(bsdf, "IOR"));
+    Link(RoughnessFromAlpha(roughness), In(bsdf, "Roughness"));
+    LinkGeom(normal, In(bsdf, "Normal"));
+    ShaderNode *fresnel = Create("fresnel");
+    Link(ior, In(fresnel, "IOR"));
+    LinkGeom(normal, In(fresnel, "Normal"));
+    return Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure),
+                    Math("subtract", Const(1.0f), Of(Out(fresnel, "Fac"), Kind::Float)));
   }
 
   Val Opacity(const Val &closure, const Val &opacity)

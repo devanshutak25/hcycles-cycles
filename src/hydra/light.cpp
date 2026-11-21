@@ -5,6 +5,9 @@
 
 #include "hydra/light.h"
 #include "hydra/instancer.h"
+#ifdef WITH_HYDRA_MATERIALX
+#  include "hydra/materialx.h"
+#endif
 #include "hydra/node_util.h"
 #ifdef WITH_HOUDINI_IMAGES
 #  include "hydra/houdini_image.h"
@@ -253,6 +256,12 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
     }
 
     for (const auto &link : filter.links) {
+#ifdef WITH_HYDRA_MATERIALX
+      /* MaterialX nodes in the light shader (PopulateShaderGraph). */
+      if (link.first == _tokens->tint || link.first == _tokens->intensity) {
+        continue;
+      }
+#endif
       warn("connected input " + link.first.GetString() + " is not supported, its default is used");
     }
     if (filterId == _tokens->gobo) {
@@ -1298,6 +1307,41 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
         }
       }
     }
+
+#ifdef WITH_HYDRA_MATERIALX
+    /* Connected tints and intensities of the light filters: MaterialX nodes of the filter's
+     * network (noise, kma_light_projection, ...) that multiply the light color. */
+    for (const HdCyclesLightFilter &filter : _filters) {
+      std::shared_ptr<MaterialXLinkCache> cache;
+      for (const auto &[name, link] : filter.links) {
+        if (name != _tokens->tint && name != _tokens->intensity) {
+          continue;
+        }
+        VectorMathNode *value = graph->create_node<VectorMathNode>();
+        value->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+        value->set_vector1(one_float3());
+        value->set_vector2(one_float3());
+        if (LinkMaterialXNode(graph.get(),
+                              filter.path,
+                              HdMaterialNetworkSchema(filter.network),
+                              filter.primDs,
+                              link.first,
+                              link.second,
+                              value->input("Vector1"),
+                              cache,
+                              coneAngle))
+        {
+          SpliceColorMultiply(graph.get(), outputNode, value->output("Vector"));
+          hasSpatialVarying = true;
+        }
+        else if (FirstLightWarning(filter.path.GetString() + "\nlink " + name.GetString())) {
+          TF_WARN("Light filter %s: the %s connection could not be translated, it is ignored",
+                  filter.path.GetText(),
+                  name.GetText());
+        }
+      }
+    }
+#endif
 
     if (auto ds = GetTypedDataSource<float>(lightContainer, HdLightTokens->shapingFocus)) {
       const float focusShaping = ds->GetTypedValue(0.0f);

@@ -236,6 +236,11 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
     session->SetLightLinks(id.GetString(),
                            GetTypedValue<TfToken>(lightDs, HdTokens->lightLink, TfToken()),
                            GetTypedValue<TfToken>(lightDs, HdTokens->shadowLink, TfToken()));
+    if (!_warnedFilters && !LightFilterPaths(lightDs).empty()) {
+      _warnedFilters = true;
+      TF_WARN("Geometry light %s: light filters of geometry lights are not supported, ignored",
+              id.GetText());
+    }
   }
 
   /* The materials of the geometry, as set before the light shader replaced them. */

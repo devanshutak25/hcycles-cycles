@@ -1507,7 +1507,13 @@ class Translator {
       return Cast(input("in"), kind);
     }
     if (category == "extract") {
-      return Component(input("in"), int(input("index").c.x));
+      /* An index past the channels of the input's type is 0. */
+      const mx::NodeDefPtr nodeDef = NodeDef(node);
+      const mx::InputPtr in = nodeDef ? nodeDef->getActiveInput("in") : nullptr;
+      const std::string type = in ? in->getType() : std::string();
+      const int channels = type.empty() ? 4 : std::isdigit(type.back()) ? type.back() - '0' : 1;
+      const int index = int(input("index").c.x);
+      return index >= channels ? Const(0.0f) : Component(input("in"), index);
     }
     if (category == "swizzle") {
       /* Removed in MaterialX 1.39, still defined by Houdini for old USD files: each character of
@@ -2295,6 +2301,7 @@ class Translator {
       }
       Val zero;
       zero.kind = kind;
+      zero.c.w = 1.0f; /* The default `out` is (0, 0, 0, 1). */
       return zero;
     }
     in.colorspace = input("sourceColorSpace").str;
@@ -2348,6 +2355,17 @@ class Translator {
     ShaderNode *node = Create("tangent");
     SetEnum(node, "direction_type", "uv_map");
     return Of(Out(node, "Tangent"), Kind::Vec3);
+  }
+
+  /* The bitangent of the UV map: cross(N, T) times the tangent sign (-1 on mirrored UVs), as
+   * Cycles' Normal Map node builds it. Without the sign attribute (no UVs) the sign is 1. */
+  Val UvBitangent(const Val &n, const Val &t)
+  {
+    ShaderNode *sign = Create("attribute");
+    SetString(sign, "attribute", "tangent_sign");
+    const Val negative = Math("less_than", Of(Out(sign, "Fac"), Kind::Float), Const(0.0f));
+    return Scale(VMath("cross_product", n, t),
+                 Math("multiply_add", negative, Const(-2.0f), Const(1.0f)));
   }
 
   /* Sum of 3 values weighted by the components of a vector. */
@@ -2428,7 +2446,9 @@ class Translator {
     const std::vector<Val> c = HextileLookups(tiles, file, u_colorspace_data);
     const Val n = normal;
     const Val t = tangent.geomDefault ? UvTangent() : tangent;
-    const Val b = bitangent.geomDefault ? VMath("cross_product", n, t) : bitangent;
+    const Val b = !bitangent.geomDefault ? bitangent :
+                  tangent.geomDefault    ? UvBitangent(n, t) :
+                                           VMath("cross_product", n, t);
     const Val rotations = Of(Out(tiles, "Rotations"), Kind::Vec3);
     /* v - (v.a) a */
     const auto orthogonal = [&](const Val &v, const Val &a) {
@@ -2492,8 +2512,9 @@ class Translator {
       /* _mxstd_align_direction: the angle from the tangent to the direction in the frame,
        * negative towards minus the bitangent, whatever the handedness. shortcut: the frame
        * coordinates are dot products, exact for an orthonormal frame. */
-      const Val b = in.bitangent.geomDefault ? VMath("cross_product", n, t) :
-                                               VMath("normalize", in.bitangent);
+      const Val b = !in.bitangent.geomDefault ? VMath("normalize", in.bitangent) :
+                    in.tangent.geomDefault    ? UvBitangent(n, t) :
+                                                VMath("cross_product", n, t);
       const Val angle = Math(
           "arccosine",
           Math("divide", Dot(dir, t), VMath("length", dir, Const(0.0f), Const(0.0f), true)));
@@ -3279,15 +3300,19 @@ class Translator {
   /* MaterialX graphs tint the transmission at every interface (dielectric_bsdf), so a closed
    * object transmits the color squared, as Karma renders it. The Principled BSDF tints each
    * interface by the square root of its base color: square the color, except for a thin wall,
-   * which Cycles tints by the base color once, as the graph does. With a transmission depth the
-   * graphs leave the interfaces untinted and absorb in the volume, which is not supported: the
-   * color then tints as the Principled BSDF does. */
+   * which Cycles tints by the base color once, as the graph does. With a transmission depth > 0
+   * (OpenPBR only; a connected depth counts as > 0) the graph leaves the interfaces untinted and
+   * absorbs in the volume, which is not supported: the color then tints as the Principled BSDF
+   * does, and a thin wall, which has no volume, is untinted. */
   Val TransmissionColor(const Val &color, const Val &thinWall, const Val &depth)
   {
-    if (!IsZero(depth)) {
-      Warn("transmission_depth is not supported: the transmission color tints the surface, "
-           "without absorption or scattering in the volume");
-      return color;
+    if (!depth.isConstant() || depth.c.x > 0.0f) {
+      if (!thinWall.isConstant() || thinWall.c.x != 1.0f) {
+        Warn(
+            "transmission_depth is not supported: the transmission color tints the surface, "
+            "without absorption or scattering in the volume");
+      }
+      return IsZero(thinWall) ? color : Mix(Kind::Vec3, thinWall, color, Const(1.0f, 1.0f, 1.0f));
     }
     const Val squared = Mul(Kind::Vec3, color, color);
     return IsZero(thinWall) ? squared : Mix(Kind::Vec3, thinWall, squared, color);
@@ -3302,7 +3327,8 @@ class Translator {
                             input("transmission"),
                             input("transmission_color"),
                             input("thin_walled"),
-                            input("transmission_depth"));
+                            /* Houdini's standard_surface graph ignores transmission_depth. */
+                            Const(0.0f));
     p.metallic = input("metalness");
     p.diffuseRoughness = input("diffuse_roughness");
     p.roughness = input("specular_roughness");

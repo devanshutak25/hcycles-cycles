@@ -330,7 +330,10 @@ it into a Cycles shader graph.
   and `coat_roughness_anisotropy` is ignored (the coat is isotropic). `specular_weight` also scales
   the metal reflectance (exact at normal incidence only), `specular_roughness_anisotropy` is converted
   to the Principled anisotropy (exact up to 0.9), and transmission dispersion maps to the Principled
-  dispersion (untested). `transmission_depth` and `transmission_scatter` (volume) are not supported.
+  dispersion (untested). `transmission_depth` and `transmission_scatter` (volume) are not supported:
+  with an OpenPBR `transmission_depth` above 0 (or connected) a closed object transmits the color
+  once (not squared), with a warning, and a thin wall is untinted, as in the OpenPBR graph. Houdini's
+  `standard_surface` graph ignores `transmission_depth`, so it always tints every interface.
 - Disney shaders (untested): the sheen is Cycles' microfiber sheen, the clearcoat a coat of IOR 1.5
   with roughness 1 - gloss (as MaterialX's `disney_principled` graph), and `disney_brdf_2012`'s subsurface
   is subsurface scattering with Cycles' default radius. `disney_bsdf_2015`: a scatter distance above 0
@@ -404,7 +407,9 @@ it into a Cycles shader graph.
   against Karma: a connected tangent (taken negated, as in Houdini's port), the Direction input
   (its angle is computed in an orthonormal shading frame), the object space normal map, and the
   tangents of the triplanar normal map planes. Without a texture file the MaterialX nodes output
-  their `default`, Karma's color 0 and the unchanged normal.
+  their `default`, Karma's color 0 (alpha 1) and the unchanged normal. On mirrored UV islands the
+  default bitangent of Hex Tiled Normal Map and of the Karma Direction angle follows the UV
+  tangent sign, as Cycles' Normal Map node does.
 - Arrays (`arrayappend`) are not supported.
   Unsupported nodes output zero (an unsupported matrix node outputs the identity) and print a warning. A
   matrix value that does not parse is also read as the identity, with a warning.

@@ -1036,6 +1036,27 @@ void HdCyclesMaterial::AddIdAOVs(ShaderGraph *graph)
   }
 }
 
+ShaderNode *HdCyclesMaterial::AddKarmaAOV(ShaderGraph *graph, const string &name)
+{
+  /* Cycles adds the values of all AOV outputs of a name. */
+  for (ShaderNode *node : graph->nodes) {
+    if (node->type->name == "aov_output" &&
+        static_cast<OutputAOVNode *>(node)->get_name() == name)
+    {
+      return nullptr;
+    }
+  }
+  /* The render var of the AOV would show that pass (also with source type "raw", which the
+   * Cycles render vars use for their passes), and the AOV output is removed. */
+  if (HdCyclesSession::GetPassType(TfToken(name)) != PASS_NONE) {
+    TF_WARN("AOV '%s' has the name of a Cycles or Hydra pass, which its render var shows",
+            name.c_str());
+  }
+  OutputAOVNode *aov = graph->create_node<OutputAOVNode>();
+  aov->set_name(ustring(name));
+  return aov;
+}
+
 void HdCyclesMaterial::AddPrimvarAOVs(ShaderGraph *graph,
                                       const std::vector<std::pair<string, string>> &aovs)
 {
@@ -1472,10 +1493,12 @@ void HdCyclesMaterial::UpdateConnections(
 
     /* Karma's AOVs (kma_aov): an input "aov:<name>" of the surface shader (a kma_hair) is
      * written to that AOV, as a color and as a value for the pass type. */
-    OutputAOVNode *aov = nullptr;
+    ShaderNode *aov = nullptr;
     if (TfStringStartsWith(dstSocketName.GetString(), "aov:")) {
-      aov = shaderGraph->create_node<OutputAOVNode>();
-      aov->set_name(ustring(dstSocketName.GetString().substr(4)));
+      aov = AddKarmaAOV(shaderGraph, dstSocketName.GetString().substr(4));
+      if (!aov) {
+        continue;
+      }
     }
 
     const UsdToCyclesMapping *inputMapping = nodeDesc.mapping;

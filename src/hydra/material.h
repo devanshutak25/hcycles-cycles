@@ -40,6 +40,9 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
   /* AOV outputs of the instanceId and primId object attributes, which every shader writes. */
   static void AddIdAOVs(CCL_NS::ShaderGraph *graph);
 
+  /* AOV output of Karma's AOV `name` (kma_aov), or nothing when the graph writes it already. */
+  static CCL_NS::ShaderNode *AddKarmaAOV(CCL_NS::ShaderGraph *graph, const std::string &name);
+
   static void AddPrimvarAOVs(CCL_NS::ShaderGraph *graph,
                              const std::vector<std::pair<std::string, std::string>> &aovs);
 

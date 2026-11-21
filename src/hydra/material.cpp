@@ -595,9 +595,11 @@ class UsdToCyclesPreviewSurface : public UsdToCyclesMapping {
     if (name == CyclesMaterialTokens->ior || name == CyclesMaterialTokens->metallic) {
       return !isSpecularWorkflow(params);
     }
-    /* Applied to the opacity in finalize(), and as the displacement terminal. */
+    /* Applied to the opacity in finalize(), and as the displacement terminal. The workflow is
+     * read from the parameters (isSpecularWorkflow()). */
     return name != CyclesMaterialTokens->opacityThreshold &&
-           name != HdMaterialTerminalTokens->displacement;
+           name != HdMaterialTerminalTokens->displacement &&
+           name != CyclesMaterialTokens->useSpecularWorkflow;
   }
 
   void finalize(ShaderGraph *graph,

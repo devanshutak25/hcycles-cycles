@@ -247,6 +247,8 @@ class Translator {
   std::deque<Scope> _scopes;
   /* Evaluations for a thin-walled surface (thin_surface, surface thin_walled) are their own. */
   std::map<std::tuple<const Scope *, const mx::Element *, std::string, bool>, Val> _evaluated;
+  /* The evaluations in progress, one per level of the graph. */
+  std::set<std::tuple<const Scope *, const mx::Element *, std::string, bool>> _evaluating;
   bool _thin = false;
   std::map<ShaderOutput *, ShaderNode *> _separated;
   std::set<std::string> _warned;
@@ -397,6 +399,9 @@ class Translator {
     }
     if (IsMatrix(v.kind)) {
       return Row(v, i);
+    }
+    if (i < 0 || i > 3) {
+      return Const(0.0f);
     }
     if (i == 3) {
       if (v.kind == Kind::Vec4 && v.alpha) {
@@ -1138,7 +1143,17 @@ class Translator {
     if (it != _evaluated.end()) {
       return it->second;
     }
+    /* Every level recurses through the translation of a node: stop at a cycle, and at a depth
+     * that would overflow the stack. */
+    const bool cyclic = _evaluating.count(key) != 0;
+    if (cyclic || _evaluating.size() >= 256) {
+      Warn(std::string(cyclic ? "cyclic node graph" : "node graph deeper than 256 nodes") +
+           " at node " + node->getName() + ": not translated");
+      return Val();
+    }
+    _evaluating.insert(key);
     const Val v = EvalNode(node, output, scope);
+    _evaluating.erase(key);
     _evaluated[key] = v;
     return v;
   }
@@ -2830,13 +2845,18 @@ class Translator {
                 const Val &subsurfaceWeight,
                 const Val &subsurfaceColor,
                 const Val &transmissionWeight,
-                const Val &transmissionColor)
+                const Val &transmissionColor,
+                const Val &thinWall,
+                const Val &transmissionDepth)
   {
     if (!IsZero(subsurfaceWeight)) {
       color = Mix(Kind::Vec3, subsurfaceWeight, color, subsurfaceColor);
     }
     if (!IsZero(transmissionWeight)) {
-      color = Mix(Kind::Vec3, transmissionWeight, color, transmissionColor);
+      color = Mix(Kind::Vec3,
+                  transmissionWeight,
+                  color,
+                  TransmissionColor(transmissionColor, thinWall, transmissionDepth));
     }
     return color;
   }
@@ -2844,9 +2864,16 @@ class Translator {
   /* MaterialX graphs tint the transmission at every interface (dielectric_bsdf), so a closed
    * object transmits the color squared, as Karma renders it. The Principled BSDF tints each
    * interface by the square root of its base color: square the color, except for a thin wall,
-   * which Cycles tints by the base color once, as the graph does. */
-  Val TransmissionColor(const Val &color, const Val &thinWall)
+   * which Cycles tints by the base color once, as the graph does. With a transmission depth the
+   * graphs leave the interfaces untinted and absorb in the volume, which is not supported: the
+   * color then tints as the Principled BSDF does. */
+  Val TransmissionColor(const Val &color, const Val &thinWall, const Val &depth)
   {
+    if (!IsZero(depth)) {
+      Warn("transmission_depth is not supported: the transmission color tints the surface, "
+           "without absorption or scattering in the volume");
+      return color;
+    }
     const Val squared = Mul(Kind::Vec3, color, color);
     return IsZero(thinWall) ? squared : Mix(Kind::Vec3, thinWall, squared, color);
   }
@@ -2858,7 +2885,9 @@ class Translator {
                             input("subsurface"),
                             input("subsurface_color"),
                             input("transmission"),
-                            TransmissionColor(input("transmission_color"), input("thin_walled")));
+                            input("transmission_color"),
+                            input("thin_walled"),
+                            input("transmission_depth"));
     p.metallic = input("metalness");
     p.diffuseRoughness = input("diffuse_roughness");
     p.roughness = input("specular_roughness");
@@ -2899,8 +2928,9 @@ class Translator {
                             input("subsurface_weight"),
                             input("subsurface_color"),
                             input("transmission_weight"),
-                            TransmissionColor(input("transmission_color"),
-                                              input("geometry_thin_walled")));
+                            input("transmission_color"),
+                            input("geometry_thin_walled"),
+                            input("transmission_depth"));
     const Val coatWeight = input("coat_weight");
     if (!IsZero(coatWeight)) {
       /* Darkening of the base under the coat by internal reflections, as in the OpenPBR node
@@ -3088,7 +3118,9 @@ class Translator {
                                   Const(0.0f),
                                   baseColor,
                                   p.transmissionWeight,
-                                  Mul(Kind::Vec3, baseColor, baseColor));
+                                  baseColor,
+                                  Const(0.0f),
+                                  Const(0.0f));
         }
       }
       return CreatePrincipled(p);

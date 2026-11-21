@@ -329,11 +329,12 @@ ccl_device_inline Spectrum camera_sample_custom(KernelGlobals kg,
   sd->medium_ior = 1.0f;
   sd->shader_flag = 0;
 
-  /* Execute OSL shader to sample position, direction and transmission. */
+  /* Execute OSL shader to sample position, direction, transmission and clip range. */
   packed_float3 P, dPdx, dPdy, D, dDdx, dDdy, throughput;
+  float2 clip;
   r_cache_miss = false;
   throughput = osl_eval_camera(
-      kg, sd, sensor, dSdx, dSdy, rand_lens, P, dPdx, dPdy, D, dDdx, dDdy);
+      kg, sd, sensor, dSdx, dSdy, rand_lens, P, dPdx, dPdy, D, dDdx, dDdy, clip);
   if (sd->runtime_flag & SR_CACHE_MISS) {
     r_cache_miss = true;
     return zero_spectrum();
@@ -356,6 +357,15 @@ ccl_device_inline Spectrum camera_sample_custom(KernelGlobals kg,
                        D + dDdy,
 #  endif
                        ray);
+
+  /* A clip range output (near, far distance along the ray from the position) replaces the
+   * camera's clip start and end. Shaders without it leave (0, 0). */
+  if (clip.y > clip.x && clip.x >= 0.0f) {
+    const float shift = clip.x - cam->nearclip;
+    ray->P += shift * ray->D;
+    ray->dP += shift * ray->dD;
+    ray->tmax = clip.y - clip.x;
+  }
 
   return throughput;
 #else

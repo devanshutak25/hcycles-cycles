@@ -866,11 +866,13 @@ class Translator {
     }
     if (category == "atan2" || category == "atan2_1_38") {
       /* MaterialX 1.38 named iny and inx in1 and in2: a legacy node definition, or old inputs
-       * that the document upgrade did not rename. */
-      const bool v139 = NodeDef(node)->getActiveInput("iny") != nullptr &&
-                        !node->getInput("in1") && !node->getInput("in2");
-      return Op(
-          kind, "arctan2", nullptr, input(v139 ? "iny" : "in1"), input(v139 ? "inx" : "in2"));
+       * that the document upgrade did not rename. An old input that is not authored on a 1.39
+       * node definition takes the 1.39 input, as the MaterialX upgrade does. */
+      const bool v139 = NodeDef(node)->getActiveInput("iny") != nullptr;
+      const auto arg = [&](const char *oldName, const char *newName) {
+        return input(v139 && !node->getInput(oldName) ? newName : oldName);
+      };
+      return Op(kind, "arctan2", nullptr, arg("in1", "iny"), arg("in2", "inx"));
     }
     if (category == "clamp") {
       return Op(kind,
@@ -1344,7 +1346,9 @@ class Translator {
       const Val rSqrt = VMath("power", r, Const(0.5f));
       const Val nMin = VMath("divide", VMath("subtract", one, r), VMath("add", one, r));
       const Val nMax = VMath("divide", VMath("add", one, rSqrt), VMath("subtract", one, rSqrt));
-      const Val ior = Mix(Kind::Vec3, input("edge_color"), nMax, nMin);
+      /* mix(n_max, n_min, edge_color) without the clamp of Cycles' mix nodes. */
+      const Val ior = VMath(
+          "multiply_add", VMath("subtract", nMin, nMax), input("edge_color"), nMax);
       if (output != "extinction") {
         return ior;
       }
@@ -1704,7 +1708,8 @@ class Translator {
         else {
           SetEnum(bsdf, "fresnel_type", "f82");
           Link(input("color0"), In(bsdf, "Base Color"));
-          Link(input("color90"), In(bsdf, "Edge Tint"));
+          /* F82 tint. color90 and exponent (Schlick F90) have no equivalent. */
+          Link(input("color82"), In(bsdf, "Edge Tint"));
         }
         Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
         LinkGeom(input("normal"), In(bsdf, "Normal"));

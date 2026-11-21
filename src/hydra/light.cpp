@@ -23,6 +23,7 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "util/hash.h"
+#include "util/colorspace.h"
 #include "util/ies.h"
 #include "util/path.h"
 #include "util/thread.h"
@@ -1005,8 +1006,10 @@ static void BuildGoboNodes(ShaderGraph *graph,
 
   ImageTextureNode *texture = graph->create_node<ImageTextureNode>();
   texture->set_filename(ustring(filename));
-  /* Karma reads images with associated alpha, like the surface textures (material.cpp). */
+  /* Karma reads images with associated alpha and in their color space (8-bit sRGB), like the
+   * surface textures (material.cpp); image nodes start with scene linear. */
   texture->set_alpha_type(IMAGE_ALPHA_AUTO_SCENE_LINEAR);
+  texture->set_colorspace(u_colorspace_auto);
   const TfToken wrap(FilterString(filter, _tokens->wrap));
   const bool decal = wrap != _tokens->repeat && wrap != _tokens->streak;
   texture->set_extension(wrap == _tokens->repeat ? EXTENSION_REPEAT :

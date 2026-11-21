@@ -562,6 +562,46 @@ class Translator {
     return VMath("dot_product", v, Const(1.0f / 3.0f), Const(0.0f), true);
   }
 
+  /* An EDF tinted by a color. Closure weights are scalar, so the colors of its emission nodes are
+   * multiplied, in new nodes as the EDF may be shared. Other closures are weighted by the average
+   * color. */
+  Val TintEmission(const Val &edf, const Val &color)
+  {
+    ShaderNode *node = edf.out ? edf.out->parent : nullptr;
+    if (!node) {
+      return edf;
+    }
+    const auto value = [&](const char *name, const Kind kind) {
+      ShaderInput *in = In(node, name);
+      if (in->link) {
+        return Of(in->link, kind);
+      }
+      if (kind == Kind::Float) {
+        return Const(node->get_float(in->socket_type));
+      }
+      const float3 c = node->get_float3(in->socket_type);
+      return Const(c.x, c.y, c.z);
+    };
+    const auto tinted = [&](const char *name) {
+      return TintEmission(Of(In(node, name)->link, Kind::Closure), color);
+    };
+    const std::string type = node->type->name.string();
+    if (type == "emission") {
+      ShaderNode *emission = Create("emission");
+      Link(Mul(Kind::Vec3, value("Color", Kind::Vec3), color), In(emission, "Color"));
+      Link(value("Strength", Kind::Float), In(emission, "Strength"));
+      return Of(Out(emission, "Emission"), Kind::Closure);
+    }
+    if (type == "add_closure") {
+      return AddClosures(tinted("Closure1"), tinted("Closure2"));
+    }
+    if (type == "mix_closure") {
+      return Mix(
+          Kind::Closure, value("Fac", Kind::Float), tinted("Closure1"), tinted("Closure2"));
+    }
+    return Weighted(edf, Average(color));
+  }
+
   /* MaterialX microfacet roughness is alpha (squared roughness), Cycles uses roughness. */
   Val RoughnessFromAlpha(const Val &alpha)
   {
@@ -834,7 +874,7 @@ class Translator {
   {
     /* Closures. */
     if (kind == Kind::Closure) {
-      return Closure(category, input, supported);
+      return Closure(category, outType, input, supported);
     }
 
     /* Math. */
@@ -1652,7 +1692,10 @@ class Translator {
   }
 
   template<typename InputFn>
-  Val Closure(const std::string &category, const InputFn &input, bool &supported)
+  Val Closure(const std::string &category,
+              const std::string &outType,
+              const InputFn &input,
+              bool &supported)
   {
     if (category == "oren_nayar_diffuse_bsdf" || category == "burley_diffuse_bsdf") {
       ShaderNode *bsdf = Create("diffuse_bsdf");
@@ -1825,7 +1868,8 @@ class Translator {
       return Mix(Kind::Closure, input("mix"), input("bg"), input("fg"));
     }
     if (category == "multiply") {
-      return Weighted(input("in1"), Average(input("in2")));
+      return outType == "EDF" ? TintEmission(input("in1"), input("in2")) :
+                                Weighted(input("in1"), Average(input("in2")));
     }
     if (category == "surface") {
       return Opacity(AddClosures(input("bsdf"), input("edf")), input("opacity"));

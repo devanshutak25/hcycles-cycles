@@ -2435,7 +2435,9 @@ class Translator {
     return node;
   }
 
-  /* The 3 lookups of a texture at the coordinates of an mx_hextile node, colors with alpha. */
+  /* The 3 lookups of a texture at the coordinates of an mx_hextile node, colors with alpha: the
+   * file's channels, as MaterialX and Karma read them. Cycles unpremultiplies the color of an
+   * image whose alpha is used, which changed the luminance blend weights with the alpha output. */
   std::vector<Val> HextileLookups(ShaderNode *tiles,
                                   const std::string &file,
                                   const ustring colorspace)
@@ -2446,6 +2448,7 @@ class Translator {
       SetString(image, "filename", file);
       image->set(*image->type->find_input(ustring("colorspace")), colorspace);
       SetEnum(image, "extension", "periodic");
+      SetEnum(image, "alpha_type", "channel_packed");
       _graph->connect(Out(tiles, coord), In(image, "Vector"));
       c.push_back(
           WithAlpha(Of(Out(image, "Color"), Kind::Vec3), Of(Out(image, "Alpha"), Kind::Float)));

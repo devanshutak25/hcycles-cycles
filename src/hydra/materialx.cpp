@@ -2044,7 +2044,34 @@ class Translator {
     p.diffuseRoughness = input("base_diffuse_roughness");
     p.roughness = input("specular_roughness");
     p.ior = input("specular_ior");
-    p.specularLevel = Math("multiply", input("specular_weight"), Const(0.5f));
+    p.specularLevel = Math("multiply", specularWeight, Const(0.5f));
+    if (!IsZero(coatWeight)) {
+      /* As in the OpenPBR graph, the coat roughens the base: min(1, 2 rc^4 + r^4)^(1/4). */
+      const Val roughened = Math(
+          "power",
+          Math("minimum",
+               Const(1.0f),
+               Math("multiply_add",
+                    Math("power", input("coat_roughness"), Const(4.0f)),
+                    Const(2.0f),
+                    Math("power", p.roughness, Const(4.0f)))),
+          Const(0.25f));
+      p.roughness = Mix(Kind::Float, coatWeight, p.roughness, roughened);
+      /* The base reflects against the coat, with the IOR ratio (inverted below 1, the graph's
+       * fix for total internal reflection). Cycles reflects against the outside: scale the F0
+       * of specular_ior to that of the ratio. The refraction keeps specular_ior. */
+      const Val coatIor = input("coat_ior");
+      const Val ratio = Math("divide", p.ior, coatIor);
+      const Val eta = Mix(Kind::Float,
+                          coatWeight,
+                          p.ior,
+                          Mix(Kind::Float,
+                              Math("greater_than", ratio, Const(1.0f)),
+                              Math("divide", coatIor, p.ior),
+                              ratio));
+      p.specularLevel = Math(
+          "multiply", p.specularLevel, Math("divide", IorToF0(eta), IorToF0(p.ior)));
+    }
     p.specularTint = input("specular_color");
     p.anisotropic = input("specular_roughness_anisotropy");
     p.transmissionWeight = input("transmission_weight");

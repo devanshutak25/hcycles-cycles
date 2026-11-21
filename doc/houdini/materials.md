@@ -230,6 +230,25 @@ node and UsdPrimvarReader to an Attribute node. The results match Karma within a
 | `sourceColorSpace` | `raw` reads data, `sRGB` and `auto` use automatic detection |
 | `scale`, `bias` | Applied to the outputs (for example to unpack normal maps), only when authored as values; connected scale or bias inputs are ignored |
 | `fallback` | Color for missing files and UDIM tiles (black by default, like Karma), and for geometry without the primvar of a primvar reader |
+| `rgb`, `a` | Color with associated alpha, and the file's alpha, as in Karma (see [Image alpha](#image-alpha)) |
+
+### Image alpha
+
+UsdUVTexture and the MaterialX image nodes (`image`, `tiledimage`, the hex tiled images) return the
+color with associated (premultiplied) alpha, as Karma does, whether the alpha output is used or not:
+
+- Files with associated alpha (EXR, float TIFF) are read as stored, as are Houdini's `.rat` and
+  `op:` images.
+- Files with straight alpha (PNG, TGA, straight TIFF) are premultiplied in linear space: the color
+  space conversion first, then times alpha. The alpha output is the file's alpha.
+
+The delegate reads the file header when it translates the material to know which kind it is (for a
+UDIM set, the first tile, 1001). The Cycles Image Texture node of Cycles shader networks keeps
+Blender's behavior: its Alpha Type setting, where `Automatic` premultiplies 8-bit files in their sRGB
+encoding and unpremultiplies the color when the Alpha output is connected.
+
+Not like Karma: data images (MaterialX `vector`/`float` outputs, or the `raw` color space) with
+straight alpha are read unpremultiplied; Karma premultiplies 8-bit ones in their sRGB encoding.
 | r, g, b outputs | Luminance of the texture, not the single channels |
 | `UsdTransform2d` | Mapping node (Point): `in` times `scale`, rotated counterclockwise by `rotation` degrees, both about the UV origin (0, 0), plus `translation` (untested). Connected `rotation`, `scale` and `translation` are ignored with a warning: their authored values are used |
 
@@ -248,7 +267,7 @@ it into a Cycles shader graph.
   surface tints it once per crossing. The Principled BSDF has one base color, so a partly transmissive
   surface mixes the squared color into it by the transmission weight.
 - About 100 nodes of the MaterialX standard and PBR libraries: images (`image`, with UDIM file
-  names), math (add, multiply, mix, clamp, power, dot, cross product, normalize, transforms,
+  names; colors have associated alpha like Karma's, see [Image alpha](#image-alpha)), math (add, multiply, mix, clamp, power, dot, cross product, normalize, transforms,
   comparisons, ...), noise (`noise2d/3d`, `fractal2d/3d`, `cellnoise2d/3d`, `worleynoise2d/3d`), `flake2d/3d`,
   color (luminance, HSV conversion, premultiply, blackbody), compositing (blend modes, `over`,
   `in`, `out`, `mask`, `matte`, `disjointover`), geometry (`texcoord`,
@@ -426,8 +445,8 @@ it into a Cycles shader graph.
   Houdini's viewport port of Karma's code (its own grid, cell noise and contrast curve; its normal
   map blends the normals linearly, unnormalized, scaled by Height) and the triplanar node graphs
   Karma runs. The 3 lookups of each tile are filtered with the ray differentials turned and
-  scaled with the tile, as in MaterialX, and read as stored in the file (a color4 alpha does not
-  unpremultiply the color). A negative Karma `contrast` or `weightexp` counts as 0. A connected
+  scaled with the tile, as in MaterialX, and have associated alpha (see [Image alpha](#image-alpha);
+  a color4 alpha does not unpremultiply the color). A negative Karma `contrast` or `weightexp` counts as 0. A connected
   tangent is used as Karma renders it (Houdini's viewport port negates it). The tangents of the
   triplanar normal map planes follow the surface's true normal in object space, as Karma's
   derivatives of the position do. Not verified against Karma: the Direction input (its angle is

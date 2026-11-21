@@ -2442,23 +2442,32 @@ class Translator {
     return node;
   }
 
-  /* The 3 lookups of a texture at the coordinates of an mx_hextile node, colors with alpha: the
-   * file's channels, as MaterialX and Karma read them. Cycles unpremultiplies the color of an
-   * image whose alpha is used, which changed the luminance blend weights with the alpha output. */
+  /* The color and alpha of an image texture, as Karma reads them: the color with associated
+   * alpha, straight files premultiplied in linear space. Cycles' automatic alpha premultiplies 8
+   * bit files in their sRGB encoding, and unassociates the color when the alpha is used (which
+   * also changed the hex tile luminance weights): read the raw channels, premultiply here. */
+  Val ImageColor(ShaderNode *image, const bool straight)
+  {
+    SetEnum(image, "alpha_type", "channel_packed");
+    const Val alpha = Of(Out(image, "Alpha"), Kind::Float);
+    const Val color = Of(Out(image, "Color"), Kind::Vec3);
+    return WithAlpha(straight ? Scale(color, alpha) : color, alpha);
+  }
+
+  /* The 3 lookups of a texture at the coordinates of an mx_hextile node, colors with alpha. */
   std::vector<Val> HextileLookups(ShaderNode *tiles,
                                   const std::string &file,
                                   const ustring colorspace)
   {
+    const bool straight = HdCyclesMaterial::IsStraightAlpha(file, colorspace.string());
     std::vector<Val> c;
     for (const char *coord : {"Coord1", "Coord2", "Coord3"}) {
       ShaderNode *image = Create("image_texture");
       SetString(image, "filename", file);
       image->set(*image->type->find_input(ustring("colorspace")), colorspace);
       SetEnum(image, "extension", "periodic");
-      SetEnum(image, "alpha_type", "channel_packed");
       _graph->connect(Out(tiles, coord), In(image, "Vector"));
-      c.push_back(
-          WithAlpha(Of(Out(image, "Color"), Kind::Vec3), Of(Out(image, "Alpha"), Kind::Float)));
+      c.push_back(ImageColor(image, straight));
     }
     return c;
   }
@@ -2772,11 +2781,10 @@ class Translator {
     /* MaterialX only color manages color images. Without a color space, detect it from the file
      * like Karma does (8 bit images are sRGB). */
     const bool isColor = outType.rfind("color", 0) == 0;
-    const SocketType *colorspace = image->type->find_input(ustring("colorspace"));
-    image->set(*colorspace,
-               !isColor                ? u_colorspace_data :
-               file.colorspace.empty() ? u_colorspace_auto :
-                                         ustring(CyclesColorSpace(file.colorspace)));
+    const ustring colorspace = !isColor                ? u_colorspace_data :
+                               file.colorspace.empty() ? u_colorspace_auto :
+                                                         ustring(CyclesColorSpace(file.colorspace));
+    image->set(*image->type->find_input(ustring("colorspace")), colorspace);
     const std::string address = input("uaddressmode").str;
     SetEnum(image,
             "extension",
@@ -2791,14 +2799,15 @@ class Translator {
             filter == "cubic"   ? "cubic" :
                                   "linear");
     Link(input("texcoord"), In(image, "Vector"));
-    const Val color = Of(Out(image, "Color"), Kind::Vec3);
+    const Val color = ImageColor(image,
+                                 HdCyclesMaterial::IsStraightAlpha(file.str, colorspace.string()));
     switch (kind) {
       case Kind::Float:
         return Component(color, 0);
       case Kind::Vec4:
-        return WithAlpha(color, Of(Out(image, "Alpha"), Kind::Float));
-      default:
         return color;
+      default:
+        return Of(color.out, Kind::Vec3);
     }
   }
 

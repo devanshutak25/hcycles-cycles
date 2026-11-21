@@ -93,7 +93,8 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
 
   void InitializeInstance(const int index);
   void SetPrimIdAttribute(CCL_NS::Object *instance) const;
-  void UpdateObjectSettings(const PXR_NS::HdContainerDataSourceHandle &primDs);
+  void UpdateObjectSettings(CCL_NS::Scene *scene,
+                            const PXR_NS::HdContainerDataSourceHandle &primDs);
   void SetInstancePrimvars(CCL_NS::Scene *scene,
                            const PXR_NS::HdContainerDataSourceHandle &primDs,
                            const std::vector<HdCyclesInstancer::Primvar> &primvars);

@@ -2269,7 +2269,8 @@ class Translator {
                          p.metallic,
                          Mix(Kind::Vec3, input("specularTint"), white, baseColor),
                          white);
-    p.sheenWeight = input("sheen");
+    /* Disney's sheen is under the metal and the transmission, Cycles' covers the whole BSDF. */
+    p.sheenWeight = Math("multiply", input("sheen"), Math("subtract", Const(1.0f), p.metallic));
     p.sheenTint = Mix(Kind::Vec3, input("sheenTint"), white, baseColor);
     /* Coat IOR stays 1.5: reflectance 0.04 at normal incidence, as in the graph. */
     p.coatWeight = input("clearcoat");
@@ -2277,6 +2278,8 @@ class Translator {
     if (!brdf2012) {
       p.ior = input("ior");
       p.transmissionWeight = input("specTrans");
+      p.sheenWeight = Math(
+          "multiply", p.sheenWeight, Math("subtract", Const(1.0f), p.transmissionWeight));
     }
     if (!bsdf2015) {
       /* Reflectance 0.08 * specular at normal incidence: scale the F0 of the IOR to it. */

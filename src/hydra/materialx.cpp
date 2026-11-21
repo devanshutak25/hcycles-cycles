@@ -255,6 +255,9 @@ class Translator {
   std::map<std::tuple<const mx::Element *,
                       bool,
                       ShaderOutput *,
+                      float,
+                      float,
+                      float,
                       ShaderOutput *,
                       float,
                       ShaderOutput *,
@@ -2202,9 +2205,13 @@ class Translator {
         const int samples = int(input("samples").c.x);
         /* One AO node per side for all outputs of the node (curvature, convex, concave): the
          * inputs' outputs and constants identify it. */
+        const float4 normalValue = normal.geomDefault || normal.out ? zero_float4() : normal.c;
         const auto key = std::make_tuple(node.get(),
                                          convex,
                                          normal.geomDefault ? nullptr : normal.out,
+                                         normalValue.x,
+                                         normalValue.y,
+                                         normalValue.z,
                                          maxDistance.out,
                                          maxDistance.c.x,
                                          s.out,
@@ -4198,7 +4205,13 @@ bool LinkMaterialXNode(ShaderGraph *graph,
   if (!translator) {
     return false;
   }
-  return translator->LinkOutput(node, outputName.IsEmpty() ? "out" : outputName.GetString(), input);
+  const bool linked = translator->LinkOutput(
+      node, outputName.IsEmpty() ? "out" : outputName.GetString(), input);
+  if (input == graph->output()->input("Surface")) {
+    /* The kma aov:<name> inputs of the surface, as on the MaterialX path. */
+    translator->OutputAovInputs(node);
+  }
+  return linked;
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

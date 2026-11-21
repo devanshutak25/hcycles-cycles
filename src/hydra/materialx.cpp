@@ -1653,49 +1653,101 @@ class Translator {
         category == "fractal2d")
     {
       const bool is2d = category == "noise2d" || category == "fractal2d";
-      ShaderNode *noise = Create("noise_texture");
-      SetEnum(noise, "dimensions", is2d ? "2D" : "3D");
-      SetEnum(noise, "type", "fBM");
-      SetBool(noise, "use_normalize", false); /* Signed noise, like MaterialX. */
-      Link(input(is2d ? "texcoord" : "position"), In(noise, "Vector"));
-      Link(Const(1.0f), In(noise, "Scale"));
-      if (category.rfind("fractal", 0) == 0) {
-        Link(Math("subtract", input("octaves"), Const(1.0f)), In(noise, "Detail"));
-        Link(input("lacunarity"), In(noise, "Lacunarity"));
-        Link(input("diminish"), In(noise, "Roughness"));
+      const bool fractal = category.rfind("fractal", 0) == 0;
+      const Val position = input(is2d ? "texcoord" : "position");
+      /* The float noise of Cycles' Noise Texture is MaterialX's, with the same hash. */
+      const auto floatNoise = [&](const Val &p) {
+        ShaderNode *noise = Create("noise_texture");
+        SetEnum(noise, "dimensions", is2d ? "2D" : "3D");
+        SetEnum(noise, "type", "fBM");
+        SetBool(noise, "use_normalize", false); /* Signed noise, like MaterialX. */
+        Link(p, In(noise, "Vector"));
+        Link(Const(1.0f), In(noise, "Scale"));
+        if (fractal) {
+          Link(Math("subtract", input("octaves"), Const(1.0f)), In(noise, "Detail"));
+          Link(input("lacunarity"), In(noise, "Lacunarity"));
+          Link(input("diminish"), In(noise, "Roughness"));
+        }
+        else {
+          Link(Const(0.0f), In(noise, "Detail"));
+        }
+        return Of(Out(noise, "Fac"), Kind::Float);
+      };
+      /* The vector3 noise splits one hash into 3 gradients: the MaterialX noise node. */
+      const auto vectorNoise = [&]() {
+        ShaderNode *noise = Create("mx_noise");
+        SetEnum(noise, "noise_type", fractal ? "fractal" : "perlin");
+        SetEnum(noise, "dimensions", is2d ? "2D" : "3D");
+        Link(position, In(noise, "Position"));
+        if (fractal) {
+          Link(input("octaves"), In(noise, "Octaves"));
+          Link(input("lacunarity"), In(noise, "Lacunarity"));
+          Link(input("diminish"), In(noise, "Diminish"));
+        }
+        return Of(Out(noise, "Vector"), Kind::Vec3);
+      };
+      /* The second float of vector2 fractal noise and the fourth of vector4 noise (mxstd.h). */
+      const auto offsetNoise = [&]() {
+        const Val offset = fractal ? Const(19.0f, 193.0f, is2d ? 0.0f : 17.0f) :
+                                     Const(19.0f, 73.0f, is2d ? 0.0f : 29.0f);
+        return floatNoise(VMath("add", position, offset));
+      };
+      Val v;
+      if (kind == Kind::Float) {
+        v = floatNoise(position);
+      }
+      else if (outType == "vector2") {
+        v = fractal ? Combine(floatNoise(position), offsetNoise(), Const(0.0f)) : vectorNoise();
       }
       else {
-        Link(Const(0.0f), In(noise, "Detail"));
+        v = kind == Kind::Vec4 ? WithAlpha(vectorNoise(), offsetNoise()) : vectorNoise();
       }
-      const Val noiseValue = kind == Kind::Float ? Of(Out(noise, "Fac"), Kind::Float) :
-                                                   Of(Out(noise, "Color"), Kind::Vec3);
-      Val v = Mul(kind == Kind::Float ? Kind::Float : Kind::Vec3, noiseValue, input("amplitude"));
+      v = Mul(kind, v, input("amplitude"));
       if (NodeDef(node)->getActiveInput("pivot")) {
         v = Op(v.kind, "add", "add", v, input("pivot"));
       }
-      return v;
+      return outType == "vector2" ? VMath("multiply", v, Const(1.0f, 1.0f, 0.0f)) : v;
     }
-    if (category == "cellnoise2d" || category == "cellnoise3d") {
-      const bool is2d = category == "cellnoise2d";
-      ShaderNode *noise = Create("white_noise_texture");
+    if (category == "cellnoise2d" || category == "cellnoise3d" || category == "worleynoise2d" ||
+        category == "worleynoise3d")
+    {
+      const bool is2d = category == "cellnoise2d" || category == "worleynoise2d";
+      ShaderNode *noise = Create("mx_noise");
       SetEnum(noise, "dimensions", is2d ? "2D" : "3D");
-      Link(VMath("floor", input(is2d ? "texcoord" : "position")), In(noise, "Vector"));
-      return kind == Kind::Float ? Of(Out(noise, "Value"), Kind::Float) :
-                                   Of(Out(noise, "Color"), Kind::Vec3);
-    }
-    if (category == "worleynoise2d" || category == "worleynoise3d") {
-      const bool is2d = category == "worleynoise2d";
-      ShaderNode *voronoi = Create("voronoi_texture");
-      SetEnum(voronoi, "dimensions", is2d ? "2D" : "3D");
-      SetEnum(voronoi, "feature", "f1");
-      Link(input(is2d ? "texcoord" : "position"), In(voronoi, "Vector"));
-      Link(Const(1.0f), In(voronoi, "Scale"));
-      Link(input("jitter"), In(voronoi, "Randomness"));
-      const bool solid = int(input("style").c.x) == 1;
-      if (solid) {
-        return Of(Out(voronoi, "Color"), Kind::Vec3);
+      Link(input(is2d ? "texcoord" : "position"), In(noise, "Position"));
+      if (category.rfind("worley", 0) == 0) {
+        SetEnum(noise, "noise_type", "worley");
+        SetEnum(noise, "style", int(input("style").c.x) == 1 ? "solid" : "distance");
+        Link(input("jitter"), In(noise, "Jitter"));
       }
-      return Of(Out(voronoi, "Distance"), Kind::Float);
+      else {
+        SetEnum(noise, "noise_type", "cell");
+      }
+      if (kind == Kind::Float) {
+        return Of(Out(noise, "Value"), Kind::Float);
+      }
+      /* F1, F2 (, F3) distances or the solid cell's noise. */
+      const Val v = Of(Out(noise, "Vector"), Kind::Vec3);
+      return outType == "vector2" ? VMath("multiply", v, Const(1.0f, 1.0f, 0.0f)) : v;
+    }
+    if (category == "flake2d" || category == "flake3d") {
+      ShaderNode *flake = Create("mx_flake");
+      Link(input("size"), In(flake, "Size"));
+      Link(input("roughness"), In(flake, "Roughness"));
+      Link(input("coverage"), In(flake, "Coverage"));
+      /* flake2d: (u, v, 0). */
+      Link(category == "flake2d" ?
+               VMath("multiply", input("texcoord"), Const(1.0f, 1.0f, 0.0f)) :
+               input("position"),
+           In(flake, "Position"));
+      Link(input("normal"), In(flake, "Normal"));
+      Link(input("tangent"), In(flake, "Tangent"));
+      Link(input("bitangent"), In(flake, "Bitangent"));
+      if (output == "flakenormal") {
+        return Of(Out(flake, "Flake Normal"), Kind::Vec3);
+      }
+      return Of(Out(flake, output == "id" ? "ID" : output == "rand" ? "Rand" : "Presence"),
+                Kind::Float);
     }
     if (category == "ramplr" || category == "ramptb" || category == "splitlr" ||
         category == "splittb")

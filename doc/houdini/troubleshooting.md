@@ -148,9 +148,9 @@ These are the open limits of the current version that affect users.
 
 **Materials and textures**
 
-- UsdPreviewSurface: `occlusion` and `displacement` are not translated; `ior` is ignored in the
+- UsdPreviewSurface: `occlusion` is not translated; `opacityMode` is ignored; `ior` is ignored in the
   specular workflow; UsdUVTexture scale and bias only apply when authored as values; its r, g and b
-  outputs are the luminance; UsdTransform2d is not translated.
+  outputs are the luminance; UsdTransform2d uses only authored values (connected inputs are ignored).
 - MaterialX: Cycles' noise instead of MaterialX's noise patterns, approximated OpenPBR coat, layering
   as an add, no matrix nodes, hex tiling, some compositing nodes or volume materials. Editing a
   parameter rebuilds the whole shader.

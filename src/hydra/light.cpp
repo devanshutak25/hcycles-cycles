@@ -275,6 +275,20 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
     }
   }
 
+  for (const HdCyclesLightFilter &filter : filters) {
+    if (filter.id == _tokens->gel &&
+        int(FilterFloat(filter, _tokens->gamma) != 1.0f) +
+                int(FilterFloat(filter, _tokens->contrast) != 0.0f) +
+                int(FilterFloat(filter, _tokens->brightness) != 0.0f) +
+                int(FilterFloat(filter, _tokens->saturation) != 1.0f) >
+            1 &&
+        FirstLightWarning(filter.path.GetString() + "\ngel"))
+    {
+      TF_WARN("Light filter %s: the order of the gel's gamma, contrast, saturation and brightness "
+              "is approximated",
+              filter.path.GetText());
+    }
+  }
   if (!filters.empty() && !GetTypedValue<TfToken>(lightDs, HdTokens->lightFilterLink).IsEmpty() &&
       FirstLightWarning(id.GetString() + "\nlightFilterLink"))
   {
@@ -282,6 +296,44 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
             id.GetText());
   }
   return filters;
+}
+
+/* The light (color times intensity and exposure, in USD units) through the constant parts of the
+ * light filters, as measured in Karma: gels and gobos multiply it by their tint, intensity and
+ * exposure. A gel first raises it to its gamma and applies its contrast around 0.5, and after
+ * the tint scales its HSV saturation and adds its brightness. Connected inputs are linked in the
+ * shader instead. */
+static float3 ApplyLightFilterColor(float3 light, const std::vector<HdCyclesLightFilter> &filters)
+{
+  for (const HdCyclesLightFilter &filter : filters) {
+    const auto value = [&](const TfToken &name, const float unlinked) {
+      return filter.links.count(name) ? unlinked : FilterFloat(filter, name);
+    };
+    const bool gel = filter.id == _tokens->gel;
+    /* shortcut: each correction is calibrated alone (test/lightfilters_s36), the order of gamma
+     * and contrast, and of saturation and brightness, is not verified. */
+    const float gamma = gel ? value(_tokens->gamma, 1.0f) : 1.0f;
+    if (gamma != 1.0f) {
+      light = power(max(light, zero_float3()), gamma);
+    }
+    const float contrast = gel ? value(_tokens->contrast, 0.0f) : 0.0f;
+    if (contrast != 0.0f) {
+      light = (light - make_float3(0.5f)) * (1.0f + contrast) + make_float3(0.5f);
+    }
+    if (!filter.links.count(_tokens->tint)) {
+      light *= FilterColor(filter, _tokens->tint);
+    }
+    light *= value(_tokens->intensity, 1.0f) * exp2f(value(_tokens->exposure, 0.0f));
+    const float saturation = gel ? value(_tokens->saturation, 1.0f) : 1.0f;
+    if (saturation != 1.0f) {
+      const float v = reduce_max(light);
+      light = make_float3(v) + saturation * (light - make_float3(v));
+    }
+    if (gel) {
+      light += make_float3(value(_tokens->brightness, 0.0f));
+    }
+  }
+  return light;
 }
 
 /* A material bound to the light (Assign Material) with a Cycles network, empty for none. Others
@@ -363,6 +415,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
 
     strength *= exp2(GetTypedValue<float>(lightDs, HdLightTokens->exposure, 0.0f));
     strength *= GetTypedValue<float>(lightDs, HdLightTokens->intensity, 1.0f);
+    strength = ApplyLightFilterColor(strength, _filters);
 
     if (_lightType != HdPrimTypeTokens->domeLight && _lightType != HdPrimTypeTokens->distantLight)
     {
@@ -408,6 +461,15 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
     visibility &= LightMultiplierVisibility(lightDs);
+    /* The light filters' diffuse and specular multipliers, as the light's own. */
+    for (const HdCyclesLightFilter &filter : _filters) {
+      if (FilterFloat(filter, _tokens->diffuse) == 0.0f) {
+        visibility &= ~PATH_RAY_VISIBILITY_DIFFUSE;
+      }
+      if (FilterFloat(filter, _tokens->specular) == 0.0f) {
+        visibility &= ~PATH_RAY_VISIBILITY_GLOSSY;
+      }
+    }
     _object->set_visibility(visibility);
     const bool useMis = GetTypedValue<bool>(lightDs, _tokens->useMis, true);
     if (_lightType == HdPrimTypeTokens->domeLight) {

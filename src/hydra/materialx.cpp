@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/materialx.h"
+#include "hydra/material.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "util/colorspace.h"
@@ -324,8 +325,10 @@ class Translator {
   /* Write a value to a shader AOV, as a color and as a value for the pass type. */
   void OutputAov(const std::string &name, const Val &v)
   {
-    ShaderNode *aov = Create("aov_output");
-    SetString(aov, "name", name);
+    ShaderNode *aov = HdCyclesMaterial::AddKarmaAOV(_graph, name);
+    if (!aov) {
+      return;
+    }
     Link(Cast(v, Kind::Vec3), In(aov, "Color"));
     Link(Cast(v, Kind::Float), In(aov, "Value"));
   }

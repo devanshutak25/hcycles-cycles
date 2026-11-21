@@ -66,6 +66,15 @@ struct HdCyclesLightFilter {
   PXR_NS::HdContainerDataSourceHandle network, primDs;
 };
 
+/* The gobo and gel light filters of a light of type `lightType`, warning once about the rest. */
+std::vector<HdCyclesLightFilter> ReadLightFilters(PXR_NS::HdSceneDelegate *sceneDelegate,
+                                                  const PXR_NS::HdContainerDataSourceHandle &lightDs,
+                                                  const PXR_NS::SdfPath &id,
+                                                  const PXR_NS::TfToken &lightType);
+/* The light color (in USD units) through the constant parts of the light filters. */
+CCL_NS::float3 ApplyLightFilterColor(CCL_NS::float3 light,
+                                     const std::vector<HdCyclesLightFilter> &filters);
+
 class HdCyclesLight final : public PXR_NS::HdLight {
  public:
   HdCyclesLight(const PXR_NS::SdfPath &sprimId, const PXR_NS::TfToken &lightType);

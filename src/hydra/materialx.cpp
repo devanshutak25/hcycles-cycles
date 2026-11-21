@@ -1837,6 +1837,31 @@ class Translator {
       Link(Const(1.0f), In(emission, "Strength"));
       return Of(Out(emission, "Emission"), Kind::Closure);
     }
+    if (category == "conical_edf") {
+      /* Only MDL defines it, as a spot EDF whose spread is the full apex angle (pi is the
+       * hemisphere): the angles are halved. shortcut: MDL's falloff is unfinished ("TODO: refine
+       * exact math"), this one is a smoothstep from the inner to the outer cone as the MaterialX
+       * specification describes; revisit when a renderer defines it. */
+      const Val inner = input("inner_angle"), outer = input("outer_angle");
+      const auto cosHalf = [&](const Val &degrees) {
+        return Math("cosine", Math("multiply", degrees, Const(M_PI_F / 360.0f)));
+      };
+      const Val cosTheta = VMath(
+          "dot_product", input("normal"), Geometry("Incoming"), Const(0.0f), true);
+      /* Without falloff (outer_angle <= inner_angle), the inner cone emits fully. */
+      Val strength = Math("greater_than", cosTheta, cosHalf(inner));
+      if (!inner.isConstant() || !outer.isConstant() || outer.c.x > inner.c.x) {
+        const Val falloff = MapRange(
+            cosTheta, cosHalf(outer), cosHalf(inner), Const(0.0f), Const(1.0f), true);
+        strength = inner.isConstant() && outer.isConstant() ?
+                       falloff :
+                       Mix(Kind::Float, Math("greater_than", outer, inner), strength, falloff);
+      }
+      ShaderNode *emission = Create("emission");
+      Link(input("color"), In(emission, "Color"));
+      Link(strength, In(emission, "Strength"));
+      return Of(Out(emission, "Emission"), Kind::Closure);
+    }
     if (category == "generalized_schlick_edf") {
       /* Facing with blend 0.5 is 1 - |N.I|, MaterialX's Schlick factor before the exponent. */
       ShaderNode *facing = Create("layer_weight");

@@ -69,6 +69,9 @@ class Object : public Node {
 
   NODE_SOCKET_API(float, ao_distance)
 
+  /* Nested dielectric priority, overriding the one of the shaders when 0 or more. */
+  NODE_SOCKET_API(int, dielectric_priority)
+
   NODE_SOCKET_API(ustring, lightgroup)
   NODE_SOCKET_API(uint, receiver_light_set)
   NODE_SOCKET_API(uint64_t, light_set_membership)

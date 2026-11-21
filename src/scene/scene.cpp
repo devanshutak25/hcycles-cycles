@@ -608,6 +608,9 @@ void Scene::update_kernel_features()
         has_caustics_light = true;
       }
     }
+    if (object->get_dielectric_priority() > 0) {
+      kernel_features |= KERNEL_FEATURE_DIELECTRIC_PRIORITY;
+    }
     if (object->has_light_linking()) {
       kernel_features |= KERNEL_FEATURE_LIGHT_LINKING;
     }

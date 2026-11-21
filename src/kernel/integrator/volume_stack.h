@@ -278,11 +278,29 @@ ccl_device VolumeSampleMethod volume_stack_sample_method(KernelGlobals kg, Integ
  * transparent, and the other surfaces refract with the IOR relative to the medium on the other
  * side. Priority 0 (the default) disables this for a shader. This follows Blender PR #118478,
  * but uses its own small stack instead of the volume stack, so volume rendering is unchanged
- * (volumes of masked media still render where media overlap). */
+ * (volumes of masked media still render where media overlap).
+ *
+ * An object priority of 0 or more overrides the one of its shaders. Surfaces with neither take
+ * the scene default priority, but only enter the stack when a dielectric closure recorded an
+ * IOR, so transparent and fog surfaces never mask the media they are in. */
 
-ccl_device_inline int dielectric_priority(KernelGlobals kg, const int shader)
+/* Priority of the object, else of the shader, else -1. */
+ccl_device_inline int dielectric_priority_authored(KernelGlobals kg,
+                                                   const int object,
+                                                   const int shader)
 {
-  return kernel_data_fetch(shaders, (shader & SHADER_MASK)).volume_stack_priority;
+  const int object_priority = kernel_data_fetch(objects, object).dielectric_priority;
+  if (object_priority >= 0) {
+    return object_priority;
+  }
+  const int priority = kernel_data_fetch(shaders, (shader & SHADER_MASK)).volume_stack_priority;
+  return (priority > 0) ? priority : -1;
+}
+
+ccl_device_inline int dielectric_priority(KernelGlobals kg, const int object, const int shader)
+{
+  const int priority = dielectric_priority_authored(kg, object, shader);
+  return (priority >= 0) ? priority : kernel_data.integrator.dielectric_default_priority;
 }
 
 /* Mask the surface or set the IOR of the medium on its other side, before shader evaluation. */
@@ -293,7 +311,7 @@ ccl_device_inline void dielectric_stack_setup_surface(KernelGlobals kg,
   if (!(kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY)) {
     return;
   }
-  const int priority = dielectric_priority(kg, sd->shader);
+  const int priority = dielectric_priority(kg, sd->object, sd->shader);
   if (priority == 0) {
     return;
   }
@@ -312,7 +330,8 @@ ccl_device_inline void dielectric_stack_setup_surface(KernelGlobals kg,
     {
       continue;
     }
-    const int entry_priority = dielectric_priority(kg, shader);
+    const int entry_priority = dielectric_priority(
+        kg, INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, object), shader);
     if (entry_priority > active_priority) {
       active_priority = entry_priority;
       active_ior = INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, ior);
@@ -332,8 +351,13 @@ ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
                                             IntegratorState state,
                                             const ccl_private ShaderData *sd)
 {
-  if (!(kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY) ||
-      dielectric_priority(kg, sd->shader) == 0)
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY)) {
+    return;
+  }
+  const int priority = dielectric_priority_authored(kg, sd->object, sd->shader);
+  if (priority == 0 ||
+      (priority < 0 &&
+       (kernel_data.integrator.dielectric_default_priority == 0 || sd->medium_ior == 1.0f)))
   {
     return;
   }

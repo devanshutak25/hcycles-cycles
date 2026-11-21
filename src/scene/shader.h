@@ -285,6 +285,10 @@ class ShaderManager {
 
   void device_update_common(Device *device, DeviceScene *dscene, Scene *scene, Progress &progress);
   void device_free_common(Device *device, DeviceScene *dscene, Scene *scene);
+
+  /* Tag the lights for the compiled shaders that can change them. Call before clearing the
+   * modified flags of the shaders. */
+  void tag_lights_for_compiled_shaders(Scene *scene);
 };
 
 CCL_NAMESPACE_END

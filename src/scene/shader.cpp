@@ -621,6 +621,31 @@ void ShaderManager::device_update_post(Device *device,
   dscene->svm_nodes.copy_to_device_if_modified();
 }
 
+void ShaderManager::tag_lights_for_compiled_shaders(Scene *scene)
+{
+  /* Only modified shaders can change the emission the lights are built from, except for true
+   * displacement, which can move the triangles of an emissive shader that is not modified. */
+  bool displacement_modified = false;
+  for (Shader *shader : scene->shaders) {
+    displacement_modified |= shader->is_modified() && shader->need_update_displacement;
+  }
+
+  const Shader *background_shader = scene->background->get_shader(scene);
+
+  for (Shader *shader : scene->shaders) {
+    /* Lamps and the light tree use the emission estimate also when it is too low for the shader
+     * to be sampled as a mesh light (EMISSION_SAMPLING_NONE), and the background light depends on
+     * the compiled world shader. */
+    const bool emissive = !is_zero(shader->emission_estimate);
+    if ((emissive && (shader->is_modified() || displacement_modified)) ||
+        (shader == background_shader && shader->is_modified()))
+    {
+      scene->light_manager->tag_update(scene, LightManager::SHADER_COMPILED);
+      return;
+    }
+  }
+}
+
 void ShaderManager::device_update_common(Device * /*device*/,
                                          DeviceScene *dscene,
                                          Scene *scene,

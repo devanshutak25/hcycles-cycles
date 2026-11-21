@@ -103,22 +103,12 @@ void SVMShaderManager::device_update_specific(Device *device,
 
   int *svm_nodes = dscene->svm_nodes.alloc(svm_nodes_size);
 
-  /* Only modified shaders can change the emission the lights are built from, except for true
-   * displacement, which can move the triangles of an emissive shader that is not modified. */
-  bool displacement_modified = false;
-  for (Shader *shader : scene->shaders) {
-    displacement_modified |= shader->is_modified() && shader->need_update_displacement;
-  }
+  tag_lights_for_compiled_shaders(scene);
 
   int node_offset = num_shaders * jump_node_size;
   for (int i = 0; i < num_shaders; i++) {
     Shader *shader = scene->shaders[i];
 
-    if (shader->emission_sampling != EMISSION_SAMPLING_NONE &&
-        (shader->is_modified() || displacement_modified))
-    {
-      scene->light_manager->tag_update(scene, LightManager::SHADER_COMPILED);
-    }
     shader->clear_modified();
 
     /* Update the global jump table.

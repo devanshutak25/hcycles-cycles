@@ -25,6 +25,7 @@
 #include <cctype>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 
@@ -1237,6 +1238,9 @@ class Translator {
     return Cast(v, kind);
   }
 
+  /* Atomic nodes, in sections that are never inlined: graphs recurse through here, as inputs
+   * evaluate their nodes, and MSVC gives a function a stack slot for every temporary of its
+   * body. As one function this took over 100 KB of stack per node. */
   template<typename InputFn>
   Val Atomic(const std::string &category,
              const mx::NodePtr &node,
@@ -1245,6 +1249,33 @@ class Translator {
              const std::string &outType,
              const InputFn &input,
              bool &supported)
+  {
+    for (const auto section : {&Translator::AtomicClosure<InputFn>,
+                               &Translator::AtomicMatrix<InputFn>,
+                               &Translator::AtomicMath<InputFn>,
+                               &Translator::AtomicTexture<InputFn>,
+                               &Translator::AtomicCompositing<InputFn>,
+                               &Translator::AtomicPhysics<InputFn>,
+                               &Translator::AtomicKarma<InputFn>})
+    {
+      if (std::optional<Val> v = (this->*section)(
+              category, node, output, kind, outType, input, supported))
+      {
+        return std::move(*v);
+      }
+    }
+    supported = false;
+    return Val();
+  }
+
+  template<typename InputFn>
+  ccl_never_inline std::optional<Val> AtomicClosure(const std::string &category,
+                                                    const mx::NodePtr &node,
+                                                    const std::string &output,
+                                                    const Kind kind,
+                                                    const std::string &outType,
+                                                    const InputFn &input,
+                                                    bool &supported)
   {
     /* Closures. */
     if (kind == Kind::Closure) {
@@ -1261,6 +1292,18 @@ class Translator {
       return Closure(category, outType, input, supported);
     }
 
+    return std::nullopt;
+  }
+
+  template<typename InputFn>
+  ccl_never_inline std::optional<Val> AtomicMatrix(const std::string &category,
+                                                   const mx::NodePtr &node,
+                                                   const std::string &output,
+                                                   const Kind kind,
+                                                   const std::string &outType,
+                                                   const InputFn &input,
+                                                   bool &supported)
+  {
     /* Matrices. */
     if (IsMatrix(kind) && (category == "add" || category == "subtract")) {
       /* The second matrix, or a float added to every element. */
@@ -1317,6 +1360,18 @@ class Translator {
       return det;
     }
 
+    return std::nullopt;
+  }
+
+  template<typename InputFn>
+  ccl_never_inline std::optional<Val> AtomicMath(const std::string &category,
+                                                 const mx::NodePtr &node,
+                                                 const std::string &output,
+                                                 const Kind kind,
+                                                 const std::string &outType,
+                                                 const InputFn &input,
+                                                 bool &supported)
+  {
     /* Math. */
     static const std::map<std::string, std::pair<const char *, const char *>> unary = {
         {"absval", {"absolute", "absolute"}},
@@ -1523,6 +1578,18 @@ class Translator {
       return Math("subtract", Const(1.0f), input("in"));
     }
 
+    return std::nullopt;
+  }
+
+  template<typename InputFn>
+  ccl_never_inline std::optional<Val> AtomicTexture(const std::string &category,
+                                                    const mx::NodePtr &node,
+                                                    const std::string &output,
+                                                    const Kind kind,
+                                                    const std::string &outType,
+                                                    const InputFn &input,
+                                                    bool &supported)
+  {
     /* Geometry. */
     if (category == "texcoord") {
       return TexCoord();
@@ -1643,6 +1710,18 @@ class Translator {
                         Mix(kind, fac, input("valuel"), input("valuer"));
     }
 
+    return std::nullopt;
+  }
+
+  template<typename InputFn>
+  ccl_never_inline std::optional<Val> AtomicCompositing(const std::string &category,
+                                                        const mx::NodePtr &node,
+                                                        const std::string &output,
+                                                        const Kind kind,
+                                                        const std::string &outType,
+                                                        const InputFn &input,
+                                                        bool &supported)
+  {
     /* Compositing. */
     static const std::map<std::string, const char *> blends = {
         {"plus", "add"},
@@ -1741,6 +1820,18 @@ class Translator {
       return Mul(kind, input("in"), mask);
     }
 
+    return std::nullopt;
+  }
+
+  template<typename InputFn>
+  ccl_never_inline std::optional<Val> AtomicPhysics(const std::string &category,
+                                                    const mx::NodePtr &node,
+                                                    const std::string &output,
+                                                    const Kind kind,
+                                                    const std::string &outType,
+                                                    const InputFn &input,
+                                                    bool &supported)
+  {
     /* Transforms. */
     if (category == "rotate2d" || category == "rotate3d") {
       ShaderNode *rotate = Create("vector_rotate");
@@ -1858,6 +1949,18 @@ class Translator {
       return Op(Kind::Vec3, "multiply", "multiply", roughness, roughness);
     }
 
+    return std::nullopt;
+  }
+
+  template<typename InputFn>
+  ccl_never_inline std::optional<Val> AtomicKarma(const std::string &category,
+                                                  const mx::NodePtr &node,
+                                                  const std::string &output,
+                                                  const Kind kind,
+                                                  const std::string &outType,
+                                                  const InputFn &input,
+                                                  bool &supported)
+  {
     /* Karma (node definitions in kKarmaDefinitions). */
     if (category == "kma_ao" || category == "ambientocclusion") {
       const bool karma = category == "kma_ao";
@@ -2024,8 +2127,7 @@ class Translator {
     }
 
     (void)output;
-    supported = false;
-    return Val();
+    return std::nullopt;
   }
 
   Val MapRange(const Val &in,

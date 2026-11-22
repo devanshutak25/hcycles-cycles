@@ -1296,6 +1296,14 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   /* Karma settings only set the Cycles settings they are a fallback for. */
   if (TfStringStartsWith(key.GetString(), "karma:")) {
+    /* Karma Texture Baker's normal ranges and world space axes. Output only: restart the render,
+     * so a finished one gets them too. */
+    static const TfToken imageFilter("karma:global:imagefilter");
+    if (key == imageFilter &&
+        _renderParam->SetBakeShifts(ParseBakeShifts(GetStringSetting(value, ""))))
+    {
+      ++_settingsVersion;
+    }
     ApplyKarmaFallbacks(key);
     return;
   }

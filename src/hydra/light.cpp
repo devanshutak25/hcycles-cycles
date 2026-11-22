@@ -666,10 +666,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     _textureColorSpace = LightTextureColorSpace(primDs);
     PopulateShaderGraph(lightDs, renderParam);
   }
-  /* Need to update shader graph when transform changes in case transform was baked into it
-   * (_spatialVarying: compiling sets the shader's flag for any Geometry node). */
-  else if (_object->tfm_is_modified() &&
-           (_lightType == HdPrimTypeTokens->domeLight || _spatialVarying))
+  /* Need to update shader graph when transform changes in case transform was baked into it */
+  else if (_object->tfm_is_modified() && (_lightType == HdPrimTypeTokens->domeLight ||
+                                          _shader->has_surface_spatial_varying))
   {
     PopulateShaderGraph(lightDs, renderParam);
   }
@@ -1494,8 +1493,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
           doors[2 * i] = value(std::string(sides[i]));
           doors[2 * i + 1] = value(std::string(sides[i]) + "edge");
         }
-        /* Not spatially varying for the transform rebuild: the nodes read the light's transform
-         * when rendering. */
+        /* No hasSpatialVarying: the nodes read the light's transform when rendering. */
         BuildBarndoorNodes(graph.get(), doors, invert, coneAngle, outputNode);
       };
       /* shortcut: assumes Houdini's barn door API adapter gives barndoor<side> as light
@@ -1593,7 +1591,6 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
   shader->tag_update((Scene *)_light->get_owner());
 
   shader->has_surface_spatial_varying = hasSpatialVarying;
-  _spatialVarying = hasSpatialVarying;
 }
 
 void HdCyclesLight::Finalize(HdRenderParam *renderParam)

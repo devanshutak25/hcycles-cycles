@@ -320,8 +320,10 @@ if(WITH_CYCLES_HYDRA_RENDER_DELEGATE)
   endif()
 
   if(WITH_CYCLES_OSL)
-    # OSL camera for Karma's Physical Lens, compiled when first used (like Blender's scripts).
+    # OSL cameras for Karma's Physical Lens and Room Lens, compiled when first used (like Blender's
+    # scripts).
     delayed_install("${CMAKE_CURRENT_SOURCE_DIR}/resources/osl" "hdcycles_physical_lens.osl" ${CYCLES_INSTALL_PATH}/shader)
+    delayed_install("${CMAKE_CURRENT_SOURCE_DIR}/resources/osl" "hdcycles_room_lens.osl" ${CYCLES_INSTALL_PATH}/shader)
   endif()
 
   if(WITH_CYCLES_BLENDER)

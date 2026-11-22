@@ -1,0 +1,119 @@
+/* SPDX-FileCopyrightText: 2026 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+/* Karma Room Lens (Houdini's kma_roomlens lens shader) as a Cycles custom (OSL) camera: renders
+ * the packed room map that Karma Room Map (kma_roommap) reads. hdCycles sets it on cameras with
+ * the kma_roomlens lens shader, with its parameters under their kma_roomlens names.
+ *
+ * Same as $HFS/houdini/vex/VopCVex/kma_roomlens.vfl: the image is 3 x 3 tiles, x, y -1..1 over
+ * it. Box mode looks from the camera into the box xmin..xmax, ymin..ymax, zmin..zmax: the back
+ * wall (zmax) in the centre tile, the walls (x) left and right of it, floor and ceiling (y) below
+ * and above it; the corners are empty. Slice mode renders 4 depth slices of the box front, seen
+ * with slice_fov, into the corner tiles. Each ray starts at the camera and is clipped to the tile's
+ * range (clip_range), so the box mode sees through what is in front of the walls.
+ * Karma's lens space is Cycles' camera space (+Z forward, x right, y up): nothing is mirrored. */
+
+shader hdcycles_room_lens(float xmin = -1.0,
+                          float xmax = 1.0,
+                          float ymin = -1.0,
+                          float ymax = 1.0,
+                          float zmin = 0.0,
+                          float zmax = 1.0,
+                          int mode = 0,
+                          float slice_fov = 10.0,
+                          float slize_zmax = -10.0,
+                          float slice_cut_1 = 0.3,
+                          float slice_cut_2 = 0.6,
+                          float slice_cut_3 = 0.9,
+                          output point position = 0.0,
+                          output vector direction = 0.0,
+                          output color throughput = 1.0,
+                          output vector clip_range = 0.0)
+{
+  point raster = camera_shader_raster_position();
+  float x = 2.0 * raster[0] - 1.0;
+  float y = 2.0 * raster[1] - 1.0;
+
+  float tu = 1.5 * (x + 1.0);
+  float tv = 1.5 * (y + 1.0);
+  int iu = (int)floor(tu);
+  int iv = (int)floor(tv);
+  float uf = tu - floor(tu);
+  float vf = tv - floor(tv);
+
+  float dx = xmax - xmin;
+  float dy = ymax - ymin;
+  float dz = zmax - zmin;
+
+  int valid = 1;
+  point p0 = point(0.0);
+  point p1 = point(xmin + uf * dx, ymin + vf * dy, zmax);
+  float near = 0.0;
+  float far = 1e6;
+
+  if (mode == 1) {
+    /* Slices: a pinhole behind the slice plane at slize_zmax, cut into 4 depth ranges. */
+    float focal_distance = dx / (2.0 * tan(radians(slice_fov * 0.5)));
+    p0 = point(0.0, 0.0, slize_zmax - focal_distance);
+    p1 = point(xmin + uf * dx, ymin + vf * dy, slize_zmax);
+    float slen = length(p1 - p0);
+    valid = 0;
+    if (iu == 0 && iv == 0) {
+      near = 0.0;
+      far = slen + slice_cut_1;
+      valid = 1;
+    }
+    if (iu == 0 && iv == 2) {
+      near = slen + slice_cut_1;
+      far = slen + slice_cut_2;
+      valid = 1;
+    }
+    if (iu == 2 && iv == 2) {
+      near = slen + slice_cut_2;
+      far = slen + slice_cut_3;
+      valid = 1;
+    }
+    if (iu == 2 && iv == 0) {
+      near = slen + slice_cut_3;
+      far = 1e6;
+      valid = 1;
+    }
+  }
+  else {
+    if (iu == 0) {
+      if (iv == 1) {
+        p1 = point(xmin, ymin + vf * dy, zmin + uf * dz); /* Right wall. */
+      }
+      else {
+        valid = 0;
+      }
+    }
+    else if (iu == 1) {
+      if (iv == 0) {
+        p1 = point(xmin + uf * dx, ymin, zmin + vf * dz); /* Floor. */
+      }
+      else if (iv == 2) {
+        p1 = point(xmin + uf * dx, ymax, zmax - vf * dz); /* Ceiling. */
+      }
+    }
+    else {
+      if (iv == 1) {
+        p1 = point(xmax, ymin + vf * dy, zmax - uf * dz); /* Left wall. */
+      }
+      else {
+        valid = 0;
+      }
+    }
+    near = length(p1 - p0);
+  }
+
+  float len = length(p1 - p0);
+  if (!valid || len <= 0.0) {
+    throughput = 0.0;
+    return;
+  }
+  position = p0;
+  direction = (p1 - p0) / len;
+  clip_range = vector(near, far, 0.0);
+}

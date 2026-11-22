@@ -478,6 +478,13 @@ it into a Cycles shader graph.
   their `default`, Karma's color 0 (alpha 1) and the unchanged normal. On mirrored UV islands the
   default bitangent of Hex Tiled Normal Map and of the Karma Direction angle follows the UV
   tangent sign, as Cycles' Normal Map node does.
+- Karma Room Map (`kma_roommap`) is a node graph of Houdini's viewport port of it: the window
+  frame from `position`, `tangent` and `bitangent` (the `roomP`, `tangentu`, `tangentv` primvars of
+  the Room Map Frame SOP), the wall of the box behind the window that the view ray hits looked up
+  in the packed room map (Karma Room Lens' layout, UDIM tiles by Room Offset), the enabled slices
+  laid over it with their alpha, the fallback outside the window and black from behind, and the
+  `normal` and `texcoord` outputs. The default file is found in `$HFS/houdini/pic`. Assumes an
+  orthogonal frame (Room Map Frame's); slices with connected positions keep their declared order.
 - Arrays (`arrayappend`) are not supported.
   Unsupported nodes output zero (an unsupported matrix node outputs the identity) and print a warning. A
   matrix value that does not parse is also read as the identity, with a warning.

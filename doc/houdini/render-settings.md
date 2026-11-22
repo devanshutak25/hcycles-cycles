@@ -139,8 +139,10 @@ The **Denoise** toggle in the panel header turns the panel on; the other setting
 |---|---|---|---|
 | Denoise | `cycles:integrator:use_denoise` | Off | Denoise the rendered image. Also in the viewport display options. |
 | Denoiser | `cycles:integrator:denoiser_type` | OpenImageDenoise | Denoiser to use. OptiX requires an NVIDIA GPU. DLSS Ray Reconstruction denoises the viewport, it requires an NVIDIA RTX GPU and driver 620 or newer; final renders and other GPUs use OpenImageDenoise or the fastest available denoiser instead. Choices: OpenImageDenoise (`openimagedenoise`), OptiX (`optix`), DLSS (`dlss`). Also in the viewport display options. |
-| Prefilter | `cycles:integrator:denoiser_prefilter` | Accurate | Prefilter of the guiding passes (albedo and normal). Accurate gives the best detail, None should only be used when the guiding passes are noise free. Choices: None (`none`), Fast (`fast`), Accurate (`accurate`). Also in the viewport display options. |
-| Quality | `cycles:integrator:denoiser_quality` | High | Quality of the OpenImageDenoise denoiser, balanced and fast trade quality for speed. Choices: High (`high`), Balanced (`balanced`), Fast (`fast`). Also in the viewport display options. |
+| Prefilter | `cycles:integrator:denoiser_prefilter` | Accurate | Prefilter of the guiding passes (albedo and normal) in final renders. Accurate gives the best detail, None should only be used when the guiding passes are noise free. Choices: None (`none`), Fast (`fast`), Accurate (`accurate`). |
+| Quality | `cycles:integrator:denoiser_quality` | High | Quality of the OpenImageDenoise denoiser in final renders, balanced and fast trade quality for speed. Choices: High (`high`), Balanced (`balanced`), Fast (`fast`). |
+| Viewport Prefilter | `cycles:preview_denoising_prefilter` | Fast | The prefilter in the viewport, Blender's viewport default. Same choices as Prefilter. Also in the viewport display options. |
+| Viewport Quality | `cycles:preview_denoising_quality` | Balanced | The quality in the viewport, Blender's viewport default. Same choices as Quality. Also in the viewport display options. |
 | Start Sample | `cycles:integrator:denoise_start_sample` | 0 | Sample to start denoising the interactive render at. Also in the viewport display options. |
 | Use GPU | `cycles:integrator:denoise_use_gpu` | On | Run the denoiser on the GPU when available. Also in the viewport display options. |
 | Passes | `cycles:denoising_input_passes` | Albedo and Normal | Passes used by the denoiser to distinguish noise from shader and geometry detail in final renders, like Blender's. Choices: None (`none`), Albedo (`albedo`), Albedo and Normal (`albedo_normal`). An authored `cycles:integrator:denoiser_passes` (the Cycles bitmask) wins. |
@@ -407,7 +409,8 @@ reason is printed before it, at the default husk verbosity, for example
   They create render vars rather than render settings; see [aovs.md](aovs.md).
 - **Volume Step Rate and Max Steps** are only shown when **Biased** is on.
 - **Denoiser options:** Prefilter, Start Sample and Use GPU are hidden for DLSS, and Quality is only
-  shown for OpenImageDenoise. See [rendering.md](rendering.md#denoising) for how the denoisers
+  shown for OpenImageDenoise. The viewport uses its own Viewport Prefilter and Viewport Quality,
+  like Blender. See [rendering.md](rendering.md#denoising) for how the denoisers
   behave.
 - **Device menu:** HIP, oneAPI (and Metal on macOS) are listed, but only CUDA, OptiX and the CPU are
   enabled in this build; a device that is not available falls back to the CPU.

@@ -68,6 +68,8 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((useAnimatedSeed, "cycles:use_animated_seed")) \
     ((denoisingInputPasses, "cycles:denoising_input_passes")) \
     ((previewDenoisingInputPasses, "cycles:preview_denoising_input_passes")) \
+    ((previewDenoisingPrefilter, "cycles:preview_denoising_prefilter")) \
+    ((previewDenoisingQuality, "cycles:preview_denoising_quality")) \
     ((houdiniViewport, "houdini:viewport")) \
     (resolution) \
     (pixelAspectRatio) \

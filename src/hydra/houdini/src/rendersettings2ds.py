@@ -73,6 +73,13 @@ SESSION_SETTINGS = {
     "cycles:preview_denoising_input_passes": {"type": "menu", "default": "albedo",
                                               "enum_values": {"none": "None", "albedo": "Albedo",
                                                       "albedo_normal": "Albedo and Normal"}},
+    # Blender's viewport denoising prefilter and quality, final renders use the integrator's
+    "cycles:preview_denoising_prefilter": {"type": "menu", "default": "fast",
+                                           "enum_values": {"none": "None", "fast": "Fast",
+                                                           "accurate": "Accurate"}},
+    "cycles:preview_denoising_quality": {"type": "menu", "default": "balanced",
+                                         "enum_values": {"high": "High", "balanced": "Balanced",
+                                                         "fast": "Fast"}},
     "cycles:auto_scrambling_distance": {"type": "boolean", "default": False},
     "cycles:preview_scrambling_distance": {"type": "boolean", "default": False},
     "cycles:use_animated_seed": {"type": "boolean", "default": False},
@@ -318,13 +325,22 @@ LAYOUT = [
                   "denoiser instead.",
                   viewport=True),
                 S("cycles:integrator:denoiser_prefilter", "Prefilter",
-                  "Prefilter of the guiding passes (albedo and normal). Accurate gives the best "
-                  "detail, None should only be used when the guiding passes are noise free.",
-                  viewport=True,
+                  "Prefilter of the guiding passes (albedo and normal) in final renders. "
+                  "Accurate gives the best detail, None should only be used when the guiding "
+                  "passes are noise free.",
                   hidewhen="{ cycles:integrator:denoiser_type != openimagedenoise }"),
                 S("cycles:integrator:denoiser_quality", "Quality",
-                  "Quality of the OpenImageDenoise denoiser, balanced and fast trade quality for "
-                  "speed.",
+                  "Quality of the OpenImageDenoise denoiser in final renders, balanced and fast "
+                  "trade quality for speed.",
+                  hidewhen="{ cycles:integrator:denoiser_type != openimagedenoise }"),
+                S("cycles:preview_denoising_prefilter", "Viewport Prefilter",
+                  "Prefilter of the guiding passes in the viewport (Blender's viewport default "
+                  "Fast).",
+                  viewport=True,
+                  hidewhen="{ cycles:integrator:denoiser_type != openimagedenoise }"),
+                S("cycles:preview_denoising_quality", "Viewport Quality",
+                  "Quality of the OpenImageDenoise denoiser in the viewport (Blender's viewport "
+                  "default Balanced).",
                   viewport=True,
                   hidewhen="{ cycles:integrator:denoiser_type != openimagedenoise }"),
                 S("cycles:integrator:denoise_start_sample", "Start Sample",

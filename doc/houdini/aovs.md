@@ -213,6 +213,8 @@ of its render vars as it can:
 | `ray:hitPz` | Depth |
 | `ray:hitN` | Normal: the Cycles Normal pass, bumped and normal-mapped and flipped toward the camera, unlike Karma's smooth `N` and `ray:hitN_camera` (which can differ on back faces and bumped surfaces) |
 | `ray:primid` | Polygon index of meshes, like Karma. The background, and curves and points (Karma: the curve or point index), are -1, also in float images (the Karma LOP's format for it). Karma writes 0 for the background, the same as polygon 0. Pixels on polygon edges and silhouettes hold an average of the IDs, rounded |
+| `ray:element` | Polygon index of meshes and instances like `ray:primid`, 0 for curves, points and the background, like Karma |
+| `ray:hituv` | Face parameters, like Karma: (s, t) over quads from corner 0 (0, 0) to corner 2 (1, 1), the weights of vertex 1 and 2 on triangles, (0, position along the whole curve) on curves, 0 on points and the background. Exact on parallelogram quads, close on other quads; polygons with more than 4 sides get their own approximate parameters |
 | `ray:objectid` | Object index (Hydra's per-gprim `primId`), -1 for the background. Karma's values are its own IDs, so they differ |
 | `ray:motionvector` | Motion vectors from the Cycles Vector pass: the screen displacement in pixels (y up, z 0) from shutter open to close of the camera, like Karma. Needs Cycles Motion Blur off (its default), which renders the image sharp like Karma's Image Blur off; Cycles takes the motion from the previous and next frame, so motion that changes speed within a frame differs from Karma's. Pixels on an edge hold the whole vector of the surface (Karma's hold it times the coverage) |
 | `holdouts;shadow;CDL` (Add Holdout Shadows To Beauty) | 1 - Shadow Catcher, clamped at 0: how much of the light the shadow takes from holdout (Background) objects, for each color channel. With the Karma LOP's toggle the beauty alpha keeps the shadows too (Cycles' approximate shadow catcher, at Holdout Shadow Alpha 1). Karma's full shadow is 0.993, not 1. The per-tag form and the other holdout expressions render black |
@@ -227,15 +229,14 @@ of its render vars as it can:
 | `ray:hitN_facingratio`, `ray:hitNg_facingratio` | Facing ratio: `abs(dot(N, I))` of the shading or geometric normal |
 | `ray:hitP_camera`, `ray:hitN_camera`, `ray:hitNg_camera` | Position (stage units) and normals in camera space, -Z forward like USD cameras. Perspective and orthographic cameras only: with a panoramic camera (Cycles tab of the Camera LOP) the values are rotated |
 
-The geometry values (`Ng`, facing ratios, camera space, `ray:primid`, `ray:hitdist`,
-`ray:direction`) are not Cycles passes: every material and
+The geometry values (`Ng`, facing ratios, camera space, `ray:primid`, `ray:element`,
+`ray:hituv`, `ray:hitdist`, `ray:direction`) are not Cycles passes: every material and
 the default shader compute them with shader nodes and write them to a shader AOV, like the primvar
 AOVs. Like other shader AOVs they hold the sum of the surfaces the camera ray passes, up to the
 first one whose alpha is at or above the Alpha Threshold: a transparent surface in front adds its
 values to the opaque one behind it. The background (world) writes 0, like Karma.
 
-Other Karma AOVs (the shadow and unshadowed expressions, element ID, velocity, coat and
-subsurface tags) have no Cycles pass and render black. Karma's Cryptomatte render vars do not work with Cycles.
+Other Karma AOVs (the shadow and unshadowed expressions, velocity, coat and subsurface tags) have no Cycles pass and render black. Karma's Cryptomatte render vars do not work with Cycles.
 
 When both a Karma and a Cycles Render Settings LOP are in the chain, the Cycles LOP's
 **Set as Default Render Settings Prim** makes sure `husk`, ROPs and TOPs use the Cycles settings.

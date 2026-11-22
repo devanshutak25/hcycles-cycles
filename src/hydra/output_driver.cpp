@@ -174,10 +174,24 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       }
     }
   };
-  const auto bakeMargin = [&](float *data, const size_t channels) {
+  /* Then the margin, then Karma Texture Baker's shift filters (Karma runs them last). They name
+   * the AOVs by their render var's aov:name. */
+  const std::vector<BakeShift> bakeShifts = _renderParam->GetBakeShifts();
+  const auto bakeMargin = [&](const HdRenderPassAovBinding &aovBinding,
+                              float *data,
+                              const size_t channels) {
     if (!bakeCoverage.empty()) {
       ExtendBakeMargin(
           data, tile.size.x, tile.size.y, int(channels), bakeCoverage, _renderParam->bakeMargin);
+    }
+    if (!bakeShifts.empty()) {
+      const auto name = aovBinding.aovSettings.find(TfToken("driver:parameters:aov:name"));
+      const std::string aov = name != aovBinding.aovSettings.end() &&
+                                      name->second.IsHolding<std::string>() ?
+                                  name->second.UncheckedGet<std::string>() :
+                                  aovBinding.aovName.GetString();
+      ApplyBakeShifts(
+          bakeShifts, aov, data, size_t(tile.size.x) * tile.size.y, int(channels));
     }
   };
 
@@ -205,7 +219,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
             tile.get_pass_pixels(_renderParam->GetPassName(aovBinding.aovName), channels, data));
         convert_units(aovBinding.aovName, data, tile.size.x * tile.size.y, channels);
         bakeNormals(aovBinding, data, channels);
-        bakeMargin(data, channels);
+        bakeMargin(aovBinding, data, channels);
         renderBuffer->Unmap();
       }
       else {
@@ -218,7 +232,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
           const bool isId = format == HdFormatInt32;
           if (!isId) {
             bakeNormals(aovBinding, pixels.data(), channels);
-            bakeMargin(pixels.data(), channels);
+            bakeMargin(aovBinding, pixels.data(), channels);
           }
           renderBuffer->Map();
           renderBuffer->WritePixels(pixels.data(),

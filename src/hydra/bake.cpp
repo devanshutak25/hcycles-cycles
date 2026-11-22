@@ -15,6 +15,9 @@
 #  include <embree4/rtcore.h>
 #endif
 
+#include <pxr/base/js/json.h>
+#include <pxr/base/tf/diagnostic.h>
+
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
@@ -645,6 +648,113 @@ bool FillBakeTile(const BakeMesh &mesh, const OutputDriver::Tile &tile)
 
   return tile.set_pass_pixels(kBakePrimitivePass, 3, primitive.data()) &&
          tile.set_pass_pixels(kBakeDifferentialPass, 4, differential.data());
+}
+
+std::vector<BakeShift> ParseBakeShifts(const std::string &imageFilters)
+{
+  std::vector<BakeShift> shifts;
+  if (imageFilters.find("\"shift\"") == std::string::npos) {
+    return shifts;
+  }
+  JsParseError error;
+  const JsValue root = JsParseString(imageFilters, &error);
+  if (!root.IsArray()) {
+    TF_WARN("Could not parse the Karma image filters, line %u: %s: no shift filter applied",
+            error.line,
+            error.reason.c_str());
+    return shifts;
+  }
+  const auto number = [](const JsValue &value, float &out) {
+    if (value.IsReal() || value.IsInt()) {
+      out = value.IsReal() ? float(value.GetReal()) : float(value.GetInt());
+      return true;
+    }
+    return false;
+  };
+  for (const JsValue &filter : root.GetJsArray()) {
+    if (!filter.IsArray()) {
+      continue;
+    }
+    const JsArray &entry = filter.GetJsArray();
+    if (entry.size() < 2 || !entry[0].IsString() || entry[0].GetString() != "shift" ||
+        !entry[1].IsObject())
+    {
+      continue;
+    }
+    const JsObject &args = entry[1].GetJsObject();
+    BakeShift shift;
+    /* A number for all three channels, or three numbers. */
+    const auto vec = [&](const char *name, float (&out)[3]) {
+      const auto it = args.find(name);
+      if (it == args.end()) {
+        return;
+      }
+      float x;
+      if (number(it->second, x)) {
+        std::fill_n(out, 3, x);
+      }
+      else if (it->second.IsArray()) {
+        const JsArray &values = it->second.GetJsArray();
+        for (size_t i = 0; i < 3 && i < values.size(); ++i) {
+          number(values[i], out[i]);
+        }
+      }
+    };
+    vec("scale", shift.scale);
+    vec("offset", shift.offset);
+    if (const auto it = args.find("swizzle"); it != args.end() && it->second.IsString()) {
+      const std::string &swizzle = it->second.GetString();
+      for (size_t i = 0; i < 3 && i < swizzle.size(); ++i) {
+        const size_t c = std::string("xyzrgb").find(swizzle[i]);
+        shift.swizzle[i] = c == std::string::npos ? int(i) : int(c % 3);
+      }
+    }
+    if (const auto it = args.find("skipbackgroundcolor"); it != args.end()) {
+      shift.skip = number(it->second, shift.skipColor);
+    }
+    if (const auto it = args.find("ispremultipliedalpha"); it != args.end() && it->second.IsBool())
+    {
+      shift.premultiplied = it->second.GetBool();
+    }
+    if (const auto it = args.find("aovs"); it != args.end() && it->second.IsArray()) {
+      for (const JsValue &aov : it->second.GetJsArray()) {
+        if (aov.IsString()) {
+          shift.aovs.push_back(aov.GetString());
+        }
+      }
+    }
+    shifts.push_back(std::move(shift));
+  }
+  return shifts;
+}
+
+void ApplyBakeShifts(const std::vector<BakeShift> &shifts,
+                     const std::string &aov,
+                     float *pixels,
+                     const size_t numPixels,
+                     const int channels)
+{
+  if (channels < 3) {
+    return;
+  }
+  for (const BakeShift &shift : shifts) {
+    if (std::find(shift.aovs.begin(), shift.aovs.end(), aov) == shift.aovs.end()) {
+      continue;
+    }
+    for (size_t i = 0; i < numPixels; ++i) {
+      float *const p = &pixels[i * channels];
+      if (shift.skip && p[0] == shift.skipColor && p[1] == shift.skipColor &&
+          p[2] == shift.skipColor)
+      {
+        continue;
+      }
+      const float alpha = shift.premultiplied && channels >= 4 ? p[3] : 1.0f;
+      const float in[3] = {p[0], p[1], p[2]};
+      for (int c = 0; c < 3; ++c) {
+        p[c] = in[shift.swizzle[c]] * shift.scale[c] + shift.offset[c] * alpha;
+      }
+    }
+  }
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

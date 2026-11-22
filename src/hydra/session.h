@@ -220,6 +220,21 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _bakeSourcePrims = std::move(prims);
     _bakeSourcesVersion = version;
   }
+  /* Karma Texture Baker's shift image filters, applied to the output. False when unchanged. */
+  bool SetBakeShifts(std::vector<BakeShift> shifts)
+  {
+    const std::lock_guard<std::mutex> lock(_bakeMutex);
+    if (shifts == _bakeShifts) {
+      return false;
+    }
+    _bakeShifts = std::move(shifts);
+    return true;
+  }
+  std::vector<BakeShift> GetBakeShifts() const
+  {
+    const std::lock_guard<std::mutex> lock(_bakeMutex);
+    return _bakeShifts;
+  }
   std::atomic<bool> bakeChanged = false;
   /* Bake margin in pixels (Blender's Extend margin). */
   std::atomic<int> bakeMargin = 16;
@@ -488,6 +503,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   BakeSettings _bake;
   std::vector<std::string> _bakeSourcePrims;
   unsigned int _bakeSourcesVersion = 0;
+  std::vector<BakeShift> _bakeShifts;
   mutable std::mutex _materialOverrideMutex;
   std::string _materialOverride;
   float _filmExposure = 1.0f;

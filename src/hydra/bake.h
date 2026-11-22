@@ -71,6 +71,10 @@ struct BakeShift {
   bool operator==(const BakeShift &other) const = default;
 };
 
+/* The USD path of a Hydra prim path: Hydra re-roots point instancer prototypes under
+ * "ForInstancer<hash>" children (UsdImagingPiPrototypePropagatingSceneIndex), which drops. */
+std::string UsdPrimPath(const std::string &path);
+
 /* The shift filters of a Karma image filter list (JSON, `[["shift", {...}], ...]`), in order. */
 std::vector<BakeShift> ParseBakeShifts(const std::string &imageFilters);
 

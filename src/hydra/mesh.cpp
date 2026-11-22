@@ -402,10 +402,12 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   const TfToken uvName = FindUVPrimvar(primvars);
   const size_t numPoints = ReadPrimvar(primvars, HdTokens->points).GetArraySize();
-  /* The bake UV map of the bake target, exported even when no shader reads it. */
+  /* The bake UV map of the bake target (or a point instancer prototype of it, by its USD
+   * path), exported even when no shader reads it. */
   const BakeSettings bake = _session->GetBake();
-  const TfToken bakeUVName = bake.object == GetId().GetString() ? TfToken(bake.uvMap) :
-                                                                  TfToken();
+  const bool isBakeTarget = bake.object == GetId().GetString() ||
+                            bake.object == UsdPrimPath(GetId().GetString());
+  const TfToken bakeUVName = isBakeTarget ? TfToken(bake.uvMap) : TfToken();
 
   const std::pair<HdInterpolation, AttributeElement> interpolations[] = {
       std::make_pair(HdInterpolationFaceVarying, ATTR_ELEMENT_CORNER),

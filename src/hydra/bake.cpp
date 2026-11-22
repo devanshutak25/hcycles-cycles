@@ -31,6 +31,16 @@ const char *const kBakePrimitivePass = "BakePrimitive";
 const char *const kBakeDifferentialPass = "BakeDifferential";
 const char *const kBakeObjectPass = "BakeObject";
 
+std::string UsdPrimPath(const std::string &path)
+{
+  static const std::string marker = "/ForInstancer";
+  std::string result = path;
+  for (size_t at = result.find(marker); at != std::string::npos; at = result.find(marker, at)) {
+    result.erase(at, result.find('/', at + 1) - at);
+  }
+  return result;
+}
+
 namespace {
 
 /* The instanceId of an object, its first attribute (HdCyclesGeometry::InitializeInstance): -1
@@ -43,34 +53,44 @@ int InstanceIndex(const Object *object)
   return std::max(0, int(object->attributes.front().get<float>()));
 }
 
-/* The USD path of a Hydra prim path: Hydra re-roots point instancer prototypes under
- * "ForInstancer<hash>" children (UsdImagingPiPrototypePropagatingSceneIndex), which drops. */
-std::string UsdPrimPath(const std::string &path)
-{
-  static const std::string marker = "/ForInstancer";
-  std::string result = path;
-  for (size_t at = result.find(marker); at != std::string::npos; at = result.find(marker, at)) {
-    result.erase(at, result.find('/', at + 1) - at);
-  }
-  return result;
-}
-
 Object *FindBakeObject(Scene *scene, const std::string &name, const int instance)
 {
   if (name.empty()) {
     return nullptr;
   }
   /* By instanceId: the instances of a prim share its name, and scene->objects is not in
-   * instance order (objects are erased by swap). */
+   * instance order (objects are erased by swap). The exact name first, then the USD path of a
+   * point instancer prototype, the least Hydra path of those for a stable pick. */
+  Object *found = nullptr;
+  int matches = 0;
   for (Object *object : scene->objects) {
-    if ((object->name == name || UsdPrimPath(object->name.string()) == name) &&
-        object->get_geometry() && object->get_geometry()->is_mesh() &&
-        InstanceIndex(object) == instance)
+    if (!object->get_geometry() || !object->get_geometry()->is_mesh() ||
+        InstanceIndex(object) != instance)
     {
+      continue;
+    }
+    if (object->name == name) {
       return object;
     }
+    if (UsdPrimPath(object->name.string()) == name) {
+      ++matches;
+      if (!found || object->name.string() < found->name.string()) {
+        found = object;
+      }
+    }
   }
-  return nullptr;
+  if (matches > 1) {
+    /* Once per name and instance (render pass syncs run one at a time). */
+    static std::set<std::string> warned;
+    if (warned.insert(name + " " + std::to_string(instance)).second) {
+      TF_WARN("Bake prim %s instance %d: %d point instancers share the prototype, using %s",
+              name.c_str(),
+              instance,
+              matches,
+              found->name.c_str());
+    }
+  }
+  return found;
 }
 
 /* The primitive index as the bits of a float, like the kernel reads it (__float_as_uint). */

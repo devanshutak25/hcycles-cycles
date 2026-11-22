@@ -479,13 +479,17 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   /* Selected to Active, like Blender: the bake target (the baked instance) and the cage are
    * hidden from all rays, so they do not shadow or occlude the sources. The kernel shades the
    * source surfaces the bake object pass names and traces no ray to the target. SetBake()
-   * resyncs the rprims, which restores them when the bake changes. */
+   * resyncs the rprims, which restores them when the bake changes. A point instancer prototype
+   * matches by its USD path, as FindBakeObject does.
+   * shortcut: hides every copy of the prototype (other instancers, its own path), not only the
+   * one baked; track the baked object if scenes bake one of several. */
   const BakeSettings bake = _session->GetBake();
   const std::string &path = Base::GetId().GetString();
-  const int bakeHidden = !bake.useSources() ? -1 :
-                         path == bake.object ? bake.instance :
-                         path == bake.cage   ? 0 :
-                                               -1;
+  const std::string usdPath = UsdPrimPath(path);
+  const int bakeHidden = !bake.useSources()                             ? -1 :
+                         path == bake.object || usdPath == bake.object ? bake.instance :
+                         path == bake.cage || usdPath == bake.cage     ? 0 :
+                                                                         -1;
   instanceRays |= bakeHidden >= 0 && size_t(bakeHidden) < _instances.size();
 
   _visibility = visibility;

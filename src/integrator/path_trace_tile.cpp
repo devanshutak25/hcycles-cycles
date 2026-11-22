@@ -73,6 +73,11 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
   return path_trace_.get_render_tile_pixels(pass_accessor, destination);
 }
 
+int PathTraceTile::get_num_samples() const
+{
+  return path_trace_.get_num_render_tile_samples();
+}
+
 bool PathTraceTile::set_pass_pixels(const string_view pass_name,
                                     const int num_channels,
                                     const float *pixels) const

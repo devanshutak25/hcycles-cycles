@@ -25,6 +25,9 @@ class PathTraceTile : public OutputDriver::Tile {
                        const int num_channels,
                        const float *pixels) const override;
 
+  /* Number of samples the passes of the tile are divided by (get_pass_pixels). */
+  int get_num_samples() const;
+
  private:
   PathTrace &path_trace_;
   mutable bool copied_from_device_;

@@ -443,6 +443,11 @@ void HdCyclesSession::UpdateScene()
       }
     }
     Light *background_light = domes.empty() ? nullptr : domes.front();
+    /* Like Blender (session.cpp bake), always bake with a transparent background: with an opaque
+     * one the approximate shadow catcher adds a Background pass, which init_from_bake takes for
+     * an Environment bake, so every pixel baked the world (no surface, no Shadow pass) as soon
+     * as the scene had a shadow catcher. */
+    const bool baking = !GetBakeObject().empty();
 
     for (const Object *object : domeObjects) {
       Light *light = static_cast<Light *>(object->get_geometry());
@@ -463,7 +468,7 @@ void HdCyclesSession::UpdateScene()
 
     if (!background_light) {
       scene->background->set_shader(scene->default_background);
-      scene->background->set_transparent(_transparentBackground.value_or(true));
+      scene->background->set_transparent(_transparentBackground.value_or(true) || baking);
       scene->background->set_visibility(PATH_RAY_VISIBILITY_ALL);
       scene->background->set_lightgroup(ustring());
 
@@ -492,7 +497,7 @@ void HdCyclesSession::UpdateScene()
         scene->light_manager->tag_update(scene, LightManager::SHADER_MODIFIED);
       }
       scene->background->set_shader(shader);
-      scene->background->set_transparent(_transparentBackground.value_or(false));
+      scene->background->set_transparent(_transparentBackground.value_or(false) || baking);
       /* Cycles takes the world's ray visibility from the background, not the light object. The
        * camera always sees the world, film transparency hides it. */
       scene->background->set_visibility(firstDome->get_visibility() | PATH_RAY_VISIBILITY_CAMERA);

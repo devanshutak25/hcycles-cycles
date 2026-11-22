@@ -30,6 +30,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((childName, "__cyclesGeometryLight"))
     (noMaterialResponse)
     ((lightgroup, "inputs:cycles:light:lightgroup"))
+    ((karmaLpeTag, "inputs:karma:light:lpetag"))
     ((useMis, "inputs:cycles:light:use_mis"))
 );
 // clang-format on
@@ -328,10 +329,13 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
     geom->set_used_shaders(shaders);
   }
 
-  /* The light's light group (Cycles tab of the light), over the object's. */
-  const std::string lightgroup = isLight ? GetTypedValue<std::string>(
-                                               lightDs, _tokens->lightgroup, std::string()) :
-                                           std::string();
+  /* The light's light group (Cycles tab of the light, else Karma's LPE tag), over the object's. */
+  std::string lightgroup = isLight ? GetTypedValue<std::string>(
+                                         lightDs, _tokens->lightgroup, std::string()) :
+                                     std::string();
+  if (isLight && lightgroup.empty()) {
+    lightgroup = GetTypedValue<std::string>(lightDs, _tokens->karmaLpeTag, std::string());
+  }
   const bool restoreObjectSettings = lightgroup.empty() && _lightGroup;
   if (!lightgroup.empty()) {
     for (Object *instance : instances) {

@@ -284,7 +284,12 @@ ccl_device VolumeSampleMethod volume_stack_sample_method(KernelGlobals kg, Integ
  * properties beat material properties). Surfaces with neither take the scene default priority.
  * Without a shader priority, a surface only enters the stack when a dielectric closure recorded
  * an IOR and the path did not just pass through its transparency (cutouts, alpha), so fog,
- * volume boundaries and cutout cards never mask the media they are in. */
+ * volume boundaries and cutout cards never mask the media they are in.
+ *
+ * Media of equal priority nest (Schmidt and Budge): a surface inside a medium of its own priority
+ * refracts against that medium, so overlapping glass of one priority merges. With a scene default
+ * priority (Karma priorities in the scene) they do not, as in Karma, where overlapping glass
+ * objects of any equal priority refract at each surface. */
 
 /* Priority of the object, else of the shader, else -1. */
 ccl_device_inline int dielectric_priority_authored(KernelGlobals kg,
@@ -319,8 +324,8 @@ ccl_device_inline void dielectric_stack_setup_surface(KernelGlobals kg,
   }
 
   /* The highest priority medium other than this surface's own is on its other side: the one the
-   * path is in when entering, the one it gets into when leaving. Media of the same priority do
-   * not nest (as in Karma): overlapping glass objects refract at each surface. */
+   * path is in when entering, the one it gets into when leaving. */
+  const bool skip_ties = kernel_data.integrator.dielectric_default_priority > 0;
   int active_priority = 0;
   float active_ior = 1.0f;
   for (int i = 0; i < MAX_DIELECTRIC_STACK_SIZE; i++) {
@@ -335,7 +340,7 @@ ccl_device_inline void dielectric_stack_setup_surface(KernelGlobals kg,
     }
     const int entry_priority = dielectric_priority(
         kg, INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, object), shader);
-    if (entry_priority > active_priority && entry_priority != priority) {
+    if (entry_priority > active_priority && !(skip_ties && entry_priority == priority)) {
       active_priority = entry_priority;
       active_ior = INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, ior);
     }

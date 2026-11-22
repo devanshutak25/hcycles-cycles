@@ -259,9 +259,12 @@ ccl_device_inline void print_projection(const char *label, const ProjectionTrans
 }
 
 ccl_device_inline ProjectionTransform projection_perspective(const float fov,
-                                                             const float n,
+                                                             const float znear,
                                                              float f)
 {
+  /* A near clip of 0 makes the matrix singular, and camera rays need its inverse. */
+  const float n = max(znear, 1e-5f);
+
   const ProjectionTransform persp = make_projection(
       1, 0, 0, 0, 0, 1, 0, 0, 0, 0, f / (f - n), -f * n / (f - n), 0, 0, 1, 0);
 

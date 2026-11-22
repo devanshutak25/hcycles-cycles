@@ -52,6 +52,10 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
 
   /* Karma's ray:hitNg, ray:hitP_camera, ... render var sources, which shaders can compute. */
   static bool IsGeometryAOV(const std::string &sourceName);
+  /* Karma's ray:hituv (a vector), or for ray:primid and ray:element the polygon index plus one
+   * (kFaceIndexAttribute, 0 on curves and points), for AOVs and Karma Ray Import. */
+  static CCL_NS::ShaderOutput *AddKarmaFaceValue(CCL_NS::ShaderGraph *graph,
+                                                 const std::string &name);
   /* Face attribute of meshes with the polygon index plus one, for Karma's ray:primid and
    * ray:element. */
   static constexpr const char *kFaceIndexAttribute = "hdcycles:face_index";

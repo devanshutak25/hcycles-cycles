@@ -43,9 +43,12 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
   /* AOV output of Karma's AOV `name` (kma_aov), or nothing when the graph writes it already. */
   static CCL_NS::ShaderNode *AddKarmaAOV(CCL_NS::ShaderGraph *graph, const std::string &name);
 
-  /* The primvar can also be a Karma geometry value (IsGeometryAOV), computed by shader nodes. */
+  /* The primvar can also be a Karma geometry value (IsGeometryAOV), computed by shader nodes.
+   * World graphs get none of those: background pixels would get the camera ray's values, Karma
+   * writes 0 there. */
   static void AddPrimvarAOVs(CCL_NS::ShaderGraph *graph,
-                             const std::vector<std::pair<std::string, std::string>> &aovs);
+                             const std::vector<std::pair<std::string, std::string>> &aovs,
+                             bool world = false);
 
   /* Karma's ray:hitNg, ray:hitP_camera, ... render var sources, which shaders can compute. */
   static bool IsGeometryAOV(const std::string &sourceName);

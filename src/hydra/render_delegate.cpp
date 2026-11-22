@@ -1715,8 +1715,12 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
        * scratch node would reference the shader without releasing it. */
       const bool nodeSocket = socket && (socket->type == SocketType::NODE ||
                                          socket->type == SocketType::NODE_ARRAY);
+      /* The viewport denoises with its own prefilter and quality (UpdateDenoiser below). */
+      const bool finalDenoiseSocket = node == scene->integrator && _renderParam->IsViewport() &&
+                                      (socketName == "denoiser_prefilter" ||
+                                       socketName == "denoiser_quality");
       if (socket && !nodeSocket && !(fastGiSocket && fastGiAuthored) &&
-          !approximateShadowCatcher)
+          !approximateShadowCatcher && !finalDenoiseSocket)
       {
         /* Set on a scratch node, copied with the scene locked when it changes. */
         const std::unique_ptr<Node> scratch = node->type->create(node->type);
@@ -1886,13 +1890,14 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
                         prefilter       ? HdCyclesRenderSettingsTokens->previewDenoisingPrefilter :
                                           HdCyclesRenderSettingsTokens->previewDenoisingQuality;
     const auto setting = _settingsMap.find(key);
+    /* Blender's viewport default also when the authored value cannot be converted. */
+    if (previewSetting) {
+      SetNodeValue(integrator, *socket, VtValue(std::string(prefilter ? "fast" : "balanced")));
+    }
     if (setting != _settingsMap.end()) {
       SetNodeValue(integrator, *socket, setting->second);
     }
-    else if (previewSetting) {
-      SetNodeValue(integrator, *socket, VtValue(std::string(prefilter ? "fast" : "balanced")));
-    }
-    else {
+    else if (!previewSetting) {
       integrator->set_default_value(*socket);
     }
   }

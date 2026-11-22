@@ -360,7 +360,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void SetRenderSettingsMotionPass(const PXR_NS::SdfPath &id, bool active, bool motionPass);
 
   // Primvar a render var reads: source type "primvar" or a "primvars:<name>" source name, unless
-  // it is a Cycles pass (Karma's "st" is the UV pass). Empty if none.
+  // it is a Cycles pass (Karma's "st" is the UV pass), or a Karma geometry value shaders compute
+  // (HdCyclesMaterial::IsGeometryAOV). Empty if none.
   static std::string GetPrimvar(const std::string &sourceName, const PXR_NS::TfToken &sourceType);
 
   // Name of the Cycles pass holding an AOV, which can be shared with other AOVs

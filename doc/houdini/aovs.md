@@ -27,7 +27,7 @@ more render vars to the render product; the beauty (`color`, RGBA) is always ren
 | Include > Denoising Data | `Denoising Normal`, `Denoising Albedo`, `Denoising Depth` | `denoising_normal`, `denoising_albedo`, `denoising_depth` | The guiding passes used by denoisers, for denoising in compositing |
 | Indexes > Object Index | `IndexOB` | `object_id` | The object's **Pass Index** (Render Geometry Settings LOP, see [objects.md](objects.md#relations)), 0 when not set |
 | Indexes > Material Index | `IndexMA` | `material_id` | The material's **Pass Index** (`config:cycles:pass_id`, see [materials.md](materials.md)), 0 when not set |
-| Debug > Sample Count | `Debug Sample Count` | `sample_count` | Samples taken per pixel (useful with adaptive sampling) |
+| Debug > Sample Count | `Debug Sample Count` | `sample_count` | Samples taken per pixel as a fraction of the render's samples, 0..1 (useful with adaptive sampling) |
 
 The Z, Index, Normal, UV and Vector passes only see surfaces whose alpha is at least the
 **Alpha Threshold** (render settings, Passes panel, default 0.5).
@@ -207,6 +207,7 @@ of its render vars as it can:
 | `ray:primid` | Object index |
 | `st` | UV |
 | `AO` | Ambient occlusion |
+| `ray:pixelsamples` (Primary Samples) | Sample count, as Karma's number of samples per pixel |
 | The light path expressions listed above, and the beauty `C.*[LO]` | The matching Cycles light pass |
 
 Other Karma AOVs (the shadow and unshadowed expressions, geometric normal, facing ratio,

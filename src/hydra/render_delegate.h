@@ -49,6 +49,8 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((textureResolutionRender, "cycles:texture_resolution_render")) \
     ((bvhTimeSteps, "cycles:bvh_time_steps")) \
     ((useCurvesBvh, "cycles:use_curves_bvh")) \
+    ((simplifySubdivision, "cycles:simplify_subdivision")) \
+    ((simplifySubdivisionRender, "cycles:simplify_subdivision_render")) \
     ((timeLimit, "cycles:time_limit")) \
     ((samples, "cycles:samples")) \
     ((sampleOffset, "cycles:sample_offset")) \
@@ -190,6 +192,10 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * Blender's sync (Automatic pattern, automatic scrambling distance, animated seed). Returns
    * whether they changed. Call after UpdateDenoiser (DLSS turns scrambling off). */
   bool UpdateSampling();
+
+  /* Set the session's dicing settings (Blender's Subdivision panel and Simplify Max Subdivision)
+   * from the settings. */
+  void UpdateDicing();
 
   /* Set the Cycles settings that have a Karma fallback (GetKarmaFallbacks) using the Karma or
    * Cycles setting `key`, from Karma's settings while the Cycles setting is not authored. */

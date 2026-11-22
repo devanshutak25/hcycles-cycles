@@ -168,13 +168,17 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   // Blender's Subdivision render settings: dicing rate in pixels (viewport and final renders),
   // max subdivision level of adaptive subdivision, offscreen dicing scale and the dicing camera
-  // (camera prim path, empty for the render camera)
+  // (camera prim path, empty for the render camera). Also Blender's Simplify Max Subdivision
+  // (final renders and viewport): the highest refine level of meshes while Simplify is on.
   struct DicingSettings {
     float rate = 1.0f;
     float previewRate = 8.0f;
     int maxLevel = 12;
     float offscreenScale = 4.0f;
     std::string camera;
+    bool simplify = false;
+    int simplifyLevel = 6;
+    int previewSimplifyLevel = 6;
     bool operator==(const DicingSettings &other) const = default;
   };
   const DicingSettings &GetDicing() const

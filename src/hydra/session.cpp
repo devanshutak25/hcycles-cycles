@@ -50,6 +50,10 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {TfToken("ray:primid"), PASS_AOV_VALUE},
     {TfToken("st"), PASS_UV},
     {TfToken("AO"), PASS_AO},
+    // Karma Texture Baker's normals (world, tangent space) and position
+    {TfToken("N"), PASS_NORMAL},
+    {TfToken("Nt"), PASS_NORMAL},
+    {TfToken("__bake_P"), PASS_POSITION},
 };
 
 // Light path expressions of Karma's AOVs, matched to the Cycles light passes holding the same
@@ -180,6 +184,11 @@ string HdCyclesSession::GetPrimvar(const string &sourceName, const TfToken &sour
     return sourceName.substr(strlen("primvars:"));
   }
   return sourceType == "primvar" ? sourceName : string();
+}
+
+TfToken HdCyclesSession::GetAovSourceName(const HdRenderPassAovBinding &aovBinding)
+{
+  return GetSourceName(aovBinding);
 }
 
 PassType HdCyclesSession::GetPassType(const TfToken &aovName)

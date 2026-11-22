@@ -95,6 +95,7 @@ SESSION_SETTINGS = {
     "cycles:bake_object": {"type": "string", "default": ""},
     "cycles:bake_instance": {"type": "int", "default": 0},
     "cycles:bake_uv_map": {"type": "string", "default": ""},
+    "cycles:bake_udim": {"type": "int", "default": 1001},
     "cycles:bake_use_selected_to_active": {"type": "boolean", "default": False},
     "cycles:bake_source": {"type": "string", "default": ""},
     "cycles:bake_cage_object": {"type": "string", "default": ""},
@@ -649,6 +650,10 @@ LAYOUT = [
           "UV primvar of the Bake Object the image maps, like Blender's active UV map "
           "(e.g. uv2). Empty uses the default UV map (st, uv, then the first texture "
           "coordinate primvar)."),
+        S("cycles:bake_udim", "UDIM",
+          "UDIM tile the image holds: 1001 is the UV map's 0..1 square, 1002 the one right "
+          "of it, 1011 the one above it (Karma Texture Baker renders one image per tile).",
+          range=(1001, 1100, True, False)),
         P("Selected to Active", [
             S("cycles:bake_use_selected_to_active", "Selected to Active",
               "Bake the shading of the Source prims onto the Bake Object, like Blender's "

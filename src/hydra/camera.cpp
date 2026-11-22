@@ -804,6 +804,16 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
         settings.scriptParams = std::move(script);
         settings.karmaLens = true;
       }
+      /* Karma's UV lens renders a UV unwrap (texture baking), which an OSL camera cannot. */
+      if (lensType == "uvlens" &&
+          static_cast<HdCyclesSession *>(renderParam)->GetBake().object.empty())
+      {
+        static std::once_flag warned;
+        std::call_once(warned, [] {
+          TF_WARN("kma_uvlens is not supported: Cycles bakes from the Karma Texture Baker "
+                  "settings or cycles:bake_object");
+        });
+      }
     }
   }
 

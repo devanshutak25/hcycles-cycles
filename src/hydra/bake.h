@@ -20,8 +20,9 @@ extern const char *const kBakePrimitivePass;
 extern const char *const kBakeDifferentialPass;
 extern const char *const kBakeObjectPass;
 
-/* Space of baked normals (Cycles' normal pass is world space). */
-enum class BakeNormalSpace { World, Object, Tangent };
+/* Space of baked normals (Cycles' normal pass is world space). TangentSigned is tangent space
+ * in -1..1, as Karma Texture Baker writes Nt. */
+enum class BakeNormalSpace { World, Object, Tangent, TangentSigned };
 
 /* Selected to Active: the objects baked from, ray cast from the target (bake.cpp). */
 struct BakeSources;
@@ -44,6 +45,8 @@ struct BakeSettings {
   std::string cage;
   float cageExtrusion = 0.0f;
   float maxRayDistance = 0.0f;
+  /* UDIM tile of the image (1001 the UV map's 0..1 square). */
+  int udim = 1001;
 
   bool useSources() const
   {

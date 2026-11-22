@@ -146,12 +146,20 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                                                       BakeCoverage(tile);
   /* Baked normals in the Normal Space setting, before the margin. */
   const BakeSettings bake = _renderParam->GetBake();
-  const auto bakeNormals = [&](const TfToken &aovName, float *data, const size_t channels) {
+  const auto bakeNormals = [&](const HdRenderPassAovBinding &aovBinding,
+                               float *data,
+                               const size_t channels) {
     if (bake.object.empty()) {
       return;
     }
+    /* Karma Texture Baker's N is in world space and Nt in tangent space (-1..1), in one render. */
+    const std::string source = HdCyclesSession::GetAovSourceName(aovBinding).GetString();
+    const BakeNormalSpace setting = BakeNormalSpace(int(_renderParam->bakeNormalSpace));
+    const BakeNormalSpace space = source == "N"  ? BakeNormalSpace::World :
+                                  source == "Nt" ? BakeNormalSpace::TangentSigned :
+                                                   setting;
     Scene *const scene = _renderParam->session->scene.get();
-    const string passName = _renderParam->GetPassName(aovName);
+    const string passName = _renderParam->GetPassName(aovBinding.aovName);
     for (const Pass *pass : scene->passes) {
       if (pass->get_type() == PASS_NORMAL && pass->get_name() == passName) {
         const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
@@ -160,7 +168,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                              tile,
                              data,
                              int(channels),
-                             BakeNormalSpace(int(_renderParam->bakeNormalSpace)));
+                             space);
         }
         return;
       }
@@ -196,7 +204,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         TF_VERIFY(
             tile.get_pass_pixels(_renderParam->GetPassName(aovBinding.aovName), channels, data));
         convert_units(aovBinding.aovName, data, tile.size.x * tile.size.y, channels);
-        bakeNormals(aovBinding.aovName, data, channels);
+        bakeNormals(aovBinding, data, channels);
         bakeMargin(data, channels);
         renderBuffer->Unmap();
       }
@@ -209,7 +217,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
           // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)
           const bool isId = format == HdFormatInt32;
           if (!isId) {
-            bakeNormals(aovBinding.aovName, pixels.data(), channels);
+            bakeNormals(aovBinding, pixels.data(), channels);
             bakeMargin(pixels.data(), channels);
           }
           renderBuffer->Map();

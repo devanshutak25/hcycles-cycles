@@ -363,6 +363,54 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
   _geom->attributes.remove(ATTR_STD_NORMAL_UNDISPLACED);
 }
 
+/* Store authored normals, one per vertex read through `normal_at`, turned to the side their
+ * triangles wind towards. On a backface the kernel flips the shading normal along with the
+ * geometric one, so a normal pointing against the winding would end up facing away from the
+ * viewer and shade black.
+ *
+ * Where triangles of both windings share a vertex no single normal fits all of them, and the
+ * normals are stored per corner instead. */
+template<typename NormalAt> static void add_normals_towards_winding(Mesh *geom, NormalAt normal_at)
+{
+  const array<int> &tris = geom->get_triangles();
+  const Attribute *attr_P = geom->attributes.find(ATTR_STD_POSITION);
+  const packed_float3 *verts = attr_P ? attr_P->data<packed_float3>() : nullptr;
+
+  enum { KEPT = 1, FLIPPED = 2 };
+  std::vector<uint8_t> vert_sides(geom->num_verts(), 0);
+  std::vector<bool> corner_flip(tris.size(), false);
+  bool mixed = false;
+
+  for (size_t t = 0; verts && t + 2 < tris.size(); t += 3) {
+    const float3 P0 = float3(verts[tris[t]]);
+    const float3 ng = cross(float3(verts[tris[t + 1]]) - P0, float3(verts[tris[t + 2]]) - P0);
+    for (size_t corner = t; corner < t + 3; corner++) {
+      const int vert = tris[corner];
+      const bool flip = dot(normal_at(vert), ng) < 0.0f;
+      corner_flip[corner] = flip;
+      vert_sides[vert] |= flip ? FLIPPED : KEPT;
+      mixed |= vert_sides[vert] == (KEPT | FLIPPED);
+    }
+  }
+
+  if (!mixed) {
+    packed_normal *const N =
+        geom->attributes.add(ATTR_STD_VERTEX_NORMAL)->data_for_write<packed_normal>();
+    for (size_t i = 0; i < geom->num_verts(); ++i) {
+      const float3 n = normal_at(i);
+      N[i] = packed_normal(vert_sides[i] == FLIPPED ? -n : n);
+    }
+  }
+  else {
+    packed_normal *const N =
+        geom->attributes.add(ATTR_STD_CORNER_NORMAL)->data_for_write<packed_normal>();
+    for (size_t corner = 0; corner < tris.size(); ++corner) {
+      const float3 n = normal_at(tris[corner]);
+      N[corner] = packed_normal(corner_flip[corner] ? -n : n);
+    }
+  }
+}
+
 void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
 {
   _geom->attributes.remove(ATTR_STD_VERTEX_NORMAL);
@@ -399,13 +447,8 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
   if (interpolation == HdInterpolationConstant) {
     TF_VERIFY(normals.size() == 1);
 
-    const GfVec3f constantNormal = normals[0];
-
-    packed_normal *const N =
-        _geom->attributes.add(ATTR_STD_VERTEX_NORMAL)->data_for_write<packed_normal>();
-    for (size_t i = 0; i < _geom->num_verts(); ++i) {
-      N[i] = packed_normal(make_float3(constantNormal[0], constantNormal[1], constantNormal[2]));
-    }
+    const float3 constantNormal = make_float3(normals[0][0], normals[0][1], normals[0][2]);
+    add_normals_towards_winding(_geom, [&](const size_t) { return constantNormal; });
   }
   else if (interpolation == HdInterpolationUniform) {
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumFaces()));
@@ -415,11 +458,9 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumPoints()) &&
               static_cast<size_t>(_topology.GetNumPoints()) == _geom->num_verts());
 
-    packed_normal *const N =
-        _geom->attributes.add(ATTR_STD_VERTEX_NORMAL)->data_for_write<packed_normal>();
-    for (size_t i = 0; i < _geom->num_verts(); ++i) {
-      N[i] = packed_normal(make_float3(normals[i][0], normals[i][1], normals[i][2]));
-    }
+    add_normals_towards_winding(_geom, [&](const size_t i) {
+      return make_float3(normals[i][0], normals[i][1], normals[i][2]);
+    });
   }
   else if (interpolation == HdInterpolationFaceVarying) {
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumFaceVaryings()));

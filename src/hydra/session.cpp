@@ -80,6 +80,21 @@ const std::unordered_map<string, PassType> kLpeToPass = {
     {"C<TG>A", PASS_TRANSMISSION_COLOR},
 };
 
+// Karma's per-light beauty "C.*<L.'tag'>" (Karma Render Settings LOP, per LPE tag): the light
+// group "tag", made of the lights (and emissive objects) with that LPE tag or light group.
+string LpeLightgroup(string lpe)
+{
+  lpe.erase(std::remove(lpe.begin(), lpe.end(), ' '), lpe.end());
+  const string prefix = "C.*<L.'";
+  const string suffix = "'>";
+  if (lpe.size() > prefix.size() + suffix.size() && TfStringStartsWith(lpe, prefix) &&
+      TfStringEndsWith(lpe, suffix))
+  {
+    return lpe.substr(prefix.size(), lpe.size() - prefix.size() - suffix.size());
+  }
+  return string();
+}
+
 PassType LpeToPassType(string lpe)
 {
   lpe.erase(std::remove(lpe.begin(), lpe.end(), ' '), lpe.end());
@@ -151,7 +166,7 @@ PassType AovToPassType(const HdRenderPassAovBinding &aovBinding)
 {
   const string lpe = GetLpe(aovBinding);
   if (!lpe.empty()) {
-    return LpeToPassType(lpe);
+    return LpeLightgroup(lpe).empty() ? LpeToPassType(lpe) : PASS_COMBINED;
   }
 
   const TfToken sourceName = GetSourceName(aovBinding);
@@ -981,7 +996,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     const bool includeAlbedo = !GetLpe(aovBinding).empty();
     const string lightgroup = TfStringStartsWith(sourceName, kLightgroupPrefix) ?
                                   sourceName.substr(strlen(kLightgroupPrefix)) :
-                                  string();
+                                  LpeLightgroup(GetLpe(aovBinding));
 
     // The kernel writes one buffer per pass type, so AOVs of the same type (the beauty and a
     // "C.*[LO]" LPE, for example) read the first pass of that type. Shader AOVs and light groups

@@ -144,7 +144,8 @@ The groups of all lights then add up to the beauty. Notes:
 - Lights with the same name under different parents share one group; a warning names them.
 - The warnings show on the node inside the LOP (`aovs`), not on the LOP itself.
 
-Light group images are not denoised.
+Light group images are not denoised. Lights and objects without a Light Group use their Karma LPE
+tag as their light group (see [Karma's AOVs](#karmas-aovs)).
 
 ### Split Render Product by Render Var
 
@@ -209,6 +210,7 @@ of its render vars as it can:
 | `AO` | Ambient occlusion |
 | `ray:pixelsamples` (Primary Samples) | Sample count, as Karma's number of samples per pixel |
 | The light path expressions listed above, and the beauty `C.*[LO]` | The matching Cycles light pass |
+| Per-light beauty `C.*<L.'tag'>` (Beauty > Per LPE Tag) | The light group `tag`. Lights and emissive objects without a Cycles Light Group use their Karma LPE tag (`inputs:karma:light:lpetag`, `primvars:karma:object:lpetag`) as their light group |
 | `ray:hitNg`, `ray:hitN_facing`, `ray:hitNg_facing` | Geometric normal; shading or geometric normal flipped toward the camera |
 | `ray:hitN_facingratio`, `ray:hitNg_facingratio` | Facing ratio: `abs(dot(N, I))` of the shading or geometric normal |
 | `ray:hitP_camera`, `ray:hitN_camera`, `ray:hitNg_camera` | Position (stage units) and normals in camera space, -Z forward like USD cameras |

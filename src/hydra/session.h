@@ -178,8 +178,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // max subdivision level of adaptive subdivision, offscreen dicing scale and the dicing camera
   // (camera prim path, empty for the render camera). Also Blender's Simplify Max Subdivision
   // (final renders and viewport): the highest refine level of meshes while Simplify is on, and
-  // Simplify Volume Resolution (viewport only, like Blender's), and Simplify's Camera Culling
-  // and Distance Culling (final renders, CullObjects).
+  // Simplify Volume Resolution (viewport only, like Blender's).
   struct DicingSettings {
     float rate = 1.0f;
     float previewRate = 8.0f;
@@ -190,10 +189,6 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     int simplifyLevel = 6;
     int previewSimplifyLevel = 6;
     float previewVolumeResolution = 1.0f;
-    bool useCameraCull = false;
-    bool useDistanceCull = false;
-    float cameraCullMargin = 0.1f;
-    float distanceCullMargin = 50.0f;
     bool operator==(const DicingSettings &other) const = default;
   };
   const DicingSettings &GetDicing() const
@@ -308,6 +303,26 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
                            bool cameraCull,
                            bool distanceCull);
   void CullObjects(CCL_NS::Scene *scene);
+
+  // Simplify's Camera Culling and Distance Culling settings (final renders), read by CullObjects
+  struct CullSettings {
+    bool simplify = false;
+    bool useCameraCull = false;
+    bool useDistanceCull = false;
+    float cameraCullMargin = 0.1f;
+    float distanceCullMargin = 50.0f;
+    bool operator==(const CullSettings &other) const = default;
+  };
+  // A change only restarts the render, which culls again
+  void SetCulling(const CullSettings &culling)
+  {
+    if (culling == _culling) {
+      return;
+    }
+    const SceneLock lock(this);
+    _culling = culling;
+    sceneChanged = true;
+  }
 
   void SetDicing(const DicingSettings &dicing)
   {
@@ -581,6 +596,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     bool culled = false;
   };
   std::unordered_map<CCL_NS::Object *, CullState> _cullObjects;
+  // Written and read with the scene locked
+  CullSettings _culling;
   CCL_NS::set<CCL_NS::Object *> _deletedObjects;
   CCL_NS::set<CCL_NS::Geometry *> _deletedGeometry;
   CCL_NS::set<CCL_NS::Shader *> _deletedShaders;

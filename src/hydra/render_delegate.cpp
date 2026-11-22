@@ -1867,13 +1867,18 @@ void HdCyclesDelegate::UpdateDicing()
       0, get(HdCyclesRenderSettingsTokens->simplifySubdivision, 6));
   dicing.previewVolumeResolution = std::clamp(
       get(HdCyclesRenderSettingsTokens->volumeResolution, 1.0f), 0.0f, 1.0f);
-  dicing.useCameraCull = get(HdCyclesRenderSettingsTokens->useCameraCull, false);
-  dicing.useDistanceCull = get(HdCyclesRenderSettingsTokens->useDistanceCull, false);
-  dicing.cameraCullMargin = std::max(
-      0.0f, get(HdCyclesRenderSettingsTokens->cameraCullMargin, 0.1f));
-  dicing.distanceCullMargin = std::max(
-      0.0f, get(HdCyclesRenderSettingsTokens->distanceCullMargin, 50.0f));
   _renderParam->SetDicing(dicing);
+
+  // Blender's Simplify > Culling, with Blender's defaults
+  HdCyclesSession::CullSettings culling;
+  culling.simplify = dicing.simplify;
+  culling.useCameraCull = get(HdCyclesRenderSettingsTokens->useCameraCull, false);
+  culling.useDistanceCull = get(HdCyclesRenderSettingsTokens->useDistanceCull, false);
+  culling.cameraCullMargin = std::max(
+      0.0f, get(HdCyclesRenderSettingsTokens->cameraCullMargin, 0.1f));
+  culling.distanceCullMargin = std::max(
+      0.0f, get(HdCyclesRenderSettingsTokens->distanceCullMargin, 50.0f));
+  _renderParam->SetCulling(culling);
 }
 
 bool HdCyclesDelegate::UpdateDenoiser()

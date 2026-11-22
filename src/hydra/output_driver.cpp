@@ -44,6 +44,9 @@ const TfToken kPixelSamples("ray:pixelsamples");
 const TfToken kMotionVector("ray:motionvector");
 // Karma's camera distance to the hit, from the Light Path node's Ray Length
 const TfToken kHitDist("ray:hitdist");
+// Karma's ID render vars: the ID AOVs hold the ID + 1, 0 for the background
+const TfToken kKarmaPrimId("ray:primid");
+const TfToken kKarmaObjectId("ray:objectid");
 
 /* Cycles starts camera rays on the near clip plane (kernel/camera/camera.h), so its Ray Length
  * is from there, Karma's ray:hitdist from the camera: add the distance to the near plane along
@@ -131,6 +134,16 @@ void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBindin
 {
   if (aovBinding.aovName == HdAovTokens->depth && channels == 1 && _renderParam->IsViewport()) {
     convert_depth(data, num_pixels, _renderParam->GetProjectionMatrix());
+  }
+  else if ((HdCyclesSession::GetAovSourceName(aovBinding) == kKarmaPrimId ||
+            HdCyclesSession::GetAovSourceName(aovBinding) == kKarmaObjectId) &&
+           aovBinding.renderBuffer && aovBinding.renderBuffer->GetFormat() != HdFormatInt32)
+  {
+    /* The Karma LOP writes them to float images (dataType int, format float): the ID itself and
+     * -1 for the background, as integer buffers get it (IdConversion). */
+    for (size_t i = 0; i < num_pixels * channels; ++i) {
+      data[i] = std::round(data[i]) - 1.0f;
+    }
   }
   else if (HdCyclesSession::GetAovSourceName(aovBinding) == kHitDist) {
     add_near_clip(data,

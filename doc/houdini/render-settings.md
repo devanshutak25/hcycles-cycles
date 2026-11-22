@@ -141,6 +141,8 @@ The **Denoise** toggle in the panel header turns the panel on; the other setting
 | Quality | `cycles:integrator:denoiser_quality` | High | Quality of the OpenImageDenoise denoiser, balanced and fast trade quality for speed. Choices: High (`high`), Balanced (`balanced`), Fast (`fast`). Also in the viewport display options. |
 | Start Sample | `cycles:integrator:denoise_start_sample` | 0 | Sample to start denoising the interactive render at. Also in the viewport display options. |
 | Use GPU | `cycles:integrator:denoise_use_gpu` | On | Run the denoiser on the GPU when available. Also in the viewport display options. |
+| Passes | `cycles:denoising_input_passes` | Albedo and Normal | Passes used by the denoiser to distinguish noise from shader and geometry detail in final renders, like Blender's. Choices: None (`none`), Albedo (`albedo`), Albedo and Normal (`albedo_normal`). An authored `cycles:integrator:denoiser_passes` (the Cycles bitmask) wins. |
+| Viewport Passes | `cycles:preview_denoising_input_passes` | Albedo | The same for the viewport (Blender's viewport default is Albedo). DLSS uses its own passes. Also in the viewport display options. |
 
 ### Sampling > Path Guiding
 
@@ -170,9 +172,12 @@ The **Path Guiding** toggle in the panel header turns the panel on; the other se
 
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
-| Pattern | `cycles:integrator:sampling_pattern` | Tabulated Sobol | Random sampling pattern used by the integrator. Choices: Tabulated Sobol (`tabulated_sobol`), Sobol-Burley (`sobol_burley`), Blue-Noise (pure) (`blue_noise_pure`), Blue-Noise (round) (`blue_noise_round`), Blue-Noise (first) (`blue_noise_first`). |
+| Pattern | `cycles:integrator:sampling_pattern` | Automatic | Random sampling pattern used by the integrator. Automatic, Blender's default, uses Blue-Noise (first) in the viewport and Blue-Noise (pure) for final renders. Choices: Automatic (`automatic`), Classic (Tabulated Sobol) (`tabulated_sobol`), Sobol-Burley (`sobol_burley`), Blue-Noise (pure) (`blue_noise_pure`), Blue-Noise (round) (`blue_noise_round`), Blue-Noise (first) (`blue_noise_first`). Before hdCycles 2026-11 the default was Tabulated Sobol. |
 | Seed | `cycles:integrator:seed` | 0 | Seed value for the random number generator, to get different noise patterns. |
-| Scrambling Distance | `cycles:integrator:scrambling_distance` | 1 | Reduce the randomization between pixels to improve GPU rendering performance, at the cost of possible rendering artifacts if set too low. |
+| Animated Seed | `cycles:use_animated_seed` | Off | A different seed (and noise pattern) at every frame, like Blender's: the seed is `hash_uint2(frame, seed)`, plus `hash_uint2(subframe * INT_MAX, seed)` at subframes, from the frame Houdini renders (`houdini:frame`, sent by husk and the viewport). |
+| Automatic Scrambling Distance | `cycles:auto_scrambling_distance` | Off | Scrambling Distance times 4 / sqrt(samples) (4096 for 0 samples; the adaptive min samples with Noise Threshold on), like Blender's Automatic. |
+| Viewport Scrambling | `cycles:preview_scrambling_distance` | Off | Use the scrambling distance in the viewport too (Blender's Viewport toggle). Without it the viewport renders with 1. Also in the viewport display options. |
+| Scrambling Distance | `cycles:integrator:scrambling_distance` | 1 | Reduce the randomization between pixels to improve GPU rendering performance, at the cost of possible rendering artifacts if set too low. Like in Blender, it only applies with the Classic (Tabulated Sobol) pattern, not with DLSS, and in the viewport only with Viewport Scrambling: otherwise Cycles renders with 1. |
 | Min Light Bounces | `cycles:integrator:min_bounce` | 0 | Minimum number of light bounces. Setting this higher reduces noise in the first bounces, but can also be less efficient for more complex geometry like hair. |
 | Min Transparent Bounces | `cycles:integrator:transparent_min_bounce` | 0 | Minimum number of transparent bounces. Setting this higher reduces noise in the first bounces, but can also be less efficient for more complex geometry like hair. |
 

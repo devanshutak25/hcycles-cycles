@@ -241,6 +241,11 @@ signal of 0.5). Cycles stores the degree 1 to 3
 coefficients in 8 bits, clamped to [-1, 1]. Splats without a material use Cycles' default splat
 shader (the splat's view-dependent radiance as emission); a bound material replaces it.
 
+Flat splats (2DGS style, a scale down to about 1e-9) keep their full opacity. Each splat is cut
+where its response falls below 1/255, like 3DGS (Cycles' own cut is 0.01). Scans are often
+captured close to the camera: give the camera a near clipping range below 1 (USD's default
+`clippingRange` is 1 to 1e6), or the splats nearer than 1 are cut away.
+
 With motion blur, animated splat positions blur, and so do animated scales, orientations and
 opacities (time samples, like in Karma; *untested*). They follow the Deformation Samples of the
 object. The spherical harmonics are taken at the frame.

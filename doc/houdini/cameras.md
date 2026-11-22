@@ -52,7 +52,7 @@ through a shipped OSL camera, unless it has a Cycles custom lens or panorama. CP
 other devices render the camera's projection with a warning.
 - Karma Physical Lens (`kma_physicallens`, as Lens Material or Lens Shader VOP): OpenCV distortion,
   curvature, tilt, shift, tint, exposure and vignetting (`hdcycles_physical_lens.osl`).
-- Karma Room Lens (`kma_roomlens` Lens Shader VOP, `hdcycles_room_lens.osl`): the packed room map
+- Karma Room Lens (`kma_roomlens`, as Lens Material or Lens Shader VOP, `hdcycles_room_lens.osl`): the packed room map
   that Karma Room Map reads, in Bake Box mode (the 5 walls of the box in a 3 x 3 grid, seen from
   the camera with each ray starting at the box) and Bake Slice mode (4 depth ranges in the corner
   tiles), with each ray clipped like Karma's (the clip range output above). Matches Karma CPU

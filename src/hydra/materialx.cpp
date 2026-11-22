@@ -289,6 +289,8 @@ class Translator {
            Val>
       _curvature;
   std::set<std::string> _warned;
+  /* Outputs of `surface` nodes without a BSDF or EDF (only their opacity, if any). */
+  std::set<const ShaderOutput *> _emptySurfaces;
   /* Interior volume closure of the surface, see interiorVolume. */
   Val _interior;
 
@@ -3500,10 +3502,11 @@ class Translator {
       return input("volumeshader");
     }
     /* Inside material node graphs (LamaSurface): the back surface on back faces, like
-     * thin_surface. Presence is in each side's surface opacity. */
+     * thin_surface. Presence is in each side's surface opacity. A back surface without a BSDF
+     * (materialBack not connected) uses the front on both sides, as Karma and RenderMan do. */
     if (category == "surfacematerial") {
       const Val front = input("surfaceshader"), back = input("backsurfaceshader");
-      if (back.kind == Kind::None) {
+      if (back.kind == Kind::None || !back.out || _emptySurfaces.count(back.out)) {
         return front;
       }
       return Mix(Kind::Closure, Of(Out(Create("geometry"), "Backfacing"), Kind::Float), front,
@@ -3583,7 +3586,12 @@ class Translator {
       _thin |= !IsZero(input("thin_walled"));
       const Val bsdf = input("bsdf");
       _thin = thin;
-      return Opacity(AddClosures(bsdf, input("edf")), input("opacity"));
+      const Val closure = AddClosures(bsdf, input("edf"));
+      const Val result = Opacity(closure, input("opacity"));
+      if (!closure.out && result.out) {
+        _emptySurfaces.insert(result.out);
+      }
+      return result;
     }
     if (category == "thin_surface") {
       const bool thin = _thin;

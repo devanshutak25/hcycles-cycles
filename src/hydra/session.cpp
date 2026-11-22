@@ -82,9 +82,17 @@ const std::unordered_map<string, PassType> kLpeToPass = {
 
 // Karma's per-light beauty "C.*<L.'tag'>" (Karma Render Settings LOP, per LPE tag): the light
 // group "tag", made of the lights (and emissive objects) with that LPE tag or light group.
-string LpeLightgroup(string lpe)
+string LpeLightgroup(const string &authored)
 {
-  lpe.erase(std::remove(lpe.begin(), lpe.end(), ' '), lpe.end());
+  /* Spaces only outside the quoted tag, which keeps them (tag "key light"). */
+  string lpe;
+  bool quoted = false;
+  for (const char c : authored) {
+    quoted ^= c == '\'';
+    if (c != ' ' || quoted) {
+      lpe += c;
+    }
+  }
   const string prefix = "C.*<L.'";
   const string suffix = "'>";
   if (lpe.size() > prefix.size() + suffix.size() && TfStringStartsWith(lpe, prefix) &&

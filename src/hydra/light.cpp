@@ -351,6 +351,24 @@ float3 ApplyLightFilterColor(float3 light, const std::vector<HdCyclesLightFilter
   return light;
 }
 
+/* The colorSpace metadata of a light's texture:file, which UsdImaging passes with the parameters
+ * of the light's shader network, as for the asset inputs of materials. Empty when not authored. */
+static std::string LightTextureColorSpace(const HdContainerDataSourceHandle &primDs)
+{
+  const HdMaterialNetworkSchema network = HdMaterialSchema::GetFromParent(primDs)
+                                              .GetMaterialNetwork(TfTokenVector{_tokens->kma});
+  const HdTokenDataSourceHandle nodePath =
+      network.GetTerminals().Get(HdMaterialTerminalTokens->light).GetUpstreamNodePath();
+  const HdMaterialNodeParameterContainerSchema params =
+      network.GetNodes().Get(nodePath ? nodePath->GetTypedValue(0.0f) : TfToken()).GetParameters();
+  for (const TfToken &name : {TfToken("inputs:texture:file"), HdLightTokens->textureFile}) {
+    if (const HdTokenDataSourceHandle ds = params.Get(name).GetColorSpace()) {
+      return ds->GetTypedValue(0.0f).GetString();
+    }
+  }
+  return std::string();
+}
+
 /* A material bound to the light (Assign Material) with a Cycles network, empty for none. Others
  * are skipped, so a material assigned to the whole stage does not become the world. */
 static std::string BoundWorldMaterial(HdSceneDelegate *sceneDelegate,
@@ -615,6 +633,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     }
     _light->set_is_enabled(visible);
 
+    _textureColorSpace = LightTextureColorSpace(primDs);
     PopulateShaderGraph(lightDs, renderParam);
   }
   /* Need to update shader graph when transform changes in case transform was baked into it */
@@ -1268,9 +1287,10 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
 
           textureNode = graph->create_node<EnvironmentTextureNode>();
           static_cast<EnvironmentTextureNode *>(textureNode)->set_filename(ustring(filename));
-          /* In the file's color space (8-bit sRGB), as in Karma; image nodes start with scene
-           * linear. */
-          static_cast<EnvironmentTextureNode *>(textureNode)->set_colorspace(u_colorspace_auto);
+          /* In the file's color space (its colorSpace metadata, else 8-bit sRGB), as in Karma;
+           * image nodes start with scene linear. */
+          static_cast<EnvironmentTextureNode *>(textureNode)
+              ->set_colorspace(UsdImageColorSpace(_textureColorSpace));
 
           graph->connect(coordNode->output("Object"), textureNode->input("Vector"));
 
@@ -1291,7 +1311,8 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
 
           textureNode = graph->create_node<ImageTextureNode>();
           static_cast<ImageTextureNode *>(textureNode)->set_filename(ustring(filename));
-          static_cast<ImageTextureNode *>(textureNode)->set_colorspace(u_colorspace_auto);
+          static_cast<ImageTextureNode *>(textureNode)
+              ->set_colorspace(UsdImageColorSpace(_textureColorSpace));
           graph->connect(mappingNode->output("Vector"), textureNode->input("Vector"));
         }
 

@@ -190,6 +190,13 @@ inline int KarmaDielectricPriority(const int priority)
   return std::max(1, 1000 - priority);
 }
 
+/* Cycles color space of an image from its USD color space (colorSpace metadata, UsdUVTexture's
+ * sourceColorSpace): empty, "auto" and "sRGB" are automatic detection, which reads 8-bit images
+ * as sRGB, "raw" is data, other names are OCIO color spaces.
+ * shortcut: a float image marked "sRGB" is read as linear; map "sRGB" to the color space of the
+ * OCIO config when assets need it. */
+CCL_NS::ustring UsdImageColorSpace(const std::string &colorSpace);
+
 /* Karma's Velocity Blur (karma:object:vblur, karma:object:instance_vblur): 0 none, 1 velocity,
  * 2 acceleration blur, from the menu index (geometry settings) or its label (render settings);
  * -1 when empty or unknown. */

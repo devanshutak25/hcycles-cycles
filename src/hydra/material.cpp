@@ -30,6 +30,7 @@
 #include "util/md5.h"
 #include "util/path.h"
 #include "util/string.h"
+#include "util/time.h"
 
 #include <pxr/base/js/json.h>
 #include <pxr/base/tf/getenv.h>
@@ -1686,14 +1687,19 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
      * most of a second) to edit an existing material: like Blender's viewport sync, which skips
      * while the scene is locked, it asks for this material's sync again (SendResync, after this
      * sync) and leaves the dirty bits. Batch renders and the first sync (geometry binds _shader)
-     * wait. */
+     * wait, and so does an edit deferred for 0.5 s already (no endless retries). */
     const bool tryLock = !session->session->params.background && _shader &&
-                         session->IsResyncEnabled();
+                         session->IsResyncEnabled() &&
+                         (_deferredSince == 0.0 || time_dt() - _deferredSince < 0.5);
     const SceneLock lock(renderParam, tryLock);
     if (!lock.OwnsLock()) {
+      if (_deferredSince == 0.0) {
+        _deferredSince = time_dt();
+      }
       session->RequestMaterialResync(id.GetString());
       return;
     }
+    _deferredSince = 0.0;
 
     /* HD_CYCLES_TIMING_MATERIALS: print the translation time of each material sync. */
     static const bool printTiming = TfGetenvBool("HD_CYCLES_TIMING_MATERIALS", false);

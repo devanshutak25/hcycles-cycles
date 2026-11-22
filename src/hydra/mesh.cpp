@@ -356,6 +356,11 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
   }
   AttributeSet &attributes = (subdivision) ? _geom->subd_attributes : _geom->attributes;
   SetPositions(attributes.add(ATTR_STD_POSITION), primvars, points, numPoints);
+
+  /* New points make the undisplaced copy stale. It lives on the (tessellated) mesh attributes
+   * for subdivision meshes too. */
+  _geom->attributes.remove(ATTR_STD_POSITION_UNDISPLACED);
+  _geom->attributes.remove(ATTR_STD_NORMAL_UNDISPLACED);
 }
 
 void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)

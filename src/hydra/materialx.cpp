@@ -1554,6 +1554,11 @@ class Translator {
       if (note == "ray:hitN") {
         return Geometry("Normal");
       }
+      /* Karma Ray Import 1.0 (pyro anisotropy roughness and shadow density). */
+      if (note == "ray:level" || note == "ray:isshadowray") {
+        return Of(Out(Create("light_path"), note == "ray:level" ? "Ray Depth" : "Is Shadow Ray"),
+                  Kind::Float);
+      }
       /* Karma's legacy AOV node (kma_aov 1.0) passes its input through. */
       if (TfStringStartsWith(note, "aov:")) {
         OutputAov(note.substr(4), input("in"));

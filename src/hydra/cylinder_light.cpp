@@ -103,8 +103,8 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
                                   0.0f);
 
     /* The tube: kSegments quads around the X axis, outward normals. Moves only change the
-     * object transform. */
-    if (*dirtyBits & DirtyBits::DirtyParams) {
+     * object transform, unless a static BVH (final renders) moved the tube to world space. */
+    if ((*dirtyBits & DirtyBits::DirtyParams) || _mesh->transform_applied) {
       _mesh->clear(true);
       _mesh->resize_mesh(2 * kSegments, 2 * kSegments);
       packed_float3 *P = _mesh->attributes.add(ATTR_STD_POSITION)->data_for_write<packed_float3>();

@@ -210,12 +210,19 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   }
   void SetBake(const BakeSettings &bake)
   {
+    bool bakingChanged;
     {
       const std::lock_guard<std::mutex> lock(_bakeMutex);
       if (bake == _bake) {
         return;
       }
+      bakingChanged = bake.object.empty() != _bake.object.empty();
       _bake = bake;
+    }
+    if (bakingChanged) {
+      /* UpdateScene() makes the background transparent while baking. */
+      const SceneLock lock(this);
+      lightsChanged = true;
     }
     bakeChanged = true;
     RequestResync(false, true);

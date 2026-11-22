@@ -22,7 +22,6 @@
 #include "scene/shader.h"
 // After shader.h, so that Background::set_shader uses the correct set()
 #include "scene/background.h"
-#include "scene/integrator.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "scene/shader_nodes_mx.h"
@@ -1258,7 +1257,7 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
  * Karma Material Properties. Unset settings get the Cycles defaults, which are Blender's, except
  * that the displacement of non-Cycles networks (MaterialX, UsdPreviewSurface) displaces the
  * surface as in Karma (with bump mapping for details finer than the dicing). */
-static void ApplyMaterialSettings(Scene *scene,
+static void ApplyMaterialSettings(HdCyclesSession *session,
                                   Shader *shader,
                                   const SdfPath &id,
                                   const HdMaterialNetworkSchema &network,
@@ -1281,17 +1280,15 @@ static void ApplyMaterialSettings(Scene *scene,
                                                 config.Get(TfToken(string("cycles:") + name)) :
                                                 nullptr;
     const auto karmaIt = karma.find(name);
+    if (socket->name == "volume_stack_priority") {
+      /* Dielectrics without a Karma priority take Karma's default, see UpdateObjectSettings(). */
+      session->SetKarmaDielectricPriority(id, !value && karmaIt != karma.end());
+    }
     if (value) {
       SetNodeValue(shader, *socket, value->GetValue(0.0f));
     }
     else if (karmaIt != karma.end()) {
       SetNodeValue(shader, *socket, karmaIt->second);
-      if (socket->name == "volume_stack_priority") {
-        /* Dielectrics without a Karma priority take Karma's default, see UpdateObjectSettings().
-         * shortcut: sticky, stays on when the Karma priorities are removed in IPR until a new
-         * scene. */
-        scene->integrator->set_dielectric_default_priority(KarmaDielectricPriority(0));
-      }
     }
     else if (!cyclesNetwork && socket->name == "displacement_method") {
       shader->set_displacement_method(DISPLACE_BOTH);
@@ -1666,7 +1663,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
 
     const AttributeRequestSet attributes = _shader->attributes;
     /* Before the graph: set_graph() hashes the displacement for the displacement method. */
-    ApplyMaterialSettings(lock.scene,
+    ApplyMaterialSettings(static_cast<HdCyclesSession *>(renderParam),
                           _shader,
                           id,
                           network,
@@ -2329,6 +2326,7 @@ void HdCyclesMaterial::Finalize(HdRenderParam *renderParam)
 
   /* The world material of a dome light: UpdateScene() picks the light's own shader again. */
   session->ReleaseWorldShader(_shader);
+  session->SetKarmaDielectricPriority(GetId(), false);
   /* Materials rendered as this override material go back to their own. */
   if (session->GetMaterialOverride() == GetId().GetString()) {
     session->RequestResync(true, false);

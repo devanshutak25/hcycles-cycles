@@ -346,8 +346,6 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
   const VtVec3fArray &points = value.UncheckedGet<VtVec3fArray>();
   const size_t numPoints = _topology.GetNumPoints();
 
-  TF_VERIFY(points.size() >= numPoints);
-
   const bool subdivision = _geom->get_subdivision_type() != Mesh::SUBDIVISION_NONE;
   if (subdivision) {
     /* Drop the previous tessellation, like the topology update: Mesh::tessellate takes every
@@ -355,7 +353,16 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
     _geom->clear_tessellation();
   }
   AttributeSet &attributes = (subdivision) ? _geom->subd_attributes : _geom->attributes;
-  SetPositions(attributes.add(ATTR_STD_POSITION), primvars, points, numPoints);
+  Attribute *attr_P = attributes.add(ATTR_STD_POSITION);
+  if (points.size() < numPoints) {
+    TF_WARN("Not enough points for %s", GetId().GetText());
+    /* The positions are already allocated and not initialized: collapse the mesh. */
+    std::fill_n(attr_P->data_for_write<packed_float3>(), numPoints, packed_float3(zero_float3()));
+    _geom->tag_position_modified();
+  }
+  else {
+    SetPositions(attr_P, primvars, points, numPoints);
+  }
 
   /* New points make the undisplaced copy stale. It lives on the (tessellated) mesh attributes
    * for subdivision meshes too. */
@@ -444,9 +451,20 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
 
   const auto &normals = value.UncheckedGet<VtVec3fArray>();
 
+  /* A value USD could not read arrives as an empty array of the right type. */
+  size_t expected = 0;
   if (interpolation == HdInterpolationConstant) {
-    TF_VERIFY(normals.size() == 1);
+    expected = 1;
+  }
+  else if (interpolation == HdInterpolationVertex || interpolation == HdInterpolationVarying) {
+    expected = _geom->num_verts();
+  }
+  if (normals.size() < expected) {
+    TF_WARN("Not enough normals for %s", GetId().GetText());
+    return;
+  }
 
+  if (interpolation == HdInterpolationConstant) {
     const float3 constantNormal = make_float3(normals[0][0], normals[0][1], normals[0][2]);
     add_normals_towards_winding(_geom, [&](const size_t) { return constantNormal; });
   }
@@ -455,9 +473,6 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
     /* Nothing more to do, face normals are computed on demand in the kernel. */
   }
   else if (interpolation == HdInterpolationVertex || interpolation == HdInterpolationVarying) {
-    TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumPoints()) &&
-              static_cast<size_t>(_topology.GetNumPoints()) == _geom->num_verts());
-
     add_normals_towards_winding(_geom, [&](const size_t i) {
       return make_float3(normals[i][0], normals[i][1], normals[i][2]);
     });

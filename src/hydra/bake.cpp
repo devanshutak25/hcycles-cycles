@@ -798,10 +798,16 @@ std::vector<BakeShift> ParseBakeShifts(const std::string &imageFilters)
     {
       shift.premultiplied = it->second.GetBool();
     }
-    if (const auto it = args.find("aovs"); it != args.end() && it->second.IsArray()) {
-      for (const JsValue &aov : it->second.GetJsArray()) {
-        if (aov.IsString()) {
-          shift.aovs.push_back(aov.GetString());
+    if (const auto it = args.find("aovs"); it != args.end()) {
+      shift.hasAovs = true;
+      if (it->second.IsString()) {
+        shift.aovs.push_back(it->second.GetString());
+      }
+      else if (it->second.IsArray()) {
+        for (const JsValue &aov : it->second.GetJsArray()) {
+          if (aov.IsString()) {
+            shift.aovs.push_back(aov.GetString());
+          }
         }
       }
     }
@@ -812,6 +818,7 @@ std::vector<BakeShift> ParseBakeShifts(const std::string &imageFilters)
 
 void ApplyBakeShifts(const std::vector<BakeShift> &shifts,
                      const std::string &aov,
+                     const bool isCryptomatte,
                      float *pixels,
                      const size_t numPixels,
                      const int channels)
@@ -820,8 +827,8 @@ void ApplyBakeShifts(const std::vector<BakeShift> &shifts,
     return;
   }
   for (const BakeShift &shift : shifts) {
-    if (!shift.aovs.empty() &&
-        std::find(shift.aovs.begin(), shift.aovs.end(), aov) == shift.aovs.end())
+    if (shift.hasAovs ? std::find(shift.aovs.begin(), shift.aovs.end(), aov) == shift.aovs.end() :
+                        isCryptomatte)
     {
       continue;
     }

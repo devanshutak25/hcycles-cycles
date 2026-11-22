@@ -1392,6 +1392,10 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   /* Authored or unset: no longer from Karma (unset gets Karma's value again at the end). */
   _karmaFallbacks.erase(key);
+  /* Simplify also gates the Max Subdivision of meshes, which needs no new session. */
+  if (key == HdCyclesRenderSettingsTokens->useSimplify) {
+    UpdateDicing();
+  }
   if (IsSessionSetting(key)) {
     /* A thread count limits TBB in the whole process, which hangs Houdini with one thread: keep
      * the count the session was created with (all threads, unless husk set it). */
@@ -1504,28 +1508,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
            key == HdCyclesRenderSettingsTokens->previewDicingRate ||
            key == HdCyclesRenderSettingsTokens->maxSubdivisions ||
            key == HdCyclesRenderSettingsTokens->offscreenDicingScale ||
-           key == HdCyclesRenderSettingsTokens->dicingCamera)
+           key == HdCyclesRenderSettingsTokens->dicingCamera ||
+           key == HdCyclesRenderSettingsTokens->simplifySubdivision ||
+           key == HdCyclesRenderSettingsTokens->simplifySubdivisionRender)
   {
-    // Blender's Subdivision panel, with Blender's defaults and limits
-    const auto get = [&](const TfToken &setting, const auto fallback) {
-      const auto it = _settingsMap.find(setting);
-      return it == _settingsMap.end() ?
-                 fallback :
-                 VtValue::Cast<decltype(fallback)>(it->second).GetWithDefault(fallback);
-    };
-    HdCyclesSession::DicingSettings dicing;
-    dicing.rate = std::max(0.1f, get(HdCyclesRenderSettingsTokens->dicingRate, 1.0f));
-    dicing.previewRate = std::max(0.1f,
-                                  get(HdCyclesRenderSettingsTokens->previewDicingRate, 8.0f));
-    dicing.maxLevel = std::clamp(get(HdCyclesRenderSettingsTokens->maxSubdivisions, 12), 0, 16);
-    dicing.offscreenScale = std::max(
-        1.0f, get(HdCyclesRenderSettingsTokens->offscreenDicingScale, 4.0f));
-    if (const auto it = _settingsMap.find(HdCyclesRenderSettingsTokens->dicingCamera);
-        it != _settingsMap.end())
-    {
-      dicing.camera = GetStringSetting(it->second, "");
-    }
-    _renderParam->SetDicing(dicing);
+    UpdateDicing();
   }
   else if (key == HdCyclesRenderSettingsTokens->samplingPattern ||
            key == HdCyclesRenderSettingsTokens->scramblingDistance ||
@@ -1771,6 +1758,34 @@ void HdCyclesDelegate::ApplyKarmaFallbacks(const TfToken &key)
       _karmaFallbacks.insert(fallback.cycles);
     }
   }
+}
+
+void HdCyclesDelegate::UpdateDicing()
+{
+  // Blender's Subdivision panel and Simplify, with Blender's defaults and limits
+  const auto get = [&](const TfToken &setting, const auto fallback) {
+    const auto it = _settingsMap.find(setting);
+    return it == _settingsMap.end() ?
+               fallback :
+               VtValue::Cast<decltype(fallback)>(it->second).GetWithDefault(fallback);
+  };
+  HdCyclesSession::DicingSettings dicing;
+  dicing.rate = std::max(0.1f, get(HdCyclesRenderSettingsTokens->dicingRate, 1.0f));
+  dicing.previewRate = std::max(0.1f, get(HdCyclesRenderSettingsTokens->previewDicingRate, 8.0f));
+  dicing.maxLevel = std::clamp(get(HdCyclesRenderSettingsTokens->maxSubdivisions, 12), 0, 16);
+  dicing.offscreenScale = std::max(1.0f,
+                                   get(HdCyclesRenderSettingsTokens->offscreenDicingScale, 4.0f));
+  if (const auto it = _settingsMap.find(HdCyclesRenderSettingsTokens->dicingCamera);
+      it != _settingsMap.end())
+  {
+    dicing.camera = GetStringSetting(it->second, "");
+  }
+  dicing.simplify = get(HdCyclesRenderSettingsTokens->useSimplify, false);
+  dicing.simplifyLevel = std::max(
+      0, get(HdCyclesRenderSettingsTokens->simplifySubdivisionRender, 6));
+  dicing.previewSimplifyLevel = std::max(
+      0, get(HdCyclesRenderSettingsTokens->simplifySubdivision, 6));
+  _renderParam->SetDicing(dicing);
 }
 
 bool HdCyclesDelegate::UpdateDenoiser()

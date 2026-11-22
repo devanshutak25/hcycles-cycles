@@ -115,6 +115,11 @@ SESSION_SETTINGS = {
     "cycles:simplify_subdivision_render": {"type": "int", "default": 6},
     # Blender's Simplify Volume Resolution (viewport only)
     "cycles:volume_resolution": {"type": "float", "default": 1.0},
+    # Blender's Simplify Culling (final renders)
+    "cycles:use_camera_cull": {"type": "boolean", "default": False},
+    "cycles:camera_cull_margin": {"type": "float", "default": 0.1},
+    "cycles:use_distance_cull": {"type": "boolean", "default": False},
+    "cycles:distance_cull_margin": {"type": "float", "default": 50.0},
     "cycles:bvh_time_steps": {"type": "int", "default": 0},
     "cycles:use_curves_bvh": {"type": "boolean", "default": True},
     # Blender's Subdivision panel, for objects with Adaptive Subdivision
@@ -615,6 +620,27 @@ LAYOUT = [
           "Limit the size of image textures, for less memory use, also without Simplify (unlike "
           "Blender). Changing it restarts the render.",
           viewport=True),
+        P("Culling", [
+            S("cycles:use_camera_cull", "Camera Culling",
+              "Hide objects outside the camera view (their bounding box), in final renders with "
+              "Simplify, for objects with Use Camera Cull on (Cycles object settings). Culled "
+              "objects also vanish from reflections and shadows, like in Blender. Perspective "
+              "and orthographic cameras only.",
+              disablewhen="{ cycles:use_simplify == 0 }"),
+            S("cycles:camera_cull_margin", "Camera Cull Margin",
+              "Margin around the camera view, as a fraction of the frame.",
+              range=(0, 5, True, True),
+              disablewhen="{ cycles:use_simplify == 0 } { cycles:use_camera_cull == 0 }"),
+            S("cycles:use_distance_cull", "Distance Culling",
+              "Hide objects further from the camera than the distance (scene units), in final "
+              "renders with Simplify, for objects with Use Distance Cull on. With Camera "
+              "Culling too, only objects both outside the view and far away are culled.",
+              disablewhen="{ cycles:use_simplify == 0 }"),
+            S("cycles:distance_cull_margin", "Cull Distance",
+              "Cull objects further away from the camera than this distance (0 is off).",
+              range=(0, 1000, True, False),
+              disablewhen="{ cycles:use_simplify == 0 } { cycles:use_distance_cull == 0 }"),
+        ]),
     ]),
     P("Motion Blur", [
         S("cycles:integrator:motion_blur", "Motion Blur",
@@ -837,6 +863,8 @@ GEOMETRY_SETTINGS = {
     "primvars:cycles:object:visible_raycast": {"type": "boolean", "default": True},
     "primvars:cycles:object:is_shadow_catcher": {"type": "boolean", "default": False},
     "primvars:cycles:object:use_holdout": {"type": "boolean", "default": False},
+    "primvars:cycles:object:use_camera_cull": {"type": "boolean", "default": False},
+    "primvars:cycles:object:use_distance_cull": {"type": "boolean", "default": False},
     "primvars:cycles:object:is_caustics_caster": {"type": "boolean", "default": False},
     "primvars:cycles:object:is_caustics_receiver": {"type": "boolean", "default": False},
     "primvars:cycles:object:shadow_terminator_geometry_offset": {"type": "float",
@@ -921,6 +949,14 @@ GEOMETRY_LAYOUT = [
             S("primvars:cycles:object:use_holdout", "Holdout",
               "Render a hole in the image with transparent alpha instead of the object."),
         ], open=True),
+        P("Culling", [
+            S("primvars:cycles:object:use_camera_cull", "Use Camera Cull",
+              "Allow this object and its instances to be culled by camera space culling "
+              "(Simplify > Culling, final renders)."),
+            S("primvars:cycles:object:use_distance_cull", "Use Distance Cull",
+              "Allow this object and its instances to be culled by distance from camera "
+              "(Simplify > Culling, final renders)."),
+        ]),
         P("Caustics", [
             S("primvars:cycles:object:is_caustics_caster", "Cast Shadow Caustics",
               "With Manifold Next Event Estimation, cast shadow caustics from refractive "

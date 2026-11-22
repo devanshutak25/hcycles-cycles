@@ -29,9 +29,16 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
   HdCyclesVolumeLoader(const std::string &filePath,
                        const std::string &gridName,
                        const bool houdiniField,
-                       const int fieldIndex)
-      : VDBImageLoader(gridName)
+                       const int fieldIndex,
+                       const float clipping,
+                       const int precision)
+      : VDBImageLoader(gridName, clipping)
   {
+#  ifdef WITH_NANOVDB
+    this->precision = precision;
+#  else
+    (void)precision;
+#  endif
     /* Disable delay loading and file copying, this has poor performance on network drives. */
     const bool delay_load = false;
 #  ifdef WITH_HOUDINI_VOLUMES
@@ -67,6 +74,18 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
     catch (...) {
       LOG_ERROR << "Error loading OpenVDB file: Unknown error";
     }
+  }
+
+  /* The same grid (Houdini's cached volumes) with another clipping or precision is another
+   * image. */
+  bool equals(const ImageLoader &other) const override
+  {
+    const HdCyclesVolumeLoader &loader = static_cast<const HdCyclesVolumeLoader &>(other);
+    return VDBImageLoader::equals(other) && clipping == loader.clipping
+#  ifdef WITH_NANOVDB
+           && precision == loader.precision
+#  endif
+        ;
   }
 };
 #endif
@@ -104,29 +123,22 @@ void HdCyclesField::Sync(HdSceneDelegate *sceneDelegate,
       filename = assetPath.GetAssetPath();
     }
 
-    if (!filename.empty()) {
-      TfToken fieldName;
-      if (auto ds = schema.GetFieldName()) {
-        fieldName = ds->GetTypedValue(0.0f);
-      }
-
-      int fieldIndex = -1;
-      if (auto ds = schema.GetFieldIndex()) {
-        fieldIndex = ds->GetTypedValue(0.0f);
-      }
-
-      if (!fieldName.IsEmpty()) {
-        unique_ptr<ImageLoader> loader = make_unique<HdCyclesVolumeLoader>(
-            filename, fieldName.GetString(), _houdiniField, fieldIndex);
-
-        const SceneLock lock(renderParam);
-
-        ImageParams params;
-        params.frame = 0.0f;
-
-        _handle = lock.scene->image_manager->add_image(std::move(loader), params, false);
-      }
+    TfToken fieldName;
+    if (auto ds = schema.GetFieldName()) {
+      fieldName = ds->GetTypedValue(0.0f);
     }
+
+    int fieldIndex = -1;
+    if (auto ds = schema.GetFieldIndex()) {
+      fieldIndex = ds->GetTypedValue(0.0f);
+    }
+
+    /* The volumes reading the field load it again (GetImageHandle). */
+    const SceneLock lock(renderParam);
+    _handles.clear();
+    _filename = fieldName.IsEmpty() ? std::string() : filename;
+    _gridName = fieldName.GetString();
+    _fieldIndex = fieldIndex;
   }
 #else
   (void)sceneDelegate;
@@ -134,6 +146,31 @@ void HdCyclesField::Sync(HdSceneDelegate *sceneDelegate,
 #endif
 
   *dirtyBits = DirtyBits::Clean;
+}
+
+ImageHandle HdCyclesField::GetImageHandle(Scene *scene, const float clipping, const int precision)
+{
+#ifdef WITH_OPENVDB
+  if (_filename.empty()) {
+    return ImageHandle();
+  }
+  ImageHandle &handle = _handles[{clipping, precision}];
+  if (handle.empty()) {
+    ImageParams params;
+    params.frame = 0.0f;
+    handle = scene->image_manager->add_image(
+        make_unique<HdCyclesVolumeLoader>(
+            _filename, _gridName, _houdiniField, _fieldIndex, clipping, precision),
+        params,
+        false);
+  }
+  return handle;
+#else
+  (void)scene;
+  (void)clipping;
+  (void)precision;
+  return ImageHandle();
+#endif
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

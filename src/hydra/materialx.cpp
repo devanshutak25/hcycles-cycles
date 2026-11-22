@@ -3496,6 +3496,16 @@ class Translator {
     if (category == "volumematerial") {
       return input("volumeshader");
     }
+    /* Inside material node graphs (LamaSurface): the back surface on back faces, like
+     * thin_surface. Presence is in each side's surface opacity. */
+    if (category == "surfacematerial") {
+      const Val front = input("surfaceshader"), back = input("backsurfaceshader");
+      if (back.kind == Kind::None) {
+        return front;
+      }
+      return Mix(Kind::Closure, Of(Out(Create("geometry"), "Backfacing"), Kind::Float), front,
+                 back);
+    }
     if (category == "layer") {
       /* MaterialX's GLSL layer: the base is weighted by the throughput of the top. A reflection
        * over the transmission of the same Fresnel interface adds, the transmission already
@@ -4568,6 +4578,12 @@ mx::NodePtr FindTerminalNode(const mx::DocumentPtr &doc, const std::string &name
     return node;
   }
   for (const mx::NodePtr &material : doc->getMaterialNodes()) {
+    /* A material-typed shader (LamaSurface) is what the wrapper connects, not the wrapper. */
+    if (material->getCategory() != "surfacematerial" &&
+        material->getCategory() != "volumematerial")
+    {
+      continue;
+    }
     for (const mx::InputPtr &input : material->getInputs()) {
       if (mx::NodePtr node = input->getConnectedNode()) {
         return node;

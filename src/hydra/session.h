@@ -8,6 +8,7 @@
 #include "hydra/bake.h"
 #include "hydra/config.h"
 #include "scene/pass.h"
+#include "util/boundbox.h"
 #include "util/set.h"
 #include "util/thread.h"
 #include "util/transform.h"
@@ -596,6 +597,15 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     bool culled = false;
   };
   std::unordered_map<CCL_NS::Object *, CullState> _cullObjects;
+  // Bounds of the geometry of culled objects, settled once computed from device updated points
+  struct CullBounds {
+    CCL_NS::BoundBox box = CCL_NS::BoundBox(CCL_NS::BoundBox::empty);
+    bool transformApplied = false;
+    bool settled = false;
+    uint64_t pass = 0;
+  };
+  std::unordered_map<const CCL_NS::Geometry *, CullBounds> _cullBounds;
+  uint64_t _cullPass = 0;
   // Written and read with the scene locked
   CullSettings _culling;
   CCL_NS::set<CCL_NS::Object *> _deletedObjects;

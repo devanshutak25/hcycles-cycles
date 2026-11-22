@@ -368,6 +368,7 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
   _deletedGeometry.clear();
   _deletedShaders.clear();
   _cullObjects.clear();
+  _cullBounds.clear();
   delete session;
   CreateSession(params, scene_params);
 }
@@ -466,20 +467,30 @@ void HdCyclesSession::CullObjects(Scene *scene)
     }
   }
 
-  /* Bounds are computed at the device update, after this: compute them once per geometry. */
-  std::unordered_map<Geometry *, BoundBox> bounds;
+  /* Once per geometry in this call, also for instances of geometry that is not settled. */
+  ++_cullPass;
   for (auto &[object, state] : _cullObjects) {
     const bool useCamera = sceneCamera && state.camera;
     const bool useDistance = sceneDistance && state.distance;
     bool culled = false;
     Geometry *const geom = object->get_geometry();
     if ((useCamera || useDistance) && geom) {
-      auto [it, inserted] = bounds.try_emplace(geom, BoundBox::empty);
-      if (inserted) {
+      /* Bounds are computed at the device update, after this: compute them here, again until
+       * they come from device updated points (volume meshes, displacement and static transforms
+       * change them there), then while the geometry is unchanged. */
+      auto [it, inserted] = _cullBounds.try_emplace(geom);
+      CullBounds &cached = it->second;
+      if (cached.pass != _cullPass &&
+          (inserted || !cached.settled || geom->is_modified() ||
+           cached.transformApplied != geom->transform_applied))
+      {
+        cached.pass = _cullPass;
         geom->compute_bounds();
-        it->second = geom->bounds;
+        cached.box = geom->bounds;
+        cached.transformApplied = geom->transform_applied;
+        cached.settled = !geom->is_modified() && cached.box.valid();
       }
-      const BoundBox &box = it->second;
+      const BoundBox &box = cached.box;
       /* Geometry without bounds yet (volumes build their mesh at the device update) is kept. */
       if (box.valid()) {
         float3 bb[8];
@@ -509,6 +520,7 @@ void HdCyclesSession::CullObjects(Scene *scene)
 
 void HdCyclesSession::DeleteNode(Geometry *node)
 {
+  _cullBounds.erase(node);
   _deletedGeometry.insert(node);
 }
 

@@ -49,6 +49,7 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {TfToken("ray:hitN"), PASS_NORMAL},
     {TfToken("ray:primid"), PASS_AOV_VALUE},
     {TfToken("st"), PASS_UV},
+    {TfToken("ray:pixelsamples"), PASS_SAMPLE_COUNT},
     {TfToken("AO"), PASS_AO},
     // Karma Texture Baker's normals (world, tangent space) and position
     {TfToken("N"), PASS_NORMAL},

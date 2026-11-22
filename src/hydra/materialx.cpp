@@ -2216,6 +2216,59 @@ class Translator {
       }
       return result;
     }
+    if (category == "kma_rayimport") {
+      /* Karma Ray Import 2.0: the ray values Cycles has, mapped like the geometry AOVs
+       * (material.cpp). */
+      std::string name = input("name").str;
+      if (TfStringStartsWith(name, "ray:")) {
+        name = name.substr(4);
+      }
+      const auto lightPath = [&](const char *out) {
+        return Of(Out(Create("light_path"), out), Kind::Float);
+      };
+      if (name == "level" || name == "isshadowray" || name == "hitdist") {
+        return lightPath(name == "level" ? "Ray Depth" :
+                         name == "hitdist" ? "Ray Length" :
+                                             "Is Shadow Ray");
+      }
+      if (name == "direction") {
+        return Scale(Geometry("Incoming"), Const(-1.0f));
+      }
+      ShaderNode *geometry = Create("geometry");
+      const auto geom = [&](const char *out) { return Of(Out(geometry, out), Kind::Vec3); };
+      if (name == "backface") {
+        return Of(Out(geometry, "Backfacing"), Kind::Float);
+      }
+      const bool camera = TfStringEndsWith(name, "_camera");
+      const std::string base = camera ? name.substr(0, name.size() - 7) : name;
+      Val v;
+      if (base == "hitP") {
+        v = geom("Position");
+      }
+      else if (base == "hitN" || base == "hitNg" || base == "hitN_facing" ||
+               base == "hitNg_facing" || base == "hitN_facingratio" ||
+               base == "hitNg_facingratio")
+      {
+        const Val normal = geom(TfStringStartsWith(base, "hitNg") ? "True Normal" : "Normal");
+        if (TfStringEndsWith(base, "_facingratio")) {
+          return Math("absolute",
+                      VMath("dot_product", normal, geom("Incoming"), Const(0.0f), true));
+        }
+        /* Cycles flips back face normals toward the ray, Karma's N and Ng are not flipped. */
+        v = TfStringEndsWith(base, "_facing") ?
+                normal :
+                Scale(normal,
+                      Math("multiply_add",
+                           Of(Out(geometry, "Backfacing"), Kind::Float),
+                           Const(-2.0f),
+                           Const(1.0f)));
+      }
+      else {
+        Warn("kma_rayimport " + name + " has no Cycles equivalent: its default is used");
+        return input("in");
+      }
+      return camera ? Transform(v, base == "hitP" ? "point" : "normal", "world", "camera") : v;
+    }
     if (category == "kma_distance") {
       const Val normal = input("nN");
       if (output == "dir") {
@@ -4350,6 +4403,46 @@ const char *const kKarmaDefinitions = R"(<?xml version="1.0"?>
     <input name="shadow" type="color3" value="1, 1, 1" />
     <output name="result" type="color3" />
     <output name="raytype" type="integer" />
+  </nodedef>
+  <nodedef name="kma_rayimport_bool" node="kma_rayimport" nodegroup="karma">
+    <input name="name" type="string" value="" />
+    <input name="in" type="boolean" value="false" />
+    <output name="out" type="boolean" />
+  </nodedef>
+  <nodedef name="kma_rayimport_float" node="kma_rayimport" nodegroup="karma">
+    <input name="name" type="string" value="" />
+    <input name="in" type="float" value="0" />
+    <output name="out" type="float" />
+  </nodedef>
+  <nodedef name="kma_rayimport_int" node="kma_rayimport" nodegroup="karma">
+    <input name="name" type="string" value="" />
+    <input name="in" type="integer" value="0" />
+    <output name="out" type="integer" />
+  </nodedef>
+  <nodedef name="kma_rayimport_vec2" node="kma_rayimport" nodegroup="karma">
+    <input name="name" type="string" value="" />
+    <input name="in" type="vector2" value="0, 0" />
+    <output name="out" type="vector2" />
+  </nodedef>
+  <nodedef name="kma_rayimport_vec3" node="kma_rayimport" nodegroup="karma">
+    <input name="name" type="string" value="" />
+    <input name="in" type="vector3" value="0, 0, 0" />
+    <output name="out" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_rayimport_vec4" node="kma_rayimport" nodegroup="karma">
+    <input name="name" type="string" value="" />
+    <input name="in" type="vector4" value="0, 0, 0, 1" />
+    <output name="out" type="vector4" />
+  </nodedef>
+  <nodedef name="kma_rayimport_mat3" node="kma_rayimport" nodegroup="karma">
+    <input name="name" type="string" value="" />
+    <input name="in" type="matrix33" value="1, 0, 0, 0, 1, 0, 0, 0, 1" />
+    <output name="out" type="matrix33" />
+  </nodedef>
+  <nodedef name="kma_rayimport_mat4" node="kma_rayimport" nodegroup="karma">
+    <input name="name" type="string" value="" />
+    <input name="in" type="matrix44" value="1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1" />
+    <output name="out" type="matrix44" />
   </nodedef>
   <nodedef name="kma_voronoinoise2d_float" node="kma_voronoinoise2d" nodegroup="karma">
     <input name="texcoord" type="vector2" value="0, 0" />

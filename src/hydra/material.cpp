@@ -1422,9 +1422,13 @@ bool HdCyclesMaterial::IsGeometryAOV(const string &sourceName)
 }
 
 void HdCyclesMaterial::AddPrimvarAOVs(ShaderGraph *graph,
-                                      const std::vector<std::pair<string, string>> &aovs)
+                                      const std::vector<std::pair<string, string>> &aovs,
+                                      const bool world)
 {
   for (const auto &[passName, primvar] : aovs) {
+    if (world && IsGeometryAOV(primvar)) {
+      continue;
+    }
     OutputAOVNode *aovNode = graph->create_node<OutputAOVNode>();
     aovNode->set_name(ustring(passName));
 
@@ -1731,7 +1735,9 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       session->ExpandDomeTextures(graph.get(), *world);
     }
     AddIdAOVs(graph.get());
-    AddPrimvarAOVs(graph.get(), static_cast<HdCyclesSession *>(renderParam)->GetPrimvarAovs());
+    AddPrimvarAOVs(graph.get(),
+                   static_cast<HdCyclesSession *>(renderParam)->GetPrimvarAovs(),
+                   worldRotation != nullptr);
 
     const bool existed = _shader != nullptr;
     if (!_shader) {

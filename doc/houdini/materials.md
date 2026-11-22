@@ -245,7 +245,7 @@ node and UsdPrimvarReader to an Attribute node. The results match Karma within a
 | UsdUVTexture / UsdPrimvarReader | Cycles translation |
 |---|---|
 | `file`, `st`, `wrapS`/`wrapT` | Image file, texture coordinate, extension (`repeat` = periodic) |
-| `sourceColorSpace` | `raw` reads data, `sRGB` and `auto` use automatic detection |
+| `sourceColorSpace` | `raw` reads data, `sRGB`, `auto` and `unknown` use automatic detection. USD's standard names (`srgb_rec709_scene`, `lin_rec709_scene`, ...) use the OpenColorIO space of that name; without it `srgb_rec709_scene` is Cycles' sRGB and `lin_rec709_scene` is scene linear (warned when scene linear is not Rec.709), other names are read as scene linear |
 | `scale`, `bias` | Applied to the outputs (for example to unpack normal maps), only when authored as values; connected scale or bias inputs are ignored |
 | `fallback` | Color for missing files and UDIM tiles (black by default, like Karma), and for geometry without the primvar of a primvar reader |
 | `rgb`, `a` | Color with associated alpha, and the file's alpha, as in Karma (see [Image alpha](#image-alpha)) |
@@ -485,6 +485,10 @@ it into a Cycles shader graph.
   laid over it with their alpha, the fallback outside the window and black from behind, and the
   `normal` and `texcoord` outputs. The default file is found in `$HFS/houdini/pic`. Assumes an
   orthogonal frame (Room Map Frame's); slices with connected positions keep their declared order.
+  With World Space on, the room stays in object units in a scaled object, like Karma's. World
+  Space, the slice toggles, Room Offset and the slice offsets are read as constants (a connected
+  one warns); the offsets pick other tiles of a `<UDIM>` file only (warned otherwise: a single
+  image clamps to its edge pixels).
 - Arrays (`arrayappend`) are not supported.
   Unsupported nodes output zero (an unsupported matrix node outputs the identity) and print a warning. A
   matrix value that does not parse is also read as the identity, with a warning.

@@ -84,9 +84,10 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
      * BKE_volume_simplify_level, 16 for 0). */
     const int level = resolution > 0.0f ? int(std::ceil(-std::log2(resolution))) : 16;
     if (grid && level > 0) {
-      grid = openvdb_convert_to_known_type(grid);
+      /* Grids of other types (masks, points) are left as they are; load_metadata rejects them. */
+      const openvdb::GridBase::ConstPtr known = openvdb_convert_to_known_type(grid);
       ResampleGridOp op{1.0f / float(1 << std::min(level, 16)), nullptr};
-      if (grid && openvdb_grid_type_operation(grid, op)) {
+      if (known && openvdb_grid_type_operation(known, op)) {
         grid = op.result;
       }
     }

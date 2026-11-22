@@ -1144,8 +1144,9 @@ CAMERA_LAYOUT = [
         S("primvars:cycles:camera:stereo_eye", "Spherical Stereo Eye",
           "Render one eye of a VR panorama with Blender's Spherical Stereo: each pixel's ray "
           "starts from an eye turned around the middle of the eyes. Render the left and the "
-          "right eye in two renders. Only Panorama Types and custom lenses: perspective stereo "
-          "is two cameras (Houdini's stereo camera rigs), like Blender's non-spherical stereo."),
+          "right eye in two renders. Only Panorama Types (not perspective cameras or custom "
+          "lenses): perspective stereo is two cameras (Houdini's stereo camera rigs), like "
+          "Blender's non-spherical stereo."),
         S("primvars:cycles:camera:interocular_distance", "Interocular Distance",
           "Distance between the eyes, in scene units (0.065 is 6.5 cm in meters).",
           range=(0, 1, True, False),

@@ -998,9 +998,10 @@ bool HdCyclesCamera::ApplyCyclesSettings(const CyclesSettings &settings, Camera 
   cam->set_shutter_curve(shutterCurve);
 
   /* Blender's Spherical Stereo: every pixel's ray starts from an eye turned around the middle of
-   * the eyes, for VR panoramas, one eye per render. Only panoramic and custom cameras: Cycles
-   * offsets perspective rays in world space around world +Z, which is not up in Y-up stages
-   * (Houdini's stereo camera rigs render perspective stereo). Set once, see
+   * the eyes, for VR panoramas, one eye per render. Only panoramic cameras: Cycles offsets
+   * perspective rays in world space around world +Z, which is not up in Y-up stages (Houdini's
+   * stereo camera rigs render perspective stereo), and custom cameras in camera space around
+   * their view axis (+Z), which offsets the eyes along the wrong axis. Set once, see
    * ApplyCameraSettings. */
   cam->set_interocular_distance(std::max(settings.interocularDistance, 0.0f));
   cam->set_convergence_distance(settings.convergenceMode == "parallel" ?
@@ -1036,7 +1037,8 @@ bool HdCyclesCamera::ApplyCyclesSettings(const CyclesSettings &settings, Camera 
       cam->set_osl_camera(scene, params, settings.customScript);
       if (!cam->script_name.empty()) {
         cam->set_camera_type(CAMERA_CUSTOM);
-        setStereo(true);
+        /* The OSL camera handles stereo itself, if at all. */
+        setStereo(false);
         return true;
       }
     }

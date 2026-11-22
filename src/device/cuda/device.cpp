@@ -207,11 +207,16 @@ void device_cuda_info(vector<DeviceInfo> &devices)
     probe_start = time_dt();
 #  endif
 #  if defined(WITH_DLSS)
-    if (DLSSDenoiser::is_device_supported(info)) {
+    /* hdCycles: a candidate only, from the compute capability (DLSS Ray Reconstruction needs an
+     * RTX GPU, Turing 7.5 and newer): the NGX feature query takes long and enumeration runs on
+     * the UI thread when the renderer is selected. DLSSDenoiser::is_device_supported() does the
+     * real (cached) check when DLSS is used; without support the denoiser falls back. */
+    int cc_major = 0, cc_minor = 0;
+    cuDeviceGetAttribute(&cc_major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, num);
+    cuDeviceGetAttribute(&cc_minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, num);
+    if (cc_major * 10 + cc_minor >= 75) {
       info.denoisers |= DENOISER_DLSS;
     }
-    LOG_DEBUG << "hdCycles: DLSS (NGX) probe of \"" << name << "\" took "
-              << time_dt() - probe_start << " s";
 #  endif
     (void)probe_start;
 

@@ -92,12 +92,11 @@ void device_optix_info(const vector<DeviceInfo> &cuda_devices, vector<DeviceInfo
     info.has_osl = true;
 #  endif
     info.denoisers |= DENOISER_OPTIX;
-#  if defined(WITH_OPENIMAGEDENOISE)
-#    if OIDN_VERSION >= 20300
-    if (oidnIsCUDADeviceSupported(info.num)) {
-#    else
+    /* hdCycles: the OpenImageDenoise bit comes with the CUDA device info, from the same
+     * oidnIsCUDADeviceSupported(info.num) probe: not probed a second time (it is slow and runs
+     * on the UI thread when the renderer is selected). */
+#  if defined(WITH_OPENIMAGEDENOISE) && OIDN_VERSION < 20300
     if (OIDNDenoiserGPU::is_device_supported(info)) {
-#    endif
       info.denoisers |= DENOISER_OPENIMAGEDENOISE;
     }
 #  endif

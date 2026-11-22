@@ -11,6 +11,7 @@
 #  include "device/cuda/device_impl.h"
 
 #  include "util/path.h"
+#  include "util/thread.h"
 
 #  define NVSDK_NGX_HEADER_ONLY
 #  include <nvsdk_ngx.h>
@@ -161,7 +162,10 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
   }
 
   /* 'NVSDK_NGX_CUDA_GetFeatureRequirements' is an expensive call, so cache the result (since
-   * 'is_device_supported' is called a lot). */
+   * 'is_device_supported' is called a lot). hdCycles: called on the session thread and Hydra's
+   * threads since device enumeration no longer probes (device/cuda/device.cpp), so locked. */
+  static thread_mutex supported_mutex;
+  const thread_scoped_lock lock(supported_mutex);
   static ccl::map<int, NVSDK_NGX_Feature_Support_Result> supported_cache;
   if (const auto it = supported_cache.find(device.num); it != supported_cache.end()) {
     return it->second == NVSDK_NGX_FeatureSupportResult_Supported;

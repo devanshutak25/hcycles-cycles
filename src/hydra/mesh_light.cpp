@@ -225,6 +225,10 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
   }
 
   const bool isLight = lightDs != nullptr;
+  /* Karma's CL, not CO: the camera sees a light (the material's emission too). */
+  for (Object *instance : instances) {
+    instance->set_is_geometry_light(isLight);
+  }
   if (isLight != _isLight) {
     _isLight = isLight;
     /* A light: no default lighting (HdCyclesSession::UpdateScene). */

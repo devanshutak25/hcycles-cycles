@@ -90,6 +90,8 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 TF_DECLARE_PUBLIC_TOKENS(HdCyclesRenderSettingsTokens, HD_CYCLES_RENDER_SETTINGS_TOKENS);
 
+struct SceneLock;
+
 class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
  public:
   HdCyclesDelegate(const PXR_NS::HdRenderSettingsMap &settingsMap,
@@ -174,6 +176,9 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
 
   PXR_NS::HdRenderIndex *_renderIndex = nullptr;
   HdCyclesResyncSceneIndexPtr _resyncSceneIndex;
+
+  /* The part of CommitResources that needs the scene lock: COP images, UpdateScene. */
+  void CommitLocked(const SceneLock &lock);
 
   /* Blender's Fast GI settings, which set the integrator's AO sockets together. */
   bool _fastGi = false;

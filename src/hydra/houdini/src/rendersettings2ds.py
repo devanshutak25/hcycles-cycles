@@ -733,6 +733,9 @@ GEOMETRY_SETTINGS = {
     "primvars:cycles:object:use_adaptive_subdivision": {"type": "boolean", "default": False},
     "primvars:cycles:object:dicing_rate": {"type": "float", "default": 1.0},
     "primvars:cycles:object:volume_step_size": {"type": "float", "default": 0.0},
+    "primvars:cycles:object:volume_space": {"type": "menu", "default": "object",
+                                            "enum_values": {"object": "Object",
+                                                            "world": "World"}},
 }
 
 # Layout of the per-object settings, following Blender's Cycles object panels.
@@ -835,9 +838,13 @@ GEOMETRY_LAYOUT = [
     ], toggle="primvars:cycles:object:use_adaptive_subdivision"),
     P("Volume", [
         S("primvars:cycles:object:volume_step_size", "Step Size",
-          "Distance between volume samples in object space, with Biased volume rendering. 0 "
-          "computes it from the voxel size.",
+          "Distance between volume samples in the volume's Space, with Biased volume "
+          "rendering. 0 computes it from the voxel size.",
           range=(0, 100, True, False)),
+        S("primvars:cycles:object:volume_space", "Space",
+          "Space of the volume's Step Size and density, like Blender's: Object (the USD "
+          "convention) scales them with the object's transform, World keeps them in world "
+          "units."),
     ]),
 ]
 

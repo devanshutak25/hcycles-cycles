@@ -360,6 +360,7 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
       "use_adaptive_subdivision",
       "dicing_rate",
       "volume_step_size",
+      "volume_space",
   };
   static const std::string prefix = "cycles:object:";
 

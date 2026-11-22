@@ -38,9 +38,6 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
 {
   Scene *const scene = (Scene *)_geom->get_owner();
 
-  /* USD/Hydra convention is that volume density is in object space. */
-  _geom->set_object_space(true);
-
   /* Motion blur from a velocity field: the kernel moves the density by velocity times
    * velocity_scale over the shutter, with velocities per second like Blender's default. The
    * frame rate is the one velocities of points use (HdsiVelocityMotionResolvingSceneIndex). A
@@ -165,6 +162,14 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     _geom->set_step_size(std::max(
         0.0f,
         VtValue::Cast<float>(GetObjectSetting(primvars, "volume_step_size")).GetWithDefault(0.0f)));
+    /* Blender's volume Space: the step size in object space (default, the USD/Hydra convention
+     * for density) or world space. */
+    const VtValue space = GetObjectSetting(primvars, "volume_space");
+    const std::string spaceName = space.IsHolding<TfToken>() ?
+                                      space.UncheckedGet<TfToken>().GetString() :
+                                      VtValue::Cast<std::string>(space).GetWithDefault(
+                                          std::string());
+    _geom->set_object_space(spaceName != "world");
 
     /* Constant primvars are object attributes: Cycles clears the other attributes of a volume when
      * it builds the volume mesh. Fields of the same name win, like any geometry attribute. Set

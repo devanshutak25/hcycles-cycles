@@ -83,7 +83,8 @@ volumes (default 7). More bounces brighten dense, bright volumes like clouds.
 
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
-| Step Size | `primvars:cycles:object:volume_step_size` | 0 | With Biased on: distance between volume samples in object space; 0 computes it from the voxel size, like Blender's volume Step Size |
+| Step Size | `primvars:cycles:object:volume_step_size` | 0 | With Biased on: distance between volume samples in the volume's Space; 0 computes it from the voxel size, like Blender's volume Step Size |
+| Space | `primvars:cycles:object:volume_space` | Object | Blender's volume Space: Object scales the step size and the density with the object's transform (the USD convention), World keeps them in world units |
 
 Lights contribute to volumes unless their **Volume Scatter** ray visibility is off, and objects can
 be hidden from volume scattering with their own **Volume Scatter** toggle.

@@ -25,6 +25,12 @@
 #include "util/path.h"
 #include "util/string.h"
 #include "util/time.h"
+#ifdef _WIN32
+#  include "util/windows.h"
+#elif defined(__linux__)
+#  include <sys/syscall.h>
+#  include <unistd.h>
+#endif
 
 #include <pxr/base/tf/getenv.h>
 #include <pxr/imaging/hd/renderBuffer.h>
@@ -260,6 +266,17 @@ PassType HdCyclesSession::GetPassType(const TfToken &aovName)
   return PASS_NONE;
 }
 
+unsigned long NativeThreadId()
+{
+#ifdef _WIN32
+  return GetCurrentThreadId();
+#elif defined(__linux__)
+  return static_cast<unsigned long>(syscall(SYS_gettid));
+#else
+  return 0;
+#endif
+}
+
 SceneLock::SceneLock(const HdRenderParam *renderParam, const bool tryLock)
     : scene(static_cast<const HdCyclesSession *>(renderParam)->session->scene.get()),
       session(const_cast<HdCyclesSession *>(static_cast<const HdCyclesSession *>(renderParam))),
@@ -285,6 +302,7 @@ SceneLock::SceneLock(const HdRenderParam *renderParam, const bool tryLock)
     /* Unsynchronized maximum: a timing aid, a concurrent wait may be missed. */
     if (us > session->lockWaitMaxUs) {
       session->lockWaitMaxUs = us;
+      session->lockWaitMaxThread = NativeThreadId();
     }
   }
 

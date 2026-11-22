@@ -30,6 +30,10 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 class HdCyclesSession;
 
+/* The OS id of the calling thread (Windows' GetCurrentThreadId, Python's
+ * threading.get_native_id), for the HD_CYCLES_TIMING_LOCK lines. */
+unsigned long NativeThreadId();
+
 struct SceneLock {
   /* tryLock: return without the lock (OwnsLock() false) while another thread holds it. */
   SceneLock(const PXR_NS::HdRenderParam *renderParam, bool tryLock = false);
@@ -543,6 +547,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<int> lockWaits = 0;
   std::atomic<int64_t> lockWaitUs = 0;
   std::atomic<int64_t> lockWaitMaxUs = 0;
+  // The OS thread id of the longest wait (NativeThreadId)
+  std::atomic<unsigned long> lockWaitMaxThread = 0;
   // A light was added or removed since the last UpdateScene(), set with the scene locked
   bool lightsChanged = false;
   // Lights made of mesh objects (cylinder lights): they count as lights for the default world

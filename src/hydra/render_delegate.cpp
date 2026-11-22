@@ -148,6 +148,7 @@ Node *FindSettingNode(Scene *scene, const std::string &key, ustring &socketName)
 const char *const kDenoiserSockets[] = {"denoiser_type",
                                         "denoiser_passes",
                                         "denoise_start_sample",
+                                        "denoiser_prefilter",
                                         "denoiser_quality",
                                         "denoiser_upscale_factor"};
 
@@ -1750,12 +1751,16 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   if (TfStringStartsWith(key.GetString(), "cycles:integrator:denois") ||
       key == HdCyclesRenderSettingsTokens->denoisingInputPasses ||
       key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses ||
+      key == HdCyclesRenderSettingsTokens->previewDenoisingPrefilter ||
+      key == HdCyclesRenderSettingsTokens->previewDenoisingQuality ||
       key == HdCyclesRenderSettingsTokens->houdiniViewport)
   {
     /* The menus have no socket of their own: restart the render when they change the passes, so
      * the denoiser gets its passes from the start (and a finished render is denoised again). */
     if (UpdateDenoiser() && (key == HdCyclesRenderSettingsTokens->denoisingInputPasses ||
-                             key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses))
+                             key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses ||
+                             key == HdCyclesRenderSettingsTokens->previewDenoisingPrefilter ||
+                             key == HdCyclesRenderSettingsTokens->previewDenoisingQuality))
     {
       ++_settingsVersion;
     }
@@ -1855,12 +1860,25 @@ bool HdCyclesDelegate::UpdateDenoiser()
 
 void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
 {
-  /* The sockets set for DLSS, from their settings when it is not used. */
+  /* The sockets set for DLSS, from their settings when it is not used. Like Blender, the
+   * viewport has a prefilter and quality of its own, by default Fast and Balanced (Blender's
+   * preview_denoising_prefilter and preview_denoising_quality), final renders Accurate and
+   * High. */
+  const bool viewport = _renderParam->IsViewport();
   for (const char *name : kDenoiserSockets) {
     const SocketType *socket = integrator->type->find_input(ustring(name));
-    const auto setting = _settingsMap.find(TfToken(std::string("cycles:integrator:") + name));
+    const std::string socketName = name;
+    const bool prefilter = socketName == "denoiser_prefilter";
+    const bool previewSetting = viewport && (prefilter || socketName == "denoiser_quality");
+    const TfToken key = !previewSetting ? TfToken("cycles:integrator:" + socketName) :
+                        prefilter       ? HdCyclesRenderSettingsTokens->previewDenoisingPrefilter :
+                                          HdCyclesRenderSettingsTokens->previewDenoisingQuality;
+    const auto setting = _settingsMap.find(key);
     if (setting != _settingsMap.end()) {
       SetNodeValue(integrator, *socket, setting->second);
+    }
+    else if (previewSetting) {
+      SetNodeValue(integrator, *socket, VtValue(std::string(prefilter ? "fast" : "balanced")));
     }
     else {
       integrator->set_default_value(*socket);
@@ -1869,7 +1887,6 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
   /* Blender's denoising input passes menu, Albedo in the viewport and Albedo and Normal for
    * final renders by default, unless the passes socket is authored. */
   if (!_settingsMap.count(TfToken("cycles:integrator:denoiser_passes"))) {
-    const bool viewport = _renderParam->IsViewport();
     const auto it = _settingsMap.find(
         viewport ? HdCyclesRenderSettingsTokens->previewDenoisingInputPasses :
                    HdCyclesRenderSettingsTokens->denoisingInputPasses);

@@ -319,6 +319,8 @@ it into a Cycles shader graph.
   (`kma_rayswitch`) from the Light Path node; Karma Distance (`kma_distance`) as one Raycast along
   the normal; Karma Melanin (`kma_melanin`) with Cycles' melanin model; Karma Tangent Rotate
   (`kma_tangentrotate`) as Vector Rotate; Karma Camera Falloff (its ray direction and normal);
+  Karma Ray Import 1.0 (`ray:level` as the Light Path's Ray Depth, `ray:isshadowray` as Is Shadow
+  Ray);
   Karma Curvature (`kma_curvature`) from two Ambient Occlusion nodes of the object itself within
   Max Distance, one outside the surface (Concave) and one inside it (Convex), about the
   surface's true (faceted) normal unless Normal is connected, each times its

@@ -145,7 +145,7 @@ The **Denoise** toggle in the panel header turns the panel on; the other setting
 | Viewport Quality | `cycles:preview_denoising_quality` | Balanced | The quality in the viewport, Blender's viewport default. Same choices as Quality. Also in the viewport display options. |
 | Start Sample | `cycles:integrator:denoise_start_sample` | 0 | Sample to start denoising the interactive render at. Also in the viewport display options. |
 | Use GPU | `cycles:integrator:denoise_use_gpu` | On | Run the denoiser on the GPU when available. Also in the viewport display options. |
-| Passes | `cycles:denoising_input_passes` | Albedo and Normal | Passes used by the denoiser to distinguish noise from shader and geometry detail in final renders, like Blender's. Choices: None (`none`), Albedo (`albedo`), Albedo and Normal (`albedo_normal`). An authored `cycles:integrator:denoiser_passes` (the Cycles bitmask) wins. |
+| Passes | `cycles:denoising_input_passes` | Albedo and Normal | Passes used by the denoiser to distinguish noise from shader and geometry detail in final renders, like Blender's. Choices: None (`none`), Albedo (`albedo`), Albedo and Normal (`albedo_normal`). Final renders only: the viewport uses Viewport Passes. An authored `cycles:integrator:denoiser_passes` (the Cycles bitmask) wins. |
 | Viewport Passes | `cycles:preview_denoising_input_passes` | Albedo | The same for the viewport (Blender's viewport default is Albedo). DLSS uses its own passes. Also in the viewport display options. |
 
 ### Sampling > Path Guiding
@@ -274,8 +274,8 @@ render.
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
 | Simplify | `cycles:use_simplify` | Off | Enables the Max Subdivision, Texture Resolution and Volume Resolution settings, like Blender's Simplify. Also in the viewport display options. **Restarts the render.** |
-| Max Subdivision Render | `cycles:simplify_subdivision_render` | 6 | Highest refine level (subdivision level) of subdivision meshes in final renders, with Simplify on. Like Blender's, it lowers the subdivision levels only: Adaptive Subdivision dicing keeps Max Subdivisions. |
-| Max Subdivision Viewport | `cycles:simplify_subdivision` | 6 | The same for the viewport. Also in the viewport display options. |
+| Max Subdivision Render | `cycles:simplify_subdivision_render` | 6 | Highest refine level (subdivision level) of subdivision meshes in final renders, with Simplify on. It lowers the refine level of subdivision (Catmull-Clark/bilinear, non-adaptive) meshes; Houdini's complexity gives at most 3. Like Blender's, it lowers the subdivision levels only: Adaptive Subdivision dicing keeps Max Subdivisions. |
+| Max Subdivision Viewport | `cycles:simplify_subdivision` | 6 | The same for the viewport (Houdini's complexity gives at most refine level 3). Also in the viewport display options. |
 | Texture Resolution Render | `cycles:texture_resolution_render` | 1 | Scale factor (at most 1) for the resolution of image textures in final renders, with Simplify on. **Restarts the render.** |
 | Viewport | `cycles:texture_resolution` | 1 | The same for the viewport. Also in the viewport display options. **Restarts the render.** |
 | Volume Resolution | `cycles:volume_resolution` | 1 | Resolution of volumes (OpenVDB and Houdini volumes) in the viewport, with Simplify on. Like Blender's, the voxel grids are resampled with a box filter to the power of two at or below the value (0.6 and 0.5 halve the resolution, 0.25 quarters it), and final renders (husk) keep full resolution. Also in the viewport display options. **Restarts the render.** |

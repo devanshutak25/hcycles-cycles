@@ -370,14 +370,14 @@ SceneParams GetSceneParams(const HdRenderSettingsMap &settings, const SessionPar
   SceneParams params;
   params.shadingsystem = sessionParams.shadingsystem;
 
-  /* Like Blender (sync.cpp get_scene_params): final renders build a static BVH (applied
-   * transforms of single user geometry, a fast to trace build), the viewport and interactive
-   * renders a dynamic one that refits. Interactive scenes also load all UDIM tiles, use the
-   * interactive motion pass and the full closure count. */
+  /* Like Blender (sync.cpp get_scene_params), interactive scenes load all UDIM tiles, use the
+   * interactive motion pass and the full closure count. Unlike Blender, final renders also
+   * build the dynamic BVH: the static one (applied transforms of single user geometry) was not
+   * faster on the CPU and took 0.8 s longer to load (session 37 timing). */
   params.background = sessionParams.background;
-  params.bvh_type = sessionParams.background ? BVH_TYPE_STATIC : BVH_TYPE_DYNAMIC;
-  /* shortcut: HD_CYCLES_BVH_TYPE=static|dynamic overrides it to measure both, like Blender's
-   * developer-only Debug BVH Type; remove it once the measurements are in the docs. */
+  params.bvh_type = BVH_TYPE_DYNAMIC;
+  /* shortcut: static only via env until OptiX timing shows a win; HD_CYCLES_BVH_TYPE=static
+   * (or dynamic) sets it, like Blender's developer-only Debug BVH Type. */
   const std::string bvhType = TfGetenv("HD_CYCLES_BVH_TYPE");
   if (bvhType == "static" || bvhType == "dynamic") {
     params.bvh_type = bvhType == "static" ? BVH_TYPE_STATIC : BVH_TYPE_DYNAMIC;

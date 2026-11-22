@@ -1620,7 +1620,10 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
                                   _settingsMap.count(HdCyclesRenderSettingsTokens->aoBounces) ||
                                   _settingsMap.count(HdCyclesRenderSettingsTokens->aoFactor);
       const SocketType *socket = node->type->find_input(socketName);
-      if (socket && !(fastGiSocket && fastGiAuthored)) {
+      /* Set from the Shadow Catcher pass, like Blender (HdCyclesSession::SyncAovBindings). */
+      const bool approximateShadowCatcher = node == scene->film &&
+                                            socketName == "use_approximate_shadow_catcher";
+      if (socket && !(fastGiSocket && fastGiAuthored) && !approximateShadowCatcher) {
         if (value.IsEmpty()) {
           node->set_default_value(*socket);
         }
@@ -1868,11 +1871,13 @@ bool HdCyclesDelegate::UpdateSampling()
 
   const bool changed = integrator->get_sampling_pattern() != pattern ||
                        integrator->get_scrambling_distance() != scrambling ||
-                       integrator->get_seed() != seed;
-  integrator->set_sampling_pattern(pattern);
-  integrator->set_scrambling_distance(scrambling);
-  integrator->set_seed(seed);
+                       integrator->get_seed() != seed || aaSamplesChanged;
   if (changed) {
+    /* The session thread reads the integrator with the scene locked. */
+    const SceneLock lock(_renderParam.get());
+    integrator->set_sampling_pattern(pattern);
+    integrator->set_scrambling_distance(scrambling);
+    integrator->set_seed(seed);
     LOG_INFO << "Sampling pattern " << (*patterns)[int(pattern)] << ", scrambling distance "
              << scrambling << ", seed " << seed;
   }

@@ -1501,6 +1501,9 @@ void HdCyclesLight::Initialize(HdRenderParam *renderParam)
   _object->set_geometry(_light);
   _object->set_random_id(hash_uint2(hash_string(_light->name.c_str()), 0));
   _object->set_visibility(PATH_RAY_VISIBILITY_ALL & ~PATH_RAY_VISIBILITY_CAMERA);
+  /* Lights are shadow catchers like Blender's (object_init), else the Shadow Catcher pass and
+   * the approximate shadow catcher see no light, so no shadow. Instances copy it. */
+  _object->set_is_shadow_catcher(true);
 
   Shader *const shader = lock.scene->create_node<Shader>();
   _shader = shader;

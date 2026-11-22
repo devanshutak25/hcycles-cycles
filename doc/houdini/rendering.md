@@ -39,6 +39,7 @@ Environment variables that help with `husk`:
 | `CYCLES_LOGGING=1` | Print Cycles' log; the line `Path tracing on: ...` names the device used |
 | `CYCLES_LOGGING_LEVEL=debug` | More detailed log |
 | `HD_CYCLES_TIMING_MATERIALS=1` | Print the time of each material sync and Cycles' update statistics (time of each scene update per manager: shaders, lights, geometry, ...) |
+| `HD_CYCLES_TIMING_LOCK=1` | Print how long the prim syncs and the commit after them waited for the scene lock (held by Cycles' scene update: BVH, lights, images), once per sync |
 
 **Threads:** the **Threads** setting (`cycles:threads`, Performance panel) limits the CPU threads
 of a `husk` render; 0 uses all cores.

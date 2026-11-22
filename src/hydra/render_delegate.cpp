@@ -985,8 +985,52 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
 {
   TF_UNUSED(tracker);
 
-  const SceneLock lock(_renderParam.get());
+  /* HD_CYCLES_TIMING_LOCK: the scene lock waits of the prim syncs since the last commit. */
+  static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
+  if (timeLock && _renderParam->lockWaits > 0) {
+    printf("hdCycles timing: sync waited %.3f ms for the scene lock (%d locks, max %.3f ms)\n",
+           double(_renderParam->lockWaitUs.exchange(0)) / 1000.0,
+           _renderParam->lockWaits.exchange(0),
+           double(_renderParam->lockWaitMaxUs.exchange(0)) / 1000.0);
+  }
 
+  /* The locked work below only applies what prims and settings changed under a SceneLock (they
+   * all lock: deleted nodes, lights, light linking, the world) and the COP images. Without such
+   * a change, take no lock: the session thread may hold it for a whole scene update (BVH,
+   * images), which would stall Houdini's UI thread on every redraw. */
+  const bool locked = _renderParam->lockedSinceCommit || _copTexturesChanged;
+  /* The viewport does not wait for the session thread's scene update, it retries at the next
+   * sync (IsConverged stays false). Safe: until then the render shows the scene without this
+   * commit's world and light linking update, and keeps deleted nodes a little longer, which
+   * the next update replaces. Batch renders wait, they have no UI to keep responsive. */
+  const bool tryLock = !_renderParam->session->params.background;
+  if (locked) {
+    const SceneLock lock(_renderParam.get(), tryLock);
+    if (lock.OwnsLock()) {
+      if (timeLock) {
+        printf("hdCycles timing: commit waited %.3f ms for the scene lock\n", lock.waitedMs);
+        /* Its own lock is not a sync lock. */
+        _renderParam->lockWaits = 0;
+        _renderParam->lockWaitUs = 0;
+        _renderParam->lockWaitMaxUs = 0;
+      }
+      CommitLocked(lock);
+      /* Cleared locked, so that a SceneLock waiting for this one sets it again. */
+      _renderParam->lockedSinceCommit = false;
+    }
+    _renderParam->commitDeferred = !lock.OwnsLock();
+  }
+
+  _renderParam->rprimsResyncing = false;
+  _renderParam->materialsResyncing = false;
+
+  /* Requests of the prims just synced, for the next sync. */
+  SendResync();
+}
+
+void HdCyclesDelegate::CommitLocked(const SceneLock &lock)
+{
+  TF_UNUSED(lock);
 #ifdef WITH_HOUDINI_IMAGES
   /* houdini:cop_texture_changed: convert the op: images again, through Houdini's resolver cache
    * again so that its viewport keeps watching their COPs, and update the shaders whose image file
@@ -1030,11 +1074,6 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
 #endif
 
   _renderParam->UpdateScene();
-  _renderParam->rprimsResyncing = false;
-  _renderParam->materialsResyncing = false;
-
-  /* Requests of the prims just synced, for the next sync. */
-  SendResync();
 }
 
 /* Called at the start of HdRenderIndex::SyncAll, which syncs the prims SendResync() dirtied. */

@@ -193,9 +193,10 @@ bool HdCyclesRenderPass::IsConverged() const
     return true;
   }
 
-  /* Changed settings or re-synced prims restart the render at the next execute. */
+  /* Changed settings or re-synced prims restart the render at the next execute, a deferred
+   * CommitResources runs at the next sync. */
   if (GetRenderIndex()->GetRenderDelegate()->GetRenderSettingsVersion() != _lastSettingsVersion ||
-      _renderParam->IsResyncing() || _renderParam->sceneChanged)
+      _renderParam->IsResyncing() || _renderParam->sceneChanged || _renderParam->commitDeferred)
   {
     return false;
   }

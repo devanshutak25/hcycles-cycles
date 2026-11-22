@@ -30,10 +30,18 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 class HdCyclesSession;
 
 struct SceneLock {
-  SceneLock(const PXR_NS::HdRenderParam *renderParam);
+  /* tryLock: return without the lock (OwnsLock() false) while another thread holds it. */
+  SceneLock(const PXR_NS::HdRenderParam *renderParam, bool tryLock = false);
   ~SceneLock();
 
+  bool OwnsLock() const
+  {
+    return sceneLock.owns_lock();
+  }
+
   CCL_NS::Scene *scene;
+  /* Time waited for the lock, with HD_CYCLES_TIMING_LOCK. */
+  double waitedMs = 0.0;
 
  private:
   HdCyclesSession *session;
@@ -449,6 +457,14 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // session thread updates the device and clears the update tags whenever it gets the lock, also
   // between a sync and the render pass that resets the render for it.
   std::atomic<bool> sceneChanged = false;
+  // A SceneLock was taken since the last full CommitResources, which then has work to do
+  std::atomic<bool> lockedSinceCommit = false;
+  // CommitResources found the scene locked by the session thread and retries at the next sync
+  std::atomic<bool> commitDeferred = false;
+  // HD_CYCLES_TIMING_LOCK: SceneLock waits since the last CommitResources (count, sum, max)
+  std::atomic<int> lockWaits = 0;
+  std::atomic<int64_t> lockWaitUs = 0;
+  std::atomic<int64_t> lockWaitMaxUs = 0;
   // A light was added or removed since the last UpdateScene(), set with the scene locked
   bool lightsChanged = false;
   // Lights made of mesh objects (cylinder lights): they count as lights for the default world

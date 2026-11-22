@@ -819,6 +819,11 @@ GEOMETRY_SETTINGS = {
     "primvars:cycles:object:volume_space": {"type": "menu", "default": "object",
                                             "enum_values": {"object": "Object",
                                                             "world": "World"}},
+    "primvars:cycles:object:volume_clipping": {"type": "float", "default": 0.001},
+    "primvars:cycles:object:volume_precision": {"type": "menu", "default": "half",
+                                                "enum_values": {"full": "Full",
+                                                                "half": "Half",
+                                                                "variable": "Variable"}},
 }
 
 # Layout of the per-object settings, following Blender's Cycles object panels.
@@ -928,6 +933,14 @@ GEOMETRY_LAYOUT = [
           "Space of the volume's Step Size and density, like Blender's: Object (the USD "
           "convention) scales them with the object's transform, World keeps them in world "
           "units."),
+        S("primvars:cycles:object:volume_clipping", "Clipping",
+          "Value under which voxels of the volume's fields are considered empty space to "
+          "optimize rendering.",
+          range=(0, 1, True, False)),
+        S("primvars:cycles:object:volume_precision", "Precision",
+          "Precision of the volume's scalar fields in memory (NanoVDB): Full is 32 bit floats, "
+          "Half 16 bit floats, Variable picks the bits per block of voxels (least memory). "
+          "Vector fields are always full precision."),
     ]),
 ]
 

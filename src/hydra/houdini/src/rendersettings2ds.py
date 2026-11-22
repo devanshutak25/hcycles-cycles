@@ -63,6 +63,16 @@ SESSION_SETTINGS = {
     "cycles:samples": {"type": "int", "default": 1024},
     "cycles:time_limit": {"type": "float", "default": 0.0},
     "cycles:sample_offset": {"type": "int", "default": 0},
+    # Blender's denoising input passes, for final renders and the viewport
+    "cycles:denoising_input_passes": {"type": "menu", "default": "albedo_normal",
+                                      "enum_values": {"none": "None", "albedo": "Albedo",
+                                                      "albedo_normal": "Albedo and Normal"}},
+    "cycles:preview_denoising_input_passes": {"type": "menu", "default": "albedo",
+                                              "enum_values": {"none": "None", "albedo": "Albedo",
+                                                      "albedo_normal": "Albedo and Normal"}},
+    "cycles:auto_scrambling_distance": {"type": "boolean", "default": False},
+    "cycles:preview_scrambling_distance": {"type": "boolean", "default": False},
+    "cycles:use_animated_seed": {"type": "boolean", "default": False},
     # Blender's Fast GI toggle, method, bounces and world AO factor, which the delegate maps to
     # the integrator's ao_factor, ao_additive_factor and ao_bounces.
     "cycles:fast_gi": {"type": "boolean", "default": False},
@@ -121,8 +131,6 @@ SESSION_SETTINGS = {
 BLENDER_DEFAULTS = {
     "cycles:samples": 4096,
     "cycles:integrator:use_denoise": True,
-    # What Blender's Automatic pattern uses for final renders
-    "cycles:integrator:sampling_pattern": "blue_noise_pure",
     "cycles:integrator:light_sampling_threshold": 0.01,
     "cycles:integrator:max_bounce": 12,
     "cycles:integrator:max_diffuse_bounce": 4,
@@ -157,7 +165,8 @@ MENU_ITEMS = {
         "fast": "Fast",
     },
     "cycles:integrator:sampling_pattern": {
-        "tabulated_sobol": "Tabulated Sobol",
+        "automatic": "Automatic",
+        "tabulated_sobol": "Classic (Tabulated Sobol)",
         "sobol_burley": "Sobol-Burley",
         "blue_noise_pure": "Blue-Noise (pure)",
         "blue_noise_round": "Blue-Noise (round)",
@@ -309,6 +318,15 @@ LAYOUT = [
                   "Run the denoiser on the GPU when available.",
                   viewport=True,
                   hidewhen="{ cycles:integrator:denoiser_type != openimagedenoise }"),
+                S("cycles:denoising_input_passes", "Passes",
+                  "Passes used by the denoiser to distinguish noise from shader and geometry "
+                  "detail in final renders (Blender's default Albedo and Normal).",
+                  hidewhen="{ cycles:integrator:denoiser_type == dlss }"),
+                S("cycles:preview_denoising_input_passes", "Viewport Passes",
+                  "Passes used by the denoiser to distinguish noise from shader and geometry "
+                  "detail in the viewport (Blender's default Albedo). DLSS uses its own passes.",
+                  viewport=True,
+                  hidewhen="{ cycles:integrator:denoiser_type == dlss }"),
             ], toggle="cycles:integrator:use_denoise"),
         ], open=True),
         P("Path Guiding", [
@@ -352,14 +370,32 @@ LAYOUT = [
         ], toggle="cycles:integrator:use_guiding"),
         P("Advanced", [
             S("cycles:integrator:sampling_pattern", "Pattern",
-              "Random sampling pattern used by the integrator."),
+              "Random sampling pattern used by the integrator. Automatic, like in Blender, uses "
+              "Blue-Noise (first) in the viewport and Blue-Noise (pure) for final renders."),
             S("cycles:integrator:seed", "Seed",
               "Seed value for the random number generator, to get different noise patterns.",
               range=(0, 100, True, False)),
+            S("cycles:use_animated_seed", "Animated Seed",
+              "Use different seed values (and hence noise patterns) at different frames, from "
+              "the frame Houdini renders (houdini:frame), like Blender's."),
+            S("cycles:auto_scrambling_distance", "Automatic Scrambling Distance",
+              "Automatically reduce the randomization between pixels to improve GPU rendering "
+              "performance, at the cost of possible rendering artifacts: the Multiplier times "
+              "4 / sqrt(samples), with adaptive sampling of its min samples. Only for the "
+              "Classic pattern.",
+              disablewhen="{ cycles:integrator:sampling_pattern != tabulated_sobol }"),
+            S("cycles:preview_scrambling_distance", "Viewport Scrambling",
+              "Use the scrambling distance in the viewport too. Faster but may flicker. Not with "
+              "DLSS.",
+              viewport=True,
+              disablewhen="{ cycles:integrator:sampling_pattern != tabulated_sobol }"),
             S("cycles:integrator:scrambling_distance", "Scrambling Distance",
               "Reduce the randomization between pixels to improve GPU rendering performance, at "
-              "the cost of possible rendering artifacts if set too low.",
-              range=(0, 1, True, True)),
+              "the cost of possible rendering artifacts if set too low. The multiplier of "
+              "Automatic Scrambling Distance. Only for the Classic pattern, and in the viewport "
+              "only with Viewport Scrambling.",
+              range=(0, 1, True, True),
+              disablewhen="{ cycles:integrator:sampling_pattern != tabulated_sobol }"),
             S("cycles:integrator:min_bounce", "Min Light Bounces",
               "Minimum number of light bounces. Setting this higher reduces noise in the first "
               "bounces, but can also be less efficient for more complex geometry like hair.",
@@ -1102,6 +1138,11 @@ def load_sockets(json_path):
     for node in data["nodes"]:
         for socket in node["inputs"]:
             sockets["cycles:%s:%s" % (node["name"], socket["name"])] = socket
+    # Blender's Automatic pattern, the default, which the delegate resolves (no Cycles enum value)
+    pattern = dict(sockets["cycles:integrator:sampling_pattern"])
+    pattern["enum_values"] = dict({"automatic": "Automatic"}, **pattern["enum_values"])
+    pattern["default"] = "automatic"
+    sockets["cycles:integrator:sampling_pattern"] = pattern
     return sockets
 
 

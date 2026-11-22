@@ -1566,7 +1566,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
            key == HdCyclesRenderSettingsTokens->offscreenDicingScale ||
            key == HdCyclesRenderSettingsTokens->dicingCamera ||
            key == HdCyclesRenderSettingsTokens->simplifySubdivision ||
-           key == HdCyclesRenderSettingsTokens->simplifySubdivisionRender)
+           key == HdCyclesRenderSettingsTokens->simplifySubdivisionRender ||
+           key == HdCyclesRenderSettingsTokens->volumeResolution)
   {
     UpdateDicing();
   }
@@ -1858,6 +1859,8 @@ void HdCyclesDelegate::UpdateDicing()
       0, get(HdCyclesRenderSettingsTokens->simplifySubdivisionRender, 6));
   dicing.previewSimplifyLevel = std::max(
       0, get(HdCyclesRenderSettingsTokens->simplifySubdivision, 6));
+  dicing.previewVolumeResolution = std::clamp(
+      get(HdCyclesRenderSettingsTokens->volumeResolution, 1.0f), 0.0f, 1.0f);
   _renderParam->SetDicing(dicing);
 }
 

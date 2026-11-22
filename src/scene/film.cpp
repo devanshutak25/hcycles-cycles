@@ -781,8 +781,10 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
     /* Merge duplicate passes. */
     bool duplicate_found = false;
     for (Pass *new_pass : new_passes) {
-      /* If different type or denoising, don't merge. */
-      if (new_pass->get_type() != pass->get_type() || new_pass->get_mode() != pass->get_mode()) {
+      /* If different type, denoising or light group, don't merge. */
+      if (new_pass->get_type() != pass->get_type() || new_pass->get_mode() != pass->get_mode() ||
+          new_pass->get_lightgroup() != pass->get_lightgroup())
+      {
         continue;
       }
 

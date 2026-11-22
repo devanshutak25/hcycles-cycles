@@ -314,6 +314,7 @@ HdCyclesSession::~HdCyclesSession()
 void HdCyclesSession::CreateSession(const SessionParams &params, const SceneParams &scene_params)
 {
   session = new Session(params, scene_params);
+  lockedSinceCommit = true;
 
   /* A render in several tiles writes them to a file, then the full image goes to the output driver
    * from it (like Blender after the render). Called by the session thread when the last tile is

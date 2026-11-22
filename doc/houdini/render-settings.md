@@ -435,6 +435,17 @@ reason is printed before it, at the default husk verbosity, for example
 that bakes the prim selected in the viewer at 2048 x 2048 with Diffuse Color and Normal render vars,
 and a USD Render ROP for it.
 
+**Bake Type** (Cycles Render Settings LOP only, top of its Bake panel) is Blender's one-menu bake:
+it adds one `Bake<Type>` render var to the baked render vars, Blender's Combined being the beauty.
+Ambient Occlusion (`ao`), Position, Normal, UV, Roughness, Emit (`emission`) and Environment
+(`background`) are their Cycles passes. Diffuse, Glossy and Transmission follow the Direct,
+Indirect and Color toggles like Blender's bake: Direct and Indirect give the light pass of either
+or both, with Color multiplied in (the Karma LPE of the same light paths, which includes the
+albedo), and Color alone the color pass. Not mapped: Blender's Combined light path toggles, and
+Shadow (the Shadow Catcher pass of a Bake Object that is a shadow catcher bakes the background and
+no shadows, and no data passes, in session 37). *Untested*: the menu's render vars are checked,
+of the bakes only Roughness.
+
 Every render var is baked: the beauty gives a full bake (Blender's Combined), Diffuse Color or
 Glossy Color give albedo maps, Normal gives normals (see Normal Space), Emit, AO, Position, shader AOVs
 and light groups work too. Pixels outside the UV islands have zero alpha. Render it with husk or

@@ -1355,6 +1355,8 @@ const char *const kGeometryAOVs[] = {
     "ray:hitP_camera",
     "ray:hitN_camera",
     "ray:hitNg_camera",
+    "ray:hitdist",
+    "ray:direction",
     "ray:primid",
 };
 
@@ -1367,6 +1369,13 @@ void AddGeometryAOV(ShaderGraph *graph, OutputAOVNode *aovNode, const string &na
     AttributeNode *attribute = graph->create_node<AttributeNode>();
     attribute->set_attribute(ustring(HdCyclesMaterial::kFaceIndexAttribute));
     graph->connect(attribute->output("Fac"), aovNode->input("Value"));
+    return;
+  }
+  /* World distance from the camera ray's origin to the hit. */
+  if (name == "ray:hitdist") {
+    LightPathNode *lightPath = graph->create_node<LightPathNode>();
+    graph->connect(lightPath->output("Ray Length"), aovNode->input("Value"));
+    graph->connect(lightPath->output("Ray Length"), aovNode->input("Color"));
     return;
   }
 
@@ -1390,6 +1399,14 @@ void AddGeometryAOV(ShaderGraph *graph, OutputAOVNode *aovNode, const string &na
   ShaderOutput *vector = normal;
   if (name == "ray:hitP_camera") {
     vector = geometry->output("Position");
+  }
+  else if (name == "ray:direction") {
+    /* The camera ray's direction (world), Incoming points back along it. */
+    VectorMathNode *negate = graph->create_node<VectorMathNode>();
+    negate->set_math_type(NODE_VECTOR_MATH_SCALE);
+    negate->set_scale(-1.0f);
+    graph->connect(geometry->output("Incoming"), negate->input("Vector1"));
+    vector = negate->output("Vector");
   }
   else if (!string_endswith(name, "_facing")) {
     /* Cycles flips the normals of back faces toward the ray, Karma's N and Ng are not flipped:

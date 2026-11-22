@@ -158,7 +158,8 @@ std::shared_ptr<const BakeSources> SnapshotBakeSources(
     sources->smooth[t] = smooth[t];
   }
   /* Blender's cage: the same triangles as the target, other positions. */
-  if (const Object *cage = FindBakeObject(scene, settings.cage, 0)) {
+  const Object *cage = FindBakeObject(scene, settings.cage, 0);
+  if (cage) {
     if (static_cast<const Mesh *>(cage->get_geometry())->num_triangles() ==
         targetMesh->num_triangles())
     {
@@ -174,7 +175,10 @@ std::shared_ptr<const BakeSources> SnapshotBakeSources(
   const std::set<std::string> names(prims.begin(), prims.end());
   sources->scene = rtcNewScene(device);
   for (const Object *object : scene->objects) {
-    if (object == target || !object->get_geometry() || !object->get_geometry()->is_mesh() ||
+    /* Not the cage, nor objects hidden from all rays (Karma Texture Baker hides the meshes it does
+     * not bake from). */
+    if (object == target || object == cage || object->get_visibility() == 0 ||
+        !object->get_geometry() || !object->get_geometry()->is_mesh() ||
         !names.count(object->name.string()))
     {
       continue;
@@ -343,9 +347,12 @@ BakeMesh SnapshotBakeMesh(Scene *scene,
     bake.tangent.resize(num * 3);
     bake.sign.resize(num * 3);
   }
+  /* The image holds one UDIM tile (Karma Texture Baker renders one per tile). */
+  const int udim = std::max(settings.udim - 1001, 0);
+  const float2 udimOffset = make_float2(float(udim % 10), float(udim / 10));
   for (size_t c = 0; c < num * 3; ++c) {
     const int v = triangles[c];
-    bake.uv[c] = cornerUV ? uvs[c] : uvs[v];
+    bake.uv[c] = (cornerUV ? uvs[c] : uvs[v]) - udimOffset;
     bake.P[c] = make_float3(P[v]);
     if (N) {
       bake.N[c] = N[v].decode();
@@ -483,7 +490,7 @@ void ConvertBakeNormals(const BakeMesh &mesh,
     }
     n = safe_normalize(n);
     float3 result = n;
-    if (space == BakeNormalSpace::Tangent) {
+    if (space == BakeNormalSpace::Tangent || space == BakeNormalSpace::TangentSigned) {
       const float3 &p0 = mesh.P[c], &p1 = mesh.P[c + 1], &p2 = mesh.P[c + 2];
       const float3 ns = mesh.N.empty() ? safe_normalize(cross(p1 - p0, p2 - p0)) :
                                          safe_normalize(w[0] * mesh.N[c] + w[1] * mesh.N[c + 1] +
@@ -513,7 +520,10 @@ void ConvertBakeNormals(const BakeMesh &mesh,
       }
       const float3 t = safe_normalize(tangent - ns * dot(ns, tangent));
       const float3 b = cross(ns, t) * sign;
-      result = make_float3(dot(n, t), dot(n, b), dot(n, ns)) * 0.5f + make_float3(0.5f);
+      result = make_float3(dot(n, t), dot(n, b), dot(n, ns));
+      if (space == BakeNormalSpace::Tangent) {
+        result = result * 0.5f + make_float3(0.5f);
+      }
     }
     pixels[i * channels + 0] = result.x;
     pixels[i * channels + 1] = result.y;

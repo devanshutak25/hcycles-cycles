@@ -49,9 +49,11 @@
 #include <cmath>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <optional>
 
 #include <pxr/base/tf/getenv.h>
+#include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
@@ -417,6 +419,26 @@ struct KarmaFallback {
   std::function<VtValue(const HdRenderSettingsMap &settings, const VtValue &first)> value;
 };
 
+/* Trace Bias or Trace Max of Karma Texture Baker as a Cycles distance (>= 0, 0 no limit): the
+ * constant, also when the baker reads it from an attribute or a texture (warned). */
+VtValue KarmaTraceDistance(const HdRenderSettingsMap &settings,
+                           const VtValue &value,
+                           const char *mode,
+                           const char *what)
+{
+  if (value.IsEmpty()) {
+    return VtValue();
+  }
+  const auto it = settings.find(TfToken(mode));
+  const std::string source = it == settings.end() ? "" : GetStringSetting(it->second, "");
+  if (TfStringContains(source, "attr") || TfStringContains(source, "tex")) {
+    TF_WARN("Karma Texture Baker trace %s from an attribute or texture is not supported: the "
+            "constant is used",
+            what);
+  }
+  return VtValue(std::max(VtValue::Cast<float>(value).GetWithDefault(0.0f), 0.0f));
+}
+
 const std::vector<KarmaFallback> &GetKarmaFallbacks()
 {
   using Settings = HdRenderSettingsMap;
@@ -426,6 +448,11 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
   static const TfToken volumeLimit("karma:object:volumelimit");
   static const TfToken colorLimit("karma:global:colorlimit");
   static const TfToken imageFilter("karma:global:imagefilter");
+  static const TfToken bakeLow("karma:global:bake_low");
+  static const TfToken bakeMode("karma:global:bake_mode");
+  static const TfToken bakeHigh("karma:global:bake_high");
+  static const TfToken bakeCage("karma:global:bake_cage");
+  static const TfToken bakeCageMode("karma:global:bake_cagemode");
 
   const auto find = [](const Settings &settings, const TfToken &key) {
     const auto it = settings.find(key);
@@ -563,6 +590,89 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
        [](const Settings &, const VtValue &first) {
          const VtValue enable = VtValue::Cast<bool>(first);
          return enable.IsEmpty() ? VtValue() : VtValue(!enable.UncheckedGet<bool>());
+       }},
+      /* Karma Texture Baker (husd/karmatexturebaker.py): one render settings prim per UDIM tile,
+       * the Low Res Mesh baked alone (single) or from the other meshes (trace). It hides the
+       * meshes it does not bake from (Render Visibility), and authors no High Res Mesh. */
+      {HdCyclesRenderSettingsTokens->bakeObject,
+       {bakeLow, TfToken("karma:global:bake_pbox_mode")},
+       [=](const Settings &settings, const VtValue &first) {
+         const std::string low = GetStringSetting(first, "");
+         const std::string pbox = GetStringSetting(
+             find(settings, TfToken("karma:global:bake_pbox_mode")), "world");
+         if (!low.empty() && pbox != "world") {
+           static std::once_flag warned;
+           std::call_once(warned, [] {
+             TF_WARN("Karma Texture Baker P shading space other than World Space is not "
+                     "supported: P is in world space");
+           });
+         }
+         return low.empty() ? VtValue() : VtValue(low);
+       }},
+      {HdCyclesRenderSettingsTokens->bakeUVMap,
+       {TfToken("karma:global:bake_uv")},
+       [](const Settings &, const VtValue &first) {
+         const std::string uv = GetStringSetting(first, "");
+         return uv.empty() ? VtValue() : VtValue(uv);
+       }},
+      {HdCyclesRenderSettingsTokens->bakeUdim,
+       {TfToken("karma:global:bake_udim")},
+       [](const Settings &, const VtValue &first) { return VtValue::Cast<int>(first); }},
+      {HdCyclesRenderSettingsTokens->bakeSelectedToActive,
+       {bakeMode},
+       [=](const Settings &, const VtValue &first) {
+         if (first.IsEmpty()) {
+           return VtValue();
+         }
+         const std::string mode = GetStringSetting(first, "");
+         if (mode == "uvmatch") {
+           static std::once_flag warned;
+           std::call_once(warned, [] {
+             TF_WARN("Karma Texture Baker UV Match mode is not supported: the Low Res Mesh is "
+                     "baked alone");
+           });
+         }
+         return VtValue(mode == "trace");
+       }},
+      {HdCyclesRenderSettingsTokens->bakeSource,
+       {bakeMode, bakeHigh},
+       [=](const Settings &settings, const VtValue &) {
+         if (GetStringSetting(find(settings, bakeMode), "") != "trace") {
+           return VtValue();
+         }
+         const std::string high = GetStringSetting(find(settings, bakeHigh), "");
+         return VtValue(high.empty() || high == "*" ? std::string("/") : high);
+       }},
+      {HdCyclesRenderSettingsTokens->bakeCageObject,
+       {bakeCage, bakeCageMode},
+       [=](const Settings &settings, const VtValue &first) {
+         const std::string cage = GetStringSetting(first, "");
+         const std::string mode = GetStringSetting(find(settings, bakeCageMode), "");
+         if (cage.empty() || mode.empty()) {
+           return VtValue();
+         }
+         /* Cage Offset is the Cycles extrusion (Trace Bias), without a cage object. */
+         if (mode == "cageuv") {
+           static std::once_flag warned;
+           std::call_once(warned, [] {
+             TF_WARN("Karma Texture Baker cage mode UV Match is not supported (the cage needs "
+                     "the Low Res Mesh's topology): no cage");
+           });
+         }
+         if (mode != "cagetopology") {
+           return VtValue();
+         }
+         return VtValue(cage);
+       }},
+      {HdCyclesRenderSettingsTokens->bakeCageExtrusion,
+       {TfToken("karma:global:bake_trace_bias"), TfToken("karma:global:bake_trace_bias_opt")},
+       [=](const Settings &settings, const VtValue &first) {
+         return KarmaTraceDistance(settings, first, "karma:global:bake_trace_bias_opt", "bias");
+       }},
+      {HdCyclesRenderSettingsTokens->bakeMaxRayDistance,
+       {TfToken("karma:global:bake_trace_max"), TfToken("karma:global:bake_trace_max_opt")},
+       [=](const Settings &settings, const VtValue &first) {
+         return KarmaTraceDistance(settings, first, "karma:global:bake_trace_max_opt", "max");
        }},
   };
   return fallbacks;
@@ -1329,7 +1439,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
            key == HdCyclesRenderSettingsTokens->bakeSource ||
            key == HdCyclesRenderSettingsTokens->bakeCageObject ||
            key == HdCyclesRenderSettingsTokens->bakeCageExtrusion ||
-           key == HdCyclesRenderSettingsTokens->bakeMaxRayDistance)
+           key == HdCyclesRenderSettingsTokens->bakeMaxRayDistance ||
+           key == HdCyclesRenderSettingsTokens->bakeUdim)
   {
     const auto get = [&](const TfToken &setting) {
       const auto it = _settingsMap.find(setting);
@@ -1350,6 +1461,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     bake.cage = GetStringSetting(get(HdCyclesRenderSettingsTokens->bakeCageObject), "");
     bake.cageExtrusion = getFloat(HdCyclesRenderSettingsTokens->bakeCageExtrusion);
     bake.maxRayDistance = getFloat(HdCyclesRenderSettingsTokens->bakeMaxRayDistance);
+    bake.udim = std::max(
+        1001,
+        VtValue::Cast<int>(get(HdCyclesRenderSettingsTokens->bakeUdim)).GetWithDefault(1001));
     _renderParam->SetBake(bake);
   }
   else if (key == HdCyclesRenderSettingsTokens->bakeNormalSpace) {

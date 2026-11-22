@@ -375,29 +375,35 @@ it into a Cycles shader graph.
 - The OpenPBR coat is approximated: the base specular under the coat is roughened and reflects
   against the coat IOR as in the OpenPBR graph (untested), but the refraction keeps `specular_ior`,
   and `coat_roughness_anisotropy` and `geometry_coat_tangent` are ignored, with a warning (the coat
-  is isotropic). `specular_weight` also scales
-  the metal reflectance (exact at normal incidence only), `specular_roughness_anisotropy` is converted
-  to the Principled anisotropy (exact up to 0.9), and transmission dispersion maps to the Principled
-  dispersion (untested). An OpenPBR `transmission_depth` above 0 (or connected) on a closed
-  transmissive surface is an interior volume, as in the OpenPBR graph: homogeneous Volume
-  Coefficients with extinction -ln(`transmission_color`) / depth (the color is transmitted after a
-  path of `transmission_depth`, in scene units), scattering `transmission_scatter` / depth and
-  `transmission_scatter_anisotropy` as the phase anisotropy, and the surface untinted. It is the
-  material's volume unless a volume terminal is authored (which wins, with a warning). Limits: the
-  mesh must be closed (an open mesh absorbs everything behind it, as in Karma); textured color,
-  depth or scatter are evaluated at volume points, where UVs are undefined; only the first OpenPBR
-  of a material gets a volume; in a mixed Cycles/MaterialX network the color tints the surface
-  once instead (not squared), with a warning; nested dielectrics with depth on both sides absorb
-  twice where their volumes overlap; scattering needs enough volume bounces
-  (`karma:object:volumelimit`). A depth of 0 tints every interface (the color squared through a
-  closed object), a thin wall is untinted for a depth above 0, and a `transmission_weight` of 0 has
-  no volume. Houdini's `standard_surface` graph ignores `transmission_depth`, so it always tints
-  every interface.
-- `gltf_pbr` attenuation (KHR_materials_volume, untested against Karma): with `transmission` above
-  0, a `thickness` above 0 (0 is thin walled) and an `attenuation_distance` above 0 (unset is
-  infinite), the inside absorbs -ln(`attenuation_color`) / `attenuation_distance` per scene unit,
-  with the same volume limits as OpenPBR. Houdini's `gltf_pbr` graph builds this volume but leaves
-  it unconnected, so Karma renders the glass without it.
+  is isotropic). `specular_weight` also scales the metal reflectance (exact at normal incidence
+  only), `specular_roughness_anisotropy` is converted to the Principled anisotropy (exact up to
+  0.9), and transmission dispersion maps to the Principled dispersion (untested). An OpenPBR
+  `transmission_depth` above 0 (or connected) on a closed transmissive surface is an interior
+  volume, as in the OpenPBR graph: homogeneous Volume Coefficients with extinction
+  -ln(`transmission_color`) / depth (the color is transmitted after a path of `transmission_depth`,
+  in scene units), scattering `transmission_scatter` / depth and `transmission_scatter_anisotropy`
+  as the phase anisotropy, and the surface untinted. It is the material's volume unless a volume
+  terminal is authored (which wins, with a warning). A white `transmission_color` without
+  scattering absorbs nothing and builds no volume. Limits: the mesh must be closed (an open mesh
+  absorbs everything behind it, as in Karma); textured color, depth or scatter are evaluated at
+  volume points, where UVs are undefined; only the first OpenPBR of a material gets a volume, the
+  other OpenPBRs of a mix are inside its medium, untinted; in a mixed Cycles/MaterialX network the
+  color tints the surface once instead (not squared), with a warning; nested dielectrics with depth
+  on both sides absorb twice where their volumes overlap; alpha cutouts (`geometry_opacity` below
+  1) still enter the medium and absorb; a partial `transmission_weight` also lightens the base
+  color (one Principled base color: its transmission part is white); scattering needs enough
+  volume bounces (`karma:object:volumelimit`). A depth of 0 tints every interface (the color
+  squared through a closed object). A thin wall ignores the depth and is tinted once per wall,
+  like a depth of 0, as Karma renders it. A `transmission_weight` of 0 has no volume. Houdini's
+  `standard_surface` graph ignores `transmission_depth`, so it always tints every interface.
+- `gltf_pbr` transmission is tinted by `base_color` at every interface (squared through a closed
+  object), as in Houdini's graph and Karma. Attenuation (KHR_materials_volume, untested against
+  Karma): with `transmission` above 0, a `thickness` above 0 (0 is thin walled) and an
+  `attenuation_distance` above 0 (unset is infinite), the inside absorbs
+  -ln(`attenuation_color`) / `attenuation_distance` per scene unit, with the same volume limits as
+  OpenPBR. A white `attenuation_color` (the default) builds no volume, and a connected `thickness`
+  gives the whole object the volume, also where it is 0. Houdini's `gltf_pbr` graph builds this
+  volume but leaves it unconnected, so Karma renders the glass without it.
 - Disney shaders (untested): the sheen is Cycles' microfiber sheen, the clearcoat a coat of IOR 1.5
   with roughness 1 - gloss (as MaterialX's `disney_principled` graph), and `disney_brdf_2012`'s subsurface
   is subsurface scattering with Cycles' default radius. `disney_bsdf_2015`: a scatter distance above 0

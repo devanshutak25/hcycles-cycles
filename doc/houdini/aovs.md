@@ -135,7 +135,8 @@ The **Light Groups** list renders one image per light group, with Blender's name
 **Light Group** is `<name>`. Set the light group on the Cycles tab of the Light LOP (lights and the
 dome light, see [lights.md](lights.md#light-group)) or of the Render Geometry Settings LOP
 (emissive objects, see [objects.md](objects.md#shading--light-group)), then add the same name
-here. Lights and objects without a light group are in none of these images.
+here. Lights and objects without a light group (or Karma LPE tag, see
+[Karma's AOVs](#karmas-aovs)) are in none of these images.
 
 **Light Group per Light** (toggle above the list) sets up a light mix in one click, like V-Ray's
 or Corona's LightMix: every light without a Light Group gets its own group named after the light
@@ -210,21 +211,22 @@ of its render vars as it can:
 |---|---|
 | `ray:hitP` | Position |
 | `ray:hitPz` | Depth |
-| `ray:hitN` | Normal |
+| `ray:hitN` | Normal: the Cycles Normal pass, bumped and normal-mapped and flipped toward the camera, unlike Karma's smooth `N` and `ray:hitN_camera` (which can differ on back faces and bumped surfaces) |
 | `ray:primid` | Object index |
 | `st` | UV |
 | `AO` | Ambient occlusion |
 | `ray:pixelsamples` (Primary Samples) | Sample count, as Karma's number of samples per pixel |
 | The light path expressions listed above, and the beauty `C.*[LO]` | The matching Cycles light pass |
-| Per-light beauty `C.*<L.'tag'>` (Beauty > Per LPE Tag) | The light group `tag`. Lights and emissive objects without a Cycles Light Group use their Karma LPE tag (`inputs:karma:light:lpetag`, `primvars:karma:object:lpetag`) as their light group |
+| Per-light beauty `C.*<L.'tag'>` (Beauty > Per LPE Tag) | The light group `tag` (spaces in the tag are kept). Lights and objects without a Cycles Light Group use their Karma LPE tag (`inputs:karma:light:lpetag`, `primvars:karma:object:lpetag`) as their light group; it matters for the ones that emit. A geometry light uses its Karma tag only when the object has no Cycles light group. Render vars of the same group share one image |
 | `ray:hitNg`, `ray:hitN_facing`, `ray:hitNg_facing` | Geometric normal; shading or geometric normal flipped toward the camera |
 | `ray:hitN_facingratio`, `ray:hitNg_facingratio` | Facing ratio: `abs(dot(N, I))` of the shading or geometric normal |
-| `ray:hitP_camera`, `ray:hitN_camera`, `ray:hitNg_camera` | Position (stage units) and normals in camera space, -Z forward like USD cameras |
+| `ray:hitP_camera`, `ray:hitN_camera`, `ray:hitNg_camera` | Position (stage units) and normals in camera space, -Z forward like USD cameras. Perspective and orthographic cameras only: with a panoramic camera (Cycles tab of the Camera LOP) the values are rotated |
 
 The geometry values (`Ng`, facing ratios, camera space) are not Cycles passes: every material and
 the default shader compute them with shader nodes and write them to a shader AOV, like the primvar
-AOVs. Like other shader AOVs they hold the first surface the camera sees, without the Alpha
-Threshold test.
+AOVs. Like other shader AOVs they hold the sum of the surfaces the camera ray passes, up to the
+first one whose alpha is at or above the Alpha Threshold: a transparent surface in front adds its
+values to the opaque one behind it. The background (world) writes 0, like Karma.
 
 Other Karma AOVs (the shadow and unshadowed expressions, element ID, Karma's motion vectors, coat
 and subsurface tags) have no Cycles pass and render black. Karma's Cryptomatte render vars do not work with Cycles.

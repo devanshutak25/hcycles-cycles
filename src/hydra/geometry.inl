@@ -337,8 +337,11 @@ void HdCyclesGeometry<Base, CyclesBase>::SetRenderTagVisible(Scene *scene, const
   }
   _renderTagVisible = visible;
   for (size_t i = 0; i < _instances.size(); ++i) {
-    _instances[i]->set_visibility(
-        visible ? (i < _instanceVisibility.size() ? _instanceVisibility[i] : _visibility) : 0);
+    _session->SetObjectVisibility(
+        _instances[i],
+        visible ? (i < _instanceVisibility.size() ? _instanceVisibility[i] : _visibility) : 0,
+        _cameraCull,
+        _distanceCull);
     _instances[i]->tag_update(scene);
   }
 }
@@ -379,6 +382,8 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
       "dicing_rate",
       "volume_step_size",
       "volume_space",
+      "use_camera_cull",
+      "use_distance_cull",
   };
   static const std::string prefix = "cycles:object:";
 
@@ -523,6 +528,12 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   instanceRays |= bakeHidden >= 0 && size_t(bakeHidden) < _instances.size();
 
   _visibility = visibility;
+  /* Blender's object Culling settings (HdCyclesSession::CullObjects).
+   * shortcut: per-instance values of native instances are not read, only the prim's. */
+  _cameraCull = VtValue::Cast<bool>(GetObjectSetting(primvars, "use_camera_cull"))
+                    .GetWithDefault(false);
+  _distanceCull = VtValue::Cast<bool>(GetObjectSetting(primvars, "use_distance_cull"))
+                      .GetWithDefault(false);
   _instanceVisibility.assign(instanceRays ? _instances.size() : 0, visibility);
   for (size_t i = 0; i < _instances.size(); ++i) {
     Object *const instance = _instances[i];
@@ -551,8 +562,11 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
     if (int(i) == bakeHidden) {
       _instanceVisibility[i] = 0;
     }
-    instance->set_visibility(
-        _renderTagVisible ? (instanceRays ? _instanceVisibility[i] : visibility) : 0);
+    _session->SetObjectVisibility(
+        instance,
+        _renderTagVisible ? (instanceRays ? _instanceVisibility[i] : visibility) : 0,
+        _cameraCull,
+        _distanceCull);
   }
 }
 

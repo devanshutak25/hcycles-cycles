@@ -2427,27 +2427,34 @@ class Translator {
 
     /* The window frame. ulen and vlen, the room size in u and v, are those of the wired
      * tangents. */
-    Val roomP = input("position"), tu = input("tangent"), tv = input("bitangent");
+    Val roomP = input("position");
+    const Val tu = input("tangent"), tv = input("bitangent");
     const Val ulen = VMath("length", tu, c(0.0f), c(0.0f), true);
     const Val vlen = VMath("length", tv, c(0.0f), c(0.0f), true);
+    /* The frame axes: the tangents normalized, then transformed (so scaled by a scaled object). */
+    Val fu = VMath("normalize", tu), fv = VMath("normalize", tv);
     if (input("worldspace").c.x != 0.0f) {
       roomP = Transform(roomP, "point", "object", "world");
-      tu = Transform(tu, "vector", "object", "world");
-      tv = Transform(tv, "vector", "object", "world");
+      fu = Transform(fu, "vector", "object", "world");
+      fv = Transform(fv, "vector", "object", "world");
     }
-    const Val uu = VMath("normalize", tu), vv = VMath("normalize", tv);
+    const Val uu = VMath("normalize", fu), vv = VMath("normalize", fv);
     const Val ww = VMath("normalize", VMath("cross_product", uu, vv));
     const Val toViewer = Geometry("Incoming");
     const Val facing = Math("greater_than", Dot(toViewer, ww), c(0.0f));
-    /* Position and view direction in the window frame (z 0 on the window).
+    /* Position and view direction in the window frame (z 0 on the window), with the inverse frame
+     * like the port: x and y are divided by the object scale, the room stays in object units.
      * shortcut: projects on the frame, exact for orthogonal tangents (Room Map Frame's); invert
      * the frame matrix if skewed frames must match Karma. A tiny offset avoids dividing by 0. */
+    const auto local = [&](const Val &p, const Val &axis) {
+      return Math("divide", Dot(p, axis), Dot(axis, axis));
+    };
     const Val rel = VMath("subtract", Geometry("Position"), roomP);
-    const Val pos = Combine(Dot(rel, uu), Dot(rel, vv), c(0.0f));
-    const Val dir = VMath("add",
-                          Scale(Combine(Dot(toViewer, uu), Dot(toViewer, vv), Dot(toViewer, ww)),
-                                c(-1.0f)),
-                          v3(1e-7f, 1e-7f, 1e-7f));
+    const Val pos = Combine(local(rel, fu), local(rel, fv), c(0.0f));
+    const Val dir = VMath(
+        "add",
+        Scale(Combine(local(toViewer, fu), local(toViewer, fv), Dot(toViewer, ww)), c(-1.0f)),
+        v3(1e-7f, 1e-7f, 1e-7f));
     const Val dirPositive = Combine(Math("greater_than", comp(dir, 0), c(0.0f)),
                                     Math("greater_than", comp(dir, 1), c(0.0f)),
                                     c(0.0f));
@@ -2512,7 +2519,21 @@ class Translator {
     const Val back = normalized(hit(origin, rz));
     const Val wall = normalized(hit(origin, rx));
     const Val flat = normalized(hit(origin, ry));
-    const int roomUdim = int(input("room_offset").c.x);
+    /* The slice enables and the tile offsets are read as constants, like worldspace. The offsets
+     * pick other UDIM tiles of a <UDIM> file, a single image clamps to its edge pixels. */
+    const auto constant = [&](const std::string &name) {
+      const Val v = input(name.c_str());
+      if (!v.isConstant()) {
+        Warn("kma_roommap " + name + " must not be connected: its value is used");
+      }
+      if (name.find("offset") != std::string::npos && v.c.x != 0.0f &&
+          file.find("<UDIM>") == std::string::npos)
+      {
+        Warn("kma_roommap " + name + " needs a <UDIM> file: the image is clamped");
+      }
+      return v.c.x;
+    };
+    const int roomUdim = int(constant("room_offset"));
     const Val u = sum({{maskFront, third(comp(back, 0), 1.0f, 1.0f / 3.0f)},
                        {maskLeft, third(comp(wall, 2), -1.0f, 1.0f / 3.0f)},
                        {maskRight, third(comp(wall, 2), 1.0f, 2.0f / 3.0f)},
@@ -2538,7 +2559,7 @@ class Translator {
     bool sortable = true;
     for (int i = 1; i <= 4; ++i) {
       const std::string name = "slice" + std::to_string(i);
-      if (input(name.c_str()).c.x != 0.0f) {
+      if (constant(name) != 0.0f) {
         slices.push_back(i);
         sortable &= input((name + "_position").c_str()).isConstant();
       }
@@ -2563,7 +2584,7 @@ class Translator {
       const std::string name = "slice" + std::to_string(i);
       const Val position = input((name + "_position").c_str());
       const Val sliceScale = input((name + "_scale").c_str());
-      const int udim = int(input((name + "_offset").c_str()).c.x);
+      const int udim = int(constant(name + "_offset"));
       const Val depth = Math("subtract", c(1.0f), comp(position, 2));
       const Val maskRay = boxRay(maskScale, roomOffset, depth).second;
       const Val mask = mul(less(comp(maskRay, 2), comp(maskRay, 0)),

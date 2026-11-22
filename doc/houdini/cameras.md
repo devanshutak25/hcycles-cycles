@@ -93,9 +93,9 @@ without a curve uses Cycles' constant shutter.
 
 Blender's Spherical Stereo, for VR panoramas: each pixel's ray starts from an eye turned around
 the middle of the eyes. Render the left and the right eye in two renders (two cameras or two
-Edit Properties of the eye). Only Panorama Types and custom (OSL) lenses: Cycles offsets
-perspective rays around world +Z, which is not up in Y-up stages, so perspective cameras ignore
-the eye. Perspective stereo is two cameras, like Blender's non-spherical stereo (Houdini's stereo
+Edit Properties of the eye). Only Panorama Types: Cycles offsets perspective rays around world +Z,
+which is not up in Y-up stages, and custom (OSL) lens rays around their view axis, so perspective
+cameras and custom lenses ignore the eye (an OSL camera can offset its rays itself). Perspective stereo is two cameras, like Blender's non-spherical stereo (Houdini's stereo
 camera rigs). Karma has no stereo camera settings to map. *Untested*
 
 | Setting | USD attribute | Default | Description |

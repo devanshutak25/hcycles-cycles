@@ -1764,17 +1764,9 @@ void HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
     }
 
     /* An empty color space (and UsdUVTexture's "auto") is automatic detection, not a color
-     * space of that name. Automatic detection reads 8-bit images as UsdUVTexture's "sRGB".
-     * shortcut: a float image marked "sRGB" is read as linear; map "sRGB" to the color space of
-     * the OCIO config when assets need it. */
+     * space of that name. */
     if (input->type == SocketType::STRING && input->name == "colorspace") {
-      const ustring colorspace = nodeDesc.node->get_string(*input);
-      if (colorspace.empty() || colorspace == "auto" || colorspace == "sRGB") {
-        nodeDesc.node->set(*input, u_colorspace_auto);
-      }
-      else if (colorspace == "raw") {
-        nodeDesc.node->set(*input, u_colorspace_data);
-      }
+      nodeDesc.node->set(*input, UsdImageColorSpace(nodeDesc.node->get_string(*input).string()));
     }
   }
 }

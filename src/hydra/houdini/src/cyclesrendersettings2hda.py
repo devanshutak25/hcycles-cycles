@@ -589,8 +589,8 @@ def top_parameters(sockets, reference):
         "blender_defaults", "Blender Defaults",
         script_callback="node = kwargs['node']; [node.parm(n).set(v) for n, v in %r]" % values,
         script_callback_language=hou.scriptLanguage.Python,
-        help="Set Blender's defaults for final renders: 4096 samples, denoising, Blue-Noise "
-             "sampling pattern, Light Threshold 0.01, bounces 12 total, 4 diffuse, 4 glossy, 12 "
+        help="Set Blender's defaults for final renders: 4096 samples, denoising, Light "
+             "Threshold 0.01, bounces 12 total, 4 diffuse, 4 glossy, 12 "
              "transmission, 0 volume and 8 transparent, Filter Glossy 1, Blackman-Harris pixel "
              "filter of width 1.5, transparent glass Roughness Threshold 0.1 and 3D Curves. "
              "Denoising stays on the GPU (Blender denoises final renders on the CPU). Revert to "

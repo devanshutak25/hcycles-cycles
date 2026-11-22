@@ -174,7 +174,7 @@ The **Path Guiding** toggle in the panel header turns the panel on; the other se
 
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
-| Pattern | `cycles:integrator:sampling_pattern` | Automatic | Random sampling pattern used by the integrator. Automatic, Blender's default, uses Blue-Noise (first) in the viewport and Blue-Noise (pure) for final renders. Choices: Automatic (`automatic`), Classic (Tabulated Sobol) (`tabulated_sobol`), Sobol-Burley (`sobol_burley`), Blue-Noise (pure) (`blue_noise_pure`), Blue-Noise (round) (`blue_noise_round`), Blue-Noise (first) (`blue_noise_first`). Before hdCycles 2026-11 the default was Tabulated Sobol. |
+| Pattern | `cycles:integrator:sampling_pattern` | Automatic | Random sampling pattern used by the integrator. Automatic, Blender's default, uses Blue-Noise (first) in the viewport and Blue-Noise (pure) for final renders. Choices: Automatic (`automatic`), Classic (Tabulated Sobol) (`tabulated_sobol`), Sobol-Burley (`sobol_burley`), Blue-Noise (pure) (`blue_noise_pure`), Blue-Noise (round) (`blue_noise_round`), Blue-Noise (first) (`blue_noise_first`). Before hdCycles 2026-11 the default was Tabulated Sobol. `cycles.exe` loading a USD file renders with these defaults too (Blue-Noise (pure), scrambling distance 1, seed 0, also in its interactive window), unless the stage's render settings say otherwise. |
 | Seed | `cycles:integrator:seed` | 0 | Seed value for the random number generator, to get different noise patterns. |
 | Animated Seed | `cycles:use_animated_seed` | Off | A different seed (and noise pattern) at every frame, like Blender's: the seed is `hash_uint2(frame, seed)`, plus `hash_uint2(subframe * INT_MAX, seed)` at subframes, from the frame Houdini renders (`houdini:frame`, sent by husk and the viewport). |
 | Automatic Scrambling Distance | `cycles:auto_scrambling_distance` | Off | Scrambling Distance times 4 / sqrt(samples) (4096 for 0 samples; the adaptive min samples with Noise Threshold on), like Blender's Automatic. |
@@ -360,8 +360,8 @@ a restart. `clay` was checked in renders (CPU and OptiX); a material path is *un
 |---|---|---|---|
 | Use Spatial Splits | `cycles:use_spatial_splits` | Off | Use BVH spatial splits: longer build time, faster render. CPU only (Embree). **Restarts the render.** |
 | Use Compact BVH | `cycles:use_compact_bvh` | On | Use a compact BVH structure: uses less memory but renders slower. CPU only (Embree). Blender turns it off (Blender Defaults button). **Restarts the render.** |
-| BVH Time Steps | `cycles:bvh_time_steps` | 0 | Split BVH primitives by this number of time steps (0..16) to speed up motion blur renders at the cost of memory. GPU only: Cycles' own BVH, not Embree. **Restarts the render.** |
-| Use Curves BVH | `cycles:use_curves_bvh` | On | Use a BVH type optimized for curves (more memory, faster render). GPU only, like BVH Time Steps. **Restarts the render.** |
+| BVH Time Steps | `cycles:bvh_time_steps` | 0 | Split BVH primitives by this number of time steps (0..16) to speed up motion blur renders at the cost of memory. Only BVH2 devices use it (CUDA, HIP and Metal without hardware ray tracing): no effect with OptiX or Embree (CPU). **Restarts the render.** |
+| Use Curves BVH | `cycles:use_curves_bvh` | On | Use a BVH type optimized for curves (more memory, faster render). Only BVH2 devices, like BVH Time Steps (no effect with OptiX or Embree). **Restarts the render.** |
 
 ### Performance > Texture Cache
 

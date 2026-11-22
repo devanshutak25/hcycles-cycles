@@ -137,9 +137,10 @@ SESSION_SETTINGS = {
     },
 }
 
-# Blender's defaults for final renders (Blender 5.2) where they differ from the delegate's, set by
+# Blender's defaults for final renders (Blender 5.3) where they differ from the delegate's, set by
 # the Blender Defaults button of the Cycles Render Settings LOP. The parameter defaults stay what
-# the delegate uses when a setting is not authored, which saved scenes rely on. GPU denoising
+# the delegate uses when a setting is not authored, which saved scenes rely on (exception: the
+# sampling pattern default is Blender's Automatic since session 37). GPU denoising
 # stays on, while Blender denoises final renders on the CPU by default.
 BLENDER_DEFAULTS = {
     "cycles:samples": 4096,
@@ -333,8 +334,8 @@ LAYOUT = [
                   hidewhen="{ cycles:integrator:denoiser_type != openimagedenoise }"),
                 S("cycles:denoising_input_passes", "Passes",
                   "Passes used by the denoiser to distinguish noise from shader and geometry "
-                  "detail in final renders (Blender's default Albedo and Normal).",
-                  hidewhen="{ cycles:integrator:denoiser_type == dlss }"),
+                  "detail in final renders (Blender's default Albedo and Normal). Also with "
+                  "DLSS, which final renders replace with OpenImageDenoise."),
                 S("cycles:preview_denoising_input_passes", "Viewport Passes",
                   "Passes used by the denoiser to distinguish noise from shader and geometry "
                   "detail in the viewport (Blender's default Albedo). DLSS uses its own passes.",
@@ -676,12 +677,14 @@ LAYOUT = [
               "(Embree; Blender turns it off). Changing it restarts the render."),
             S("cycles:bvh_time_steps", "BVH Time Steps",
               "Split BVH primitives by this number of time steps to speed up render time in cost "
-              "of memory, with motion blur. GPU only (Cycles' own BVH, not Embree). Changing it "
+              "of memory, with motion blur. Only for BVH2 devices (CUDA, HIP and Metal without "
+              "hardware ray tracing): no effect with OptiX or Embree (CPU). Changing it "
               "restarts the render.",
               range=(0, 16, True, True)),
             S("cycles:use_curves_bvh", "Use Curves BVH",
               "Use special type BVH optimized for curves (uses more memory but renders faster). "
-              "GPU only (Cycles' own BVH, not Embree). Changing it restarts the render."),
+              "Only for BVH2 devices (CUDA, HIP and Metal without hardware ray tracing): no "
+              "effect with OptiX or Embree (CPU). Changing it restarts the render."),
         ], open=True),
         P("Texture Cache", [
             S("cycles:use_texture_cache", "Texture Cache",
@@ -1245,6 +1248,17 @@ class Writer:
     def include(self, setting):
         return self.mode != "viewport" or setting["viewport"]
 
+    def condition(self, condition):
+        """A disable/hide condition without the { ... } terms on settings this dialog lacks."""
+        if self.mode != "viewport" or not condition:
+            return condition
+        names = {item["name"] for item in settings(self.layout) if self.include(item)}
+        terms = ["{" + term for term in condition.split("{")[1:]]
+        kept = [term for term in terms
+                if all(token in names for token in term.split()
+                       if token.startswith(("cycles:", "primvars:", "inputs:")))]
+        return " ".join(term.strip() for term in kept)
+
     def has_settings(self, panel):
         return any(self.include(s) for s in settings(panel["items"]))
 
@@ -1351,14 +1365,14 @@ class Writer:
         if with_control:
             disable.append("{ %s == block } { %s == none }" % (control_name, control_name))
         disable += disable_conditions
-        if setting["disablewhen"]:
-            disable.append(setting["disablewhen"])
+        if self.condition(setting["disablewhen"]):
+            disable.append(self.condition(setting["disablewhen"]))
         if disable:
             lines.append(indent + "    disablewhen %s" % quote(
                 encode_condition(" ".join(disable), self.encode)))
-        if setting["hidewhen"]:
+        if self.condition(setting["hidewhen"]):
             lines.append(indent + "    hidewhen %s" % quote(
-                encode_condition(setting["hidewhen"], self.encode)))
+                encode_condition(self.condition(setting["hidewhen"]), self.encode)))
         if setting.get("invisible"):
             lines.append(indent + "    invisible")
         lines.append(indent + "}")

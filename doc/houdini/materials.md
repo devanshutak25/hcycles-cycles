@@ -85,8 +85,13 @@ Karma Material Properties): `primvars:cycles:object:dielectric_priority` in Cycl
 wins, 0 turns it off for the object), else the Karma one. A surface with only an object or the
 default priority enters its medium only when it has a dielectric closure (an IOR other than 1) and
 the path did not pass through its transparency: cutout cards (alpha), fog and volume boundaries
-never mask the media they are in. *Untested.* Not read: the global Dielectric Priority of the Karma
-render settings, and Karma priorities on point instances.
+never mask the media they are in. A surface that entered its medium always leaves it at a back face. Limits: an open
+surface (card, plane) with an object priority that is entered through a mask, for example a cutout
+leaf with a priority from a Render Geometry Settings LOP on `/*` inside water, never leaves its
+medium and masks the lower priority dielectrics after it on the path; give such cards no priority.
+Any synced material with a Karma priority turns the scene default on, also when nothing is bound
+to it, so equal priorities no longer nest in the whole scene. *Untested.* Not read: the global
+Dielectric Priority of the Karma render settings, and Karma priorities on point instances.
 
 True displacement subdivides nothing by itself: Cycles displaces the vertices the mesh has. Turn
 on **Adaptive Subdivision** for the object (Render Geometry Settings LOP, Cycles tab) so Cycles

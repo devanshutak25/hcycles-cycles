@@ -370,9 +370,12 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                 _renderParam->GetPassName(aovBinding.aovName), readChannels, pixels.data()))
         {
           if (motionVector) {
-            const auto [open, close] = _renderParam->GetShutter();
-            convert_motion_vector(
-                pixels.data(), size_t(tile.size.x) * tile.size.y, channels, open, close);
+            const HdCyclesSession::RenderCamera camera = _renderParam->GetRenderCamera();
+            convert_motion_vector(pixels.data(),
+                                  size_t(tile.size.x) * tile.size.y,
+                                  channels,
+                                  camera.shutterOpen,
+                                  camera.shutterClose);
           }
           convert_units(aovBinding, tile, pixels.data(), tile.size.x * tile.size.y, channels);
           // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)

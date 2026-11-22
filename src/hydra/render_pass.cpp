@@ -431,8 +431,18 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     scene->dicing_camera->set_offscreen_dicing_scale(_renderParam->GetDicing().offscreenScale);
 
     _renderParam->SetProjectionMatrix(renderPassState->GetProjectionMatrix());
-    _renderParam->SetRenderCamera(
-        {scene->camera->get_camera_type() == CAMERA_PERSPECTIVE, scene->camera->get_nearclip()});
+    HdCyclesSession::RenderCamera renderCamera;
+    renderCamera.perspective = scene->camera->get_camera_type() == CAMERA_PERSPECTIVE;
+    renderCamera.nearclip = scene->camera->get_nearclip();
+    if (const auto shutter = _renderParam->GetShutterSetting()) {
+      renderCamera.shutterOpen = shutter->first;
+      renderCamera.shutterClose = shutter->second;
+    }
+    else if (const HdCamera *const camera = renderPassState->GetCamera()) {
+      renderCamera.shutterOpen = float(camera->GetShutterOpen());
+      renderCamera.shutterClose = float(camera->GetShutterClose());
+    }
+    _renderParam->SetRenderCamera(renderCamera);
 
     // Reset session if the session, scene, camera or AOV bindings changed. The session thread may
     // have updated the scene since the sync changed it (sceneChanged).

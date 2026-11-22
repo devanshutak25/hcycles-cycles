@@ -162,6 +162,11 @@ bool IsSessionSetting(const TfToken &key)
          key == HdCyclesRenderSettingsTokens->useSpatialSplits ||
          key == HdCyclesRenderSettingsTokens->useCompactBvh ||
          key == HdCyclesRenderSettingsTokens->curveSubdivisions ||
+         key == HdCyclesRenderSettingsTokens->useSimplify ||
+         key == HdCyclesRenderSettingsTokens->textureResolution ||
+         key == HdCyclesRenderSettingsTokens->textureResolutionRender ||
+         key == HdCyclesRenderSettingsTokens->bvhTimeSteps ||
+         key == HdCyclesRenderSettingsTokens->useCurvesBvh ||
          key == HdCyclesRenderSettingsTokens->renderMode;
 }
 
@@ -362,6 +367,33 @@ SceneParams GetSceneParams(const HdRenderSettingsMap &settings, const SessionPar
   if (it != settings.end()) {
     params.hair_subdivisions = std::clamp(
         VtValue::Cast<int>(it->second).GetWithDefault(params.hair_subdivisions), 0, 24);
+  }
+  /* Blender shows these for the GPU and for CPUs without Embree (Cycles' own BVH2). */
+  it = settings.find(HdCyclesRenderSettingsTokens->bvhTimeSteps);
+  if (it != settings.end()) {
+    params.num_bvh_time_steps = std::clamp(
+        VtValue::Cast<int>(it->second).GetWithDefault(params.num_bvh_time_steps), 0, 16);
+  }
+  it = settings.find(HdCyclesRenderSettingsTokens->useCurvesBvh);
+  if (it != settings.end()) {
+    params.use_bvh_unaligned_nodes = VtValue::Cast<bool>(it->second).GetWithDefault(true);
+  }
+
+  /* Blender's Simplify Texture Resolution, of the viewport or of final renders, only while
+   * Simplify is on (sync.cpp get_scene_params).
+   * shortcut: Simplify does not gate the Texture Size Limit like in Blender, which saved scenes
+   * use without it; gate it too if exact Blender parity matters more. */
+  it = settings.find(HdCyclesRenderSettingsTokens->useSimplify);
+  if (it != settings.end() && VtValue::Cast<bool>(it->second).GetWithDefault(false)) {
+    it = settings.find(HdCyclesRenderSettingsTokens->houdiniViewport);
+    const bool viewport = it != settings.end() &&
+                          VtValue::Cast<bool>(it->second).GetWithDefault(false);
+    it = settings.find(viewport ? HdCyclesRenderSettingsTokens->textureResolution :
+                                  HdCyclesRenderSettingsTokens->textureResolutionRender);
+    if (it != settings.end()) {
+      params.texture_resolution = std::clamp(
+          VtValue::Cast<float>(it->second).GetWithDefault(1.0f), 1e-5f, 1.0f);
+    }
   }
 
   return params;
@@ -1386,12 +1418,18 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
      * samples at each redraw, instead of every 2 s after a few seconds. */
     session->params.max_display_update_interval = _renderParam->IsViewport() ? 0.2 : 0.0;
     session->params.use_auto_tile = !_renderParam->IsViewport();
-    /* Pixel Size only applies to the viewport: set it again when it came before this setting
-     * (may recreate the session, so nothing after this uses it). */
-    const auto pixelSize = _settingsMap.find(HdCyclesRenderSettingsTokens->pixelSize);
-    if (pixelSize != _settingsMap.end()) {
-      const VtValue pixelSizeValue = pixelSize->second;
-      SetRenderSetting(HdCyclesRenderSettingsTokens->pixelSize, pixelSizeValue);
+    /* Pixel Size and Simplify's Texture Resolution differ in the viewport: set one again when
+     * it came before this setting, which sets all session settings (may recreate the session,
+     * so nothing after this uses it). */
+    for (const TfToken &setting :
+         {HdCyclesRenderSettingsTokens->pixelSize, HdCyclesRenderSettingsTokens->useSimplify})
+    {
+      const auto it = _settingsMap.find(setting);
+      if (it != _settingsMap.end()) {
+        const VtValue settingValue = it->second;
+        SetRenderSetting(setting, settingValue);
+        break;
+      }
     }
   }
   else if (key == HdCyclesRenderSettingsTokens->houdiniFps) {

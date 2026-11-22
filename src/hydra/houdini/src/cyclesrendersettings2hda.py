@@ -202,6 +202,54 @@ AOV_FOLDERS = [
     ]),
 ]
 
+# Blender's bake types (Combined is the beauty): (menu token, label, render var (name, source,
+# source type, data type)) of the data types, and (token, label, (name, Cycles pass, LPE prefix))
+# of the light types, whose pass depends on the Direct, Indirect and Color toggles.
+BAKE_DATA_TYPES = [
+    ("ao", "Ambient Occlusion", ("BakeAO", "ao", "raw", "color3f")),
+    ("position", "Position", ("BakePosition", "position", "raw", "float3")),
+    ("normal", "Normal", ("BakeNormal", "normal", "raw", "float3")),
+    ("uv", "UV", ("BakeUV", "uv", "raw", "float3")),
+    ("roughness", "Roughness", ("BakeRoughness", "roughness", "raw", "float")),
+    ("emit", "Emit", ("BakeEmit", "emission", "raw", "color3f")),
+    ("environment", "Environment", ("BakeEnvironment", "background", "raw", "color3f")),
+]
+BAKE_LIGHT_TYPES = [
+    ("diffuse", "Diffuse", ("BakeDiffuse", "diffuse", "C<RD>")),
+    ("glossy", "Glossy", ("BakeGlossy", "glossy", "C<RG>")),
+    ("transmission", "Transmission", ("BakeTransmission", "transmission", "C<TG>")),
+]
+
+
+def bake_tables():
+    """(data types, light types) by token, for the AOV script."""
+    return ({token: var for token, _, var in BAKE_DATA_TYPES},
+            {token: var for token, _, var in BAKE_LIGHT_TYPES})
+
+
+def bake_parameters(bake_folder):
+    """Add Blender's Bake Type menu and its influence toggles at the top of the Bake folder."""
+    types = [("none", "None")] + [(t, label) for t, label, _ in BAKE_DATA_TYPES +
+                                  BAKE_LIGHT_TYPES]
+    menu = hou.MenuParmTemplate(
+        "bake_type", "Bake Type", [t for t, _ in types], [label for _, label in types],
+        help="Blender's Bake Type: adds its render var (Bake<Type>) to the baked render vars. "
+             "The beauty is Blender's Combined. Needs a Bake Object.")
+    light = " ".join("bake_type != " + t for t, _, _ in BAKE_LIGHT_TYPES)
+    toggles = []
+    for i, (name, label, help) in enumerate((
+            ("direct", "Direct", "Add direct lighting contribution."),
+            ("indirect", "Indirect", "Add indirect lighting contribution."),
+            ("color", "Color", "Multiply by the color (albedo): the light passes with the "
+                               "albedo, or the color pass alone."))):
+        toggle = hou.ToggleParmTemplate("bake_use_pass_" + name, label, default_value=True,
+                                        help=help)
+        toggle.setConditional(hou.parmCondType.HideWhen, "{ %s }" % light)
+        toggle.setJoinWithNext(i < 2)
+        toggles.append(toggle)
+    bake_folder.setParmTemplates([menu] + toggles + list(bake_folder.parmTemplates()))
+
+
 # Light path expressions using the same Cycles pass as a Blender light pass: only one of them can
 # be rendered, with or without the albedo.
 AOV_SHARED_PASS = {
@@ -218,6 +266,7 @@ from pxr import Sdf, Tf, Usd, UsdGeom, UsdLux, UsdRender
 
 PASSES = %r
 CRYPTOMATTE = %r
+BAKE_DATA, BAKE_LIGHT = %r
 
 top = hou.pwd().parent()
 stage = hou.pwd().editableStage()
@@ -302,6 +351,26 @@ for name in groups:
     if name and name not in added:
         added.add(name)
         add_var("Combined_" + name, "lightgroup:" + name, "raw", "color3f")
+
+# Blender's Bake Type: one more render var, the light ones by their Direct, Indirect and Color
+# influence (Blender's session.cpp bake passes; with Color, the light passes include the albedo)
+bake_type = top.parm("bake_type").evalAsString()
+if bake_type in BAKE_DATA:
+    add_var(*BAKE_DATA[bake_type])
+elif bake_type in BAKE_LIGHT:
+    name, lobe, lpe = BAKE_LIGHT[bake_type]
+    direct, indirect, color = (top.evalParm("bake_use_pass_" + p)
+                               for p in ("direct", "indirect", "color"))
+    part = "" if direct and indirect else "_direct" if direct else "_indirect"
+    if (direct or indirect) and color:
+        add_var(name, lpe + {"": ".*L", "_direct": "L", "_indirect": ".+L"}[part], "lpe",
+                "color3f")
+    elif direct or indirect:
+        add_var(name, lobe + part, "raw", "color3f")
+    elif color:
+        add_var(name, lobe + "_color", "raw", "color3f")
+    else:
+        warnings.append("Bake type " + bake_type + " needs Direct, Indirect or Color")
 
 # Image filter lists (slap comps) husk applies to the rendered AOVs
 filters = top.evalParm("imagefilters").split()
@@ -483,7 +552,7 @@ def build_contents(subnet, sockets, ds_dir):
 
     aovs = subnet.createNode("pythonscript", "aovs")
     aovs.setInput(0, var)
-    aovs.parm("python").set(AOV_SCRIPT % (aov_passes(), CRYPTOMATTE))
+    aovs.parm("python").set(AOV_SCRIPT % (aov_passes(), CRYPTOMATTE, bake_tables()))
 
     settings = subnet.createNode("rendersettings", "settings")
     settings.setInput(0, aovs)
@@ -604,6 +673,9 @@ def top_parameters(sockets, reference):
         if entry.name() == "cycles_passes_1":
             entry = entry.clone()
             aov_parameters(entry)
+        elif entry.name() == "cycles_bake_1":
+            entry = entry.clone()
+            bake_parameters(entry)
         group.append(entry)
     return group
 
@@ -710,8 +782,19 @@ def main():
     if targets[5:] != ["Combined_key", "Combined_Environment", "Combined_Rest"] or \
             dome != "Environment" or rest.Get() != "Rest":
         raise RuntimeError("Unexpected automatic light groups %r, %r" % (targets, dome))
-    test.setInput(0, None)
+    # Bake Type: Glossy without Color is the raw pass
     test.parm("lightgroups_auto").set(False)
+    bake_object = test.parm(hou.text.encodeParm("cycles:bake_object"))
+    bake_object.set("/geo")
+    test.parm("bake_type").set("glossy")
+    test.parm("bake_use_pass_color").set(False)
+    glossy = test.stage().GetPrimAtPath("/Render/%s/Vars/BakeGlossy" % test.name())
+    source = glossy.GetAttribute("sourceName").Get() if glossy else None
+    if source != "glossy":
+        raise RuntimeError("Unexpected bake type render var source %r" % source)
+    for parm in (bake_object, test.parm("bake_type"), test.parm("bake_use_pass_color")):
+        parm.revertToDefaults()
+    test.setInput(0, None)
     test.parm("blender_defaults").pressButton()
     settings_prim = test.stage().GetPrimAtPath("/Render/%s" % test.name())
     for name, value in rendersettings2ds.BLENDER_DEFAULTS.items():

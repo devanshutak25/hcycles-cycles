@@ -92,6 +92,17 @@ static void read_shader_output(const Scene *scene,
   const array<Node *> &mesh_used_shaders = mesh->get_used_shaders();
   packed_float3 *mesh_verts = mesh->get_position_for_write();
   const int num_verts = mesh->num_verts();
+
+  /* Start from the undisplaced positions: the offset is added to the current position,
+   * and a host that only edits the shader does not send the points again. */
+  if (const Attribute *attr_undisplaced = mesh->attributes.find(ATTR_STD_POSITION_UNDISPLACED)) {
+    const size_t num_undisplaced = attr_undisplaced->buffer_size(mesh, ATTR_PRIM_GEOMETRY) /
+                                   sizeof(packed_float3);
+    if (num_undisplaced == static_cast<size_t>(num_verts)) {
+      std::copy_n(attr_undisplaced->data<packed_float3>(), num_verts, mesh_verts);
+    }
+  }
+
   const int num_motion_steps = mesh->get_motion_steps();
   vector<bool> done(num_verts, false);
 

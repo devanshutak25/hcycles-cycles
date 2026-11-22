@@ -769,7 +769,8 @@ void Mesh::add_vertex_normals()
 
 void Mesh::add_undisplaced(Scene *scene)
 {
-  if (need_attribute(scene, ATTR_STD_POSITION_UNDISPLACED) &&
+  /* Also kept with true displacement, for `read_shader_output()` to start from. */
+  if ((need_attribute(scene, ATTR_STD_POSITION_UNDISPLACED) || has_true_displacement()) &&
       !attributes.find(ATTR_STD_POSITION_UNDISPLACED))
   {
     /* Copy position to attribute. */

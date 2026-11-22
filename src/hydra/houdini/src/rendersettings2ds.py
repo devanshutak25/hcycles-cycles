@@ -361,7 +361,8 @@ LAYOUT = [
                 S("cycles:denoising_input_passes", "Passes",
                   "Passes used by the denoiser to distinguish noise from shader and geometry "
                   "detail in final renders (Blender's default Albedo and Normal). Also with "
-                  "DLSS, which final renders replace with OpenImageDenoise."),
+                  "DLSS, which final renders replace with OpenImageDenoise. Final renders only: "
+                  "the viewport uses Viewport Passes."),
                 S("cycles:preview_denoising_input_passes", "Viewport Passes",
                   "Passes used by the denoiser to distinguish noise from shader and geometry "
                   "detail in the viewport (Blender's default Albedo). DLSS uses its own passes.",
@@ -593,12 +594,14 @@ LAYOUT = [
           viewport=True),
         S("cycles:simplify_subdivision_render", "Max Subdivision Render",
           "Highest subdivision level (refine level) of subdivision meshes in final renders, "
-          "with Simplify. Like Blender's, it does not limit Adaptive Subdivision (see Max "
-          "Subdivisions).",
+          "with Simplify. It lowers the refine level of subdivision (Catmull-Clark/bilinear, "
+          "non-adaptive) meshes; Houdini's complexity gives at most 3. Like Blender's, it does "
+          "not limit Adaptive Subdivision (see Max Subdivisions).",
           range=(0, 6, True, False), disablewhen="{ cycles:use_simplify == 0 }"),
         S("cycles:simplify_subdivision", "Max Subdivision Viewport",
           "Highest subdivision level (refine level) of subdivision meshes in the viewport, "
-          "with Simplify.",
+          "with Simplify. It lowers the refine level of subdivision (Catmull-Clark/bilinear, "
+          "non-adaptive) meshes; Houdini's complexity gives at most 3.",
           range=(0, 6, True, False), viewport=True,
           disablewhen="{ cycles:use_simplify == 0 }"),
         S("cycles:texture_resolution_render", "Texture Resolution Render",

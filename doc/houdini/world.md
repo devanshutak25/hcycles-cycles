@@ -42,8 +42,10 @@ world quickly, for the dome's own texture or for its world material: see [lights
 The dome light still decides everything that is about the light: ray visibility (Diffuse,
 Glossy, Transmission, Volume Scatter on its Cycles tab), Multiple Importance, Max Bounces, its
 light group (which is also the world's light group), light linking, and whether it is visible at
-all. The camera always sees the world; turn on film transparency (Render Settings > Film) to hide
-it.
+all. The camera sees the world unless the first visible dome turns Camera visibility off (its
+Cycles tab, or Karma's Render Light Geometry set to off), like Blender's World Camera visibility:
+the world then still lights the scene. Film transparency (Render Settings > Film) also hides it,
+with an alpha of 0.
 
 Instead of the World Material setting, you can also bind the material to the dome light with an
 Assign Material LOP. The World Material setting wins when both are set. Only a Cycles material

@@ -678,9 +678,9 @@ void HdCyclesSession::UpdateScene()
       }
       scene->background->set_shader(shader);
       scene->background->set_transparent(_transparentBackground.value_or(false) || baking);
-      /* Cycles takes the world's ray visibility from the background, not the light object. The
-       * camera always sees the world, film transparency hides it. */
-      scene->background->set_visibility(firstDome->get_visibility() | PATH_RAY_VISIBILITY_CAMERA);
+      /* Cycles takes the world's ray visibility from the background, not the light object. Camera
+       * visibility too, like Blender's World: the dome's camera visibility defaults to visible. */
+      scene->background->set_visibility(firstDome->get_visibility());
       scene->background->set_lightgroup(firstDome->get_lightgroup());
     }
 

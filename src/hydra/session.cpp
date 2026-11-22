@@ -23,6 +23,7 @@
 #include "session/session.h"
 #include "util/path.h"
 #include "util/string.h"
+#include "util/time.h"
 
 #include <pxr/base/tf/getenv.h>
 #include <pxr/imaging/hd/renderBuffer.h>
@@ -240,19 +241,46 @@ PassType HdCyclesSession::GetPassType(const TfToken &aovName)
   return PASS_NONE;
 }
 
-SceneLock::SceneLock(const HdRenderParam *renderParam)
+SceneLock::SceneLock(const HdRenderParam *renderParam, const bool tryLock)
     : scene(static_cast<const HdCyclesSession *>(renderParam)->session->scene.get()),
       session(const_cast<HdCyclesSession *>(static_cast<const HdCyclesSession *>(renderParam))),
-      sceneLock(scene->mutex)
+      sceneLock(scene->mutex, std::defer_lock)
 {
+  /* HD_CYCLES_TIMING_LOCK: how long Hydra's thread waits for the session thread's scene update,
+   * summed per sync and printed by CommitResources. */
+  static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
+  const double start = timeLock ? time_dt() : 0.0;
+  if (tryLock) {
+    if (!sceneLock.try_lock()) {
+      return;
+    }
+  }
+  else {
+    sceneLock.lock();
+  }
+  if (timeLock) {
+    waitedMs = (time_dt() - start) * 1000.0;
+    const int64_t us = int64_t(waitedMs * 1000.0);
+    ++session->lockWaits;
+    session->lockWaitUs += us;
+    /* Unsynchronized maximum: a timing aid, a concurrent wait may be missed. */
+    if (us > session->lockWaitMaxUs) {
+      session->lockWaitMaxUs = us;
+    }
+  }
+
   /* The session thread unlocks the scene while it loads kernels (Scene::device_update), then
    * uploads the shaders it compiled before and clears their update tags: changes made meanwhile
    * are lost (black surfaces, unwritten shader AOVs) unless it redoes the update. */
   scene->scene_updated_while_loading_kernels = true;
+  session->lockedSinceCommit = true;
 }
 
 SceneLock::~SceneLock()
 {
+  if (!sceneLock.owns_lock()) {
+    return;
+  }
   /* Still locked: the session thread can clear the update tags as soon as the lock is released,
    * before the render pass checks them to reset the render. */
   if (scene->need_reset()) {
@@ -924,6 +952,9 @@ void HdCyclesSession::UpdateLightLinking()
 
 void HdCyclesSession::SetTransparentBackground(const std::optional<bool> transparent)
 {
+  /* Locked: the light manager tag is read by the session thread, and the lock makes the next
+   * CommitResources run UpdateScene, which applies it. */
+  const SceneLock lock(this);
   _transparentBackground = transparent;
 
   // Re-evaluate the automatic transparency on the next scene update

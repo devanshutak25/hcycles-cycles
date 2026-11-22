@@ -340,9 +340,9 @@ std::map<std::string, VtValue> ParseShaderStringArguments(const std::string &tex
 }
 
 /* Karma lens parameters of a camera with Use Lens Shader on (Camera LOP Karma tab): the
- * kma_physicallens node of the bound Lens Material, else the arguments of the lens shader string
- * of the Lens Shader VOP (kma_physicallens, kma_roomlens or kma_uvlens). The lens is
- * "physicallens", "roomlens" or "uvlens". False when the camera uses none of them. */
+ * kma_physicallens or kma_roomlens node of the bound Lens Material, else the arguments of the
+ * lens shader string of the Lens Shader VOP (kma_physicallens, kma_roomlens or kma_uvlens). The
+ * lens is "physicallens", "roomlens" or "uvlens". False when the camera uses none of them. */
 bool ReadKarmaLens(HdSceneDelegate *sceneDelegate,
                    const HdContainerDataSourceHandle &primDs,
                    std::map<std::string, VtValue> &lens,
@@ -376,10 +376,17 @@ bool ReadKarmaLens(HdSceneDelegate *sceneDelegate,
             ids.push_back(HdTokenDataSource::Cast(contextIds->Get(name)));
           }
         }
-        if (std::none_of(ids.begin(), ids.end(), [](const HdTokenDataSourceHandle &ds) {
-              return ds && IsPhysicalLens(ds->GetTypedValue(0.0f).GetString());
-            }))
-        {
+        std::string type;
+        for (const HdTokenDataSourceHandle &ds : ids) {
+          const std::string id = ds ? ds->GetTypedValue(0.0f).GetString() : "";
+          if (IsPhysicalLens(id)) {
+            type = "physicallens";
+          }
+          else if (TfStringContains(id, "kma_roomlens")) {
+            type = "roomlens";
+          }
+        }
+        if (type.empty()) {
           continue;
         }
         const HdMaterialNodeParameterContainerSchema parameters = node.GetParameters();
@@ -389,7 +396,7 @@ bool ReadKarmaLens(HdSceneDelegate *sceneDelegate,
           }
         }
         lensMaterial = true;
-        lensType = "physicallens";
+        lensType = type;
         return true;
       }
     }

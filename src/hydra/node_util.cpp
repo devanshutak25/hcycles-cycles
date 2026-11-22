@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/node_util.h"
+#include "kernel/types.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "util/transform.h"
@@ -17,6 +18,8 @@
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/vt/array.h>
 #include <pxr/usd/sdf/assetPath.h>
+
+#include <algorithm>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -642,6 +645,96 @@ LightProjection BuildLightProjectionNodes(ShaderGraph *graph,
   graph->connect(local->output("Vector"), distance->input("Vector1"));
 
   return {uv->output("Vector"), distance->output("Value"), valid->output("Value")};
+}
+
+/* shortcut: bezier and hermite are evaluated as catmull-rom, bspline as a uniform cubic B-spline
+ * of the values at linear positions, monotonecubic with PCHIP tangents; evaluate each like
+ * Houdini if the shapes need to match. */
+std::vector<float> SampleRamp(std::vector<float> positions,
+                              const std::vector<float> &values,
+                              const int channels,
+                              const std::vector<std::string> &bases)
+{
+  const ptrdiff_t count = channels > 0 ? ptrdiff_t(values.size()) / channels : 0;
+  std::vector<float> table(size_t(RAMP_TABLE_SIZE) * size_t(std::max(channels, 0)), 0.0f);
+  if (count == 0) {
+    return table;
+  }
+  if (positions.size() != size_t(count)) {
+    positions.resize(count);
+    for (ptrdiff_t i = 0; i < count; ++i) {
+      positions[i] = count > 1 ? float(i) / float(count - 1) : 0.0f;
+    }
+  }
+  /* Keys sorted by position. */
+  std::vector<size_t> keys(count);
+  for (ptrdiff_t i = 0; i < count; ++i) {
+    keys[i] = size_t(i);
+  }
+  std::stable_sort(keys.begin(), keys.end(), [&](const size_t a, const size_t b) {
+    return positions[a] < positions[b];
+  });
+  const auto key = [&](const ptrdiff_t k) { return keys[std::clamp<ptrdiff_t>(k, 0, count - 1)]; };
+  const auto pos = [&](const ptrdiff_t k) { return positions[key(k)]; };
+  const auto value = [&](const ptrdiff_t k, const int c) { return values[key(k) * channels + c]; };
+  const auto secant = [&](const ptrdiff_t k, const int c) {
+    const float h = pos(k + 1) - pos(k);
+    return h > 0.0f ? (value(k + 1, c) - value(k, c)) / h : 0.0f;
+  };
+  /* Monotone tangent at key k: the weighted harmonic mean of its secants, 0 at extrema. */
+  const auto tangent = [&](const ptrdiff_t k, const int c) {
+    if (k <= 0 || k >= count - 1) {
+      return secant(k <= 0 ? 0 : count - 2, c);
+    }
+    const float d0 = secant(k - 1, c), d1 = secant(k, c);
+    if (d0 * d1 <= 0.0f) {
+      return 0.0f;
+    }
+    const float h0 = pos(k) - pos(k - 1), h1 = pos(k + 1) - pos(k);
+    const float w0 = 2.0f * h1 + h0, w1 = h1 + 2.0f * h0;
+    return (w0 + w1) / (w0 / d0 + w1 / d1);
+  };
+
+  for (int i = 0; i < RAMP_TABLE_SIZE; ++i) {
+    const float x = float(i) / float(RAMP_TABLE_SIZE - 1);
+    /* Last key at or before x. */
+    ptrdiff_t k = 0;
+    while (k + 1 < count && pos(k + 1) <= x) {
+      ++k;
+    }
+    const float x0 = pos(k), x1 = pos(k + 1);
+    const float t = x1 > x0 ? (x - x0) / (x1 - x0) : 0.0f;
+    const std::string &basis = size_t(key(k)) < bases.size() ? bases[key(k)] : "linear";
+    for (int c = 0; c < channels; ++c) {
+      float &out = table[size_t(i) * channels + c];
+      if (x <= pos(0) || k + 1 >= count || basis == "constant") {
+        out = value(x <= pos(0) ? 0 : k, c);
+        continue;
+      }
+      const float p0 = value(k - 1, c), p1 = value(k, c), p2 = value(k + 1, c),
+                  p3 = value(k + 2, c);
+      const float t2 = t * t, t3 = t2 * t;
+      if (basis == "linear") {
+        out = p1 + (p2 - p1) * t;
+      }
+      else if (basis == "monotonecubic") {
+        const float h = x1 - x0;
+        out = (2.0f * t3 - 3.0f * t2 + 1.0f) * p1 + (t3 - 2.0f * t2 + t) * h * tangent(k, c) +
+              (3.0f * t2 - 2.0f * t3) * p2 + (t3 - t2) * h * tangent(k + 1, c);
+      }
+      else if (basis == "bspline") {
+        out = ((1.0f - t) * (1.0f - t) * (1.0f - t) * p0 +
+               (3.0f * t3 - 6.0f * t2 + 4.0f) * p1 + (3.0f * (t2 - t3) + 3.0f * t + 1.0f) * p2 +
+               t3 * p3) /
+              6.0f;
+      }
+      else {
+        out = 0.5f * (2.0f * p1 + (p2 - p0) * t + (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3) * t2 +
+                      (3.0f * p1 - p0 - 3.0f * p2 + p3) * t3);
+      }
+    }
+  }
+  return table;
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

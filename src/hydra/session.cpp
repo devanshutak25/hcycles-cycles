@@ -51,7 +51,8 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {TfToken("ray:hitP"), PASS_POSITION},
     {TfToken("ray:hitPz"), PASS_DEPTH},
     {TfToken("ray:hitN"), PASS_NORMAL},
-    {TfToken("ray:primid"), PASS_AOV_VALUE},
+    // Karma's per-gprim ID: the primId AOV. Its ray:primid (per polygon) is a geometry value.
+    {TfToken("ray:objectid"), PASS_AOV_VALUE},
     // Converted to Karma's open to close shutter displacement by the output driver
     {TfToken("ray:motionvector"), PASS_MOTION},
     {TfToken("st"), PASS_UV},
@@ -1249,9 +1250,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         primvarAovs.emplace_back(aovBinding.aovName.GetString(), primvar);
       }
       else {
-        // Karma's prim ID is the primId AOV every shader writes
-        const TfToken &passName = sourceName == TfToken("ray:primid") ? HdAovTokens->primId :
-                                                                         sourceName;
+        // Karma's object ID is the primId AOV every shader writes
+        const TfToken &passName = sourceName == TfToken("ray:objectid") ? HdAovTokens->primId :
+                                                                           sourceName;
         if (passName != aovBinding.aovName) {
           pass->set_name(ustring(passName.GetString()));
           _passNames[aovBinding.aovName] = passName.GetString();

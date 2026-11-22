@@ -126,6 +126,25 @@ void PopulateIslandAttributes(Mesh *mesh,
   attributes.remove(ATTR_STD_POINTINESS);
   attributes.remove(ATTR_STD_RANDOM_PER_ISLAND);
 
+  /* Karma's ray:primid (HdCyclesMaterial::AddPrimvarAOVs): the polygon index plus one.
+   * shortcut: a float, exact up to 2^24 polygons; an int attribute if meshes get bigger. */
+  const ustring faceIndex(HdCyclesMaterial::kFaceIndexAttribute);
+  attributes.remove(faceIndex);
+  if (mesh->need_attribute(scene, faceIndex)) {
+    float *data = attributes.add(faceIndex, TypeFloat, ATTR_ELEMENT_FACE)->data_for_write<float>();
+    if (subdivision) {
+      for (int i = 0; i < topology.GetNumFaces(); ++i) {
+        data[i] = float(i + 1);
+      }
+    }
+    else {
+      /* Per triangle, from the polygon it was cut from. */
+      for (size_t i = 0; i < primitiveParams.size(); ++i) {
+        data[i] = float(HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam(primitiveParams[i]) + 1);
+      }
+    }
+  }
+
   const bool needPointiness = mesh->need_attribute(scene, ATTR_STD_POINTINESS);
   const bool needIsland = mesh->need_attribute(scene, ATTR_STD_RANDOM_PER_ISLAND);
   const Attribute *attr_P = attributes.find(ATTR_STD_POSITION);

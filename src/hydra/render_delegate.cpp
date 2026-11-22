@@ -815,8 +815,10 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
 
     SetRenderSetting(setting.first, setting.second);
   }
-  /* The defaults of settings that are not authored (Automatic sampling pattern). */
+  /* The defaults of settings that are not authored (Automatic sampling pattern), and Simplify,
+   * a session setting skipped above. */
   UpdateSampling();
+  UpdateDicing();
 }
 
 HdCyclesDelegate::~HdCyclesDelegate() = default;
@@ -1567,7 +1569,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
            key == HdCyclesRenderSettingsTokens->dicingCamera ||
            key == HdCyclesRenderSettingsTokens->simplifySubdivision ||
            key == HdCyclesRenderSettingsTokens->simplifySubdivisionRender ||
-           key == HdCyclesRenderSettingsTokens->volumeResolution)
+           key == HdCyclesRenderSettingsTokens->volumeResolution ||
+           key == HdCyclesRenderSettingsTokens->useCameraCull ||
+           key == HdCyclesRenderSettingsTokens->useDistanceCull ||
+           key == HdCyclesRenderSettingsTokens->cameraCullMargin ||
+           key == HdCyclesRenderSettingsTokens->distanceCullMargin)
   {
     UpdateDicing();
   }
@@ -1861,6 +1867,12 @@ void HdCyclesDelegate::UpdateDicing()
       0, get(HdCyclesRenderSettingsTokens->simplifySubdivision, 6));
   dicing.previewVolumeResolution = std::clamp(
       get(HdCyclesRenderSettingsTokens->volumeResolution, 1.0f), 0.0f, 1.0f);
+  dicing.useCameraCull = get(HdCyclesRenderSettingsTokens->useCameraCull, false);
+  dicing.useDistanceCull = get(HdCyclesRenderSettingsTokens->useDistanceCull, false);
+  dicing.cameraCullMargin = std::max(
+      0.0f, get(HdCyclesRenderSettingsTokens->cameraCullMargin, 0.1f));
+  dicing.distanceCullMargin = std::max(
+      0.0f, get(HdCyclesRenderSettingsTokens->distanceCullMargin, 50.0f));
   _renderParam->SetDicing(dicing);
 }
 

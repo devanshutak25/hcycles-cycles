@@ -24,8 +24,11 @@ Run `husk --help` for the full list.
 
 **Several frames in one process** (`-n`, or the USD Render ROP's render all frames with a single
 process) keep the Cycles scene between frames, like Blender's Persistent Data: each frame syncs
-only what changed, images and shaders stay loaded, and the BVH of moving or deforming geometry is
-refit instead of rebuilt (the delegate always uses Cycles' dynamic BVH).
+only what changed, and images and shaders stay loaded. Like Blender's final renders, `husk` builds
+a static BVH (faster to trace, rebuilt each frame): geometry used by one object gets its transform
+applied, so a frame that moves it, changes its points or primvars, or instances it again syncs it
+in full. The viewport uses the dynamic BVH, which refits moving geometry.
+`HD_CYCLES_BVH_TYPE=static` or `dynamic` overrides the choice (for measurements).
 
 Without an `-s` option, `husk` uses the stage's default render settings prim; the Cycles Render
 Settings LOP sets itself as the default (see [render-settings.md](render-settings.md)). With no

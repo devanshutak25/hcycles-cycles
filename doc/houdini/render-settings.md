@@ -439,9 +439,14 @@ when hidden), a Topology Match cage is the Cage Object, Trace Bias the Extrusion
 Offset) and Trace Max the Max Ray Distance. Its render vars N (world space), Nt (tangent space in
 -1..1, as Karma writes it) and P (world space) are baked in one render. The baker's Normal Range
 (0..1), Green Up and World Space (Left Y-up, Left or Right Z-up) settings are `shift` filters in
-`karma:global:imagefilter`, applied to the AOVs they name after the margin, as Karma does (swizzle,
-then scale and offset; the order of these two is assumed). Not supported, with a warning: UV Match
-mode (the Low Res Mesh is baked alone), the UV Match cage, trace sets (rays hit every mesh visible
+`karma:global:imagefilter`, applied to the AOVs they name (a filter without `aovs` to all but the
+ID AOVs) after the margin, as Karma does (swizzle, then scale and offset). Karma 22.0 swizzles in
+place, one channel after the other, so its Left Z-up writes (x, z, -z) and Right Z-up (x, z, z); Cycles
+writes the swizzled vector, (x, z, -y) and (x, z, y). Karma multiplies the offset by the pixel coverage
+(premultiplied alpha, also of 3-channel AOVs). Cycles bake pixels are covered or empty and the baker's
+offset filters skip the empty ones, so the result is the same, but a filter without
+`skipbackgroundcolor` also offsets the empty pixels. Not supported, with a warning: UV Match mode
+(the Low Res Mesh is baked alone), the UV Match cage, trace sets (rays hit every mesh visible
 to rays), trace bias or max from an attribute or texture (the constants are used), P in a bounding
 box space (written in world space); render vars without a Cycles pass (occlusion, curvature,
 thickness, the shader exports, ...) give the unknown pass warning.

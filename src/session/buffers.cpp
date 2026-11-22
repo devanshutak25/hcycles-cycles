@@ -123,7 +123,7 @@ void BufferParams::update_passes()
   for (const BufferPass &pass : passes) {
     if (pass.offset != PASS_UNUSED) {
       const int index = pass_to_index(pass);
-      if (pass_offset_[index] == PASS_UNUSED) {
+      if (pass_offset_[index] == PASS_UNUSED && pass.lightgroup.empty()) {
         pass_offset_[index] = pass_stride;
       }
 

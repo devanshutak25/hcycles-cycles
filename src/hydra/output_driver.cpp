@@ -184,7 +184,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         /* Blender's Swizzle (R, G, B = +X ... -Z, bake.cc normal_compress), as a shift of the
          * converted normals: a negative axis of 0..1 tangent normals is 1 - value. Pixels the
          * mesh does not cover stay 0 (skipped). Karma's N and Nt have their own shift filters. */
-        if (space == setting) {
+        if (source != "N" && source != "Nt") {
           BakeShift shift;
           shift.skip = true;
           bool identity = true;

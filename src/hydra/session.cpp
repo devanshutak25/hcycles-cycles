@@ -1168,6 +1168,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   std::unordered_map<string, const Pass *> passOfLightgroup;
   std::vector<std::pair<string, string>> primvarAovs;
   bool motionPassBound = false;
+  /* A Shadow Catcher AOV other than Karma's holdout shadow (the Shadow bake). */
+  bool shadowCatcherBound = false;
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     const string sourceName = GetSourceName(aovBinding).GetString();
     CryptomatteType cryptomatteType;
@@ -1182,6 +1184,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       TF_WARN("Unknown pass %s", aovBinding.aovName.GetText());
       continue;
     }
+    shadowCatcherBound |= type == PASS_SHADOW_CATCHER && !IsHoldoutShadow(aovBinding);
     if (type == PASS_MOTION) {
       /* Cycles writes four floats per pixel, more than a smaller buffer holds. Karma's motion
        * vectors have three, which the output driver converts them to. */
@@ -1210,10 +1213,12 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     if (type != PASS_AOV_COLOR && type != PASS_AOV_VALUE && lightgroup.empty()) {
       const auto existing = passOfType.find(type);
       if (existing != passOfType.end()) {
-        // Color passes are the albedo, with or without the include albedo setting
-        const bool isColor = type == PASS_DIFFUSE_COLOR || type == PASS_GLOSSY_COLOR ||
-                             type == PASS_TRANSMISSION_COLOR;
-        if (!isColor && existing->second->get_include_albedo() != includeAlbedo) {
+        // Color passes are the albedo, with or without the include albedo setting, and the
+        // shadow catcher has no albedo
+        const bool sameWithAlbedo = type == PASS_DIFFUSE_COLOR || type == PASS_GLOSSY_COLOR ||
+                                    type == PASS_TRANSMISSION_COLOR ||
+                                    type == PASS_SHADOW_CATCHER;
+        if (!sameWithAlbedo && existing->second->get_include_albedo() != includeAlbedo) {
           TF_WARN("AOV %s uses the same Cycles pass as %s, with%s albedo",
                   aovBinding.aovName.GetText(),
                   existing->second->get_name().c_str(),
@@ -1301,7 +1306,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 
   /* Like Blender (session.cpp bake), the Shadow bake (the Shadow Catcher pass) makes the bake
    * target a shadow catcher: the geometry sets it (UpdateObjectSettings) when synced again. */
-  const bool bakeShadowCatcher = !bake.object.empty() && passOfType.count(PASS_SHADOW_CATCHER);
+  const bool bakeShadowCatcher = !bake.object.empty() && shadowCatcherBound;
   if (_bakeShadowCatcher.exchange(bakeShadowCatcher) != bakeShadowCatcher) {
     RequestResync(false, true);
   }

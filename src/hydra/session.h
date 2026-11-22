@@ -66,6 +66,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   static CCL_NS::PassType GetPassType(const PXR_NS::TfToken &aovName);
   // Source name of a render var (its AOV name without one)
   static PXR_NS::TfToken GetAovSourceName(const PXR_NS::HdRenderPassAovBinding &aovBinding);
+  // Karma's holdout shadow LPE "holdouts;shadow;CDL", read from the Shadow Catcher pass
+  static bool IsHoldoutShadow(const PXR_NS::HdRenderPassAovBinding &aovBinding);
 
   // Override the automatic background transparency, which depends on presence of a dome light
   void SetTransparentBackground(const std::optional<bool> transparent);
@@ -523,6 +525,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   int meshLights = 0;
   // disableDepthOfField render setting: cameras render without depth of field
   std::atomic<bool> depthOfFieldDisabled = false;
+  /* Karma's background image filter with the shadow catcher on (Add Holdout Shadows To Beauty):
+   * the beauty alpha keeps the holdout shadows, read when the passes are created.
+   * shortcut: its shadowcatcheralpha strength is taken as 1, scale the alpha if one needs less. */
+  std::atomic<bool> holdoutShadowAlpha = false;
 
   // Whether a requested re-sync has not reached the render yet
   bool IsResyncing() const

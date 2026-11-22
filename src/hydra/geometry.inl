@@ -475,6 +475,15 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
                         VtValue(KarmaDielectricPriority(priority.UncheckedGet<int>())));
   }
   _session->SetKarmaDielectricPriority(Base::GetId(), !priority.IsEmpty());
+  /* Karma's LPE tag, as the light group of emissive objects: Karma's per-light AOVs are light
+   * groups (HdCyclesSession::SyncAovBindings). */
+  static const TfToken karmaLpeTag("karma:object:lpetag");
+  const VtValue lpeTag = ReadPrimvar(primvars, karmaLpeTag);
+  if ((lpeTag.IsHolding<std::string>() || lpeTag.IsHolding<TfToken>()) &&
+      !authored("lightgroup"))
+  {
+    values.emplace_back(Object::get_node_type()->find_input(ustring("lightgroup")), lpeTag);
+  }
 
   /* Selected to Active, like Blender: the bake target (the baked instance) and the cage are
    * hidden from all rays, so they do not shadow or occlude the sources. The kernel shades the

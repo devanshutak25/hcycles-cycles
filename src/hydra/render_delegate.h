@@ -48,6 +48,15 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((fastGiMethod, "cycles:fast_gi_method")) \
     ((aoBounces, "cycles:ao_bounces")) \
     ((aoFactor, "cycles:ao_factor")) \
+    ((houdiniFrame, "houdini:frame")) \
+    ((samplingPattern, "cycles:integrator:sampling_pattern")) \
+    ((scramblingDistance, "cycles:integrator:scrambling_distance")) \
+    ((seed, "cycles:integrator:seed")) \
+    ((autoScramblingDistance, "cycles:auto_scrambling_distance")) \
+    ((previewScramblingDistance, "cycles:preview_scrambling_distance")) \
+    ((useAnimatedSeed, "cycles:use_animated_seed")) \
+    ((denoisingInputPasses, "cycles:denoising_input_passes")) \
+    ((previewDenoisingInputPasses, "cycles:preview_denoising_input_passes")) \
     ((houdiniViewport, "houdini:viewport")) \
     (resolution) \
     (pixelAspectRatio) \
@@ -162,6 +171,11 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * denoises, or another denoiser when it cannot. */
   void UpdateDenoiser();
   bool _dlssWarned = false;
+
+  /* Set the integrator's sampling pattern, scrambling distance and seed from the settings, like
+   * Blender's sync (Automatic pattern, automatic scrambling distance, animated seed). Returns
+   * whether they changed. Call after UpdateDenoiser (DLSS turns scrambling off). */
+  bool UpdateSampling();
 
   /* Set the Cycles settings that have a Karma fallback (GetKarmaFallbacks) using the Karma or
    * Cycles setting `key`, from Karma's settings while the Cycles setting is not authored. */

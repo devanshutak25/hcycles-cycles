@@ -35,6 +35,7 @@
 #include "scene/shader.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
+#include "util/hash.h"
 #include "util/log.h"
 #include "util/murmurhash.h"
 #include "util/path.h"
@@ -46,6 +47,7 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <climits>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -728,6 +730,8 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
 
     SetRenderSetting(setting.first, setting.second);
   }
+  /* The defaults of settings that are not authored (Automatic sampling pattern). */
+  UpdateSampling();
 }
 
 HdCyclesDelegate::~HdCyclesDelegate() = default;
@@ -1342,6 +1346,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
         SetRenderSetting(otherKey, otherValue);
       }
     }
+    UpdateSampling();
     return;
   }
 
@@ -1447,6 +1452,16 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       dicing.camera = GetStringSetting(it->second, "");
     }
     _renderParam->SetDicing(dicing);
+  }
+  else if (key == HdCyclesRenderSettingsTokens->samplingPattern ||
+           key == HdCyclesRenderSettingsTokens->scramblingDistance ||
+           key == HdCyclesRenderSettingsTokens->seed ||
+           key == HdCyclesRenderSettingsTokens->autoScramblingDistance ||
+           key == HdCyclesRenderSettingsTokens->previewScramblingDistance ||
+           key == HdCyclesRenderSettingsTokens->useAnimatedSeed ||
+           key == HdCyclesRenderSettingsTokens->houdiniFrame)
+  {
+    /* Set from all of them by UpdateSampling() below. */
   }
   else if (key == HdCyclesRenderSettingsTokens->materialOverride) {
     _renderParam->SetMaterialOverride(GetStringSetting(value, ""));
@@ -1589,9 +1604,15 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
 
   if (TfStringStartsWith(key.GetString(), "cycles:integrator:denois") ||
+      key == HdCyclesRenderSettingsTokens->denoisingInputPasses ||
+      key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses ||
       key == HdCyclesRenderSettingsTokens->houdiniViewport)
   {
     UpdateDenoiser();
+  }
+  /* Also after the sample count, adaptive sampling and denoiser settings it depends on. */
+  if (UpdateSampling()) {
+    ++_settingsVersion;
   }
 
   SendResync();
@@ -1637,8 +1658,7 @@ void HdCyclesDelegate::UpdateDenoiser()
                            "denoiser_passes",
                            "denoise_start_sample",
                            "denoiser_quality",
-                           "denoiser_upscale_factor",
-                           "scrambling_distance"})
+                           "denoiser_upscale_factor"})
   {
     const SocketType *socket = integrator->type->find_input(ustring(name));
     const auto setting = _settingsMap.find(TfToken(std::string("cycles:integrator:") + name));
@@ -1648,6 +1668,21 @@ void HdCyclesDelegate::UpdateDenoiser()
     else {
       integrator->set_default_value(*socket);
     }
+  }
+  /* Blender's denoising input passes menu, Albedo in the viewport and Albedo and Normal for
+   * final renders by default, unless the passes socket is authored. */
+  if (!_settingsMap.count(TfToken("cycles:integrator:denoiser_passes"))) {
+    const bool viewport = _renderParam->IsViewport();
+    const auto it = _settingsMap.find(
+        viewport ? HdCyclesRenderSettingsTokens->previewDenoisingInputPasses :
+                   HdCyclesRenderSettingsTokens->denoisingInputPasses);
+    const std::string passes = it != _settingsMap.end() ? GetStringSetting(it->second, "") :
+                               viewport                 ? "albedo" :
+                                                          "albedo_normal";
+    integrator->set_denoiser_passes(passes == "none"   ? DENOISER_PASS_NONE :
+                                    passes == "albedo" ? DENOISER_PASS_ALBEDO :
+                                                         DENOISER_PASS_ALBEDO |
+                                                             DENOISER_PASS_NORMAL);
   }
   if (integrator->get_denoiser_type() != DENOISER_DLSS) {
     return;
@@ -1682,8 +1717,83 @@ void HdCyclesDelegate::UpdateDenoiser()
   integrator->set_denoise_start_sample(0);
   integrator->set_denoiser_quality(DENOISER_QUALITY_HIGH);
   integrator->set_denoiser_upscale_factor(1.0f);
-  /* DLSS accumulates 1 sample renders, which scrambling makes too different. */
-  integrator->set_scrambling_distance(1.0f);
+}
+
+bool HdCyclesDelegate::UpdateSampling()
+{
+  Session *const session = _renderParam->session;
+  Integrator *const integrator = session->scene->integrator;
+  const bool viewport = _renderParam->IsViewport();
+  const auto find = [&](const TfToken &key) {
+    const auto it = _settingsMap.find(key);
+    return it == _settingsMap.end() ? VtValue() : it->second;
+  };
+  const auto enabled = [&](const TfToken &key) {
+    return VtValue::Cast<bool>(find(key)).GetWithDefault(false);
+  };
+
+  /* Blender's Automatic pattern, the default (sync.cpp sync_integrator). */
+  SamplingPattern pattern = viewport ? SAMPLING_PATTERN_BLUE_NOISE_FIRST :
+                                       SAMPLING_PATTERN_BLUE_NOISE_PURE;
+  const std::string patternName = GetStringSetting(
+      find(HdCyclesRenderSettingsTokens->samplingPattern), "automatic");
+  const NodeEnum *patterns =
+      integrator->type->find_input(ustring("sampling_pattern"))->enum_values;
+  if (patternName != "automatic" && patterns->exists(ustring(patternName))) {
+    pattern = SamplingPattern((*patterns)[ustring(patternName)]);
+  }
+
+  /* Scrambling distance, automatic from the sample count, only for the Classic (Tabulated Sobol)
+   * pattern and in the viewport only with its Viewport toggle. DLSS accumulates 1 sample renders,
+   * which scrambling makes too different. */
+  float scrambling = std::max(
+      0.0f,
+      VtValue::Cast<float>(find(HdCyclesRenderSettingsTokens->scramblingDistance))
+          .GetWithDefault(1.0f));
+  if (enabled(HdCyclesRenderSettingsTokens->autoScramblingDistance)) {
+    int samples = session->params.samples;
+    if (samples == 0) {
+      samples = 4096;
+    }
+    if (integrator->get_use_adaptive_sampling()) {
+      /* The automatic min samples depend on the sample count, which the session sets on reset. */
+      integrator->set_aa_samples(session->params.samples);
+      samples = std::min(samples, integrator->get_adaptive_sampling().min_samples);
+    }
+    scrambling *= 4.0f / sqrtf(float(samples));
+  }
+  if ((viewport && !enabled(HdCyclesRenderSettingsTokens->previewScramblingDistance)) ||
+      pattern != SAMPLING_PATTERN_TABULATED_SOBOL ||
+      (integrator->get_use_denoise() && integrator->get_denoiser_type() == DENOISER_DLSS))
+  {
+    scrambling = 1.0f;
+  }
+
+  /* Animated seed: a seed per frame, and per subframe. */
+  int seed = VtValue::Cast<int>(find(HdCyclesRenderSettingsTokens->seed)).GetWithDefault(0);
+  if (enabled(HdCyclesRenderSettingsTokens->useAnimatedSeed)) {
+    const double frame = VtValue::Cast<double>(find(HdCyclesRenderSettingsTokens->houdiniFrame))
+                             .GetWithDefault(0.0);
+    const int cfra = int(std::floor(frame));
+    const float subframe = float(frame - cfra);
+    uint animatedSeed = hash_uint2(uint(cfra), uint(seed));
+    if (subframe != 0.0f) {
+      animatedSeed += hash_uint2(uint(int(subframe * float(INT_MAX))), uint(seed));
+    }
+    seed = int(animatedSeed);
+  }
+
+  const bool changed = integrator->get_sampling_pattern() != pattern ||
+                       integrator->get_scrambling_distance() != scrambling ||
+                       integrator->get_seed() != seed;
+  integrator->set_sampling_pattern(pattern);
+  integrator->set_scrambling_distance(scrambling);
+  integrator->set_seed(seed);
+  if (changed) {
+    LOG_INFO << "Sampling pattern " << (*patterns)[int(pattern)] << ", scrambling distance "
+             << scrambling << ", seed " << seed;
+  }
+  return changed;
 }
 
 VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const

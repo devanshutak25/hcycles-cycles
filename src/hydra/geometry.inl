@@ -283,10 +283,12 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
 
   /* A static BVH (final renders) moved the positions and normals of single user geometry to
    * world space (ObjectManager::apply_static_transforms). A new transform or instance count, or
-   * new points, normals or primvars would mix them with object space data: rebuild it from the
-   * stage, like Blender (blender/geometry.cpp sync_geometry). The clear resets the flag. */
+   * new points, normals or primvars would mix them with object space data, and a material that
+   * adds SSS or displacement stops the transform from being applied: rebuild it from the stage,
+   * like Blender (blender/geometry.cpp sync_geometry). The clear resets the flag. */
   if (_geom->transform_applied &&
-      (*dirtyBits & (HdChangeTracker::DirtyTransform | HdChangeTracker::DirtyInstancer |
+      (*dirtyBits & (HdChangeTracker::DirtyMaterialId | HdChangeTracker::DirtyTransform |
+                     HdChangeTracker::DirtyInstancer |
                      HdChangeTracker::DirtyInstanceIndex | HdChangeTracker::DirtyPoints |
                      HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyWidths |
                      HdChangeTracker::DirtyPrimvar)))

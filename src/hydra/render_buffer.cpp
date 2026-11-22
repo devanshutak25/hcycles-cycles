@@ -6,11 +6,14 @@
 #include "hydra/render_buffer.h"
 #include "hydra/session.h"
 #include "util/half.h"
+#include "util/time.h"
 
 #include <pxr/base/gf/vec3i.h>
+#include <pxr/base/tf/getenv.h>
 #include <pxr/base/gf/vec4f.h>
 
 #include <cmath>
+#include <cstdio>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -89,7 +92,19 @@ void *HdCyclesRenderBuffer::Map()
 {
   /* Resizing frees the data the session thread may be writing (the viewport maps the depth AOV
    * on every redraw, right after a resize allocated it again). */
+  /* HD_CYCLES_TIMING_LOCK: waits for the output driver's write longer than 1 ms. */
+  static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
+  const double start = timeLock ? time_dt() : 0.0;
   const auto lock = LockData();
+  if (timeLock) {
+    const double waitedMs = (time_dt() - start) * 1000.0;
+    if (waitedMs > 1.0) {
+      printf("hdCycles timing: render buffer %s Map waited %.3f ms (thread %lu)\n",
+             GetId().GetText(),
+             waitedMs,
+             NativeThreadId());
+    }
+  }
   // With a resource set (display driver texture) the data holds the final image only
   if (_data.size() != _dataSize) {
     _data.resize(_dataSize);

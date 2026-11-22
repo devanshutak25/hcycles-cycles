@@ -171,7 +171,8 @@ MaterialX geometry nodes (`geompropvalue`, `texcoord`, `geomcolor`) and OSL `get
   UV map, which the UV Map node, image textures and normal mapping use. Other UV sets are read by
   name.
 - **Colors:** `displayColor` (or `Cd`) is the color attribute at every interpolation, which the
-  Color Attribute node reads. A constant color also sets the Object Info node's Color.
+  Color Attribute node reads. A constant color also sets the Object Info node's Color, and a
+  constant `displayOpacity` its Alpha (1 without one, like Blender's object color).
 - **Normals:** face-varying normals (Houdini vertex normals `N`) are used as corner normals, so
   hard edges render as authored.
 - Only primvars that a shader reads are sent to Cycles, so unused primvars cost no memory. When an

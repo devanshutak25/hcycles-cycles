@@ -89,11 +89,32 @@ without a curve uses Cycles' constant shutter.
 | Rolling Shutter | `cycles:camera:rolling_shutter_type` | None | Type of rolling shutter effect matching CMOS-based cameras, with motion blur: None (`none`) or Top-Bottom (`top`) |
 | Rolling Shutter Duration | `cycles:camera:rolling_shutter_duration` | 0.1 | Scanline "exposure" time for the rolling shutter effect: 0 scans the image over the whole shutter, 1 exposes all scanlines over the whole shutter |
 
+### Stereoscopy
+
+Blender's Spherical Stereo, for VR panoramas: each pixel's ray starts from an eye turned around
+the middle of the eyes. Render the left and the right eye in two renders (two cameras or two
+Edit Properties of the eye). Only Panorama Types and custom (OSL) lenses: Cycles offsets
+perspective rays around world +Z, which is not up in Y-up stages, so perspective cameras ignore
+the eye. Perspective stereo is two cameras, like Blender's non-spherical stereo (Houdini's stereo
+camera rigs). Karma has no stereo camera settings to map. *Untested*
+
+| Setting | USD attribute | Default | Description |
+|---|---|---|---|
+| Spherical Stereo Eye | `cycles:camera:stereo_eye` | None | Eye to render: None (`none`), Left (`left`) or Right (`right`) |
+| Interocular Distance | `cycles:camera:interocular_distance` | 0.065 | Distance between the eyes, in scene units |
+| Mode | `cycles:camera:convergence_mode` | Off-Axis | Off-Axis (`offaxis`) and Toe-in (`toe`) turn the eyes towards the convergence plane (the same for spherical stereo), Parallel (`parallel`) keeps them parallel |
+| Convergence Plane Distance | `cycles:camera:convergence_distance` | 1.95 | Distance of zero parallax, in scene units |
+| Use Pole Merge | `cycles:camera:use_pole_merge` | Off | Fade the eye distance to 0 towards the camera's up and down poles |
+| Pole Merge Start Angle, End Angle | `cycles:camera:pole_merge_angle_from`, `cycles:camera:pole_merge_angle_to` | 60, 75 | Angles above or below the horizon where the fade starts and where the eye distance is 0, in degrees |
+
+Blender also offsets the noise pattern of each eye (seed per view): both eyes here use the same
+seed unless their Seed render settings differ.
+
 ## Limits
 
 - Changing a Cycles camera setting while the viewport renders does not update the render yet:
   restart the render (viewport display options, or toggle the renderer) to see it.
-- Stereo cameras are not exposed. The dicing camera is a render setting
+- Perspective stereo is not exposed (only Spherical Stereo, above). The dicing camera is a render setting
   (Subdivision > Dicing Camera, see [render-settings.md](render-settings.md)).
 - Lens distortion and split diopter (USD 26 camera schemas) are ignored.
 - In the free viewport camera (not looking through a camera prim) the Cycles settings and the

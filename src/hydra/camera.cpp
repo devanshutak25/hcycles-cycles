@@ -768,6 +768,18 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
         primDs, "central_cylindrical_range_v_min", defaults.centralCylindricalRangeVMin);
     settings.centralCylindricalRangeVMax = GetCameraSetting(
         primDs, "central_cylindrical_range_v_max", defaults.centralCylindricalRangeVMax);
+    settings.stereoEye = GetCameraStringSetting(primDs, "stereo_eye", defaults.stereoEye);
+    settings.interocularDistance = GetCameraSetting(
+        primDs, "interocular_distance", defaults.interocularDistance);
+    settings.convergenceDistance = GetCameraSetting(
+        primDs, "convergence_distance", defaults.convergenceDistance);
+    settings.convergenceMode = GetCameraStringSetting(
+        primDs, "convergence_mode", defaults.convergenceMode);
+    settings.usePoleMerge = GetCameraSetting(primDs, "use_pole_merge", defaults.usePoleMerge);
+    settings.poleMergeAngleFrom = GetCameraSetting(
+        primDs, "pole_merge_angle_from", defaults.poleMergeAngleFrom);
+    settings.poleMergeAngleTo = GetCameraSetting(
+        primDs, "pole_merge_angle_to", defaults.poleMergeAngleTo);
     settings.customScript = GetCameraStringSetting(primDs, "custom_script", "");
     if (const VtValue script = GetCameraSetting(primDs, "custom_script");
         script.IsHolding<SdfAssetPath>())
@@ -985,6 +997,27 @@ bool HdCyclesCamera::ApplyCyclesSettings(const CyclesSettings &settings, Camera 
   }
   cam->set_shutter_curve(shutterCurve);
 
+  /* Blender's Spherical Stereo: every pixel's ray starts from an eye turned around the middle of
+   * the eyes, for VR panoramas, one eye per render. Only panoramic and custom cameras: Cycles
+   * offsets perspective rays in world space around world +Z, which is not up in Y-up stages
+   * (Houdini's stereo camera rigs render perspective stereo). Set once, see
+   * ApplyCameraSettings. */
+  cam->set_interocular_distance(std::max(settings.interocularDistance, 0.0f));
+  cam->set_convergence_distance(settings.convergenceMode == "parallel" ?
+                                    FLT_MAX :
+                                    std::max(settings.convergenceDistance, 1e-5f));
+  cam->set_use_pole_merge(settings.usePoleMerge);
+  cam->set_pole_merge_angle_from(GfDegreesToRadians(settings.poleMergeAngleFrom));
+  cam->set_pole_merge_angle_to(GfDegreesToRadians(settings.poleMergeAngleTo));
+  const auto setStereo = [&](const bool spherical) {
+    const Camera::StereoEye eye = !spherical                     ? Camera::STEREO_NONE :
+                                  settings.stereoEye == "left"  ? Camera::STEREO_LEFT :
+                                  settings.stereoEye == "right" ? Camera::STEREO_RIGHT :
+                                                                  Camera::STEREO_NONE;
+    cam->set_stereo_eye(eye);
+    cam->set_use_spherical_stereo(eye != Camera::STEREO_NONE);
+  };
+
   /* A custom lens (OSL camera shader, CPU and OptiX) replaces the projection, like Blender's
    * Custom camera type. Only the render camera, the dicing camera keeps the projection. */
   if (scene && cam == scene->camera) {
@@ -1003,6 +1036,7 @@ bool HdCyclesCamera::ApplyCyclesSettings(const CyclesSettings &settings, Camera 
       cam->set_osl_camera(scene, params, settings.customScript);
       if (!cam->script_name.empty()) {
         cam->set_camera_type(CAMERA_CUSTOM);
+        setStereo(true);
         return true;
       }
     }
@@ -1016,8 +1050,10 @@ bool HdCyclesCamera::ApplyCyclesSettings(const CyclesSettings &settings, Camera 
   const SocketType *panoramaSocket = Camera::get_node_type()->find_input(ustring("panorama_type"));
   const ustring panoramaType(settings.panoramaType);
   if (settings.panoramaType == "none" || !panoramaSocket->enum_values->exists(panoramaType)) {
+    setStereo(false);
     return false;
   }
+  setStereo(true);
   cam->set_camera_type(CAMERA_PANORAMA);
   cam->set_panorama_type(PanoramaType((*panoramaSocket->enum_values)[panoramaType]));
   cam->set_fisheye_fov(GfDegreesToRadians(settings.fisheyeFov));

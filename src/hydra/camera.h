@@ -86,6 +86,15 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
     float centralCylindricalRangeUMax = 180.0f;
     float centralCylindricalRangeVMin = -1.0f;
     float centralCylindricalRangeVMax = 1.0f;
+    /* Blender's Spherical Stereo: the eye rendered ("none", "left" or "right"), the eye distance
+     * and convergence (stage units), the convergence mode and the pole merge angles. */
+    std::string stereoEye = "none";
+    float interocularDistance = 0.065f;
+    float convergenceDistance = 30.0f * 0.065f;
+    std::string convergenceMode = "offaxis";
+    bool usePoleMerge = false;
+    float poleMergeAngleFrom = 60.0f;
+    float poleMergeAngleTo = 75.0f;
     /* Custom (OSL) lens: script file, and its parameters from the
      * "primvars:cycles:camera:script:<parameter>" primvars. */
     std::string customScript;

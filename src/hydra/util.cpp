@@ -33,6 +33,7 @@
 #include <mutex>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -566,6 +567,9 @@ static bool ExtractPackagedFile(const std::string &path, const std::filesystem::
   if (std::filesystem::exists(destination, ec)) {
     return true;
   }
+  /* No ArResolverContextBinder: the context only affects Resolve, OpenAsset reads an already
+   * resolved path (ArResolver::OpenAsset, ArPackageResolver::OpenAsset take no context); the
+   * outer package opens through the primary resolver, the inner file through the usdz one. */
   const std::shared_ptr<ArAsset> asset = ArGetResolver().OpenAsset(ArResolvedPath(path));
   const std::shared_ptr<const char> buffer = asset ? asset->GetBuffer() : nullptr;
   if (!buffer) {
@@ -574,14 +578,13 @@ static bool ExtractPackagedFile(const std::string &path, const std::filesystem::
   std::filesystem::create_directories(destination.parent_path(), ec);
   const std::filesystem::path temporary = OIIO::Filesystem::unique_path(
       destination.string() + ".%%%%%%%%.tmp");
-  {
-    std::ofstream file(temporary, std::ios::binary);
-    file.write(buffer.get(), std::streamsize(asset->GetSize()));
-    if (!file) {
-      file.close();
-      std::filesystem::remove(temporary, ec);
-      return false;
-    }
+  /* Closed and checked before the move: a short write (disk full) must not become the copy. */
+  std::ofstream file(temporary, std::ios::binary);
+  file.write(buffer.get(), std::streamsize(asset->GetSize()));
+  file.close();
+  if (!file) {
+    std::filesystem::remove(temporary, ec);
+    return false;
   }
   std::filesystem::rename(temporary, destination, ec);
   if (ec) {
@@ -593,13 +596,17 @@ static bool ExtractPackagedFile(const std::string &path, const std::filesystem::
 
 /* Copies rather than an ImageLoader reading through the resolver: Cycles' OIIO loader then
  * handles these files like any other (color space, UDIM tiles, texture cache, IES and gobo files
- * read by name), and houdini_image.cpp converts the .rat files of a package the same way. */
+ * read by name), and houdini_image.cpp converts the .rat files of a package the same way (from
+ * the copy, to its own hdCycles_houdini_images directory). Reload Textures reaches this through
+ * HdCyclesMaterial::SetUdimTiles on every shader, so a changed package is copied again there. */
 std::string ResolvePackagedFile(const std::string &filename)
 {
   /* Source of each copy, so that resolving a copy again (Reload Textures) copies a changed
-   * package again; also skips probing the tiles of a pattern again. */
+   * package again; also skips probing the tiles of a pattern again. Copies that failed, so that
+   * every sync does not open the package again (and warn), until the package changes. */
   static std::mutex mutex;
   static std::unordered_map<std::string, std::string> sources;
+  static std::unordered_set<std::string> failed;
   std::string source = filename;
   {
     const std::lock_guard<std::mutex> lock(mutex);
@@ -619,22 +626,31 @@ std::string ResolvePackagedFile(const std::string &filename)
   const auto mtime = std::filesystem::last_write_time(package, ec).time_since_epoch().count();
   MD5Hash md5;
   md5.append(source + "|" + std::to_string(size) + "|" + std::to_string(mtime));
-  const std::filesystem::path directory = std::filesystem::temp_directory_path(ec) /
-                                          "hdcycles_usdz" / md5.get_hex();
+  const std::filesystem::path temp = std::filesystem::temp_directory_path(ec);
+  if (ec || temp.empty()) {
+    TF_WARN("No temporary directory to copy %s from its package to", source.c_str());
+    return filename;
+  }
+  const std::filesystem::path directory = temp / "hdcycles_usdz" / md5.get_hex();
   const std::string name =
       std::filesystem::path(ArSplitPackageRelativePathInner(source).second).filename().string();
   const std::string resolved = (directory / name).string();
+  const bool udim = name.find("<UDIM>") != std::string::npos;
+  const std::string token = udim ? "<UDIM>" : "<UVTILE>";
+  const bool tiles = udim || name.find(token) != std::string::npos;
   {
     const std::lock_guard<std::mutex> lock(mutex);
-    if (sources.count(resolved)) {
+    if (failed.count(resolved)) {
+      return filename;
+    }
+    /* Copied before and still there (a pattern: its directory), else copied again. */
+    if (sources.count(resolved) && std::filesystem::exists(tiles ? directory : resolved, ec)) {
       return resolved;
     }
   }
 
-  const bool udim = name.find("<UDIM>") != std::string::npos;
-  const std::string token = udim ? "<UDIM>" : "<UVTILE>";
   bool found = false;
-  if (udim || name.find(token) != std::string::npos) {
+  if (tiles) {
     /* The token of the innermost file name is the last one of the path.
      * shortcut: probes tiles 1001-1100 (u1-u10, v1-v10) like UsdImaging's UDIM resolve, list the
      * package's files when a scene has more. */
@@ -652,13 +668,14 @@ std::string ResolvePackagedFile(const std::string &filename)
   else {
     found = ExtractPackagedFile(source, directory / name);
   }
+  const std::lock_guard<std::mutex> lock(mutex);
   if (!found) {
     TF_WARN("Could not read %s from its package to %s",
             source.c_str(),
             directory.string().c_str());
+    failed.insert(resolved);
     return filename;
   }
-  const std::lock_guard<std::mutex> lock(mutex);
   sources[resolved] = source;
   return resolved;
 }

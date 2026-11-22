@@ -55,6 +55,7 @@
 #include <mutex>
 #include <optional>
 
+#include <pxr/base/js/json.h>
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/materialSchema.h>
@@ -526,6 +527,39 @@ VtValue KarmaTraceDistance(const HdRenderSettingsMap &settings,
     });
   }
   return VtValue(std::max(VtValue::Cast<float>(value).GetWithDefault(0.0f), 0.0f));
+}
+
+/* Karma's Add Holdout Shadows To Beauty: a "background" image filter with "shadowcatcherenable"
+ * on (husd/karmautils.py _make_imagefilters), which puts the holdout shadows into the beauty
+ * alpha. */
+bool HasHoldoutShadowFilter(const std::string &imageFilters)
+{
+  if (imageFilters.find("shadowcatcherenable") == std::string::npos) {
+    return false;
+  }
+  const JsValue root = JsParseString(imageFilters);
+  if (!root.IsArray()) {
+    return false;
+  }
+  for (const JsValue &filter : root.GetJsArray()) {
+    if (!filter.IsArray()) {
+      continue;
+    }
+    const JsArray &entry = filter.GetJsArray();
+    if (entry.size() < 2 || !entry[0].IsString() || entry[0].GetString() != "background" ||
+        !entry[1].IsObject())
+    {
+      continue;
+    }
+    const JsObject &args = entry[1].GetJsObject();
+    const auto it = args.find("shadowcatcherenable");
+    if (it != args.end() && ((it->second.IsBool() && it->second.GetBool()) ||
+                             (it->second.IsInt() && it->second.GetInt() != 0)))
+    {
+      return true;
+    }
+  }
+  return false;
 }
 
 const std::vector<KarmaFallback> &GetKarmaFallbacks()
@@ -1445,11 +1479,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     {
       ++_settingsVersion;
     }
-    /* Add Holdout Shadows To Beauty: a background filter with the shadow catcher on, as the
-     * Karma LOP writes it with json.dumps. shortcut: string search, not a JSON parse. */
     if (key == imageFilter) {
-      _renderParam->holdoutShadowAlpha = TfStringContains(GetStringSetting(value, ""),
-                                                          "\"shadowcatcherenable\": true");
+      _renderParam->holdoutShadowAlpha = HasHoldoutShadowFilter(GetStringSetting(value, ""));
     }
     ApplyKarmaFallbacks(key);
     return;

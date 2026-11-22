@@ -22,7 +22,7 @@ more render vars to the render product; the beauty (`color`, RGBA) is always ren
 | Include > Mist | `Mist` | `mist` | Mist factor 0..1, shaped by Passes > Mist Pass in the render settings |
 | Include > Position | `Position` | `position` | World position, in stage units |
 | Include > Normal | `Normal` | `normal` | World space shading normal |
-| Include > Vector | `Vector` | `motion` | Motion vectors in pixels, to the previous and next frame (see [motion-blur.md](motion-blur.md#the-vector-pass)) |
+| Include > Vector | `Vector` | `motion` | Motion vectors in pixels, to the previous and next frame (see [motion-blur.md](motion-blur.md#the-vector-pass)). In the viewport, like Blender's, it is the interactive motion pass: the motion since the previous viewport update, so authored motion and velocities are ignored and a still scene reads 0 |
 | Include > UV | `UV` | `uv` | The default UV map |
 | Include > Denoising Data | `Denoising Normal`, `Denoising Albedo`, `Denoising Depth` | `denoising_normal`, `denoising_albedo`, `denoising_depth` | The guiding passes used by denoisers, for denoising in compositing |
 | Indexes > Object Index | `IndexOB` | `object_id` | The object's **Pass Index** (Render Geometry Settings LOP, see [objects.md](objects.md#relations)), 0 when not set |

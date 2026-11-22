@@ -1041,10 +1041,14 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
   /* HD_CYCLES_TIMING_LOCK: the scene lock waits of the prim syncs since the last commit. */
   static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
   if (timeLock && _renderParam->lockWaits > 0) {
-    printf("hdCycles timing: sync waited %.3f ms for the scene lock (%d locks, max %.3f ms)\n",
-           double(_renderParam->lockWaitUs.exchange(0)) / 1000.0,
-           _renderParam->lockWaits.exchange(0),
-           double(_renderParam->lockWaitMaxUs.exchange(0)) / 1000.0);
+    printf(
+        "hdCycles timing: sync waited %.3f ms for the scene lock (%d locks, max %.3f ms, "
+        "thread %lu; commit thread %lu)\n",
+        double(_renderParam->lockWaitUs.exchange(0)) / 1000.0,
+        _renderParam->lockWaits.exchange(0),
+        double(_renderParam->lockWaitMaxUs.exchange(0)) / 1000.0,
+        _renderParam->lockWaitMaxThread.exchange(0),
+        NativeThreadId());
   }
 
   /* The locked work below only applies what prims and settings changed under a SceneLock (they
@@ -1061,11 +1065,14 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
     const SceneLock lock(_renderParam.get(), tryLock);
     if (lock.OwnsLock()) {
       if (timeLock) {
-        printf("hdCycles timing: commit waited %.3f ms for the scene lock\n", lock.waitedMs);
+        printf("hdCycles timing: commit waited %.3f ms for the scene lock (thread %lu)\n",
+               lock.waitedMs,
+               NativeThreadId());
         /* Its own lock is not a sync lock. */
         _renderParam->lockWaits = 0;
         _renderParam->lockWaitUs = 0;
         _renderParam->lockWaitMaxUs = 0;
+        _renderParam->lockWaitMaxThread = 0;
       }
       CommitLocked(lock);
       /* Cleared locked, so that a SceneLock waiting for this one sets it again. */

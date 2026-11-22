@@ -112,7 +112,14 @@ HdCyclesOutputDriver::HdCyclesOutputDriver(HdCyclesSession *renderParam)
 void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
 {
   const auto bindingsLock = _renderParam->LockAovBindings();
-  update_render_buffers(tile, true);
+  if (!update_render_buffers(tile, true)) {
+    /* Hydra resized a buffer during the final write, which then skipped it: render again (the
+     * render pass resets on sceneChanged, the buffers stay unconverged until then), so that it
+     * gets the final image. A resize by the viewport resets the render anyway. */
+    _renderParam->sceneChanged = true;
+    _renderParam->ResetConverged();
+    return;
+  }
 
   // Update convergence state of all render buffers
   for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
@@ -210,8 +217,9 @@ bool HdCyclesOutputDriver::update_render_tile(const Tile &tile)
   return true;
 }
 
-void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool final)
+bool HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool final)
 {
+  bool written = true;
   // The bound render buffers stay alive and bound while this writes them
   const auto bindingsLock = _renderParam->LockAovBindings();
   std::vector<float> pixels;
@@ -408,8 +416,10 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       if (renderBuffer->GetFormat() != format || renderBuffer->GetWidth() != width ||
           renderBuffer->GetHeight() != height)
       {
+        written = false;
         continue;
       }
+      /* LockData() is a recursive mutex: Map() locks it again on this thread. */
       renderBuffer->Map();
       renderBuffer->WritePixels(pixels.data(),
                                 GfVec2i(tile.offset.x, tile.offset.y),
@@ -419,6 +429,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       renderBuffer->Unmap();
     }
   }
+  return written;
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

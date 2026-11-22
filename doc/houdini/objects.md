@@ -125,7 +125,8 @@ The **Adaptive Subdivision** toggle in the panel header turns the panel on. See
 
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
-| Step Size | `primvars:cycles:object:volume_step_size` | 0 | Distance between volume samples in object space, with Biased volume rendering. 0 computes it from the voxel size. See [volumes.md](volumes.md#volume-settings) |
+| Step Size | `primvars:cycles:object:volume_step_size` | 0 | Distance between volume samples in the volume's Space, with Biased volume rendering. 0 computes it from the voxel size. See [volumes.md](volumes.md#volume-settings) |
+| Space | `primvars:cycles:object:volume_space` | Object | Space of the Step Size and density, like Blender's volume Space: Object (`object`, the USD convention) scales them with the object's transform, World (`world`) keeps them in world units |
 
 **Instances:** a setting authored on an instanceable prim (or a parent of it) applies to the
 geometry of that native instance, for example a Light Group or Holdout set with a Render Geometry

@@ -320,7 +320,10 @@ it into a Cycles shader graph.
   the normal; Karma Melanin (`kma_melanin`) with Cycles' melanin model; Karma Tangent Rotate
   (`kma_tangentrotate`) as Vector Rotate; Karma Camera Falloff (its ray direction and normal);
   Karma Ray Import 1.0 (`ray:level` as the Light Path's Ray Depth, `ray:isshadowray` as Is Shadow
-  Ray);
+  Ray) and 2.0 (`kma_rayimport`, not the 2x2 matrix type): `level`, `isshadowray`, `hitdist`
+  (Ray Length), `direction`, `backface`, `hitP`, `hitN`, `hitNg` (not flipped toward the ray, as in
+  Karma), their `_facing` and `_facingratio` variants and the `_camera` ones; other values (time,
+  IDs, velocity, curve and fake caustics values) warn and give the node's default;
   Karma Curvature (`kma_curvature`) from two Ambient Occlusion nodes of the object itself within
   Max Distance, one outside the surface (Concave) and one inside it (Convex), about the
   surface's true (faceted) normal unless Normal is connected, each times its

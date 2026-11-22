@@ -10,6 +10,8 @@
 #include <pxr/base/gf/vec3i.h>
 #include <pxr/base/gf/vec4f.h>
 
+#include <cmath>
+
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 HdCyclesRenderBuffer::HdCyclesRenderBuffer(const SdfPath &bprimId) : HdRenderBuffer(bprimId) {}
@@ -149,9 +151,11 @@ struct SimpleConversion {
   }
 };
 struct IdConversion {
+  /* Rounded: the ID AOVs are averaged over the samples, which can leave them just below the
+   * ID (large polygon indices, adaptive sampling). */
   static int32_t convert(const float value)
   {
-    return static_cast<int32_t>(value) - 1;
+    return static_cast<int32_t>(std::lround(value)) - 1;
   }
 };
 struct UInt8Conversion {

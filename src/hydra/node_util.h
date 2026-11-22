@@ -27,9 +27,10 @@ VtValue GetNodeValue(const CCL_NS::Node *node, const CCL_NS::SocketType &socket)
 /* Karma's light projection (kma_light_projection) in a light shader: `uv` of the shading point the
  * light is evaluated for in the light's perspective projection along -Z, with a field of view of
  * twice `halfAngleDeg` scaled by `uscale` and `vscale` and moved by the offsets; `z` its distance
- * from the light, `valid` 1 in front of the light and 0 behind. */
+ * from the light, `valid` 1 in front of the light and 0 behind, `local` the shading point in light
+ * space. */
 struct LightProjection {
-  CCL_NS::ShaderOutput *uv, *z, *valid;
+  CCL_NS::ShaderOutput *uv, *z, *valid, *local;
 };
 LightProjection BuildLightProjectionNodes(CCL_NS::ShaderGraph *graph,
                                           float halfAngleDeg,

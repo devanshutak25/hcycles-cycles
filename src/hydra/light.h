@@ -55,7 +55,7 @@ class HdCyclesLightInstances {
   PXR_NS::HdChangeTracker *_tracker = nullptr;
 };
 
-/* A Karma light filter of a light (kma_lfilter_gobo or kma_lfilter_gel, "light:filters"). */
+/* A Karma light filter of a light (kma_lfilter_gobo, _gel or _barndoor, "light:filters"). */
 struct HdCyclesLightFilter {
   PXR_NS::SdfPath path;
   PXR_NS::TfToken id;

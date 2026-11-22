@@ -449,7 +449,23 @@ ustring UsdImageColorSpace(const std::string &colorSpace)
   if (colorSpace.empty() || colorSpace == "auto" || colorSpace == "sRGB") {
     return u_colorspace_auto;
   }
-  return colorSpace == "raw" ? u_colorspace_data : ustring(colorSpace);
+  if (colorSpace == "raw" || colorSpace == "identity") {
+    return u_colorspace_data;
+  }
+  /* USD's standard names (UsdColorSpaceAPI): aliases in Houdini's configurations, Cycles' own
+   * spaces in configurations without them (else OpenColorIO reads them as scene linear). */
+  if (!ColorSpaceManager::colorspace_exists(colorSpace.c_str())) {
+    if (colorSpace == "srgb_rec709_scene") {
+      return u_colorspace_srgb;
+    }
+    if (colorSpace == "lin_rec709_scene") {
+      return u_colorspace_scene_linear;
+    }
+    if (colorSpace == "lin_ap1_scene" && ColorSpaceManager::colorspace_exists("ACEScg")) {
+      return ustring("ACEScg");
+    }
+  }
+  return ustring(colorSpace);
 }
 
 unsigned int KarmaRenderVisibility(const std::string &pattern)

@@ -339,13 +339,15 @@ std::map<std::string, VtValue> ParseShaderStringArguments(const std::string &tex
   return arguments;
 }
 
-/* Karma Physical Lens parameters of a camera with Use Lens Shader on (Camera LOP Karma tab): the
+/* Karma lens parameters of a camera with Use Lens Shader on (Camera LOP Karma tab): the
  * kma_physicallens node of the bound Lens Material, else the arguments of the lens shader string
- * of the Lens Shader VOP. False when the camera uses neither. */
-bool ReadKarmaPhysicalLens(HdSceneDelegate *sceneDelegate,
-                           const HdContainerDataSourceHandle &primDs,
-                           std::map<std::string, VtValue> &lens,
-                           bool &lensMaterial)
+ * of the Lens Shader VOP (kma_physicallens, kma_roomlens or kma_uvlens). The lens is
+ * "physicallens", "roomlens" or "uvlens". False when the camera uses none of them. */
+bool ReadKarmaLens(HdSceneDelegate *sceneDelegate,
+                   const HdContainerDataSourceHandle &primDs,
+                   std::map<std::string, VtValue> &lens,
+                   bool &lensMaterial,
+                   std::string &lensType)
 {
   if (!VtValue::Cast<bool>(GetCameraAttribute(primDs, "karma", "camera:use_lensshader"))
            .GetWithDefault(false))
@@ -387,6 +389,7 @@ bool ReadKarmaPhysicalLens(HdSceneDelegate *sceneDelegate,
           }
         }
         lensMaterial = true;
+        lensType = "physicallens";
         return true;
       }
     }
@@ -400,7 +403,11 @@ bool ReadKarmaPhysicalLens(HdSceneDelegate *sceneDelegate,
           VtValue::Cast<TfToken>(text).GetWithDefault(TfToken()).GetString(),
       shader);
   lensMaterial = false;
-  return IsPhysicalLens(shader);
+  lensType = IsPhysicalLens(shader)                  ? "physicallens" :
+             TfStringContains(shader, "kma_roomlens") ? "roomlens" :
+             TfStringContains(shader, "kma_uvlens")   ? "uvlens" :
+                                                        "";
+  return !lensType.empty();
 }
 
 /* Parameters of the shipped OSL camera for Karma Physical Lens parameters (see
@@ -515,6 +522,35 @@ bool MapKarmaPhysicalLens(const std::map<std::string, VtValue> &lens,
   active |= tint != GfVec3f(1.0f) || num("intensity", 1.0) != 1.0 || exposure != 0.0 ||
             num("vignetting", 0.0) > 0.0;
   return active;
+}
+
+/* Parameters of the shipped OSL camera for Karma Room Lens parameters (see
+ * hdcycles_room_lens.osl), with kma_roomlens' defaults. */
+std::map<std::string, VtValue> MapKarmaRoomLens(const std::map<std::string, VtValue> &lens)
+{
+  std::map<std::string, VtValue> script;
+  for (const auto &[name, fallback] : std::initializer_list<std::pair<const char *, double>>{
+           {"xmin", -1.0},
+           {"xmax", 1.0},
+           {"ymin", -1.0},
+           {"ymax", 1.0},
+           {"zmin", 0.0},
+           {"zmax", 1.0},
+           {"slice_fov", 10.0},
+           {"slize_zmax", -10.0},
+           {"slice_cut_1", 0.3},
+           {"slice_cut_2", 0.6},
+           {"slice_cut_3", 0.9}})
+  {
+    const auto it = lens.find(name);
+    script[name] = VtValue(it == lens.end() ?
+                               fallback :
+                               VtValue::Cast<double>(it->second).GetWithDefault(fallback));
+  }
+  const auto mode = lens.find("mode");
+  script["mode"] = VtValue(
+      mode == lens.end() ? 0 : int(VtValue::Cast<double>(mode->second).GetWithDefault(0.0)));
+  return script;
 }
 
 /* Devices that run OSL cameras: the CPU and OptiX (other GPUs render black). */
@@ -745,20 +781,29 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
 
-    /* Karma's Physical Lens as the shipped OSL camera, unless the camera has a Cycles custom lens
-     * or panorama. shortcut: edits of the lens material do not re-sync the camera (nothing
+    /* Karma's Physical Lens and Room Lens as the shipped OSL cameras, unless the camera has a
+     * Cycles custom lens or panorama. shortcut: edits of the lens material do not re-sync the camera (nothing
      * dirties it), a husk render or a camera edit picks them up; add a dependency on the bound
      * material if live lens edits are needed. */
     settings.karmaLens = false;
     std::map<std::string, VtValue> lens, script;
     bool lensMaterial = false;
+    std::string lensType;
     if (settings.customScript.empty() && settings.panoramaType == "none" &&
-        ReadKarmaPhysicalLens(sceneDelegate, primDs, lens, lensMaterial) &&
-        MapKarmaPhysicalLens(lens, lensMaterial, _data, id, script))
+        ReadKarmaLens(sceneDelegate, primDs, lens, lensMaterial, lensType))
     {
-      settings.customScript = path_join(path_get("shader"), "hdcycles_physical_lens.osl");
-      settings.scriptParams = std::move(script);
-      settings.karmaLens = true;
+      if (lensType == "roomlens") {
+        script = MapKarmaRoomLens(lens);
+      }
+      if (!script.empty() || (lensType == "physicallens" &&
+                              MapKarmaPhysicalLens(lens, lensMaterial, _data, id, script)))
+      {
+        settings.customScript = path_join(path_get("shader"),
+                                          lensType == "roomlens" ? "hdcycles_room_lens.osl" :
+                                                                   "hdcycles_physical_lens.osl");
+        settings.scriptParams = std::move(script);
+        settings.karmaLens = true;
+      }
     }
   }
 
@@ -930,7 +975,7 @@ bool HdCyclesCamera::ApplyCyclesSettings(const CyclesSettings &settings, Camera 
     if (settings.karmaLens && !RunsOslCamera(scene->device->info)) {
       static std::once_flag warned;
       std::call_once(warned, [] {
-        TF_WARN("Karma Physical Lens needs the CPU or OptiX device, rendering without it");
+        TF_WARN("Karma lens shader needs the CPU or OptiX device, rendering without it");
       });
       if (!cam->script_name.empty()) {
         cam->clear_osl_camera(scene);

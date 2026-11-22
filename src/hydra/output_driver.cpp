@@ -352,9 +352,18 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         continue;
       }
 
-      // Hydra must not resize the buffer between the size check and the write
-      const auto lock = renderBuffer->LockData();
-      const HdFormat format = renderBuffer->GetFormat();
+      /* The pixels are read and converted without the buffer's lock, which Houdini's Map() waits
+       * for on every redraw (the first read copies all passes from the device), and written
+       * under it only if Hydra did not resize the buffer meanwhile (KI #35: else the next update
+       * writes it). */
+      HdFormat format;
+      unsigned int width, height;
+      {
+        const auto lock = renderBuffer->LockData();
+        format = renderBuffer->GetFormat();
+        width = renderBuffer->GetWidth();
+        height = renderBuffer->GetHeight();
+      }
       if (format == HdFormatInvalid) {
         continue;  // Skip invalid AOV bindings
       }
@@ -364,57 +373,47 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
        * writes x, y and the next frame's x, not the vector the conversion needs. */
       const bool motionVector = HdCyclesSession::GetAovSourceName(aovBinding) == kMotionVector;
       const size_t readChannels = motionVector ? 4 : channels;
-      // Avoid extra copy by mapping render buffer directly when dimensions/format match the tile
-      if (!motionVector && tile.offset.x == 0 && tile.offset.y == 0 &&
-          tile.size.x == renderBuffer->GetWidth() &&
-          tile.size.y == renderBuffer->GetHeight() &&
-          (format >= HdFormatFloat32 && format <= HdFormatFloat32Vec4))
+      pixels.resize(readChannels * tile.size.x * tile.size.y);
+      if (!tile.get_pass_pixels(
+              _renderParam->GetPassName(aovBinding.aovName), readChannels, pixels.data()))
       {
-        float *const data = static_cast<float *>(renderBuffer->Map());
-        TF_VERIFY(
-            tile.get_pass_pixels(_renderParam->GetPassName(aovBinding.aovName), channels, data));
-        convert_units(aovBinding, tile, data, tile.size.x * tile.size.y, channels);
-        bakeNormals(aovBinding, data, channels);
-        bakeMargin(aovBinding, data, channels);
-        renderBuffer->Unmap();
-      }
-      else {
-        pixels.resize(readChannels * tile.size.x * tile.size.y);
-        if (tile.get_pass_pixels(
-                _renderParam->GetPassName(aovBinding.aovName), readChannels, pixels.data()))
-        {
-          if (motionVector) {
-            const HdCyclesSession::RenderCamera camera = _renderParam->GetRenderCamera();
-            convert_motion_vector(pixels.data(),
-                                  size_t(tile.size.x) * tile.size.y,
-                                  channels,
-                                  camera.shutterOpen,
-                                  camera.shutterClose);
-          }
-          convert_units(aovBinding, tile, pixels.data(), tile.size.x * tile.size.y, channels);
-          // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)
-          const bool isId = format == HdFormatInt32 &&
-                            HdCyclesSession::GetAovSourceName(aovBinding) != kPixelSamples &&
-                            HdCyclesSession::GetAovSourceName(aovBinding) != kKarmaElement;
-          if (!isId) {
-            bakeNormals(aovBinding, pixels.data(), channels);
-            bakeMargin(aovBinding, pixels.data(), channels);
-          }
-          renderBuffer->Map();
-          renderBuffer->WritePixels(pixels.data(),
-                                    GfVec2i(tile.offset.x, tile.offset.y),
-                                    GfVec2i(tile.size.x, tile.size.y),
-                                    channels,
-                                    isId);
-          renderBuffer->Unmap();
+        // Do not warn on missing elementId, which is a standard AOV but is not implemented
+        if (aovBinding.aovName != HdAovTokens->elementId) {
+          TF_RUNTIME_ERROR("Could not find pass for AOV '%s'", aovBinding.aovName.GetText());
         }
-        else {
-          // Do not warn on missing elementId, which is a standard AOV but is not implemented
-          if (aovBinding.aovName != HdAovTokens->elementId) {
-            TF_RUNTIME_ERROR("Could not find pass for AOV '%s'", aovBinding.aovName.GetText());
-          }
-        }
+        continue;
       }
+      if (motionVector) {
+        const HdCyclesSession::RenderCamera camera = _renderParam->GetRenderCamera();
+        convert_motion_vector(pixels.data(),
+                              size_t(tile.size.x) * tile.size.y,
+                              channels,
+                              camera.shutterOpen,
+                              camera.shutterClose);
+      }
+      convert_units(aovBinding, tile, pixels.data(), tile.size.x * tile.size.y, channels);
+      // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)
+      const bool isId = format == HdFormatInt32 &&
+                        HdCyclesSession::GetAovSourceName(aovBinding) != kPixelSamples &&
+                        HdCyclesSession::GetAovSourceName(aovBinding) != kKarmaElement;
+      if (!isId) {
+        bakeNormals(aovBinding, pixels.data(), channels);
+        bakeMargin(aovBinding, pixels.data(), channels);
+      }
+
+      const auto lock = renderBuffer->LockData();
+      if (renderBuffer->GetFormat() != format || renderBuffer->GetWidth() != width ||
+          renderBuffer->GetHeight() != height)
+      {
+        continue;
+      }
+      renderBuffer->Map();
+      renderBuffer->WritePixels(pixels.data(),
+                                GfVec2i(tile.offset.x, tile.offset.y),
+                                GfVec2i(tile.size.x, tile.size.y),
+                                channels,
+                                isId);
+      renderBuffer->Unmap();
     }
   }
 }

@@ -1445,6 +1445,12 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     {
       ++_settingsVersion;
     }
+    /* Add Holdout Shadows To Beauty: a background filter with the shadow catcher on, as the
+     * Karma LOP writes it with json.dumps. shortcut: string search, not a JSON parse. */
+    if (key == imageFilter) {
+      _renderParam->holdoutShadowAlpha = TfStringContains(GetStringSetting(value, ""),
+                                                          "\"shadowcatcherenable\": true");
+    }
     ApplyKarmaFallbacks(key);
     return;
   }

@@ -84,6 +84,8 @@ const std::unordered_map<string, PassType> kLpeToPass = {
     {"C[DV]A", PASS_DIFFUSE_COLOR},
     {"C<RG>A", PASS_GLOSSY_COLOR},
     {"C<TG>A", PASS_TRANSMISSION_COLOR},
+    // Karma's holdout shadow (1 - the shadow catcher pass, converted by the output driver)
+    {"holdouts;shadow;CDL", PASS_SHADOW_CATCHER},
 };
 
 // Karma's per-light beauty "C.*<L.'tag'>" (Karma Render Settings LOP, per LPE tag): the light
@@ -224,6 +226,12 @@ string HdCyclesSession::GetPrimvar(const string &sourceName, const TfToken &sour
 TfToken HdCyclesSession::GetAovSourceName(const HdRenderPassAovBinding &aovBinding)
 {
   return GetSourceName(aovBinding);
+}
+
+bool HdCyclesSession::IsHoldoutShadow(const HdRenderPassAovBinding &aovBinding)
+{
+  const string lpe = GetLpe(aovBinding);
+  return !lpe.empty() && LpeToPassType(lpe) == PASS_SHADOW_CATCHER;
 }
 
 PassType HdCyclesSession::GetPassType(const TfToken &aovName)
@@ -1260,9 +1268,12 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 
   /* Like Blender (sync.cpp sync_film): the viewport, and renders without a Shadow Catcher pass,
    * composite the shadows of shadow catchers into the beauty (into its alpha with a transparent
-   * background) instead of leaving them to the Shadow Catcher pass. */
+   * background) instead of leaving them to the Shadow Catcher pass. So does Karma's Add Holdout
+   * Shadows To Beauty, which renders the holdout shadow AOV (the Shadow Catcher pass) and puts
+   * the shadows into the beauty's alpha. */
   scene->film->set_use_approximate_shadow_catcher(IsViewport() ||
-                                                  !passOfType.count(PASS_SHADOW_CATCHER));
+                                                  !passOfType.count(PASS_SHADOW_CATCHER) ||
+                                                  holdoutShadowAlpha);
 
   /* Texture baking reads the bake input passes the output driver writes, and the UV map of the
    * target, which the geometry exports for a UV pass. */

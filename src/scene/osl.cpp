@@ -790,23 +790,32 @@ void OSLShaderManager::device_update_specific(Device *device,
   /* create shaders */
   Shader *background_shader = scene->background->get_shader(scene);
 
-  /* compile each shader to OSL shader groups */
+  /* compile each shader to OSL shader groups. Compiling can decode tiles of UDIM sets that
+   * shaders compiled before, also in earlier updates (ImageManager::conform_udim_tiles): then
+   * compile all of them again with the final compression. */
   TaskPool task_pool;
-  for (Shader *shader : scene->shaders) {
-    assert(shader->graph);
+  bool recompile = false;
+  do {
+    for (Shader *shader : scene->shaders) {
+      assert(shader->graph);
+      if (recompile) {
+        shader->tag_modified();
+      }
 
-    auto compile = [scene, &progress, shader, background_shader](Device *sub_device,
-                                                                 OSLGlobals *) {
-      OSL::ShadingSystem *ss = scene->osl_manager->get_shading_system(sub_device);
+      auto compile = [scene, &progress, shader, background_shader](Device *sub_device,
+                                                                   OSLGlobals *) {
+        OSL::ShadingSystem *ss = scene->osl_manager->get_shading_system(sub_device);
 
-      OSLCompiler compiler(ss, scene, progress, sub_device);
-      compiler.background = (shader == background_shader);
-      compiler.compile(shader);
-    };
+        OSLCompiler compiler(ss, scene, progress, sub_device);
+        compiler.background = (shader == background_shader);
+        compiler.compile(shader);
+      };
 
-    task_pool.push([device, compile] { OSLManager::foreach_osl_device(device, compile); });
-  }
-  task_pool.wait_work();
+      task_pool.push([device, compile] { OSLManager::foreach_osl_device(device, compile); });
+    }
+    task_pool.wait_work();
+    recompile = scene->image_manager->take_udim_compression_changed();
+  } while (recompile);
 
   if (progress.get_cancel()) {
     return;

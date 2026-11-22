@@ -20,6 +20,8 @@
 #include "util/task.h"
 #include "util/types_image.h"
 
+#include <algorithm>
+
 CCL_NAMESPACE_BEGIN
 
 /* Image Handle */
@@ -296,33 +298,74 @@ void ImageManager::load_image_metadata(ImageSingle *img, Progress &progress)
 
 void ImageManager::conform_udim_tiles(ImageUDIM *udim, Progress &progress)
 {
-  /* The kernel takes the sRGB compression of a UDIM set from its first tile, so when one tile is
-   * decoded on load (premultiplied alpha), decode the others too. The others stay compressed,
-   * filtered in sRGB like the same image without UDIM. */
-  bool compressed = false;
-  bool decoded = false;
-  for (auto &tile : udim->tiles) {
-    const ImageSingle *img = static_cast<const ImageSingle *>(tile.second.image_texture);
-    if (img->params.alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR) {
-      (tile.second.metadata(progress).is_compressible_as_srgb ? compressed : decoded) = true;
-    }
-  }
-  if (!compressed || !decoded) {
+  if (udim->conformed) {
     return;
   }
+  /* Tile metadata first, outside of the lock, like other images.
+   * shortcut: with the automatic texture cache, a tile decoded below already made its tx file
+   * compressed here (made twice, the first one unused); decide from the file header before
+   * resolving the tx file if that cost matters. */
   for (auto &tile : udim->tiles) {
-    ImageSingle *img = static_cast<ImageSingle *>(tile.second.image_texture);
-    {
-      const thread_scoped_lock image_lock(img->mutex);
-      /* shortcut: a tile already on the device (shared with another UDIM set) stays as loaded,
-       * reloading it needs a device free; decide again on a new scene. */
-      if (img->decode_srgb || !img->need_load) {
-        continue;
-      }
-      img->decode_srgb = true;
-      img->need_metadata = true;
+    tile.second.metadata(progress);
+  }
+
+  /* The kernel takes the sRGB compression of a UDIM set from its first tile, so when one tile is
+   * decoded on load (premultiplied alpha), decode the others too. The others stay compressed,
+   * filtered in sRGB like the same image without UDIM. Sets share tiles (tiles culled per shader),
+   * so decoding a tile makes the sets that already decided with it compressed decide again, until
+   * all agree. Tiles are only ever decoded, never compressed again, so this ends. */
+  const thread_scoped_lock udim_lock(udim_mutex);
+  vector<ImageUDIM *> queue = {udim};
+  while (!queue.empty()) {
+    ImageUDIM *current = queue.back();
+    queue.pop_back();
+    if (current->conformed) {
+      continue;
     }
-    load_image_metadata(img, progress);
+    current->conformed = true;
+
+    bool compressed = false;
+    bool decoded = false;
+    for (auto &tile : current->tiles) {
+      const ImageSingle *img = static_cast<const ImageSingle *>(tile.second.image_texture);
+      if (img->params.alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR) {
+        (tile.second.metadata(progress).is_compressible_as_srgb ? compressed : decoded) = true;
+      }
+    }
+    if (!compressed || !decoded) {
+      continue;
+    }
+
+    for (auto &tile : current->tiles) {
+      ImageSingle *img = static_cast<ImageSingle *>(tile.second.image_texture);
+      {
+        const thread_scoped_lock image_lock(img->mutex);
+        if (img->decode_srgb) {
+          continue;
+        }
+        img->decode_srgb = true;
+        img->need_metadata = true;
+        /* Already on the device (an interactive update): load it again. */
+        img->need_reload = !img->need_load;
+      }
+      load_image_metadata(img, progress);
+      tag_update();
+
+      /* Shaders compiled with the metadata of a set that decided before have its old
+       * compression. */
+      const thread_scoped_lock images_lock(images_mutex);
+      for (ImageUDIM *other : image_udims) {
+        if (other && other != current && other->conformed &&
+            std::any_of(other->tiles.begin(), other->tiles.end(), [img](const auto &other_tile) {
+              return other_tile.second.image_texture == img;
+            }))
+        {
+          other->conformed = false;
+          udim_compression_changed = true;
+          queue.push_back(other);
+        }
+      }
+    }
   }
 }
 
@@ -593,6 +636,21 @@ void ImageManager::device_free_image(Scene *scene, size_t image_texture_id)
   images.steal(image_texture_id);
 }
 
+void ImageManager::device_free_reloads(Scene *scene)
+{
+  /* UDIM tiles conform_udim_tiles() decoded after they were loaded. */
+  for (ImageSingle *img : images) {
+    if (img && img->need_reload) {
+      KernelImageTexture &tex = scene->dscene.image_textures[img->image_texture_id];
+      image_cache.free_image(scene->dscene, tex);
+      tex = KernelImageTexture();
+      scene->dscene.image_textures.tag_modified();
+      img->need_reload = false;
+      img->need_load = true;
+    }
+  }
+}
+
 void ImageManager::device_cpu_load_requested(Device *device,
                                              Scene *scene,
                                              size_t image_texture_id,
@@ -703,6 +761,7 @@ void ImageManager::device_update(Device *device, Scene *scene, Progress &progres
 
   /* Resize devices arrays to match. */
   device_resize_image_textures(scene);
+  device_free_reloads(scene);
 
   /* Free and load images. */
   TaskPool pool;
@@ -746,6 +805,7 @@ void ImageManager::device_load_images(Device *device,
 
   /* Resize devices arrays to match number of images. */
   device_resize_image_textures(scene);
+  device_free_reloads(scene);
 
   /* Load handles. */
   TaskPool pool;

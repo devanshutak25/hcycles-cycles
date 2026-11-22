@@ -127,6 +127,8 @@ class ImageSingle : public ImageTexture {
   bool builtin = false;
   /* Decode sRGB on load: a tile of a UDIM set where another tile is decoded. */
   bool decode_srgb = false;
+  /* Decoded after it was loaded: free it and load it again. */
+  bool need_reload = false;
 
   /* Number of top mip levels in the image file to discard. */
   int miplevel_offset = 0;
@@ -145,6 +147,8 @@ class ImageUDIM : public ImageTexture {
   int id = KERNEL_IMAGE_NONE;
 
   vector<std::pair<int, ImageHandle>> tiles;
+  /* The sRGB compression of the tiles agrees (ImageManager::conform_udim_tiles). */
+  std::atomic<bool> conformed = false;
 };
 
 /* Image Manager
@@ -189,11 +193,20 @@ class ImageManager {
   bool get_use_texture_cache() const;
   bool get_auto_texture_cache() const;
 
+  /* Whether conforming UDIM tiles changed the compression of a UDIM set whose metadata was read
+   * before, since the last call: shaders compiled with it compile again. */
+  bool take_udim_compression_changed()
+  {
+    return udim_compression_changed.exchange(false);
+  }
+
  private:
   bool need_update_ = true;
 
   thread_mutex device_mutex;
   thread_mutex images_mutex;
+  thread_mutex udim_mutex;
+  std::atomic<bool> udim_compression_changed = false;
   int animation_frame = 0;
 
   unique_ptr_vector<ImageSingle> images;
@@ -232,6 +245,7 @@ class ImageManager {
                          Progress &progress);
   void device_load_tiled_descriptors(Scene *scene);
   void device_free_image(Scene *scene, const size_t image_texture_id);
+  void device_free_reloads(Scene *scene);
 
   void device_update_udims(Device *device, Scene *scene);
 

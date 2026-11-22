@@ -21,6 +21,8 @@
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/tokens.h>
 
+#include <mutex>
+
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 HdSceneIndexPrim GetPrim(HdSceneDelegate *delegate, const SdfPath &id)
@@ -458,7 +460,18 @@ ustring UsdImageColorSpace(const std::string &colorSpace)
     if (colorSpace == "srgb_rec709_scene") {
       return u_colorspace_srgb;
     }
+    if (colorSpace == "unknown") {
+      return u_colorspace_auto;
+    }
     if (colorSpace == "lin_rec709_scene") {
+      /* No conversion: right only when scene linear is Rec.709. */
+      if (std::string(ColorSpaceManager::get_scene_linear_interop_id()) != colorSpace) {
+        static std::once_flag warned;
+        std::call_once(warned, [] {
+          TF_WARN("Image color space lin_rec709_scene is not in the OpenColorIO configuration, "
+                  "whose scene linear is not Rec.709: read as scene linear");
+        });
+      }
       return u_colorspace_scene_linear;
     }
     if (colorSpace == "lin_ap1_scene" && ColorSpaceManager::colorspace_exists("ACEScg")) {

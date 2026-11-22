@@ -648,8 +648,8 @@ LightProjection BuildLightProjectionNodes(ShaderGraph *graph,
 }
 
 /* shortcut: bezier and hermite are evaluated as catmull-rom, bspline as a uniform cubic B-spline
- * of the values at linear positions, monotonecubic with PCHIP tangents; evaluate each like
- * Houdini if the shapes need to match. */
+ * of the values at linear positions (through the end keys), monotonecubic with PCHIP tangents;
+ * evaluate each like Houdini if the shapes need to match. */
 std::vector<float> SampleRamp(std::vector<float> positions,
                               const std::vector<float> &values,
                               const int channels,
@@ -723,9 +723,13 @@ std::vector<float> SampleRamp(std::vector<float> positions,
               (3.0f * t2 - 2.0f * t3) * p2 + (t3 - t2) * h * tangent(k + 1, c);
       }
       else if (basis == "bspline") {
-        out = ((1.0f - t) * (1.0f - t) * (1.0f - t) * p0 +
+        /* Phantom end keys reflected about the end values, so the curve reaches them as Houdini's
+         * (VEX spline(): end points of multiplicity 3); inner keys are approximated. */
+        const float q0 = k > 0 ? p0 : 2.0f * p1 - p2;
+        const float q3 = k + 2 < count ? p3 : 2.0f * p2 - p1;
+        out = ((1.0f - t) * (1.0f - t) * (1.0f - t) * q0 +
                (3.0f * t3 - 6.0f * t2 + 4.0f) * p1 + (3.0f * (t2 - t3) + 3.0f * t + 1.0f) * p2 +
-               t3 * p3) /
+               t3 * q3) /
               6.0f;
       }
       else {

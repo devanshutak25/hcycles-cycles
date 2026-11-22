@@ -322,8 +322,9 @@ it into a Cycles shader graph.
   Karma Ray Import 1.0 (`ray:level` as the Light Path's Ray Depth, `ray:isshadowray` as Is Shadow
   Ray) and 2.0 (`kma_rayimport`, not the 2x2 matrix type): `level`, `isshadowray`, `hitdist`
   (Ray Length), `direction`, `backface`, `hitP`, `hitN`, `hitNg` (not flipped toward the ray, as in
-  Karma), their `_facing` and `_facingratio` variants and the `_camera` ones; other values (time,
-  IDs, velocity, curve and fake caustics values) warn and give the node's default;
+  Karma), their `_facing` and `_facingratio` variants and the `_camera` ones, and `primid`,
+  `element` and `hituv` as in the Karma AOVs (see AOVs); other values (time, object ID, velocity,
+  curve and fake caustics values) warn and give the node's default;
   Karma's ramps (`kma_ramp_float`, `kma_ramp_color`: Ramp Parameter VOPs in a Karma Material
   Builder, such as the Pyro Shader's density, fire and color ramps) as a Color Ramp of 256 samples
   of the ramp: Constant and Linear keys as in Houdini, Monotone Cubic as a monotone cubic, B-Spline

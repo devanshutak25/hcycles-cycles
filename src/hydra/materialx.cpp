@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <deque>
 #include <map>
 #include <optional>
@@ -1041,7 +1042,8 @@ class Translator {
     }
     /* Houdini's Bool toggles reach integer and float inputs (a switch's `which`) as true/false. */
     const std::string &str = element->getValueString();
-    const bool boolString = type != "boolean" && (str == "true" || str == "false");
+    const bool boolString = (type == "integer" || type == "float") &&
+                            (str == "true" || str == "false");
     const mx::ValuePtr value = element->getType() == type && !boolString ?
                                    element->getValue() :
                                    mx::Value::createValueFromStrings(
@@ -2236,6 +2238,17 @@ class Translator {
       if (name == "direction") {
         return Scale(Geometry("Incoming"), Const(-1.0f));
       }
+      /* The polygon index (curves and points -1, Karma's element 0 there) and face parameters. */
+      if (name == "primid" || name == "element") {
+        const Val index = Math("subtract",
+                               Of(HdCyclesMaterial::AddKarmaFaceValue(_graph, "ray:primid"),
+                                  Kind::Float),
+                               Const(1.0f));
+        return name == "element" ? Math("maximum", index, Const(0.0f)) : index;
+      }
+      if (name == "hituv") {
+        return Of(HdCyclesMaterial::AddKarmaFaceValue(_graph, "ray:hituv"), Kind::Vec3);
+      }
       ShaderNode *geometry = Create("geometry");
       const auto geom = [&](const char *out) { return Of(Out(geometry, out), Kind::Vec3); };
       if (name == "backface") {
@@ -2256,7 +2269,8 @@ class Translator {
           return Math("absolute",
                       VMath("dot_product", normal, geom("Incoming"), Const(0.0f), true));
         }
-        /* Cycles flips back face normals toward the ray, Karma's N and Ng are not flipped. */
+        /* Cycles flips back face normals toward the ray like Karma's _facing ones, Karma's N and
+         * Ng are not flipped. */
         v = TfStringEndsWith(base, "_facing") ?
                 normal :
                 Scale(normal,
@@ -2266,7 +2280,8 @@ class Translator {
                            Const(1.0f)));
       }
       else {
-        Warn("kma_rayimport " + name + " has no Cycles equivalent: its default is used");
+        Warn("kma_rayimport " + node->getName() + " ray value \"" + name +
+             "\" has no Cycles equivalent: its default is used");
         return input("in");
       }
       return camera ? Transform(v, base == "hitP" ? "point" : "normal", "world", "camera") : v;
@@ -4823,13 +4838,13 @@ std::string MtlxArrayString(const VtValue &value)
   std::vector<std::string> items;
   if (value.IsHolding<VtFloatArray>()) {
     for (const float f : value.UncheckedGet<VtFloatArray>()) {
-      items.push_back(TfStringify(f));
+      items.push_back(TfStringPrintf("%.9g", f));
     }
   }
   else if (value.IsHolding<VtVec3fArray>()) {
     for (const GfVec3f &c : value.UncheckedGet<VtVec3fArray>()) {
       for (int i = 0; i < 3; ++i) {
-        items.push_back(TfStringify(c[i]));
+        items.push_back(TfStringPrintf("%.9g", c[i]));
       }
     }
   }
@@ -4859,6 +4874,7 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
    * GetKarmaMaterialSettings()) are no inputs of the node definitions: HdMtlx would add them to
    * the document, and its validation warns about the ones it declares otherwise. */
   for (const TfToken &nodeName : networkInterface.GetNodeNames()) {
+    const bool ramp = networkInterface.GetNodeType(nodeName).GetString().starts_with("kma_ramp_");
     for (const TfToken &param : networkInterface.GetAuthoredNodeParameterNames(nodeName)) {
       if (param.GetString().starts_with("karma:")) {
         networkInterface.DeleteNodeParameter(nodeName, param);
@@ -4885,8 +4901,10 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
           networkInterface.SetNodeParameterData(nodeName, param, data);
         }
       }
-      /* HdMtlx writes arrays as empty strings: write them as MaterialX does (Karma's ramps). */
-      else if (const std::string arrayString = MtlxArrayString(data.value); !arrayString.empty()) {
+      /* HdMtlx writes arrays as empty strings: write those of Karma's ramps as MaterialX does. */
+      else if (const std::string arrayString = ramp ? MtlxArrayString(data.value) : "";
+               !arrayString.empty())
+      {
         data.value = VtValue(arrayString);
         networkInterface.SetNodeParameterData(nodeName, param, data);
       }

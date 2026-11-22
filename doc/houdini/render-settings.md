@@ -87,7 +87,7 @@ render session, and Houdini restarts the viewport render when they change (they 
 | Curves Shape | `cycles:curve_shape` |
 | Texture Cache, Auto Generate, Cache Directory | `cycles:use_texture_cache`, `cycles:auto_texture_cache`, `cycles:texture_cache_path` |
 | Texture Size Limit | `cycles:texture_limit` |
-| Simplify, Texture Resolution | `cycles:use_simplify`, `cycles:texture_resolution_render`, `cycles:texture_resolution` |
+| Simplify, Texture Resolution, Volume Resolution | `cycles:use_simplify`, `cycles:texture_resolution_render`, `cycles:texture_resolution`, `cycles:volume_resolution` |
 | Curve Subdivisions | `cycles:curve_subdivisions` |
 | Pixel Size, Tile Size | `cycles:pixel_size`, `cycles:tile_size` |
 | Use Spatial Splits, Use Compact BVH | `cycles:use_spatial_splits`, `cycles:use_compact_bvh` |
@@ -273,11 +273,12 @@ render.
 
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
-| Simplify | `cycles:use_simplify` | Off | Enables the Max Subdivision and Texture Resolution settings, like Blender's Simplify. Also in the viewport display options. **Restarts the render.** |
+| Simplify | `cycles:use_simplify` | Off | Enables the Max Subdivision, Texture Resolution and Volume Resolution settings, like Blender's Simplify. Also in the viewport display options. **Restarts the render.** |
 | Max Subdivision Render | `cycles:simplify_subdivision_render` | 6 | Highest refine level (subdivision level) of subdivision meshes in final renders, with Simplify on. Like Blender's, it lowers the subdivision levels only: Adaptive Subdivision dicing keeps Max Subdivisions. |
 | Max Subdivision Viewport | `cycles:simplify_subdivision` | 6 | The same for the viewport. Also in the viewport display options. |
 | Texture Resolution Render | `cycles:texture_resolution_render` | 1 | Scale factor (at most 1) for the resolution of image textures in final renders, with Simplify on. **Restarts the render.** |
 | Viewport | `cycles:texture_resolution` | 1 | The same for the viewport. Also in the viewport display options. **Restarts the render.** |
+| Volume Resolution | `cycles:volume_resolution` | 1 | Resolution of volumes (OpenVDB and Houdini volumes) in the viewport, with Simplify on. Like Blender's, the voxel grids are resampled with a box filter to the power of two at or below the value (0.6 and 0.5 halve the resolution, 0.25 quarters it), and final renders (husk) keep full resolution. Also in the viewport display options. **Restarts the render.** |
 | Texture Size Limit | `cycles:texture_limit` | No Limit | Limit the size of image textures, for less memory use. Unlike Blender's, it also applies without Simplify (scenes set it up that way before Simplify existed). Choices: No Limit (`off`), 128 (`128`), 256 (`256`), 512 (`512`), 1024 (`1024`), 2048 (`2048`), 4096 (`4096`), 8192 (`8192`). Also in the viewport display options. **Restarts the render.** |
 
 ### Motion Blur

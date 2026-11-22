@@ -1050,6 +1050,12 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
   }
 
+  /* Like Blender (sync.cpp sync_film): the viewport, and renders without a Shadow Catcher pass,
+   * composite the shadows of shadow catchers into the beauty (into its alpha with a transparent
+   * background) instead of leaving them to the Shadow Catcher pass. */
+  scene->film->set_use_approximate_shadow_catcher(IsViewport() ||
+                                                  !passOfType.count(PASS_SHADOW_CATCHER));
+
   /* Texture baking reads the bake input passes the output driver writes, and the UV map of the
    * target, which the geometry exports for a UV pass. */
   const BakeSettings bake = GetBake();

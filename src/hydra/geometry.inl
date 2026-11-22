@@ -519,7 +519,8 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   const BakeSettings bake = _session->GetBake();
   const std::string &path = Base::GetId().GetString();
   const std::string usdPath = UsdPrimPath(path);
-  const bool isBakeObject = !bake.object.empty() && (path == bake.object || usdPath == bake.object);
+  const bool isBakeObject = !bake.object.empty() &&
+                            (path == bake.object || usdPath == bake.object);
   int bakeHidden = -1;
   if (bake.useSources()) {
     bakeHidden = isBakeObject                                ? bake.instance :

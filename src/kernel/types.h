@@ -393,6 +393,9 @@ enum PassType {
   PASS_VOLUME_INDIRECT,
   PASS_VOLUME_SCATTER,
   PASS_VOLUME_TRANSMIT,
+  /* Lights, geometry lights and the world seen directly by the camera (Karma's CL), which then
+   * are not in the emission pass (Karma's CO). */
+  PASS_VISIBLE_LIGHTS,
   PASS_CATEGORY_LIGHT_END = 31,
 
   /* Data passes */
@@ -1054,6 +1057,8 @@ enum ShaderDataObjectFlag : uint {
   SD_OBJECT_HAS_VOLUME_MOTION = (1u << 11),
   /* Geometry has per-corner normals instead of per-vertex. */
   SD_OBJECT_HAS_CORNER_NORMALS = (1u << 12),
+  /* Emission of the object is a light's (USD geometry light), for the visible lights pass. */
+  SD_OBJECT_GEOMETRY_LIGHT = (1u << 13),
 
   /* object is using caustics */
   SD_OBJECT_CAUSTICS = (SD_OBJECT_CAUSTICS_CASTER | SD_OBJECT_CAUSTICS_RECEIVER),
@@ -1062,7 +1067,8 @@ enum ShaderDataObjectFlag : uint {
                      SD_OBJECT_NEGATIVE_SCALE | SD_OBJECT_HAS_VOLUME |
                      SD_OBJECT_INTERSECTS_VOLUME | SD_OBJECT_SHADOW_CATCHER |
                      SD_OBJECT_HAS_VOLUME_ATTRIBUTES | SD_OBJECT_CAUSTICS |
-                     SD_OBJECT_HAS_VOLUME_MOTION | SD_OBJECT_HAS_CORNER_NORMALS)
+                     SD_OBJECT_HAS_VOLUME_MOTION | SD_OBJECT_HAS_CORNER_NORMALS |
+                     SD_OBJECT_GEOMETRY_LIGHT)
 };
 
 struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {

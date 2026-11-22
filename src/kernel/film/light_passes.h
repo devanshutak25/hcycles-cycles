@@ -389,6 +389,15 @@ ccl_device_inline void film_write_combined_transparent_pass(
   film_write_volume_scattering_guiding_pass(kg, buffer, path_visibility, path_flag, contribution);
 }
 
+/* How directly visible emission goes to the visible lights pass (Karma's CL), when it is used:
+ * lights write it instead of the emission pass, the world in addition to the background pass
+ * (which the shadow catcher reads). */
+enum FilmVisibleLight {
+  FILM_VISIBLE_LIGHT_NONE = 0,
+  FILM_VISIBLE_LIGHT_INSTEAD,
+  FILM_VISIBLE_LIGHT_ALSO,
+};
+
 /* Write background or emission to appropriate pass. */
 ccl_device_inline void film_write_emission_or_background_pass(
     KernelGlobals kg,
@@ -396,7 +405,8 @@ ccl_device_inline void film_write_emission_or_background_pass(
     Spectrum contribution,
     ccl_global float *ccl_restrict buffer,
     const int pass,
-    const int lightgroup = LIGHTGROUP_NONE)
+    const int lightgroup = LIGHTGROUP_NONE,
+    const FilmVisibleLight visible_light = FILM_VISIBLE_LIGHT_NONE)
 {
   if (!(kernel_data.film.light_pass_flag & PASS_ANY)) {
     return;
@@ -429,6 +439,17 @@ ccl_device_inline void film_write_emission_or_background_pass(
   if (!(path_flag & PATH_RAY_ANY_PASS)) {
     /* Directly visible, write to emission or background pass. */
     pass_offset = pass;
+    if (visible_light != FILM_VISIBLE_LIGHT_NONE &&
+        kernel_data.film.pass_visible_lights != PASS_UNUSED)
+    {
+      if (visible_light == FILM_VISIBLE_LIGHT_INSTEAD) {
+        pass_offset = kernel_data.film.pass_visible_lights;
+      }
+      else if (!(path_flag & PATH_RAY_SHADOW_CATCHER_BACKGROUND)) {
+        /* Not the background filled in behind a shadow catcher, which the camera does not see. */
+        film_write_pass_spectrum(buffer + kernel_data.film.pass_visible_lights, contribution);
+      }
+    }
   }
   else if (is_shadowcatcher) {
     /* Don't write any light passes for shadow catcher, for easier
@@ -649,12 +670,16 @@ ccl_device_inline void film_write_background(KernelGlobals kg,
     film_write_combined_transparent_pass(
         kg, path_visibility, path_flag, sample, contribution, transparent, buffer);
   }
+  /* A transparent background is not in the combined pass, so not a visible light either. */
   film_write_emission_or_background_pass(kg,
                                          state,
                                          contribution,
                                          buffer,
                                          kernel_data.film.pass_background,
-                                         kernel_data.background.lightgroup);
+                                         kernel_data.background.lightgroup,
+                                         is_transparent_background_ray ?
+                                             FILM_VISIBLE_LIGHT_NONE :
+                                             FILM_VISIBLE_LIGHT_ALSO);
 }
 
 /* Write emission to render buffer. */
@@ -682,7 +707,8 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
                                                    const Spectrum L,
                                                    const float mis_weight,
                                                    ccl_global float *ccl_restrict render_buffer,
-                                                   const int lightgroup = LIGHTGROUP_NONE)
+                                                   const int lightgroup = LIGHTGROUP_NONE,
+                                                   const bool is_light = false)
 {
   Spectrum contribution = INTEGRATOR_STATE(state, path, throughput) * L * mis_weight;
   film_clamp_light(kg, &contribution, INTEGRATOR_STATE(state, path, bounce) - 1);
@@ -693,8 +719,14 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
   const int sample = INTEGRATOR_STATE(state, path, sample);
 
   film_write_combined_pass(kg, path_visibility, path_flag, sample, contribution, buffer);
-  film_write_emission_or_background_pass(
-      kg, state, contribution, buffer, kernel_data.film.pass_emission, lightgroup);
+  film_write_emission_or_background_pass(kg,
+                                         state,
+                                         contribution,
+                                         buffer,
+                                         kernel_data.film.pass_emission,
+                                         lightgroup,
+                                         is_light ? FILM_VISIBLE_LIGHT_INSTEAD :
+                                                    FILM_VISIBLE_LIGHT_NONE);
 }
 
 CCL_NAMESPACE_END

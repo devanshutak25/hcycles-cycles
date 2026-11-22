@@ -99,6 +99,8 @@ NODE_DEFINE(Object)
 
   SOCKET_BOOLEAN(is_bake_target, "Bake Target", false);
 
+  SOCKET_BOOLEAN(is_geometry_light, "Geometry Light", false);
+
   SOCKET_NODE(particle_system, "Particle System", ParticleSystem::get_node_type());
   SOCKET_INT(particle_index, "Particle Index", 0);
 
@@ -755,6 +757,9 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
   /* Object flag. */
   if (ob->use_holdout) {
     flag |= SD_OBJECT_HOLDOUT_MASK;
+  }
+  if (ob->is_geometry_light) {
+    flag |= SD_OBJECT_GEOMETRY_LIGHT;
   }
   state->object_flag[ob->index] = flag;
 

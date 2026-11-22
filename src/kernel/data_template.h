@@ -155,6 +155,11 @@ KERNEL_STRUCT_MEMBER(film, int, pass_guiding_probability)
 KERNEL_STRUCT_MEMBER(film, int, pass_guiding_avg_roughness)
 /* Baking: object index per pixel (in place of the padding). */
 KERNEL_STRUCT_MEMBER(film, int, pass_bake_object)
+/* Lights seen directly by the camera (Karma's CL). */
+KERNEL_STRUCT_MEMBER(film, int, pass_visible_lights)
+/* Padding to a multiple of 16 bytes. */
+KERNEL_STRUCT_MEMBER(film, int, pad_visible_lights1)
+KERNEL_STRUCT_MEMBER(film, int, pad_visible_lights2)
 KERNEL_STRUCT_END(KernelFilm)
 
 /* Integrator. */

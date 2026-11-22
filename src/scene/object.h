@@ -61,6 +61,9 @@ class Object : public Node {
 
   NODE_SOCKET_API(bool, is_bake_target)
 
+  /* The emission is a light's: the visible lights pass gets it instead of the emission pass. */
+  NODE_SOCKET_API(bool, is_geometry_light)
+
   NODE_SOCKET_API(float3, dupli_generated)
   NODE_SOCKET_API(float2, dupli_uv)
 

@@ -22,6 +22,11 @@ lists it. The usual `husk` options apply, for example:
 
 Run `husk --help` for the full list.
 
+**Several frames in one process** (`-n`, or the USD Render ROP's render all frames with a single
+process) keep the Cycles scene between frames, like Blender's Persistent Data: each frame syncs
+only what changed, images and shaders stay loaded, and the BVH of moving or deforming geometry is
+refit instead of rebuilt (the delegate always uses Cycles' dynamic BVH).
+
 Without an `-s` option, `husk` uses the stage's default render settings prim; the Cycles Render
 Settings LOP sets itself as the default (see [render-settings.md](render-settings.md)). With no
 render settings and no `-o`, the image is written to `cycles.exr`.

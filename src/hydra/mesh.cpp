@@ -119,7 +119,8 @@ VtValue ComputeTriangulatedFaceVaryingPrimvar(VtValue value,
 void PopulateIslandAttributes(Mesh *mesh,
                               Scene *scene,
                               const HdMeshTopology &topology,
-                              const VtIntArray &primitiveParams)
+                              const VtIntArray &primitiveParams,
+                              HdMeshUtil &meshUtil)
 {
   const bool subdivision = mesh->get_subdivision_type() != Mesh::SUBDIVISION_NONE;
   AttributeSet &attributes = subdivision ? mesh->subd_attributes : mesh->attributes;
@@ -142,6 +143,37 @@ void PopulateIslandAttributes(Mesh *mesh,
       for (size_t i = 0; i < primitiveParams.size(); ++i) {
         data[i] = float(HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam(primitiveParams[i]) + 1);
       }
+    }
+  }
+
+  /* Karma's ray:hituv, per face corner: quads (s, t) from corner 0 (0, 0) to corner 2 (1, 1),
+   * triangles the weights of vertex 1 and 2, interpolated over the triangles (or the subdivided
+   * face). shortcut: exact for parallelogram quads, other quads are close to Karma's bilinear
+   * (s, t); n-gons get corners on a circle, Karma's own n-gon parameters are not matched. */
+  const ustring hitUv(HdCyclesMaterial::kHitUvAttribute);
+  attributes.remove(hitUv);
+  if (mesh->need_attribute(scene, hitUv)) {
+    VtVec2fArray corners;
+    corners.reserve(topology.GetFaceVertexIndices().size());
+    for (const int count : topology.GetFaceVertexCounts()) {
+      for (int i = 0; i < count; ++i) {
+        if (count == 4) {
+          corners.push_back(GfVec2f(float(i == 1 || i == 2), float(i >= 2)));
+        }
+        else if (count == 3) {
+          corners.push_back(GfVec2f(float(i == 1), float(i == 2)));
+        }
+        else {
+          const float angle = M_2PI_F * float(i) / float(count);
+          corners.push_back(GfVec2f(0.5f + 0.5f * cosf(angle), 0.5f + 0.5f * sinf(angle)));
+        }
+      }
+    }
+    const VtValue value = subdivision ? VtValue(corners) :
+                                        ComputeTriangulatedFaceVaryingPrimvar(
+                                            VtValue(corners), HdTypeFloatVec2, meshUtil);
+    if (!value.IsEmpty()) {
+      ApplyPrimvars(attributes, hitUv, value, ATTR_ELEMENT_CORNER, ATTR_STD_NONE);
     }
   }
 
@@ -285,7 +317,8 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
   /* Moved points change the pointiness, and shader changes resync the primvars. Before the
    * primvars, which tag an attribute-only update. */
   if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyPrimvar)) {
-    PopulateIslandAttributes(_geom, (Scene *)_geom->get_owner(), _topology, _primitiveParams);
+    PopulateIslandAttributes(
+        _geom, (Scene *)_geom->get_owner(), _topology, _primitiveParams, _util);
   }
 
   // Must happen after topology update, so that appropriate attribute set can be selected

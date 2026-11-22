@@ -10,6 +10,10 @@
 
 #include <pxr/imaging/hd/field.h>
 
+#include <map>
+#include <string>
+#include <utility>
+
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 class HdCyclesField final : public PXR_NS::HdField {
@@ -23,13 +27,16 @@ class HdCyclesField final : public PXR_NS::HdField {
             PXR_NS::HdRenderParam *renderParam,
             PXR_NS::HdDirtyBits *dirtyBits) override;
 
-  CCL_NS::ImageHandle GetImageHandle() const
-  {
-    return _handle;
-  }
+  /* The field's image with Blender's volume Clipping and Precision (NanoVDB bits: 32 full, 16
+   * half, 0 variable) of the volume reading it, loaded once per combination the volumes use.
+   * Empty without a file. Called with the scene locked. */
+  CCL_NS::ImageHandle GetImageHandle(CCL_NS::Scene *scene, float clipping, int precision);
 
  private:
-  CCL_NS::ImageHandle _handle;
+  std::string _filename;
+  std::string _gridName;
+  int _fieldIndex = -1;
+  std::map<std::pair<float, int>, CCL_NS::ImageHandle> _handles;
   bool _houdiniField;
 };
 

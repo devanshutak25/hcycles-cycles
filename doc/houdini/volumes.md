@@ -85,6 +85,8 @@ volumes (default 7). More bounces brighten dense, bright volumes like clouds.
 |---|---|---|---|
 | Step Size | `primvars:cycles:object:volume_step_size` | 0 | With Biased on: distance between volume samples in the volume's Space; 0 computes it from the voxel size, like Blender's volume Step Size |
 | Space | `primvars:cycles:object:volume_space` | Object | Blender's volume Space: Object scales the step size and the density with the object's transform (the USD convention), World keeps them in world units |
+| Clipping | `primvars:cycles:object:volume_clipping` | 0.001 | Blender's volume Clipping: voxels of the fields below this value are empty space, for faster rendering |
+| Precision | `primvars:cycles:object:volume_precision` | Half | Blender's volume Precision of scalar fields in memory (NanoVDB): Full (`full`, 32 bit floats), Half (`half`, 16 bit) or Variable (`variable`, bits per voxel block, least memory). Vector fields (velocity, color) are always full precision. A field read by volumes with different settings is loaded once per setting |
 
 Lights contribute to volumes unless their **Volume Scatter** ray visibility is off, and objects can
 be hidden from volume scattering with their own **Volume Scatter** toggle.

@@ -272,6 +272,9 @@ class Scene : public NodeOwner {
 
   void update_kernel_features();
 
+  /* Whether the object catches shadows (has_shadow_catcher). */
+  bool is_shadow_catcher(const Object *object) const;
+
   bool has_shadow_catcher_ = false;
   bool shadow_catcher_modified_ = true;
   bool has_volume_modified_ = true;

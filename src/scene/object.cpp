@@ -233,7 +233,8 @@ void Object::tag_update(Scene *scene)
       flag |= ObjectManager::HOLDOUT_MODIFIED;
     }
 
-    if (is_shadow_catcher_is_modified()) {
+    /* Camera visibility decides whether a shadow catcher catches, see Scene::is_shadow_catcher. */
+    if (is_shadow_catcher_is_modified() || visibility_is_modified()) {
       scene->tag_shadow_catcher_modified();
       flag |= ObjectManager::VISIBILITY_MODIFIED;
     }

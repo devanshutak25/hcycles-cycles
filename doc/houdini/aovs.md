@@ -216,6 +216,8 @@ of its render vars as it can:
 | `ray:objectid` | Object index (Hydra's per-gprim `primId`). Karma's values are its own IDs, so they differ |
 | `ray:motionvector` | Motion vectors from the Cycles Vector pass: the screen displacement in pixels (y up, z 0) from shutter open to close of the camera, like Karma. Needs Cycles Motion Blur off (its default), which renders the image sharp like Karma's Image Blur off; Cycles takes the motion from the previous and next frame, so motion that changes speed within a frame differs from Karma's |
 | `holdouts;shadow;CDL` (Add Holdout Shadows To Beauty) | 1 - Shadow Catcher, clamped at 0: how much of the light the shadow takes from holdout (Background) objects, for each color channel. With the Karma LOP's toggle the beauty alpha keeps the shadows too (Cycles' approximate shadow catcher, at Holdout Shadow Alpha 1). Karma's full shadow is 0.993, not 1. The per-tag form and the other holdout expressions render black |
+| `ray:hitdist` | Distance (stage units) from the camera to the hit |
+| `ray:direction` | Camera ray direction (world space) |
 | `st` | UV |
 | `AO` | Ambient occlusion |
 | `ray:pixelsamples` (Primary Samples) | Sample count, as Karma's number of samples per pixel |
@@ -225,7 +227,8 @@ of its render vars as it can:
 | `ray:hitN_facingratio`, `ray:hitNg_facingratio` | Facing ratio: `abs(dot(N, I))` of the shading or geometric normal |
 | `ray:hitP_camera`, `ray:hitN_camera`, `ray:hitNg_camera` | Position (stage units) and normals in camera space, -Z forward like USD cameras. Perspective and orthographic cameras only: with a panoramic camera (Cycles tab of the Camera LOP) the values are rotated |
 
-The geometry values (`Ng`, facing ratios, camera space, `ray:primid`) are not Cycles passes: every material and
+The geometry values (`Ng`, facing ratios, camera space, `ray:primid`, `ray:hitdist`,
+`ray:direction`) are not Cycles passes: every material and
 the default shader compute them with shader nodes and write them to a shader AOV, like the primvar
 AOVs. Like other shader AOVs they hold the sum of the surfaces the camera ray passes, up to the
 first one whose alpha is at or above the Alpha Threshold: a transparent surface in front adds its

@@ -3691,6 +3691,11 @@ class Translator {
     return v.isConstant() && v.c.x == 0.0f;
   }
 
+  static bool IsWhite(const Val &v)
+  {
+    return v.isConstant() && v.c.x == 1.0f && v.c.y == 1.0f && v.c.z == 1.0f;
+  }
+
   /* Principled BSDF inputs set by the surface shader translations. */
   struct Principled {
     Val baseColor, metallic, roughness, ior, alpha, normal, diffuseRoughness;
@@ -3776,7 +3781,8 @@ class Translator {
                       const Val &anisotropy)
   {
     if (_interior.kind != Kind::None) {
-      Warn("several interior volumes (transmission_depth, attenuation): only the first is used");
+      Warn("several interior volumes (transmission_depth, attenuation): only the first is used, "
+           "the other surfaces are inside it untinted");
       return false;
     }
     const Val inv = Math("divide", Math("greater_than", distance, Const(0.0f)), distance);
@@ -3806,29 +3812,31 @@ class Translator {
    * which Cycles tints by the base color once, as the graph does. With a transmission depth > 0
    * (OpenPBR only; a connected depth counts as > 0) the graph leaves the interfaces untinted and
    * absorbs in the volume: with the interior volume the surface is untinted where the depth is
-   * > 0. Without it (a mixed Cycles network, a second OpenPBR) the color tints as the Principled
-   * BSDF does. A thin wall, which has no volume, is untinted. */
+   * > 0 (also inside the medium of an earlier OpenPBR of the mix). Without it (a mixed Cycles
+   * network) the color tints as the Principled BSDF does. A thin wall has no volume and ignores
+   * the depth: tinted once per wall, as Karma renders it. */
   Val TransmissionColor(const Val &color,
                         const Val &thinWall,
                         const Val &depth,
                         const bool interior = false)
   {
     if (!depth.isConstant() || depth.c.x > 0.0f) {
+      if (!interior) {
+        if (!thinWall.isConstant() || thinWall.c.x != 1.0f) {
+          Warn(
+              "transmission_depth without an interior volume (a mixed Cycles network): the "
+              "transmission color tints the surface, without absorption or scattering in the "
+              "volume");
+        }
+        return color;
+      }
       const Val white = Const(1.0f, 1.0f, 1.0f);
-      if (interior) {
-        return depth.isConstant() ? white :
-                                    Mix(Kind::Vec3,
-                                        Math("greater_than", depth, Const(0.0f)),
-                                        TransmissionColor(color, thinWall, Const(0.0f)),
-                                        white);
-      }
-      if (!thinWall.isConstant() || thinWall.c.x != 1.0f) {
-        Warn(
-            "transmission_depth without an interior volume (a mixed Cycles network or a second "
-            "OpenPBR): the transmission color tints the surface, without absorption or "
-            "scattering in the volume");
-      }
-      return IsZero(thinWall) ? color : Mix(Kind::Vec3, thinWall, color, Const(1.0f, 1.0f, 1.0f));
+      const Val bulk = depth.isConstant() ? white :
+                                            Mix(Kind::Vec3,
+                                                Math("greater_than", depth, Const(0.0f)),
+                                                TransmissionColor(color, Const(0.0f), Const(0.0f)),
+                                                white);
+      return IsZero(thinWall) ? bulk : Mix(Kind::Vec3, thinWall, bulk, color);
     }
     const Val squared = Mul(Kind::Vec3, color, color);
     return IsZero(thinWall) ? squared : Mix(Kind::Vec3, thinWall, squared, color);
@@ -3885,13 +3893,23 @@ class Translator {
      * is OpenPBR's volume. It is not weighted by transmission_weight, as in the graph. */
     const Val transmissionWeight = input("transmission_weight");
     const Val thinWall = input("geometry_thin_walled"), depth = input("transmission_depth");
-    const bool interior = interiorVolume && !IsZero(transmissionWeight) &&
-                          !(depth.isConstant() && depth.c.x <= 0.0f) &&
-                          !(thinWall.isConstant() && thinWall.c.x == 1.0f) &&
-                          InteriorVolume(input("transmission_color"),
-                                         depth,
-                                         input("transmission_scatter"),
-                                         input("transmission_scatter_anisotropy"));
+    const bool wantsInterior = interiorVolume && !IsZero(transmissionWeight) &&
+                               !(depth.isConstant() && depth.c.x <= 0.0f) &&
+                               !(thinWall.isConstant() && thinWall.c.x == 1.0f);
+    /* A white transmission color without scattering absorbs nothing: no volume, which would
+     * only cost render time (untinted surface all the same). A later OpenPBR of a mix is inside
+     * the first one's medium, untinted. */
+    const Val transmissionColor = input("transmission_color"),
+              transmissionScatter = input("transmission_scatter");
+    const bool clear = IsWhite(transmissionColor) && IsZero(transmissionScatter) &&
+                       transmissionScatter.c.y == 0.0f && transmissionScatter.c.z == 0.0f;
+    const bool interior = wantsInterior &&
+                          (clear ||
+                           InteriorVolume(transmissionColor,
+                                          depth,
+                                          transmissionScatter,
+                                          input("transmission_scatter_anisotropy")) ||
+                           _interior.kind != Kind::None);
     p.baseColor = BaseColor(Mul(Kind::Vec3, baseColor, input("base_weight")),
                             input("subsurface_weight"),
                             input("subsurface_color"),

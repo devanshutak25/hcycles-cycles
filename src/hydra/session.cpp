@@ -80,7 +80,12 @@ const std::unordered_map<string, PassType> kLpeToPass = {
     {"CV.*L", PASS_VOLUME},
     {"CVL", PASS_VOLUME_DIRECT},
     {"CV.+L", PASS_VOLUME_INDIRECT},
+    // Seen directly: lights, geometry lights and the dome (visible lights pass), and the other
+    // emissive objects (emission pass, without the lights then)
+    {"CL", PASS_VISIBLE_LIGHTS},
+    {"C<L>", PASS_VISIBLE_LIGHTS},
     {"CO", PASS_EMISSION},
+    {"C<O>", PASS_EMISSION},
     {"CDA", PASS_DIFFUSE_COLOR},
     {"C[DV]A", PASS_DIFFUSE_COLOR},
     {"C<RG>A", PASS_GLOSSY_COLOR},
@@ -1170,6 +1175,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   bool motionPassBound = false;
   /* A Shadow Catcher AOV other than Karma's holdout shadow (the Shadow bake). */
   bool shadowCatcherBound = false;
+  /* Karma's CO (the emission pass), which has no lights. */
+  bool lpeEmissionBound = false;
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     const string sourceName = GetSourceName(aovBinding).GetString();
     CryptomatteType cryptomatteType;
@@ -1185,6 +1192,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       continue;
     }
     shadowCatcherBound |= type == PASS_SHADOW_CATCHER && !IsHoldoutShadow(aovBinding);
+    lpeEmissionBound |= type == PASS_EMISSION && !GetLpe(aovBinding).empty();
     if (type == PASS_MOTION) {
       /* Cycles writes four floats per pixel, more than a smaller buffer holds. Karma's motion
        * vectors have three, which the output driver converts them to. */
@@ -1270,6 +1278,15 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     else {
       passOfLightgroup[lightgroup] = pass;
     }
+  }
+
+  /* The lights the camera sees go to the visible lights pass when there is one, else to the
+   * emission pass (Blender's): Karma's CO alone gets an unread one. */
+  if (lpeEmissionBound && !passOfType.count(PASS_VISIBLE_LIGHTS)) {
+    Pass *pass = scene->create_node<Pass>();
+    pass->set_type(PASS_VISIBLE_LIGHTS);
+    pass->set_mode(PassMode::NOISY);
+    pass->set_name(ustring("__visible_lights"));
   }
 
   /* Like Blender (sync.cpp sync_film): the viewport, and renders without a Shadow Catcher pass,

@@ -77,6 +77,8 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     _object->name = GetId().GetString();
     _object->set_geometry(_mesh);
     _object->set_random_id(hash_uint2(hash_string(_object->name.c_str()), 0));
+    /* A light seen by the camera: Karma's CL. */
+    _object->set_is_geometry_light(true);
     ++session->meshLights;
     session->lightsChanged = true;
   }

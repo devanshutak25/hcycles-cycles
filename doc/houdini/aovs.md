@@ -213,6 +213,7 @@ of its render vars as it can:
 | `ray:hitPz` | Depth |
 | `ray:hitN` | Normal: the Cycles Normal pass, bumped and normal-mapped and flipped toward the camera, unlike Karma's smooth `N` and `ray:hitN_camera` (which can differ on back faces and bumped surfaces) |
 | `ray:primid` | Object index |
+| `ray:motionvector` | Motion vectors from the Cycles Vector pass: the screen displacement in pixels (y up, z 0) from shutter open to close of the camera, like Karma. Needs Cycles Motion Blur off (its default), which renders the image sharp like Karma's Image Blur off; Cycles takes the motion from the previous and next frame, so motion that changes speed within a frame differs from Karma's |
 | `st` | UV |
 | `AO` | Ambient occlusion |
 | `ray:pixelsamples` (Primary Samples) | Sample count, as Karma's number of samples per pixel |
@@ -228,8 +229,8 @@ AOVs. Like other shader AOVs they hold the sum of the surfaces the camera ray pa
 first one whose alpha is at or above the Alpha Threshold: a transparent surface in front adds its
 values to the opaque one behind it. The background (world) writes 0, like Karma.
 
-Other Karma AOVs (the shadow and unshadowed expressions, element ID, Karma's motion vectors, coat
-and subsurface tags) have no Cycles pass and render black. Karma's Cryptomatte render vars do not work with Cycles.
+Other Karma AOVs (the shadow and unshadowed expressions, element ID, velocity, coat and
+subsurface tags) have no Cycles pass and render black. Karma's Cryptomatte render vars do not work with Cycles.
 
 When both a Karma and a Cycles Render Settings LOP are in the chain, the Cycles LOP's
 **Set as Default Render Settings Prim** makes sure `husk`, ROPs and TOPs use the Cycles settings.

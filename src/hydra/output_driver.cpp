@@ -40,6 +40,31 @@ void convert_depth(float *depth, const size_t num_pixels, const GfMatrix4d &proj
 
 // Karma's sample count render var
 const TfToken kPixelSamples("ray:pixelsamples");
+// Karma's motion vectors, from the Cycles motion pass
+const TfToken kMotionVector("ray:motionvector");
+
+/* Cycles' motion pass (motion blur off) holds xy = raster(t - 1) - raster(t) and
+ * zw = raster(t) - raster(t + 1) in pixels, y up. Karma's motion vector is the raster
+ * displacement from shutter open to close (frames), z 0: with g(s) = raster(t + s) - raster(t)
+ * from the linear motion between the frames, g(close) - g(open). In place, 4 to `channels`. */
+void convert_motion_vector(float *data,
+                           const size_t num_pixels,
+                           const size_t channels,
+                           const float open,
+                           const float close)
+{
+  for (size_t i = 0; i < num_pixels; ++i) {
+    const float *in = data + i * 4;
+    const auto g = [in](const float s, const int c) {
+      return s >= 0.0f ? -s * in[c + 2] : -s * in[c];
+    };
+    const float mv[2] = {g(close, 0) - g(open, 0), g(close, 1) - g(open, 1)};
+    float *out = data + i * channels;
+    for (size_t c = 0; c < channels; ++c) {
+      out[c] = c < 2 ? mv[c] : 0.0f;
+    }
+  }
+}
 
 }  // namespace
 
@@ -268,8 +293,13 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       }
 
       const size_t channels = HdGetComponentCount(format);
+      /* Karma's motion vectors read the 4 floats of the motion pass: never fewer, the pass
+       * accessor writes 4 per pixel. */
+      const bool motionVector = HdCyclesSession::GetAovSourceName(aovBinding) == kMotionVector;
+      const size_t readChannels = motionVector ? 4 : channels;
       // Avoid extra copy by mapping render buffer directly when dimensions/format match the tile
-      if (tile.offset.x == 0 && tile.offset.y == 0 && tile.size.x == renderBuffer->GetWidth() &&
+      if (!motionVector && tile.offset.x == 0 && tile.offset.y == 0 &&
+          tile.size.x == renderBuffer->GetWidth() &&
           tile.size.y == renderBuffer->GetHeight() &&
           (format >= HdFormatFloat32 && format <= HdFormatFloat32Vec4))
       {
@@ -282,10 +312,15 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         renderBuffer->Unmap();
       }
       else {
-        pixels.resize(channels * tile.size.x * tile.size.y);
+        pixels.resize(readChannels * tile.size.x * tile.size.y);
         if (tile.get_pass_pixels(
-                _renderParam->GetPassName(aovBinding.aovName), channels, pixels.data()))
+                _renderParam->GetPassName(aovBinding.aovName), readChannels, pixels.data()))
         {
+          if (motionVector) {
+            const auto [open, close] = _renderParam->GetShutter();
+            convert_motion_vector(
+                pixels.data(), size_t(tile.size.x) * tile.size.y, channels, open, close);
+          }
           convert_units(aovBinding, tile, pixels.data(), tile.size.x * tile.size.y, channels);
           // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)
           const bool isId = format == HdFormatInt32 &&

@@ -52,6 +52,8 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {TfToken("ray:hitPz"), PASS_DEPTH},
     {TfToken("ray:hitN"), PASS_NORMAL},
     {TfToken("ray:primid"), PASS_AOV_VALUE},
+    // Converted to Karma's open to close shutter displacement by the output driver
+    {TfToken("ray:motionvector"), PASS_MOTION},
     {TfToken("st"), PASS_UV},
     {TfToken("ray:pixelsamples"), PASS_SAMPLE_COUNT},
     {TfToken("AO"), PASS_AO},
@@ -1172,10 +1174,12 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       continue;
     }
     if (type == PASS_MOTION) {
-      /* Cycles writes four floats per pixel, more than a smaller buffer holds. */
-      if (aovBinding.renderBuffer &&
-          HdGetComponentCount(aovBinding.renderBuffer->GetFormat()) != 4)
-      {
+      /* Cycles writes four floats per pixel, more than a smaller buffer holds. Karma's motion
+       * vectors have three, which the output driver converts them to. */
+      const size_t channels = aovBinding.renderBuffer ?
+                                  HdGetComponentCount(aovBinding.renderBuffer->GetFormat()) :
+                                  4;
+      if (channels != 4 && !(channels == 3 && sourceName == "ray:motionvector")) {
         TF_WARN("Motion pass %s needs a 4 channel format", aovBinding.aovName.GetText());
         continue;
       }

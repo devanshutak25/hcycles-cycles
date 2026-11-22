@@ -238,7 +238,7 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
    * Decided here, under the scene lock, because displacement depends on shader state. */
   if ((dirtyBits & HdChangeTracker::DirtyPrimvar) &&
       (_geom->get_subdivision_type() != Mesh::SUBDIVISION_NONE || _geom->has_true_displacement() ||
-       IsAdaptiveSubdivision(sceneDelegate) != _adaptiveSubdivision))
+       IsAdaptiveSubdivision(sceneDelegate) != _adaptiveSubdivision || _simplified))
   {
     dirtyBits |= HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPoints |
                  HdChangeTracker::DirtyNormals;
@@ -560,6 +560,15 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
   if (auto ds = displayStyleSchema.GetRefineLevel()) {
     refineLevel = ds->GetTypedValue(0.0f);
   }
+  /* Blender's Simplify Max Subdivision: like Blender's limit of subdivision surface levels, it
+   * lowers the refine level only, not the adaptive Max Subdivisions. */
+  const HdCyclesSession::DicingSettings &dicing = _session->GetDicing();
+  const int simplifyLevel = _session->IsViewport() ? dicing.previewSimplifyLevel :
+                                                     dicing.simplifyLevel;
+  _simplified = dicing.simplify && refineLevel > simplifyLevel;
+  if (_simplified) {
+    refineLevel = simplifyLevel;
+  }
   bool flatShadingEnabled = false;
   if (auto ds = displayStyleSchema.GetFlatShadingEnabled()) {
     flatShadingEnabled = ds->GetTypedValue(0.0f);
@@ -871,7 +880,6 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
                                                       Mesh::SUBDIVISION_FVAR_LINEAR_CORNERS_PLUS1);
 
     /* Diced in pixels of the dicing camera (the render camera, HdCyclesRenderPass). */
-    const HdCyclesSession::DicingSettings &dicing = _session->GetDicing();
     _geom->set_subd_adaptive_space(Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL);
     if (adaptive) {
       // Like Blender, at least 0.1 pixels

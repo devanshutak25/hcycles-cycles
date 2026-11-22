@@ -515,6 +515,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   {
     _resyncEnabled = true;
   }
+  bool IsResyncEnabled() const
+  {
+    return _resyncEnabled;
+  }
 
   // Settings fixed when the Cycles session is created can arrive after the render delegate was
   // created (Houdini's viewport). Replace the session for them while nothing uses it yet.

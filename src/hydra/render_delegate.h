@@ -206,7 +206,7 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   bool UpdateSampling();
 
   /* Set the session's dicing settings (Blender's Subdivision panel and Simplify Max Subdivision)
-   * from the settings. */
+   * and its Simplify culling settings from the settings. */
   void UpdateDicing();
 
   /* Set the Cycles settings that have a Karma fallback (GetKarmaFallbacks) using the Karma or

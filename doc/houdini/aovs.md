@@ -76,6 +76,12 @@ light passes, these include the surface color (albedo), like Karma's.
 | Other | Direct Emission | `directemission` | `CO` |
 | Other | Albedo | `albedo` | `CDA` |
 
+`CO` is Karma's: the emission of objects seen directly, without the lights. Lights the camera sees
+(Render Light Geometry on), geometry lights (Geometry Light LOP) and a dome the camera sees are
+Karma's `CL` (also `C<L>`; `C<O>` is `CO`), which Cycles renders from its `visible_lights` pass:
+`C` = `CL` + `CO`. A transparent film background is in neither. Blender's Emission pass (`Emit`)
+still holds the lights the camera sees unless `CO` or `CL` is rendered.
+
 Cycles writes one buffer per pass type, so a Blender light pass and the expression that uses the
 same Cycles pass cannot be rendered together, with and without the albedo. The LOP disables
 **Direct** and **Indirect** under Diffuse and Glossy Reflection when the matching Blender pass

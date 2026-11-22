@@ -3503,11 +3503,15 @@ class Translator {
     }
     /* Inside material node graphs (LamaSurface): the back surface on back faces, like
      * thin_surface. Presence is in each side's surface opacity. A back surface without a BSDF
-     * (materialBack not connected) uses the front on both sides, as Karma and RenderMan do. */
+     * (materialBack not connected) uses the front on both sides, as Karma and RenderMan do, and
+     * the back on both sides without a front surface (materialFront not connected). */
     if (category == "surfacematerial") {
       const Val front = input("surfaceshader"), back = input("backsurfaceshader");
       if (back.kind == Kind::None || !back.out || _emptySurfaces.count(back.out)) {
         return front;
+      }
+      if (front.kind == Kind::None || !front.out) {
+        return back;
       }
       return Mix(Kind::Closure, Of(Out(Create("geometry"), "Backfacing"), Kind::Float), front,
                  back);
@@ -4192,11 +4196,18 @@ class Translator {
     p.ior = input("ior");
     p.transmissionWeight = input("transmission");
     /* Houdini's graph tints the transmission by base_color at every interface (dielectric_bsdf),
-     * Cycles by the square root of its base color: square it, as for OpenPBR. */
+     * Cycles by the square root of its base color: square it, as for OpenPBR. Weighted by the
+     * dielectric part: the metal lobe shares the base color and the graph's metal uses it as is. */
+    Val tintWeight = p.transmissionWeight;
+    if (p.metallic.kind != Kind::None && !IsZero(p.metallic) && tintWeight.kind != Kind::None &&
+        !IsZero(tintWeight))
+    {
+      tintWeight = Math("multiply", tintWeight, Math("subtract", Const(1.0f), p.metallic));
+    }
     p.baseColor = BaseColor(input("base_color"),
                             Const(0.0f),
                             Val(),
-                            p.transmissionWeight,
+                            tintWeight,
                             input("base_color"),
                             Const(0.0f),
                             Const(0.0f));

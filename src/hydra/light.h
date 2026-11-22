@@ -108,6 +108,8 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   float _worldExposure = 0.0f;
   float _worldSaturation = 1.0f;
   float _worldRotation = 0.0f;
+  // The shader graph depends on the transform: rebuilt when it changes
+  bool _spatialVarying = false;
   // Color space of the texture:file image (its colorSpace metadata), empty for automatic
   std::string _textureColorSpace;
   std::vector<HdCyclesLightFilter> _filters;

@@ -903,7 +903,7 @@ ccl_device int integrate_surface(KernelGlobals kg,
 #endif
 
   if (continue_path_label & LABEL_TRANSMIT) {
-    dielectric_stack_enter_exit(kg, state, &sd);
+    dielectric_stack_enter_exit(kg, state, &sd, continue_path_label);
   }
 
   return continue_path_label;

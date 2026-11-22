@@ -280,9 +280,11 @@ ccl_device VolumeSampleMethod volume_stack_sample_method(KernelGlobals kg, Integ
  * but uses its own small stack instead of the volume stack, so volume rendering is unchanged
  * (volumes of masked media still render where media overlap).
  *
- * An object priority of 0 or more overrides the one of its shaders. Surfaces with neither take
- * the scene default priority, but only enter the stack when a dielectric closure recorded an
- * IOR, so transparent and fog surfaces never mask the media they are in. */
+ * An object priority of 0 or more overrides the one of its shaders (as in Karma, where geometry
+ * properties beat material properties). Surfaces with neither take the scene default priority.
+ * Without a shader priority, a surface only enters the stack when a dielectric closure recorded
+ * an IOR and the path did not just pass through its transparency (cutouts, alpha), so fog,
+ * volume boundaries and cutout cards never mask the media they are in. */
 
 /* Priority of the object, else of the shader, else -1. */
 ccl_device_inline int dielectric_priority_authored(KernelGlobals kg,
@@ -350,15 +352,21 @@ ccl_device_inline void dielectric_stack_setup_surface(KernelGlobals kg,
 /* Enter or leave the medium of the surface after a transmission bounce. */
 ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
                                             IntegratorState state,
-                                            const ccl_private ShaderData *sd)
+                                            const ccl_private ShaderData *sd,
+                                            const int label)
 {
   if (!(kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY)) {
     return;
   }
-  const int priority = dielectric_priority_authored(kg, sd->object, sd->shader);
-  if (priority == 0 ||
-      (priority < 0 &&
-       (kernel_data.integrator.dielectric_default_priority == 0 || sd->medium_ior == 1.0f)))
+  if (dielectric_priority(kg, sd->object, sd->shader) == 0) {
+    return;
+  }
+  /* Object and default priorities only apply to dielectrics, see above. Entering through the
+   * transparency of a masked surface still enters, to leave it again on the other side. */
+  if (kernel_data_fetch(shaders, (sd->shader & SHADER_MASK)).volume_stack_priority <= 0 &&
+      (sd->medium_ior == 1.0f ||
+       ((label & LABEL_TRANSPARENT) &&
+        !(sd->runtime_flag & (SR_PRIORITY_MASKED | SR_BACKFACING)))))
   {
     return;
   }

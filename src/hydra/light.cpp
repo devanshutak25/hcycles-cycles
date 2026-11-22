@@ -468,7 +468,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
 
     // Cycles light settings from "inputs:cycles:light:<setting>" attributes, like Blender's light
     // and object Visibility panels; unauthored settings use Blender's defaults, except that the
-    // camera doesn't see lights unless asked to, like with Karma.
+    // camera doesn't see lights unless asked to, like with Karma. The camera sees a dome light (the
+    // world) unless told not to, like Blender's World and Karma's dome.
     static const std::pair<TfToken, uint> rayVisibility[] = {
         {TfToken("inputs:cycles:light:visible_diffuse"), PATH_RAY_VISIBILITY_DIFFUSE},
         {TfToken("inputs:cycles:light:visible_glossy"), PATH_RAY_VISIBILITY_GLOSSY},
@@ -483,7 +484,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
             GetTypedValue<bool>(
                 lightDs,
                 _tokens->visibleInPrimaryRay,
-                GetTypedValue<bool>(lightDs, _tokens->karmaRenderLightGeo, false))))
+                GetTypedValue<bool>(lightDs,
+                                    _tokens->karmaRenderLightGeo,
+                                    _lightType == HdPrimTypeTokens->domeLight))))
     {
       visibility |= PATH_RAY_VISIBILITY_CAMERA;
     }
@@ -505,6 +508,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
     _object->set_visibility(visibility);
+    if (_lightType == HdPrimTypeTokens->domeLight && _object->visibility_is_modified()) {
+      /* The world takes the dome's ray visibility in UpdateScene(). */
+      static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
+    }
     const bool useMis = GetTypedValue<bool>(lightDs, _tokens->useMis, true);
     if (_lightType == HdPrimTypeTokens->domeLight) {
       static_cast<HdCyclesSession *>(renderParam)->SetDomeUseMis(_light, useMis);

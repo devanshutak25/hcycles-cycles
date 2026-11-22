@@ -185,10 +185,11 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
           data, tile.size.x, tile.size.y, int(channels), bakeCoverage, _renderParam->bakeMargin);
     }
     if (!bakeShifts.empty()) {
+      /* A string, or a token in other writers' USD. */
       const auto name = aovBinding.aovSettings.find(TfToken("driver:parameters:aov:name"));
-      const std::string aov = name != aovBinding.aovSettings.end() &&
-                                      name->second.IsHolding<std::string>() ?
-                                  name->second.UncheckedGet<std::string>() :
+      const std::string aov = name != aovBinding.aovSettings.end() ?
+                                  VtValue::Cast<std::string>(name->second)
+                                      .GetWithDefault(aovBinding.aovName.GetString()) :
                                   aovBinding.aovName.GetString();
       ApplyBakeShifts(
           bakeShifts, aov, data, size_t(tile.size.x) * tile.size.y, int(channels));

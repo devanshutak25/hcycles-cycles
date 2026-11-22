@@ -60,6 +60,7 @@ struct BakeSettings {
  * becomes in[swizzle[i]] * scale[i] + offset[i] (the offset times alpha with premultiplied
  * alpha), but in the pixels that are skipColor in all of the first three channels. */
 struct BakeShift {
+  /* Empty (no `aovs`) for all AOVs but the IDs, which the output driver never shifts. */
   std::vector<std::string> aovs;
   int swizzle[3] = {0, 1, 2};
   float scale[3] = {1.0f, 1.0f, 1.0f};

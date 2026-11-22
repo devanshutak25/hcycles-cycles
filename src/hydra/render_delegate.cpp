@@ -1711,7 +1711,13 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       /* Set from the Shadow Catcher pass, like Blender (HdCyclesSession::SyncAovBindings). */
       const bool approximateShadowCatcher = node == scene->film &&
                                             socketName == "use_approximate_shadow_catcher";
-      if (socket && !(fastGiSocket && fastGiAuthored) && !approximateShadowCatcher) {
+      /* Node sockets are not settings (CopyChangedSockets skips them), and copying one onto the
+       * scratch node would reference the shader without releasing it. */
+      const bool nodeSocket = socket && (socket->type == SocketType::NODE ||
+                                         socket->type == SocketType::NODE_ARRAY);
+      if (socket && !nodeSocket && !(fastGiSocket && fastGiAuthored) &&
+          !approximateShadowCatcher)
+      {
         /* Set on a scratch node, copied with the scene locked when it changes. */
         const std::unique_ptr<Node> scratch = node->type->create(node->type);
         if (value.IsEmpty()) {

@@ -22,6 +22,7 @@
 #include <pxr/imaging/hd/tokens.h>
 
 #include <mutex>
+#include <set>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -476,6 +477,17 @@ ustring UsdImageColorSpace(const std::string &colorSpace)
     }
     if (colorSpace == "lin_ap1_scene" && ColorSpaceManager::colorspace_exists("ACEScg")) {
       return ustring("ACEScg");
+    }
+    /* The other standard names (lin_ap0_scene, g22_rec709_scene, ...), once per name. */
+    if (colorSpace.size() > 6 && colorSpace.compare(colorSpace.size() - 6, 6, "_scene") == 0) {
+      static std::mutex mutex;
+      static std::set<std::string> warned;
+      const std::lock_guard lock(mutex);
+      if (warned.insert(colorSpace).second) {
+        TF_WARN("Image color space %s is not in the OpenColorIO configuration: read as scene "
+                "linear",
+                colorSpace.c_str());
+      }
     }
   }
   return ustring(colorSpace);

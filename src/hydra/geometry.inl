@@ -281,6 +281,22 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     UpdateObjectSettings(primDs);
   }
 
+  /* A static BVH (final renders) moved the positions and normals of single user geometry to
+   * world space (ObjectManager::apply_static_transforms). A new transform or instance count, or
+   * new points, normals or primvars would mix them with object space data: rebuild it from the
+   * stage, like Blender (blender/geometry.cpp sync_geometry). The clear resets the flag. */
+  if (_geom->transform_applied &&
+      (*dirtyBits & (HdChangeTracker::DirtyTransform | HdChangeTracker::DirtyInstancer |
+                     HdChangeTracker::DirtyInstanceIndex | HdChangeTracker::DirtyPoints |
+                     HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyWidths |
+                     HdChangeTracker::DirtyPrimvar)))
+  {
+    _geom->clear(true);
+    *dirtyBits |= HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPoints |
+                  HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyWidths |
+                  HdChangeTracker::DirtyPrimvar;
+  }
+
   // Must happen after material ID update, so that attribute decisions can be made
   // based on it (e.g. check whether an attribute is actually needed)
   bool rebuild = false;

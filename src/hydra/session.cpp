@@ -780,6 +780,9 @@ void HdCyclesSession::SetKarmaDielectricPriority(const SdfPath &id, const bool u
 
 void HdCyclesSession::SetDielectricDefaultAuthored(const bool authored)
 {
+  /* From SetRenderSetting, which Houdini can call during a sync: the Karma prims change under the
+   * scene lock (geometry and material Sync and Finalize). */
+  const SceneLock lock(this);
   _dielectricDefaultAuthored = authored;
   UpdateDielectricDefault();
 }

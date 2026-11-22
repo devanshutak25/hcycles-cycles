@@ -214,6 +214,7 @@ of its render vars as it can:
 | `ray:hitN` | Normal: the Cycles Normal pass, bumped and normal-mapped and flipped toward the camera, unlike Karma's smooth `N` and `ray:hitN_camera` (which can differ on back faces and bumped surfaces) |
 | `ray:primid` | Object index |
 | `ray:motionvector` | Motion vectors from the Cycles Vector pass: the screen displacement in pixels (y up, z 0) from shutter open to close of the camera, like Karma. Needs Cycles Motion Blur off (its default), which renders the image sharp like Karma's Image Blur off; Cycles takes the motion from the previous and next frame, so motion that changes speed within a frame differs from Karma's |
+| `holdouts;shadow;CDL` (Add Holdout Shadows To Beauty) | 1 - Shadow Catcher, clamped at 0: how much of the light the shadow takes from holdout (Background) objects, for each color channel. With the Karma LOP's toggle the beauty alpha keeps the shadows too (Cycles' approximate shadow catcher, at Holdout Shadow Alpha 1). Karma's full shadow is 0.993, not 1. The per-tag form and the other holdout expressions render black |
 | `st` | UV |
 | `AO` | Ambient occlusion |
 | `ray:pixelsamples` (Primary Samples) | Sample count, as Karma's number of samples per pixel |

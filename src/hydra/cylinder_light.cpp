@@ -206,6 +206,10 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
     _object->set_visibility(visibility);
+    /* A shadow catcher like the other lights (HdCyclesLight), so the Shadow Catcher pass sees its
+     * light. Not while the camera sees it: the tube is a mesh, which would render as a catcher.
+     * shortcut: a camera-visible cylinder light is missing from the Shadow Catcher pass. */
+    _object->set_is_shadow_catcher(!(visibility & PATH_RAY_VISIBILITY_CAMERA));
     /* Without a light group, Karma's LPE tag: its per-light AOVs are light groups. */
     std::string lightgroup = GetTypedValue<std::string>(lightDs, _tokens->lightgroup, "");
     if (lightgroup.empty()) {

@@ -8,6 +8,8 @@
 
 #include "util/log.h"
 
+#include <exception>
+
 #ifdef WITH_OPENVDB
 #  ifdef WITH_HOUDINI_VOLUMES
 #    include "hydra/houdini_volume.h"
@@ -132,6 +134,7 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
     }
 #  endif
     try {
+      openvdb::initialize();
       openvdb::io::File file(filePath);
 #  ifdef OPENVDB_USE_DELAYED_LOADING
       file.setCopyMaxBytes(0);
@@ -140,11 +143,13 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
         grid = file.readGrid(gridName);
       }
     }
-    catch (const openvdb::IoError &e) {
-      LOG_ERROR << "Error loading OpenVDB file: " << e.what();
+    catch (const std::exception &e) {
+      LOG_ERROR << "Error loading OpenVDB file '" << filePath << "', grid '" << gridName
+                << "': " << e.what();
     }
     catch (...) {
-      LOG_ERROR << "Error loading OpenVDB file: Unknown error";
+      LOG_ERROR << "Error loading OpenVDB file '" << filePath << "', grid '" << gridName
+                << "': Unknown non-standard exception";
     }
   }
 };

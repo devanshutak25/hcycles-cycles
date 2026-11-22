@@ -75,6 +75,8 @@ const std::unordered_map<string, PassType> kLpeToPass = {
     {"CO", PASS_EMISSION},
     {"CDA", PASS_DIFFUSE_COLOR},
     {"C[DV]A", PASS_DIFFUSE_COLOR},
+    {"C<RG>A", PASS_GLOSSY_COLOR},
+    {"C<TG>A", PASS_TRANSMISSION_COLOR},
 };
 
 PassType LpeToPassType(string lpe)
@@ -983,7 +985,10 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     if (type != PASS_AOV_COLOR && type != PASS_AOV_VALUE && lightgroup.empty()) {
       const auto existing = passOfType.find(type);
       if (existing != passOfType.end()) {
-        if (existing->second->get_include_albedo() != includeAlbedo) {
+        // Color passes are the albedo, with or without the include albedo setting
+        const bool isColor = type == PASS_DIFFUSE_COLOR || type == PASS_GLOSSY_COLOR ||
+                             type == PASS_TRANSMISSION_COLOR;
+        if (!isColor && existing->second->get_include_albedo() != includeAlbedo) {
           TF_WARN("AOV %s uses the same Cycles pass as %s, with%s albedo",
                   aovBinding.aovName.GetText(),
                   existing->second->get_name().c_str(),

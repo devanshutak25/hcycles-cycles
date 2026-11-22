@@ -62,7 +62,9 @@ light passes, these include the surface color (albedo), like Karma's.
 |---|---|---|---|
 | Diffuse | Combined / Direct / Indirect | `combineddiffuse`, `directdiffuse`, `indirectdiffuse` | `C<RD>.*L`, `C<RD>L`, `C<RD>.+L` |
 | Glossy Reflection | Combined / Direct / Indirect | `combinedglossyreflection`, `directglossyreflection`, `indirectglossyreflection` | `C<RG>.*L`, `C<RG>L`, `C<RG>.+L` |
+| Glossy Reflection | Albedo | `albedoglossyreflection` | `C<RG>A` |
 | Glossy Transmission | Combined | `glossytransmission` | `C<TG>.*L` |
+| Glossy Transmission | Albedo | `albedoglossytransmission` | `C<TG>A` |
 | Volume | Combined / Direct / Indirect | `combinedvolume`, `directvolume`, `indirectvolume` | `CV.*L`, `CVL`, `CV.+L` |
 | Other | Direct Emission | `directemission` | `CO` |
 | Other | Albedo | `albedo` | `CDA` |
@@ -70,7 +72,8 @@ light passes, these include the surface color (albedo), like Karma's.
 Cycles writes one buffer per pass type, so a Blender light pass and the expression that uses the
 same Cycles pass cannot be rendered together, with and without the albedo. The LOP disables
 **Direct** and **Indirect** under Diffuse and Glossy Reflection when the matching Blender pass
-(DiffDir, DiffInd, GlossDir, GlossInd) is on.
+(DiffDir, DiffInd, GlossDir, GlossInd) is on. The albedo expressions (`CDA`, `C<RG>A`, `C<TG>A`)
+are the Color passes (DiffCol, GlossCol, TransCol) and render together with them.
 
 Expressions other than the ones above (including Karma's shadow and unshadowed expressions) render
 black, and a warning is printed.

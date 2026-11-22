@@ -1751,6 +1751,21 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     }
 
     const AttributeRequestSet attributes = _shader->attributes;
+    /* What makes a static BVH (final renders) skip applying the transform of the geometry. */
+    const auto staticBvhInputs = [](const Shader *shader) {
+      ShaderGraph *graph = shader->graph.get();
+      if (!graph) {
+        return std::pair(false, false);
+      }
+      const bool displacement = shader->get_displacement_method() != DISPLACE_BUMP &&
+                                graph->output()->input("Displacement")->link != nullptr;
+      bool bssrdf = false;
+      for (ShaderNode *node : graph->nodes) {
+        bssrdf |= node->has_surface_bssrdf();
+      }
+      return std::pair(displacement, bssrdf);
+    };
+    const auto oldStaticBvhInputs = staticBvhInputs(_shader);
     /* Before the graph: set_graph() hashes the displacement for the displacement method. */
     ApplyMaterialSettings(static_cast<HdCyclesSession *>(renderParam),
                           _shader,
@@ -1771,8 +1786,14 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
              graphTimer.GetSeconds() * 1000.0);
     }
 
-    /* Geometry only exports the primvars that shaders read when it is synced. */
-    if (existed && _shader->attributes.modified(attributes)) {
+    /* Geometry only exports the primvars that shaders read when it is synced. With a static BVH,
+     * geometry whose transform was applied is synced again when it gains or loses displacement or
+     * SSS (HdCyclesGeometry::Sync), which no rprim dirty bit reports. */
+    const bool background =
+        static_cast<HdCyclesSession *>(renderParam)->session->params.background;
+    if (existed && (_shader->attributes.modified(attributes) ||
+                    (background && staticBvhInputs(_shader) != oldStaticBvhInputs)))
+    {
       static_cast<HdCyclesSession *>(renderParam)->RequestResync(false, true);
     }
   }

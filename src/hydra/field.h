@@ -29,7 +29,8 @@ class HdCyclesField final : public PXR_NS::HdField {
 
   /* The field's image with Blender's volume Clipping and Precision (NanoVDB bits: 32 full, 16
    * half, 0 variable) of the volume reading it, loaded once per combination the volumes use.
-   * Empty without a file. Called with the scene locked. */
+   * Combinations no volume holds any more are released. Empty without a file. Called with the
+   * scene locked. */
   CCL_NS::ImageHandle GetImageHandle(CCL_NS::Scene *scene, float clipping, int precision);
 
  private:

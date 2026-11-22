@@ -154,7 +154,14 @@ ImageHandle HdCyclesField::GetImageHandle(Scene *scene, const float clipping, co
   if (_filename.empty()) {
     return ImageHandle();
   }
-  ImageHandle &handle = _handles[{clipping, precision}];
+  /* Drop the images of other settings that only this cache still holds: volumes release their
+   * old images before they ask for new ones (HdCyclesVolume::Populate), so each Clipping value
+   * tried does not keep an image loaded. */
+  const std::pair<float, int> key(clipping, precision);
+  for (auto it = _handles.begin(); it != _handles.end();) {
+    it = (it->first != key && it->second.num_users() <= 1) ? _handles.erase(it) : std::next(it);
+  }
+  ImageHandle &handle = _handles[key];
   if (handle.empty()) {
     ImageParams params;
     params.frame = 0.0f;

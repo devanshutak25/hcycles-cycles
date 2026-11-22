@@ -176,11 +176,13 @@ std::shared_ptr<const BakeSources> SnapshotBakeSources(
     return sources;
   }
   const std::set<std::string> names(prims.begin(), prims.end());
+  /* All meshes ("/", Karma Texture Baker's): not those hidden from all rays (the baker hides the
+   * meshes it does not bake from). Named sources are baked from also when hidden. */
+  const bool allMeshes = settings.sources == "/";
   sources->scene = rtcNewScene(device);
   for (const Object *object : scene->objects) {
-    /* Not the cage, nor objects hidden from all rays (Karma Texture Baker hides the meshes it does
-     * not bake from). */
-    if (object == target || object == cage || object->get_visibility() == 0 ||
+    /* Not the cage. */
+    if (object == target || object == cage || (allMeshes && object->get_visibility() == 0) ||
         !object->get_geometry() || !object->get_geometry()->is_mesh() ||
         !names.count(object->name.string()))
     {

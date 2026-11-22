@@ -423,8 +423,7 @@ struct KarmaFallback {
  * constant, also when the baker reads it from an attribute or a texture (warned). */
 VtValue KarmaTraceDistance(const HdRenderSettingsMap &settings,
                            const VtValue &value,
-                           const char *mode,
-                           const char *what)
+                           const char *mode)
 {
   if (value.IsEmpty()) {
     return VtValue();
@@ -432,9 +431,12 @@ VtValue KarmaTraceDistance(const HdRenderSettingsMap &settings,
   const auto it = settings.find(TfToken(mode));
   const std::string source = it == settings.end() ? "" : GetStringSetting(it->second, "");
   if (TfStringContains(source, "attr") || TfStringContains(source, "tex")) {
-    TF_WARN("Karma Texture Baker trace %s from an attribute or texture is not supported: the "
-            "constant is used",
-            what);
+    /* Once: Houdini sets the settings again on every change. */
+    static std::once_flag warned;
+    std::call_once(warned, [] {
+      TF_WARN("Karma Texture Baker trace bias or max from an attribute or texture is not "
+              "supported: the constants are used");
+    });
   }
   return VtValue(std::max(VtValue::Cast<float>(value).GetWithDefault(0.0f), 0.0f));
 }
@@ -450,7 +452,7 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
   static const TfToken imageFilter("karma:global:imagefilter");
   static const TfToken bakeLow("karma:global:bake_low");
   static const TfToken bakeMode("karma:global:bake_mode");
-  static const TfToken bakeHigh("karma:global:bake_high");
+  static const TfToken bakeTraceset("karma:global:bake_traceset");
   static const TfToken bakeCage("karma:global:bake_cage");
   static const TfToken bakeCageMode("karma:global:bake_cagemode");
 
@@ -634,14 +636,23 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
          }
          return VtValue(mode == "trace");
        }},
+      /* All meshes: the baker hides those its High Res Mesh pattern (a Houdini prim pattern, not
+       * a path) does not match, and the bake skips hidden meshes of "/". */
       {HdCyclesRenderSettingsTokens->bakeSource,
-       {bakeMode, bakeHigh},
+       {bakeMode, bakeTraceset},
        [=](const Settings &settings, const VtValue &) {
          if (GetStringSetting(find(settings, bakeMode), "") != "trace") {
            return VtValue();
          }
-         const std::string high = GetStringSetting(find(settings, bakeHigh), "");
-         return VtValue(high.empty() || high == "*" ? std::string("/") : high);
+         const std::string traceset = GetStringSetting(find(settings, bakeTraceset), "");
+         if (!traceset.empty() && traceset != "*") {
+           static std::once_flag warned;
+           std::call_once(warned, [] {
+             TF_WARN("Karma Texture Baker trace sets are not supported: rays hit every mesh "
+                     "visible to rays");
+           });
+         }
+         return VtValue(std::string("/"));
        }},
       {HdCyclesRenderSettingsTokens->bakeCageObject,
        {bakeCage, bakeCageMode},
@@ -667,12 +678,12 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
       {HdCyclesRenderSettingsTokens->bakeCageExtrusion,
        {TfToken("karma:global:bake_trace_bias"), TfToken("karma:global:bake_trace_bias_opt")},
        [=](const Settings &settings, const VtValue &first) {
-         return KarmaTraceDistance(settings, first, "karma:global:bake_trace_bias_opt", "bias");
+         return KarmaTraceDistance(settings, first, "karma:global:bake_trace_bias_opt");
        }},
       {HdCyclesRenderSettingsTokens->bakeMaxRayDistance,
        {TfToken("karma:global:bake_trace_max"), TfToken("karma:global:bake_trace_max_opt")},
        [=](const Settings &settings, const VtValue &first) {
-         return KarmaTraceDistance(settings, first, "karma:global:bake_trace_max_opt", "max");
+         return KarmaTraceDistance(settings, first, "karma:global:bake_trace_max_opt");
        }},
   };
   return fallbacks;

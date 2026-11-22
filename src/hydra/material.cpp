@@ -1248,7 +1248,11 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
         }
         continue;
       }
-      warn(property, name, "no Cycles equivalent");
+      warn(property,
+           name,
+           property == "volumeuniform" ?
+               "Cycles finds homogeneous volumes from the shader, it has no setting for them" :
+               "no Cycles equivalent");
     }
   }
   return settings;

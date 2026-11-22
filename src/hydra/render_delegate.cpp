@@ -51,6 +51,7 @@
 #include <cmath>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 
@@ -141,6 +142,41 @@ Node *FindSettingNode(Scene *scene, const std::string &key, ustring &socketName)
     }
   }
   return nullptr;
+}
+
+// Integrator sockets of the denoiser that HdCyclesDelegate::UpdateDenoiser sets
+const char *const kDenoiserSockets[] = {"denoiser_type",
+                                        "denoiser_passes",
+                                        "denoise_start_sample",
+                                        "denoiser_quality",
+                                        "denoiser_upscale_factor"};
+
+/* Copy the sockets of `from` (a scratch node of the same type) that differ into `node`, with the
+ * scene locked only when one does: the session thread reads the scene nodes locked, and a lock
+ * stalls the caller during a scene update and makes the session redo it. Returns whether one
+ * differed. */
+bool CopyChangedSockets(HdCyclesSession *renderParam,
+                        Node *node,
+                        const Node &from,
+                        const std::vector<const SocketType *> &sockets)
+{
+  std::vector<const SocketType *> changed;
+  for (const SocketType *socket : sockets) {
+    /* Settings do not set node sockets (the scratch node has none). */
+    const bool nodeSocket = socket->type == SocketType::NODE ||
+                            socket->type == SocketType::NODE_ARRAY;
+    if (!nodeSocket && !from.equals_value(*node, *socket)) {
+      changed.push_back(socket);
+    }
+  }
+  if (changed.empty()) {
+    return false;
+  }
+  const SceneLock lock(renderParam);
+  for (const SocketType *socket : changed) {
+    node->set_value(*socket, from, *socket);
+  }
+  return true;
 }
 
 // Settings fixed when the session is created
@@ -1602,9 +1638,18 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
      * diffuse surfaces. Cycles has no bounces without the replace factor. */
     const bool add = _fastGiMethod == "add";
     const float factor = _fastGi ? _aoFactor : 0.0f;
-    scene->integrator->set_ao_factor(add ? 0.0f : factor);
-    scene->integrator->set_ao_additive_factor(add ? factor : 0.0f);
-    scene->integrator->set_ao_bounces(_fastGi ? _aoBounces : 0);
+    Integrator *const integrator = scene->integrator;
+    const std::unique_ptr<Node> scratch = integrator->type->create(integrator->type);
+    Integrator &ao = static_cast<Integrator &>(*scratch);
+    ao.set_ao_factor(add ? 0.0f : factor);
+    ao.set_ao_additive_factor(add ? factor : 0.0f);
+    ao.set_ao_bounces(_fastGi ? _aoBounces : 0);
+    CopyChangedSockets(_renderParam.get(),
+                       integrator,
+                       ao,
+                       {integrator->type->find_input(ustring("ao_factor")),
+                        integrator->type->find_input(ustring("ao_additive_factor")),
+                        integrator->type->find_input(ustring("ao_bounces"))});
     ++_settingsVersion;
   }
   else {
@@ -1624,12 +1669,15 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       const bool approximateShadowCatcher = node == scene->film &&
                                             socketName == "use_approximate_shadow_catcher";
       if (socket && !(fastGiSocket && fastGiAuthored) && !approximateShadowCatcher) {
+        /* Set on a scratch node, copied with the scene locked when it changes. */
+        const std::unique_ptr<Node> scratch = node->type->create(node->type);
         if (value.IsEmpty()) {
-          node->set_default_value(*socket);
+          scratch->set_default_value(*socket);
         }
         else {
-          SetNodeValue(node, *socket, value);
+          SetNodeValue(scratch.get(), *socket, value);
         }
+        CopyChangedSockets(_renderParam.get(), node, *scratch, {socket});
         ++_settingsVersion;
 
         /* The render pass multiplies it by the exposure of the camera. */
@@ -1665,14 +1713,13 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses ||
       key == HdCyclesRenderSettingsTokens->houdiniViewport)
   {
-    UpdateDenoiser();
-  }
-  /* No socket of their own: restart the render, so the denoiser gets its passes from the start
-   * (and a finished render is denoised again). */
-  if (key == HdCyclesRenderSettingsTokens->denoisingInputPasses ||
-      key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses)
-  {
-    ++_settingsVersion;
+    /* The menus have no socket of their own: restart the render when they change the passes, so
+     * the denoiser gets its passes from the start (and a finished render is denoised again). */
+    if (UpdateDenoiser() && (key == HdCyclesRenderSettingsTokens->denoisingInputPasses ||
+                             key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses))
+    {
+      ++_settingsVersion;
+    }
   }
   /* After the settings it reads: its own, the sample count, adaptive sampling, the denoiser and
    * the viewport. The frame only matters with Animated Seed (Houdini sets it during playback). */
@@ -1726,17 +1773,23 @@ void HdCyclesDelegate::ApplyKarmaFallbacks(const TfToken &key)
   }
 }
 
-void HdCyclesDelegate::UpdateDenoiser()
+bool HdCyclesDelegate::UpdateDenoiser()
 {
-  Integrator *const integrator = _renderParam->session->scene->integrator;
+  Integrator *const target = _renderParam->session->scene->integrator;
+  std::vector<const SocketType *> sockets;
+  for (const char *name : kDenoiserSockets) {
+    sockets.push_back(target->type->find_input(ustring(name)));
+  }
+  /* Computed on a scratch integrator, copied with the scene locked when they change. */
+  const std::unique_ptr<Node> scratch = target->type->create(target->type);
+  SetDenoiserSockets(static_cast<Integrator *>(scratch.get()));
+  return CopyChangedSockets(_renderParam.get(), target, *scratch, sockets);
+}
 
+void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
+{
   /* The sockets set for DLSS, from their settings when it is not used. */
-  for (const char *name : {"denoiser_type",
-                           "denoiser_passes",
-                           "denoise_start_sample",
-                           "denoiser_quality",
-                           "denoiser_upscale_factor"})
-  {
+  for (const char *name : kDenoiserSockets) {
     const SocketType *socket = integrator->type->find_input(ustring(name));
     const auto setting = _settingsMap.find(TfToken(std::string("cycles:integrator:") + name));
     if (setting != _settingsMap.end()) {
@@ -1841,9 +1894,12 @@ bool HdCyclesDelegate::UpdateSampling()
       if (integrator->get_use_adaptive_sampling()) {
         /* The automatic min samples depend on the sample count, which the session sets on
          * reset: set it here (and restart) so they are known now. */
-        const SceneLock lock(_renderParam.get());
         aaSamplesChanged = integrator->get_aa_samples() != session->params.samples;
-        integrator->set_aa_samples(session->params.samples);
+        if (aaSamplesChanged) {
+          /* Locked only to write: the lock stalls during scene updates and makes them redo. */
+          const SceneLock lock(_renderParam.get());
+          integrator->set_aa_samples(session->params.samples);
+        }
         /* 0 when adaptive sampling is off for the denoiser upscale. */
         samples = std::max(1, std::min(samples, integrator->get_adaptive_sampling().min_samples));
       }

@@ -16,6 +16,10 @@
 #include <string>
 #include <vector>
 
+namespace CCL_NS {
+class Integrator;
+}  // namespace CCL_NS
+
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 // clang-format off
@@ -176,8 +180,10 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   float _aoFactor = 1.0f;
 
   /* Set the integrator's denoising sockets from the settings, with what DLSS needs when it
-   * denoises, or another denoiser when it cannot. */
-  void UpdateDenoiser();
+   * denoises, or another denoiser when it cannot. Returns whether they changed. */
+  bool UpdateDenoiser();
+  /* The same on a scratch integrator, which UpdateDenoiser copies with the scene locked. */
+  void SetDenoiserSockets(CCL_NS::Integrator *integrator);
   bool _dlssWarned = false;
 
   /* Set the integrator's sampling pattern, scrambling distance and seed from the settings, like

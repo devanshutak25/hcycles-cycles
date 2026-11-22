@@ -43,6 +43,18 @@ int InstanceIndex(const Object *object)
   return std::max(0, int(object->attributes.front().get<float>()));
 }
 
+/* The USD path of a Hydra prim path: Hydra re-roots point instancer prototypes under
+ * "ForInstancer<hash>" children (UsdImagingPiPrototypePropagatingSceneIndex), which drops. */
+std::string UsdPrimPath(const std::string &path)
+{
+  static const std::string marker = "/ForInstancer";
+  std::string result = path;
+  for (size_t at = result.find(marker); at != std::string::npos; at = result.find(marker, at)) {
+    result.erase(at, result.find('/', at + 1) - at);
+  }
+  return result;
+}
+
 Object *FindBakeObject(Scene *scene, const std::string &name, const int instance)
 {
   if (name.empty()) {
@@ -51,7 +63,8 @@ Object *FindBakeObject(Scene *scene, const std::string &name, const int instance
   /* By instanceId: the instances of a prim share its name, and scene->objects is not in
    * instance order (objects are erased by swap). */
   for (Object *object : scene->objects) {
-    if (object->name == name && object->get_geometry() && object->get_geometry()->is_mesh() &&
+    if ((object->name == name || UsdPrimPath(object->name.string()) == name) &&
+        object->get_geometry() && object->get_geometry()->is_mesh() &&
         InstanceIndex(object) == instance)
     {
       return object;
@@ -539,6 +552,40 @@ void ConvertBakeNormals(const BakeMesh &mesh,
 void SetBakeTarget(Scene *scene, const BakeSettings &bake)
 {
   Object *const target = FindBakeObject(scene, bake.object, bake.instance);
+  if (!target && !bake.object.empty()) {
+    /* Once per setting (render pass syncs run one at a time): the instances of the prim, or the
+     * mesh prims of the same name elsewhere (a prototype path Hydra changed). */
+    static std::string warned;
+    const std::string key = bake.object + " " + std::to_string(bake.instance);
+    if (warned != key) {
+      warned = key;
+      const std::string leaf = bake.object.substr(bake.object.rfind('/') + 1);
+      int instances = 0;
+      std::string similar;
+      for (const Object *object : scene->objects) {
+        if (!object->get_geometry() || !object->get_geometry()->is_mesh()) {
+          continue;
+        }
+        const std::string &name = object->name.string();
+        if (name == bake.object || UsdPrimPath(name) == bake.object) {
+          ++instances;
+        }
+        else if (similar.size() < 300 && name.size() > leaf.size() &&
+                 name.compare(name.size() - leaf.size() - 1, std::string::npos, "/" + leaf) == 0 &&
+                 similar.find(name) == std::string::npos)
+        {
+          similar += " " + name;
+        }
+      }
+      TF_WARN("Bake Object %s instance %d not found (%d instances of the prim; other meshes named "
+              "%s:%s): not baking",
+              bake.object.c_str(),
+              bake.instance,
+              instances,
+              leaf.c_str(),
+              similar.empty() ? " none" : similar.c_str());
+    }
+  }
   bool changed = false;
   for (Object *object : scene->objects) {
     if (object->get_is_bake_target() != (object == target)) {

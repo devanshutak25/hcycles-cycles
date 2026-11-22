@@ -8,6 +8,7 @@
 #include "hydra/material.h"
 #include "hydra/render_buffer.h"
 #include "hydra/util.h"
+#include "scene/camera.h"
 #include "scene/object.h"
 #include "scene/shader.h"
 // Have to include shader.h before background.h so that 'set_shader' uses the correct 'set'
@@ -31,7 +32,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cfloat>
 #include <cstring>
+#include <unordered_map>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -364,13 +367,140 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
   _deletedObjects.clear();
   _deletedGeometry.clear();
   _deletedShaders.clear();
+  _cullObjects.clear();
   delete session;
   CreateSession(params, scene_params);
 }
 
 void HdCyclesSession::DeleteNode(Object *node)
 {
+  _cullObjects.erase(node);
   _deletedObjects.insert(node);
+}
+
+void HdCyclesSession::SetObjectVisibility(Object *object,
+                                          const uint visibility,
+                                          const bool cameraCull,
+                                          const bool distanceCull)
+{
+  if (!cameraCull && !distanceCull) {
+    _cullObjects.erase(object);
+    object->set_visibility(visibility);
+    return;
+  }
+  CullState &state = _cullObjects[object];
+  state.visibility = visibility;
+  state.camera = cameraCull;
+  state.distance = distanceCull;
+  object->set_visibility(state.culled ? 0 : visibility);
+}
+
+namespace {
+
+/* Blender's BlenderObjectCulling::test_camera (blender/object_cull.cpp): the world bounding box
+ * corners in NDC (0..1), corners behind the camera mirrored. */
+bool CameraCulled(const Camera *camera, const float3 bb[8], const float margin)
+{
+  const ProjectionTransform &worldtondc = camera->worldtondc;
+  float3 bb_min = make_float3(FLT_MAX);
+  float3 bb_max = make_float3(-FLT_MAX);
+  bool all_behind = true;
+  for (int i = 0; i < 8; i++) {
+    const float4 p = make_float4(bb[i].x, bb[i].y, bb[i].z, 1.0f);
+    const float4 c = make_float4(
+        dot(worldtondc.x, p), dot(worldtondc.y, p), dot(worldtondc.z, p), dot(worldtondc.w, p));
+    float3 ndc = make_float3(c.x, c.y, c.z) / c.w;
+    if (c.z < 0.0f) {
+      ndc.x = 1.0f - ndc.x;
+      ndc.y = 1.0f - ndc.y;
+    }
+    if (c.z >= -margin) {
+      all_behind = false;
+    }
+    bb_min = min(bb_min, ndc);
+    bb_max = max(bb_max, ndc);
+  }
+  if (all_behind) {
+    return true;
+  }
+  return bb_min.x >= 1.0f + margin || bb_min.y >= 1.0f + margin || bb_max.x <= -margin ||
+         bb_max.y <= -margin;
+}
+
+/* Blender's test_distance: the box point closest to the camera is further than the margin. */
+bool DistanceCulled(const Camera *camera, const float3 bb[8], const float margin)
+{
+  const float3 camera_position = transform_get_column(&camera->get_matrix(), 3);
+  float3 bb_min = make_float3(FLT_MAX);
+  float3 bb_max = make_float3(-FLT_MAX);
+  for (int i = 0; i < 8; i++) {
+    bb_min = min(bb_min, bb[i]);
+    bb_max = max(bb_max, bb[i]);
+  }
+  const float3 closest_point = max(min(bb_max, camera_position), bb_min);
+  return len_squared(camera_position - closest_point) > margin * margin;
+}
+
+}  // namespace
+
+void HdCyclesSession::CullObjects(Scene *scene)
+{
+  if (_cullObjects.empty()) {
+    return;
+  }
+  /* Like Blender: with Simplify, for perspective and orthographic cameras; final (husk) renders
+   * only, the viewport would rebuild the BVH at every camera move. Distance 0 is off. */
+  const CameraType type = scene->camera->get_camera_type();
+  const bool supported = session->params.background && _dicing.simplify &&
+                         (type == CAMERA_PERSPECTIVE || type == CAMERA_ORTHOGRAPHIC);
+  const bool sceneCamera = supported && _dicing.useCameraCull;
+  const bool sceneDistance = supported && _dicing.useDistanceCull &&
+                             _dicing.distanceCullMargin != 0.0f;
+  if (sceneCamera) {
+    /* worldtondc of this camera (Blender's init_object). Called once the reset is decided: it
+     * clears the camera's modified flags. */
+    scene->camera->update(scene);
+  }
+
+  /* Bounds are computed at the device update, after this: compute them once per geometry. */
+  std::unordered_map<Geometry *, BoundBox> bounds;
+  for (auto &[object, state] : _cullObjects) {
+    const bool useCamera = sceneCamera && state.camera;
+    const bool useDistance = sceneDistance && state.distance;
+    bool culled = false;
+    Geometry *const geom = object->get_geometry();
+    if ((useCamera || useDistance) && geom) {
+      auto [it, inserted] = bounds.try_emplace(geom, BoundBox::empty);
+      if (inserted) {
+        geom->compute_bounds();
+        it->second = geom->bounds;
+      }
+      const BoundBox &box = it->second;
+      /* Geometry without bounds yet (volumes build their mesh at the device update) is kept. */
+      if (box.valid()) {
+        float3 bb[8];
+        for (int i = 0; i < 8; i++) {
+          const float3 corner = make_float3(i & 1 ? box.max.x : box.min.x,
+                                            i & 2 ? box.max.y : box.min.y,
+                                            i & 4 ? box.max.z : box.min.z);
+          /* A static BVH moved the points of single user geometry to world space. */
+          bb[i] = geom->transform_applied ? corner : transform_point(&object->get_tfm(), corner);
+        }
+        const bool cameraCulled = useCamera &&
+                                  CameraCulled(scene->camera, bb, _dicing.cameraCullMargin);
+        const bool distanceCulled = useDistance &&
+                                    DistanceCulled(scene->camera, bb, _dicing.distanceCullMargin);
+        /* Both on: culled only outside the view and far away. */
+        culled = (cameraCulled && distanceCulled) || (cameraCulled && !useDistance) ||
+                 (distanceCulled && !useCamera);
+      }
+    }
+    if (culled != state.culled) {
+      state.culled = culled;
+      object->set_visibility(culled ? 0 : state.visibility);
+      object->tag_update(scene);
+    }
+  }
 }
 
 void HdCyclesSession::DeleteNode(Geometry *node)

@@ -106,7 +106,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _stageMetersPerUnit = stageMetersPerUnit;
   }
 
-  // Projection of the camera being rendered, to convert the depth pass to Hydra's depth AOV
+  // Projection of the camera being rendered, for the near clip offset of Karma's ray:hitdist
   PXR_NS::GfMatrix4d GetProjectionMatrix() const
   {
     const CCL_NS::thread_scoped_lock lock(_projectionMutex);
@@ -375,8 +375,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _filmExposure = exposure;
   }
 
-  // Rendering for the Houdini viewport: it reads the depth AOV as window depth (0..1) and needs
-  // integer IDs, final renders keep distance and float IDs
+  // Rendering for the Houdini viewport: it reads the depth AOV as linear camera-axis z with 0 for
+  // the background (UsdRenderers.json depthstyle) and needs integer IDs, final renders keep the
+  // distance (1e10 for the background) and float IDs
   bool IsViewport() const
   {
     return _viewport;

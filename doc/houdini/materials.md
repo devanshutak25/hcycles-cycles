@@ -377,10 +377,21 @@ it into a Cycles shader graph.
   and `coat_roughness_anisotropy` is ignored (the coat is isotropic). `specular_weight` also scales
   the metal reflectance (exact at normal incidence only), `specular_roughness_anisotropy` is converted
   to the Principled anisotropy (exact up to 0.9), and transmission dispersion maps to the Principled
-  dispersion (untested). `transmission_depth` and `transmission_scatter` (volume) are not supported:
-  with an OpenPBR `transmission_depth` above 0 (or connected) a closed object transmits the color
-  once (not squared), with a warning, and a thin wall is untinted, as in the OpenPBR graph. Houdini's
-  `standard_surface` graph ignores `transmission_depth`, so it always tints every interface.
+  dispersion (untested). An OpenPBR `transmission_depth` above 0 (or connected) on a closed
+  transmissive surface is an interior volume, as in the OpenPBR graph: homogeneous Volume
+  Coefficients with extinction -ln(`transmission_color`) / depth (the color is transmitted after a
+  path of `transmission_depth`, in scene units), scattering `transmission_scatter` / depth and
+  `transmission_scatter_anisotropy` as the phase anisotropy, and the surface untinted. It is the
+  material's volume unless a volume terminal is authored (which wins, with a warning). Limits: the
+  mesh must be closed (an open mesh absorbs everything behind it, as in Karma); textured color,
+  depth or scatter are evaluated at volume points, where UVs are undefined; only the first OpenPBR
+  of a material gets a volume; in a mixed Cycles/MaterialX network the color tints the surface
+  once instead (not squared), with a warning; nested dielectrics with depth on both sides absorb
+  twice where their volumes overlap; scattering needs enough volume bounces
+  (`karma:object:volumelimit`). A depth of 0 tints every interface (the color squared through a
+  closed object), a thin wall is untinted for a depth above 0, and a `transmission_weight` of 0 has
+  no volume. Houdini's `standard_surface` graph ignores `transmission_depth`, so it always tints
+  every interface.
 - Disney shaders (untested): the sheen is Cycles' microfiber sheen, the clearcoat a coat of IOR 1.5
   with roughness 1 - gloss (as MaterialX's `disney_principled` graph), and `disney_brdf_2012`'s subsurface
   is subsurface scattering with Cycles' default radius. `disney_bsdf_2015`: a scatter distance above 0

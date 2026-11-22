@@ -60,8 +60,10 @@ struct BakeSettings {
  * becomes in[swizzle[i]] * scale[i] + offset[i] (the offset times alpha with premultiplied
  * alpha), but in the pixels that are skipColor in all of the first three channels. */
 struct BakeShift {
-  /* Empty (no `aovs`) for all AOVs but the IDs, which the output driver never shifts. */
+  /* The AOVs named by `aovs` (a list or one name; none when it is empty). Without the key, all
+   * AOVs but the IDs and cryptomatte, which a shift would corrupt. */
   std::vector<std::string> aovs;
+  bool hasAovs = false;
   int swizzle[3] = {0, 1, 2};
   float scale[3] = {1.0f, 1.0f, 1.0f};
   float offset[3] = {0.0f, 0.0f, 0.0f};
@@ -79,9 +81,11 @@ std::string UsdPrimPath(const std::string &path);
 /* The shift filters of a Karma image filter list (JSON, `[["shift", {...}], ...]`), in order. */
 std::vector<BakeShift> ParseBakeShifts(const std::string &imageFilters);
 
-/* Applies the shift filters naming the AOV to its pixels, in order. */
+/* Applies the shift filters naming the AOV to its pixels, in order. A cryptomatte AOV only gets
+ * the filters that name it. */
 void ApplyBakeShifts(const std::vector<BakeShift> &shifts,
                      const std::string &aov,
+                     bool isCryptomatte,
                      float *pixels,
                      size_t numPixels,
                      int channels);

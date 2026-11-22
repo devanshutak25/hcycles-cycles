@@ -66,20 +66,27 @@ little into the glass wall, and the ice cubes go a little out of the water. Give
 (and the MaterialX and OSL dielectric closures) of a lower priority material are skipped like a
 Transparent BSDF. The others refract with the IOR relative to the medium on the other side
 (water to glass: 1.5 / 1.33), so there is no dark ring of total internal reflection at the
-interfaces. Media of the same priority do not nest: overlapping objects of equal priority refract
-at each of their surfaces, as in Karma. Like Blender's proposed Volume Stack Priority (PR #118478). Limits: the camera must
+interfaces. Media of the same priority nest: inside a medium of its own priority a surface refracts
+against that medium, so overlapping objects of one material merge. With a scene default priority
+(Karma priorities, see below) they do not nest: overlapping objects of equal priority refract at
+each of their surfaces, as in Karma. Like Blender's proposed Volume Stack Priority (PR #118478). Limits: the camera must
 start outside the media, at most 3 nested media are tracked, volume absorption of a masked
 medium still applies where media overlap, and shadow rays ignore priorities. Nested dielectrics
 are *untested*.
 
 Karma's **Dielectric Priority** also works, per object (`primvars:karma:object:dielectricpriority`,
 Karma tab of the Render Geometry Settings LOP) and per material (`inputs:karma:dielectricpriority`,
-Karma Material Properties). In Karma 0 is the highest priority and the default, so once any Karma
-priority is in the scene, the dielectrics without one take priority 0, as in Karma: for glass
-(unset), ice 1 and water 2, the glass wins. Karma priority `k` is Cycles priority `1000 - k`. An
-object priority overrides the material's: `primvars:cycles:object:dielectric_priority` in Cycles
-numbers (higher wins, 0 turns it off for the object), else the Karma one. *Untested.* Not read: the
-global Dielectric Priority of the Karma render settings, and Karma priorities on point instances.
+Karma Material Properties). In Karma 0 is the highest priority and the default, so while any prim
+has a Karma priority, the dielectrics without one take priority 0, as in Karma: for glass (unset),
+ice 1 and water 2, the glass wins. The render setting `cycles:integrator:dielectric_default_priority`
+(Cycles numbers, 0 none) sets this scene default instead. Karma priority `k` is Cycles priority
+`1000 - k`. An object priority overrides the material's, as in Karma (geometry properties beat
+Karma Material Properties): `primvars:cycles:object:dielectric_priority` in Cycles numbers (higher
+wins, 0 turns it off for the object), else the Karma one. A surface with only an object or the
+default priority enters its medium only when it has a dielectric closure (an IOR other than 1) and
+the path did not pass through its transparency: cutout cards (alpha), fog and volume boundaries
+never mask the media they are in. *Untested.* Not read: the global Dielectric Priority of the Karma
+render settings, and Karma priorities on point instances.
 
 True displacement subdivides nothing by itself: Cycles displaces the vertices the mesh has. Turn
 on **Adaptive Subdivision** for the object (Render Geometry Settings LOP, Cycles tab) so Cycles

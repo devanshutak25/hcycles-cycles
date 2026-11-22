@@ -1037,9 +1037,13 @@ class Translator {
       v.colorspace = element->getActiveColorSpace();
       return v;
     }
-    const mx::ValuePtr value = element->getType() == type ? element->getValue() :
-                                                            mx::Value::createValueFromStrings(
-                                                                element->getValueString(), type);
+    /* Houdini's Bool toggles reach integer and float inputs (a switch's `which`) as true/false. */
+    const std::string &str = element->getValueString();
+    const bool boolString = type != "boolean" && (str == "true" || str == "false");
+    const mx::ValuePtr value = element->getType() == type && !boolString ?
+                                   element->getValue() :
+                                   mx::Value::createValueFromStrings(
+                                       boolString ? (str == "true" ? "1" : "0") : str, type);
     if (!value) {
       if (IsMatrix(v.kind) && !element->getValueString().empty()) {
         Warn("invalid " + type + " value \"" + element->getValueString() + "\" of " +

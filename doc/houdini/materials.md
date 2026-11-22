@@ -374,7 +374,8 @@ it into a Cycles shader graph.
   emitters are noisier than lights.
 - The OpenPBR coat is approximated: the base specular under the coat is roughened and reflects
   against the coat IOR as in the OpenPBR graph (untested), but the refraction keeps `specular_ior`,
-  and `coat_roughness_anisotropy` is ignored (the coat is isotropic). `specular_weight` also scales
+  and `coat_roughness_anisotropy` and `geometry_coat_tangent` are ignored, with a warning (the coat
+  is isotropic). `specular_weight` also scales
   the metal reflectance (exact at normal incidence only), `specular_roughness_anisotropy` is converted
   to the Principled anisotropy (exact up to 0.9), and transmission dispersion maps to the Principled
   dispersion (untested). An OpenPBR `transmission_depth` above 0 (or connected) on a closed

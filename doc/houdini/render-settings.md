@@ -445,10 +445,15 @@ Ambient Occlusion (`ao`), Position, Normal, UV, Roughness, Emit (`emission`) and
 (`background`) are their Cycles passes. Diffuse, Glossy and Transmission follow the Direct,
 Indirect and Color toggles like Blender's bake: Direct and Indirect give the light pass of either
 or both, with Color multiplied in (the Karma LPE of the same light paths, which includes the
-albedo), and Color alone the color pass. Not mapped: Blender's Combined light path toggles, and
-Shadow (the Shadow Catcher pass of a Bake Object that is a shadow catcher bakes the background and
-no shadows, and no data passes, in session 37). *Untested*: the menu's render vars are checked,
-of the bakes only Roughness.
+albedo), and Color alone the color pass. Shadow (`shadow_catcher`) is Blender's: the Shadow
+Catcher pass, with the Bake Object made a shadow catcher (the LOP authors
+`primvars:cycles:object:is_shadow_catcher` on it; other passes baked with it see a catcher too).
+White is unshadowed. Not mapped: Blender's Combined light path toggles. *Untested*: the menu's
+render vars are checked, of the bakes only Roughness and Shadow.
+
+Like Blender, bakes always render with a transparent background (film transparency is ignored).
+It changes only what the camera would see of the world: transparent surfaces of the Bake Object
+bake transparency, not the world behind them.
 
 Every render var is baked: the beauty gives a full bake (Blender's Combined), Diffuse Color or
 Glossy Color give albedo maps, Normal gives normals (see Normal Space), Emit, AO, Position, shader AOVs

@@ -81,8 +81,11 @@ Object *FindBakeObject(Scene *scene, const std::string &name, const int instance
     }
   }
   if (matches > 1) {
-    /* Once per name and instance (render pass syncs run one at a time). */
+    /* Once per name and instance. The mutex: render pass syncs and the output driver call this,
+     * and two render delegates hold different scene locks. */
+    static std::mutex mutex;
     static std::set<std::string> warned;
+    const std::lock_guard lock(mutex);
     if (warned.insert(name + " " + std::to_string(instance)).second) {
       TF_WARN("Bake prim %s instance %d: %d point instancers share the prototype, using %s",
               name.c_str(),
@@ -574,10 +577,13 @@ void SetBakeTarget(Scene *scene, const BakeSettings &bake)
 {
   Object *const target = FindBakeObject(scene, bake.object, bake.instance);
   if (!target && !bake.object.empty()) {
-    /* Once per setting (render pass syncs run one at a time): the instances of the prim, or the
-     * mesh prims of the same name elsewhere (a prototype path Hydra changed). */
+    /* Once per setting (the mutex: two render delegates hold different scene locks): the
+     * instances of the prim, or the mesh prims of the same name elsewhere (a prototype path Hydra
+     * changed). */
+    static std::mutex mutex;
     static std::string warned;
     const std::string key = bake.object + " " + std::to_string(bake.instance);
+    const std::lock_guard lock(mutex);
     if (warned != key) {
       warned = key;
       const std::string leaf = bake.object.substr(bake.object.rfind('/') + 1);

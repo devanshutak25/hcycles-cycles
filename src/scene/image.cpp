@@ -315,6 +315,13 @@ void ImageManager::conform_udim_tiles(ImageUDIM *udim, Progress &progress)
    * so decoding a tile makes the sets that already decided with it compressed decide again, until
    * all agree. Tiles are only ever decoded, never compressed again, so this ends. */
   const thread_scoped_lock udim_lock(udim_mutex);
+  /* Conformed only once the tiles are decoded (the early-out above does not lock) and their
+   * metadata is complete (loaded again when cancelled). */
+  const auto finish = [](ImageUDIM *set) {
+    set->conformed = std::all_of(set->tiles.begin(), set->tiles.end(), [](const auto &tile) {
+      return !static_cast<const ImageSingle *>(tile.second.image_texture)->need_metadata;
+    });
+  };
   vector<ImageUDIM *> queue = {udim};
   while (!queue.empty()) {
     ImageUDIM *current = queue.back();
@@ -322,7 +329,6 @@ void ImageManager::conform_udim_tiles(ImageUDIM *udim, Progress &progress)
     if (current->conformed) {
       continue;
     }
-    current->conformed = true;
 
     bool compressed = false;
     bool decoded = false;
@@ -333,6 +339,7 @@ void ImageManager::conform_udim_tiles(ImageUDIM *udim, Progress &progress)
       }
     }
     if (!compressed || !decoded) {
+      finish(current);
       continue;
     }
 
@@ -366,6 +373,7 @@ void ImageManager::conform_udim_tiles(ImageUDIM *udim, Progress &progress)
         }
       }
     }
+    finish(current);
   }
 }
 

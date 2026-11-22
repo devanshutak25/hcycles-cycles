@@ -161,6 +161,9 @@ bool CopyChangedSockets(HdCyclesSession *renderParam,
                         const Node &from,
                         const std::vector<const SocketType *> &sockets)
 {
+  /* Compared unlocked: only this thread writes the settings' sockets, except the sample subset
+   * and aa_samples, which the session thread sets to the same values on reset (a benign race,
+   * the next change compares again). */
   std::vector<const SocketType *> changed;
   for (const SocketType *socket : sockets) {
     /* Settings do not set node sockets (the scratch node has none). */
@@ -1715,6 +1718,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
           scratch->set_default_value(*socket);
         }
         else {
+          /* From the current value: one SetNodeValue cannot convert (an unknown menu item)
+           * leaves the socket unchanged, as before the scratch node. */
+          scratch->set_value(*socket, *node, *socket);
           SetNodeValue(scratch.get(), *socket, value);
         }
         CopyChangedSockets(_renderParam.get(), node, *scratch, {socket});
@@ -1977,7 +1983,8 @@ bool HdCyclesDelegate::UpdateSampling()
       }
       if (integrator->get_use_adaptive_sampling()) {
         /* The automatic min samples depend on the sample count, which the session sets on
-         * reset: set it here (and restart) so they are known now. */
+         * reset: set it here (and restart) so they are known now. Read unlocked, like
+         * CopyChangedSockets: the session thread writes the same count. */
         aaSamplesChanged = integrator->get_aa_samples() != session->params.samples;
         if (aaSamplesChanged) {
           /* Locked only to write: the lock stalls during scene updates and makes them redo. */

@@ -118,6 +118,9 @@ AOV_FOLDERS = [
         ("Debug", [
             ("aov_sample_count", "Sample Count",
              [("Debug Sample Count", "sample_count", "raw", "float")]),
+            # CPU only, like Blender's (milliseconds per pixel)
+            ("aov_render_time", "Render Time",
+             [("Debug Render Time", "render_time", "raw", "float")]),
         ]),
     ]),
     ("Light", [
@@ -145,6 +148,13 @@ AOV_FOLDERS = [
             ("aov_volume_direct", "Direct", [("VolumeDir", "volume_direct", "raw", "color3f")]),
             ("aov_volume_indirect", "Indirect",
              [("VolumeInd", "volume_indirect", "raw", "color3f")]),
+            # Blender's debug passes of volume path guiding and null scattering
+            ("aov_volume_scatter", "Scatter",
+             [("VolumeScatter", "volume_scatter", "raw", "float")]),
+            ("aov_volume_transmit", "Transmit",
+             [("VolumeTransmit", "volume_transmit", "raw", "float")]),
+            ("aov_volume_majorant", "Majorant",
+             [("VolumeMajorant", "volume_majorant", "raw", "float")]),
         ]),
         ("Other", [
             ("aov_emission", "Emission", [("Emit", "emission", "raw", "color3f")]),

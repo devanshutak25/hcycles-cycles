@@ -5,6 +5,7 @@
 #include "hydra/materialx.h"
 #include "hydra/material.h"
 #include "hydra/node_util.h"
+#include "hydra/util.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "util/colorspace.h"
@@ -3533,7 +3534,7 @@ class Translator {
       const auto dot = [&](const Val &a, const Val &b) {
         return VMath("dot_product", a, b, Const(0.0f), true);
       };
-      const std::string file = input("file").str;
+      const std::string file = ResolvePackagedFile(input("file").str);
       ShaderNode *emission = Create("emission");
       Link(input("color"), In(emission, "Color"));
       /* Cycles' profiles are in radiometric units, MDL's are normalized by their peak, so that

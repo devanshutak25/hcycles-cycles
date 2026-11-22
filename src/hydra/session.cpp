@@ -7,6 +7,7 @@
 #include "hydra/bake.h"
 #include "hydra/material.h"
 #include "hydra/render_buffer.h"
+#include "hydra/util.h"
 #include "scene/object.h"
 #include "scene/shader.h"
 // Have to include shader.h before background.h so that 'set_shader' uses the correct 'set'
@@ -767,6 +768,27 @@ void HdCyclesSession::SetCategories(const std::string &object, const VtArray<TfT
   if (it == _categories.end() ? !categories.empty() : it->second != categories) {
     _categories[object] = categories;
     _lightLinkingDirty = true;
+  }
+}
+
+void HdCyclesSession::SetKarmaDielectricPriority(const SdfPath &id, const bool used)
+{
+  if (used ? _karmaPriorityPrims.insert(id).second : _karmaPriorityPrims.erase(id) != 0) {
+    UpdateDielectricDefault();
+  }
+}
+
+void HdCyclesSession::SetDielectricDefaultAuthored(const bool authored)
+{
+  _dielectricDefaultAuthored = authored;
+  UpdateDielectricDefault();
+}
+
+void HdCyclesSession::UpdateDielectricDefault()
+{
+  if (!_dielectricDefaultAuthored) {
+    session->scene->integrator->set_dielectric_default_priority(
+        _karmaPriorityPrims.empty() ? 0 : KarmaDielectricPriority(0));
   }
 }
 

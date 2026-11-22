@@ -338,7 +338,7 @@ it into a Cycles shader graph.
   over them, and the surface shader's properties over those of the volume shader. The other
   properties have no per-material Cycles setting and are ignored with a warning: the sampling
   qualities, light sampling quality and diffuse/specular multipliers, the limits (Cycles' bounce
-  limits are global, see the render settings), uniform volume, LPE tag, MtlX image width and blur,
+  limits are global, see the render settings), uniform volume (Cycles finds homogeneous volumes itself), LPE tag, MtlX image width and blur,
   thin wall at refract limit, caustics and their roughness clamp, internal reflection, and the fake
   caustics settings. The Dielectric Priority sets the Volume Stack Priority (see
   [Nested dielectrics](#nested-dielectrics)).
@@ -480,6 +480,10 @@ it into a Cycles shader graph.
   the field name). The Extinction and Contribution Modifiers (Karma scales them
   after Modifier Start Level volume bounces) have no Cycles equivalent and are ignored with a
   warning.
+- **Karma Whitewater** (`kma_whitewater`, untested): the same Volume Coefficients of its
+  Absorption, Scattering and Anisotropy. Its reflection about the Gradient (Reflect Color and
+  Roughness) has no Cycles volume closure: it is dropped, with a warning unless Reflect Color is
+  black, so lit whitewater lacks its highlights.
 - Matrix nodes (untested): `matrix33` and `matrix44` values and `constant`s, `transformmatrix` (all four
   signatures, row vector times matrix as in MaterialX), `creatematrix`, `invertmatrix`, `determinant`,
   `transpose`, `add` and `subtract` (also with a float added to every element), `multiply` (matrix product),

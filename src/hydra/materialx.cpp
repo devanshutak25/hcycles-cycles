@@ -3531,7 +3531,7 @@ class Translator {
     if (category == "volume") {
       return AddClosures(input("vdf"), input("edf"));
     }
-    if (category == "kma_volume") {
+    if (category == "kma_volume" || category == "kma_whitewater") {
       /* Karma Volume: anisotropic_vdf and uniform_edf in one, coefficients per unit length as
        * Cycles' Volume Coefficients. Secondary Mix blends a second Henyey-Greenstein phase
        * linearly: two closures of the same coefficients, mixed. */
@@ -3543,6 +3543,17 @@ class Translator {
         Link(anisotropy, In(volume, "Anisotropy"));
         return Of(Out(volume, "Volume"), Kind::Closure);
       };
+      /* Karma Whitewater: the same volume, without emission, plus a microfacet reflection about
+       * `gradient` that Cycles volumes have no closure for. */
+      if (category == "kma_whitewater") {
+        const Val reflect = input("reflectcolor");
+        if (!reflect.isConstant() || reflect.c.x != 0.0f || reflect.c.y != 0.0f ||
+            reflect.c.z != 0.0f)
+        {
+          Warn("kma_whitewater reflection is not supported: ignored");
+        }
+        return vdf(input("anisotropy"));
+      }
       const Val extinction = input("extinctionmodifier"), contribution = input(
                                                                "contributionmodifier");
       if (!extinction.isConstant() || extinction.c.x != 0.0f || !contribution.isConstant() ||
@@ -4374,6 +4385,15 @@ const char *const kKarmaDefinitions = R"(<?xml version="1.0"?>
     <input name="extinctionmodifier" type="float" value="0" />
     <input name="contributionmodifier" type="float" value="1" />
     <input name="modifierstartlevel" type="integer" value="1" />
+    <output name="out" type="volumeshader" />
+  </nodedef>
+  <nodedef name="kma_whitewater" node="kma_whitewater" nodegroup="karma">
+    <input name="absorption" type="color3" value="0, 0, 0" />
+    <input name="scattering" type="color3" value="1, 1, 1" />
+    <input name="anisotropy" type="float" value="0" />
+    <input name="reflectcolor" type="color3" value="1, 1, 1" />
+    <input name="reflectroughness" type="float" value="0" />
+    <input name="gradient" type="vector3" value="0, 0, 0" />
     <output name="out" type="volumeshader" />
   </nodedef>
   <nodedef name="kma_tangentrotate" node="kma_tangentrotate" nodegroup="karma">

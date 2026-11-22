@@ -4179,21 +4179,30 @@ class Translator {
   template<typename InputFn> Val GltfPbr(const InputFn &input)
   {
     Principled p;
-    p.baseColor = input("base_color");
     p.metallic = input("metallic");
     p.roughness = input("roughness");
     p.ior = input("ior");
     p.transmissionWeight = input("transmission");
+    /* Houdini's graph tints the transmission by base_color at every interface (dielectric_bsdf),
+     * Cycles by the square root of its base color: square it, as for OpenPBR. */
+    p.baseColor = BaseColor(input("base_color"),
+                            Const(0.0f),
+                            Val(),
+                            p.transmissionWeight,
+                            input("base_color"),
+                            Const(0.0f),
+                            Const(0.0f));
     /* KHR_materials_volume: Beer's attenuation inside a closed transmissive surface. A thickness
      * of 0 is thin walled and an attenuation distance of 0 (unset) is infinite: no volume.
      * Houdini's graph builds this volume but leaves it unconnected, so Karma renders none. */
     const Val thickness = input("thickness"), distance = input("attenuation_distance");
+    const Val attenuation = input("attenuation_color");
+    /* A white attenuation (the default) absorbs nothing: no volume. */
     if (interiorVolume && !IsZero(p.transmissionWeight) &&
         !(thickness.isConstant() && thickness.c.x <= 0.0f) &&
-        !(distance.isConstant() && distance.c.x <= 0.0f))
+        !(distance.isConstant() && distance.c.x <= 0.0f) && !IsWhite(attenuation))
     {
-      InteriorVolume(
-          input("attenuation_color"), distance, Const(0.0f, 0.0f, 0.0f), Const(0.0f));
+      InteriorVolume(attenuation, distance, Const(0.0f, 0.0f, 0.0f), Const(0.0f));
     }
     p.specularLevel = Math("multiply", input("specular"), Const(0.5f));
     p.specularTint = input("specular_color");

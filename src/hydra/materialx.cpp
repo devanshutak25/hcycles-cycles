@@ -3888,6 +3888,11 @@ class Translator {
                             depth,
                             interior);
     const Val coatWeight = input("coat_weight");
+    if (!IsZero(coatWeight) && !IsZero(input("coat_roughness_anisotropy"))) {
+      Warn(
+          "coat_roughness_anisotropy is not supported: the coat is isotropic "
+          "(geometry_coat_tangent is ignored)");
+    }
     if (!IsZero(coatWeight)) {
       /* Darkening of the base under the coat by internal reflections, as in the OpenPBR node
        * graph: (1 - Kcoat) / (1 - Ebase * Kcoat), which the Principled BSDF does not have. */

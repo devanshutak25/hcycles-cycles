@@ -54,6 +54,12 @@ static Device *find_best_device(Device *device,
     if ((sub_device->info.denoisers & type) == 0) {
       return;
     }
+#ifdef WITH_DLSS
+    /* hdCycles: the DLSS bit is only a candidate (device/cuda/device.cpp), check it (cached). */
+    if (type == DENOISER_DLSS && !DLSSDenoiser::is_device_supported(sub_device->info)) {
+      return;
+    }
+#endif
 
     if (!best_device) {
       best_device = sub_device;

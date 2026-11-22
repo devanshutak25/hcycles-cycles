@@ -447,7 +447,10 @@ ccl_device_inline void film_write_emission_or_background_pass(
       }
       else {
         /* Wherever the background pass gets the world (also behind shadow catchers), so CL
-         * composites with the shadow catcher like the background pass does. */
+         * composites with the shadow catcher like the background pass does. The background
+         * behind a catcher (PATH_RAY_SHADOW_CATCHER_BACKGROUND, intersect_closest.h) is shaded
+         * by the split path at the camera hit, before any scatter sets PATH_RAY_ANY_PASS, so it
+         * takes this branch like the background pass. */
         film_write_pass_spectrum(buffer + kernel_data.film.pass_visible_lights, contribution);
       }
     }

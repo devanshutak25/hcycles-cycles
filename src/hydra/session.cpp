@@ -457,9 +457,13 @@ void HdCyclesSession::CullObjects(Scene *scene)
   const bool sceneDistance = supported && _dicing.useDistanceCull &&
                              _dicing.distanceCullMargin != 0.0f;
   if (sceneCamera) {
-    /* worldtondc of this camera (Blender's init_object). Called once the reset is decided: it
-     * clears the camera's modified flags. */
+    /* worldtondc of this camera (Blender's init_object). The update clears the camera's modified
+     * flags, which Scene::update needs to upload the camera: tag it again. */
+    const bool cameraModified = scene->camera->is_modified();
     scene->camera->update(scene);
+    if (cameraModified) {
+      scene->camera->tag_modified();
+    }
   }
 
   /* Bounds are computed at the device update, after this: compute them once per geometry. */

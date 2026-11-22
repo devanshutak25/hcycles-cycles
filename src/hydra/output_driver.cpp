@@ -41,6 +41,8 @@ const TfToken kHitDist("ray:hitdist");
 // Karma's ID render vars: the ID AOVs hold the ID + 1, 0 for the background
 const TfToken kKarmaPrimId("ray:primid");
 const TfToken kKarmaObjectId("ray:objectid");
+// Karma's element: the polygon index like ray:primid (its AOV), but 0 for curves and background
+const TfToken kKarmaElement("ray:element");
 
 /* Cycles starts camera rays on the near clip plane (kernel/camera/camera.h), so its Ray Length
  * is from there, Karma's ray:hitdist from the camera: add the distance to the near plane along
@@ -137,6 +139,11 @@ void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBindin
      * -1 for the background, as integer buffers get it (IdConversion). */
     for (size_t i = 0; i < num_pixels * channels; ++i) {
       data[i] = std::round(data[i]) - 1.0f;
+    }
+  }
+  else if (HdCyclesSession::GetAovSourceName(aovBinding) == kKarmaElement) {
+    for (size_t i = 0; i < num_pixels * channels; ++i) {
+      data[i] = std::max(std::round(data[i]) - 1.0f, 0.0f);
     }
   }
   else if (HdCyclesSession::GetAovSourceName(aovBinding) == kHitDist) {
@@ -387,7 +394,8 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
           convert_units(aovBinding, tile, pixels.data(), tile.size.x * tile.size.y, channels);
           // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)
           const bool isId = format == HdFormatInt32 &&
-                            HdCyclesSession::GetAovSourceName(aovBinding) != kPixelSamples;
+                            HdCyclesSession::GetAovSourceName(aovBinding) != kPixelSamples &&
+                            HdCyclesSession::GetAovSourceName(aovBinding) != kKarmaElement;
           if (!isId) {
             bakeNormals(aovBinding, pixels.data(), channels);
             bakeMargin(aovBinding, pixels.data(), channels);

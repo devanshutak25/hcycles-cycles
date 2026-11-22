@@ -275,8 +275,11 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
       /* shortcut: all instances are normalized by the area of the first one (the shader is
        * shared), give scaled instances shaders of their own if needed. Curves and points are not
        * normalized. */
-      const float area = WorldArea(
-          geom, instances.empty() ? transform_identity() : instances[0]->get_tfm());
+      /* A static BVH (final renders) moved the positions to world space. */
+      const float area = WorldArea(geom,
+                                   instances.empty() || geom->transform_applied ?
+                                       transform_identity() :
+                                       instances[0]->get_tfm());
       if (area > 0.0f) {
         strength /= area;
       }

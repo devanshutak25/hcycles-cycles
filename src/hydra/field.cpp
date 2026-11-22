@@ -182,6 +182,8 @@ void HdCyclesField::Sync(HdSceneDelegate *sceneDelegate,
     if (filename.empty()) {
       filename = assetPath.GetAssetPath();
     }
+    /* A VDB or Houdini volume file inside a USDZ package. */
+    filename = ResolvePackagedFile(filename);
 
     TfToken fieldName;
     if (auto ds = schema.GetFieldName()) {

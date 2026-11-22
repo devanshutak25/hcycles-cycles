@@ -96,6 +96,12 @@ SESSION_SETTINGS = {
     "cycles:use_spatial_splits": {"type": "boolean", "default": False},
     "cycles:use_compact_bvh": {"type": "boolean", "default": True},
     "cycles:curve_subdivisions": {"type": "int", "default": 3},
+    # Blender's Simplify toggle and Texture Resolution (viewport, final renders)
+    "cycles:use_simplify": {"type": "boolean", "default": False},
+    "cycles:texture_resolution": {"type": "float", "default": 1.0},
+    "cycles:texture_resolution_render": {"type": "float", "default": 1.0},
+    "cycles:bvh_time_steps": {"type": "int", "default": 0},
+    "cycles:use_curves_bvh": {"type": "boolean", "default": True},
     # Blender's Subdivision panel, for objects with Adaptive Subdivision
     "cycles:dicing_rate": {"type": "float", "default": 1.0},
     "cycles:preview_dicing_rate": {"type": "float", "default": 8.0},
@@ -546,9 +552,22 @@ LAYOUT = [
           tags=PRIM_PATH_TAGS),
     ]),
     P("Simplify", [
+        S("cycles:use_simplify", "Simplify",
+          "Enable the Texture Resolution settings, like Blender's Simplify. Changing it restarts "
+          "the render.",
+          viewport=True),
+        S("cycles:texture_resolution_render", "Texture Resolution Render",
+          "Scale factor for the resolution of image textures in final renders, with Simplify. "
+          "Changing it restarts the render.",
+          range=(0.00001, 1, True, True), disablewhen="{ cycles:use_simplify == 0 }"),
+        S("cycles:texture_resolution", "Viewport",
+          "Scale factor for the resolution of image textures in the viewport, with Simplify. "
+          "Changing it restarts the render.",
+          range=(0.00001, 1, True, True), viewport=True,
+          disablewhen="{ cycles:use_simplify == 0 }"),
         S("cycles:texture_limit", "Texture Size Limit",
-          "Limit the size of image textures, for less memory use. Changing it restarts the "
-          "render.",
+          "Limit the size of image textures, for less memory use, also without Simplify (unlike "
+          "Blender). Changing it restarts the render.",
           viewport=True),
     ]),
     P("Motion Blur", [
@@ -648,6 +667,14 @@ LAYOUT = [
             S("cycles:use_compact_bvh", "Use Compact BVH",
               "Use a compact BVH structure: uses less memory but renders slower. CPU only "
               "(Embree; Blender turns it off). Changing it restarts the render."),
+            S("cycles:bvh_time_steps", "BVH Time Steps",
+              "Split BVH primitives by this number of time steps to speed up render time in cost "
+              "of memory, with motion blur. GPU only (Cycles' own BVH, not Embree). Changing it "
+              "restarts the render.",
+              range=(0, 16, True, True)),
+            S("cycles:use_curves_bvh", "Use Curves BVH",
+              "Use special type BVH optimized for curves (uses more memory but renders faster). "
+              "GPU only (Cycles' own BVH, not Embree). Changing it restarts the render."),
         ], open=True),
         P("Texture Cache", [
             S("cycles:use_texture_cache", "Texture Cache",

@@ -78,6 +78,8 @@ class ImageHandle {
   void clear();
 
   bool empty() const;
+  /* Number of handles of the image, this one included. */
+  int num_users() const;
   int num_tiles() const;
 
   ImageMetaData metadata(Progress &progress);

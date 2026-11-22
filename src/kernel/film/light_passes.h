@@ -445,8 +445,9 @@ ccl_device_inline void film_write_emission_or_background_pass(
       if (visible_light == FILM_VISIBLE_LIGHT_INSTEAD) {
         pass_offset = kernel_data.film.pass_visible_lights;
       }
-      else if (!(path_flag & PATH_RAY_SHADOW_CATCHER_BACKGROUND)) {
-        /* Not the background filled in behind a shadow catcher, which the camera does not see. */
+      else {
+        /* Wherever the background pass gets the world (also behind shadow catchers), so CL
+         * composites with the shadow catcher like the background pass does. */
         film_write_pass_spectrum(buffer + kernel_data.film.pass_visible_lights, contribution);
       }
     }

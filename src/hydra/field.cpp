@@ -15,6 +15,11 @@
 #  include "hydra/session.h"
 #  include "scene/image_vdb.h"
 #  include "scene/scene.h"
+#  include "util/openvdb.h"
+
+#  include <openvdb/tools/GridTransformer.h>
+
+#  include <cmath>
 #endif
 
 #include <pxr/imaging/hd/sceneDelegate.h>
@@ -24,6 +29,40 @@
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 #ifdef WITH_OPENVDB
+namespace {
+
+/* Blender's Simplify Volume Resolution (BKE volume.cc create_grid_with_changed_resolution):
+ * resample by a factor with a box filter, then keep the old index to object transform scaled by
+ * the factor and moved by half a new voxel. */
+struct ResampleGridOp {
+  float factor;
+  openvdb::GridBase::ConstPtr result;
+
+  template<typename GridType, typename FloatDataType, const int channels>
+  bool operator()(const typename GridType::ConstPtr &grid)
+  {
+    /* shortcut: RGBA grids keep full resolution (Houdini and OpenVDB files give float and vector
+     * fields), resample them too if a client sends them. */
+    if constexpr (channels == 4) {
+      return false;
+    }
+    else {
+      openvdb::Mat4R xform;
+      xform.setToScale(openvdb::Vec3R(factor));
+      const openvdb::tools::GridTransformer transformer{xform};
+      typename GridType::Ptr newGrid = grid->copyWithNewTree();
+      transformer.transformGrid<openvdb::tools::BoxSampler>(*grid, *newGrid);
+      newGrid->transform() = grid->transform();
+      newGrid->transform().preScale(1.0 / factor);
+      newGrid->transform().postTranslate(-newGrid->voxelSize() / 2.0);
+      result = newGrid;
+      return true;
+    }
+  }
+};
+
+}  // namespace
+
 class HdCyclesVolumeLoader : public VDBImageLoader {
  public:
   HdCyclesVolumeLoader(const std::string &filePath,
@@ -31,7 +70,8 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
                        const bool houdiniField,
                        const int fieldIndex,
                        const float clipping,
-                       const int precision)
+                       const int precision,
+                       const float resolution)
       : VDBImageLoader(gridName, clipping)
   {
 #  ifdef WITH_NANOVDB
@@ -39,6 +79,37 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
 #  else
     (void)precision;
 #  endif
+    Load(filePath, gridName, houdiniField, fieldIndex);
+    /* Blender's level: a power of two, 0.6 halves the resolution like 0.5 (BKE volume.cc
+     * BKE_volume_simplify_level, 16 for 0). */
+    const int level = resolution > 0.0f ? int(std::ceil(-std::log2(resolution))) : 16;
+    if (grid && level > 0) {
+      grid = openvdb_convert_to_known_type(grid);
+      ResampleGridOp op{1.0f / float(1 << std::min(level, 16)), nullptr};
+      if (grid && openvdb_grid_type_operation(grid, op)) {
+        grid = op.result;
+      }
+    }
+  }
+
+  /* The same grid (Houdini's cached volumes) with another clipping or precision is another
+   * image. */
+  bool equals(const ImageLoader &other) const override
+  {
+    const HdCyclesVolumeLoader &loader = static_cast<const HdCyclesVolumeLoader &>(other);
+    return VDBImageLoader::equals(other) && clipping == loader.clipping
+#  ifdef WITH_NANOVDB
+           && precision == loader.precision
+#  endif
+        ;
+  }
+
+ private:
+  void Load(const std::string &filePath,
+            const std::string &gridName,
+            const bool houdiniField,
+            const int fieldIndex)
+  {
     /* Disable delay loading and file copying, this has poor performance on network drives. */
     const bool delay_load = false;
 #  ifdef WITH_HOUDINI_VOLUMES
@@ -74,18 +145,6 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
     catch (...) {
       LOG_ERROR << "Error loading OpenVDB file: Unknown error";
     }
-  }
-
-  /* The same grid (Houdini's cached volumes) with another clipping or precision is another
-   * image. */
-  bool equals(const ImageLoader &other) const override
-  {
-    const HdCyclesVolumeLoader &loader = static_cast<const HdCyclesVolumeLoader &>(other);
-    return VDBImageLoader::equals(other) && clipping == loader.clipping
-#  ifdef WITH_NANOVDB
-           && precision == loader.precision
-#  endif
-        ;
   }
 };
 #endif
@@ -148,7 +207,10 @@ void HdCyclesField::Sync(HdSceneDelegate *sceneDelegate,
   *dirtyBits = DirtyBits::Clean;
 }
 
-ImageHandle HdCyclesField::GetImageHandle(Scene *scene, const float clipping, const int precision)
+ImageHandle HdCyclesField::GetImageHandle(Scene *scene,
+                                          const float clipping,
+                                          const int precision,
+                                          const float resolution)
 {
 #ifdef WITH_OPENVDB
   if (_filename.empty()) {
@@ -157,7 +219,7 @@ ImageHandle HdCyclesField::GetImageHandle(Scene *scene, const float clipping, co
   /* Drop the images of other settings that only this cache still holds: volumes release their
    * old images before they ask for new ones (HdCyclesVolume::Populate), so each Clipping value
    * tried does not keep an image loaded. */
-  const std::pair<float, int> key(clipping, precision);
+  const std::tuple<float, int, float> key(clipping, precision, resolution);
   for (auto it = _handles.begin(); it != _handles.end();) {
     it = (it->first != key && it->second.num_users() <= 1) ? _handles.erase(it) : std::next(it);
   }
@@ -167,7 +229,7 @@ ImageHandle HdCyclesField::GetImageHandle(Scene *scene, const float clipping, co
     params.frame = 0.0f;
     handle = scene->image_manager->add_image(
         make_unique<HdCyclesVolumeLoader>(
-            _filename, _gridName, _houdiniField, _fieldIndex, clipping, precision),
+            _filename, _gridName, _houdiniField, _fieldIndex, clipping, precision, resolution),
         params,
         false);
   }
@@ -176,6 +238,7 @@ ImageHandle HdCyclesField::GetImageHandle(Scene *scene, const float clipping, co
   (void)scene;
   (void)clipping;
   (void)precision;
+  (void)resolution;
   return ImageHandle();
 #endif
 }

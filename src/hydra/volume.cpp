@@ -83,9 +83,16 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
   const std::string precisionName = GetMenuSetting(
       GetObjectSetting(primvars, "volume_precision"));
   const int precision = precisionName == "full" ? 32 : precisionName == "variable" ? 0 : 16;
-  const bool gridsChanged = clipping != _clipping || precision != _precision;
+  /* Blender's Simplify Volume Resolution: viewport only (BKE_volume_simplify_level). */
+  const HdCyclesSession::DicingSettings &simplify = _session->GetDicing();
+  const float resolution = simplify.simplify && _session->IsViewport() ?
+                               simplify.previewVolumeResolution :
+                               1.0f;
+  const bool gridsChanged = clipping != _clipping || precision != _precision ||
+                            resolution != _resolution;
   _clipping = clipping;
   _precision = precision;
+  _resolution = resolution;
 
   if ((dirtyBits & HdChangeTracker::DirtyVolumeField) || motionChanged || gridsChanged) {
     HdVolumeFieldBindingSchema bindings = HdVolumeFieldBindingSchema::GetFromParent(
@@ -145,13 +152,14 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
           Attribute *const attr = (std != ATTR_STD_NONE) ?
                                       _geom->attributes.add(std) :
                                       _geom->attributes.add(name, TypeFloat, ATTR_ELEMENT_VOXEL);
-          attr->data_voxel_for_write() = openvdbAsset->GetImageHandle(scene, clipping, precision);
+          attr->data_voxel_for_write() = openvdbAsset->GetImageHandle(
+              scene, clipping, precision, resolution);
           anyLoaded = true;
         }
         /* Shaders can also read a velocity field by its own name. */
         if (name != authored && _geom->need_attribute(scene, authored)) {
           _geom->attributes.add(authored, TypeFloat, ATTR_ELEMENT_VOXEL)->data_voxel_for_write() =
-              openvdbAsset->GetImageHandle(scene, clipping, precision);
+              openvdbAsset->GetImageHandle(scene, clipping, precision, resolution);
           anyLoaded = true;
         }
         if (!boundsField || std == ATTR_STD_VOLUME_DENSITY) {
@@ -168,7 +176,8 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
       Attribute *const attr = (std != ATTR_STD_NONE) ?
                                   _geom->attributes.add(std) :
                                   _geom->attributes.add(boundsName, TypeFloat, ATTR_ELEMENT_VOXEL);
-      attr->data_voxel_for_write() = boundsField->GetImageHandle(scene, clipping, precision);
+      attr->data_voxel_for_write() = boundsField->GetImageHandle(
+          scene, clipping, precision, resolution);
     }
 
     _geom->merge_grids(scene);

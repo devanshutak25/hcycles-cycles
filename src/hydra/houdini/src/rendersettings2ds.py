@@ -113,6 +113,8 @@ SESSION_SETTINGS = {
     # Blender's Simplify Max Subdivision (viewport, final renders)
     "cycles:simplify_subdivision": {"type": "int", "default": 6},
     "cycles:simplify_subdivision_render": {"type": "int", "default": 6},
+    # Blender's Simplify Volume Resolution (viewport only)
+    "cycles:volume_resolution": {"type": "float", "default": 1.0},
     "cycles:bvh_time_steps": {"type": "int", "default": 0},
     "cycles:use_curves_bvh": {"type": "boolean", "default": True},
     # Blender's Subdivision panel, for objects with Adaptive Subdivision
@@ -580,7 +582,8 @@ LAYOUT = [
     ]),
     P("Simplify", [
         S("cycles:use_simplify", "Simplify",
-          "Enable the Max Subdivision and Texture Resolution settings, like Blender's Simplify. "
+          "Enable the Max Subdivision, Texture Resolution and Volume Resolution settings, like "
+          "Blender's Simplify. "
           "Changing it restarts the render.",
           viewport=True),
         S("cycles:simplify_subdivision_render", "Max Subdivision Render",
@@ -601,6 +604,12 @@ LAYOUT = [
           "Scale factor for the resolution of image textures in the viewport, with Simplify. "
           "Changing it restarts the render.",
           range=(0.00001, 1, True, True), viewport=True,
+          disablewhen="{ cycles:use_simplify == 0 }"),
+        S("cycles:volume_resolution", "Volume Resolution",
+          "Resolution of volumes in the viewport, with Simplify: the voxel grids are resampled to "
+          "half, a quarter, ... of their resolution (the power of two at or below the value). "
+          "Final renders keep full resolution, like Blender's. Changing it restarts the render.",
+          range=(0, 1, True, True), viewport=True,
           disablewhen="{ cycles:use_simplify == 0 }"),
         S("cycles:texture_limit", "Texture Size Limit",
           "Limit the size of image textures, for less memory use, also without Simplify (unlike "

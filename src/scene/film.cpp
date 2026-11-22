@@ -184,6 +184,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
   kfilm->pass_transmission_color = PASS_UNUSED;
   kfilm->pass_background = PASS_UNUSED;
   kfilm->pass_emission = PASS_UNUSED;
+  kfilm->pass_visible_lights = PASS_UNUSED;
   kfilm->pass_ao = PASS_UNUSED;
   kfilm->pass_diffuse_direct = PASS_UNUSED;
   kfilm->pass_diffuse_indirect = PASS_UNUSED;
@@ -320,6 +321,9 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
         break;
       case PASS_BACKGROUND:
         kfilm->pass_background = kfilm->pass_stride;
+        break;
+      case PASS_VISIBLE_LIGHTS:
+        kfilm->pass_visible_lights = kfilm->pass_stride;
         break;
       case PASS_AO:
         kfilm->pass_ao = kfilm->pass_stride;

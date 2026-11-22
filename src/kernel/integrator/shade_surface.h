@@ -155,8 +155,13 @@ ccl_device_forceinline void integrate_surface_emission(KernelGlobals kg,
       kg, state, path_visibility, path_flag, sd);
 
   guiding_record_surface_emission(kg, state, L, mis_weight);
-  film_write_surface_emission(
-      kg, state, L, mis_weight, render_buffer, object_lightgroup(kg, sd->object));
+  film_write_surface_emission(kg,
+                              state,
+                              L,
+                              mis_weight,
+                              render_buffer,
+                              object_lightgroup(kg, sd->object),
+                              (sd->object_flag & SD_OBJECT_GEOMETRY_LIGHT) != 0);
 }
 
 ccl_device int integrate_surface_ray_portal(KernelGlobals kg,

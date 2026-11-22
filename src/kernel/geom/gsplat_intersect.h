@@ -133,9 +133,9 @@ ccl_device_forceinline bool gsplat_intersect_test(KernelGlobals kg,
 
   /* Calculate intersection point. */
   const float3 x = ray_P + t * ray_D;
-  const float3 x_minus_mu = x - mu;
 
 #    if 0
+  const float3 x_minus_mu = x - mu;
   /* Naive implementation calculating covariance matrix. [3dgrt2024] Eq. (2).
    * Note that for the particle response evaluation we actually need an inverse of the covariance
    * matrix.
@@ -156,11 +156,13 @@ ccl_device_forceinline bool gsplat_intersect_test(KernelGlobals kg,
   const float3x3 Sigma_inv = R * float3x3_scale(1.0f / (params.scale * params.scale)) * R_T;
   const float e = dot(x_minus_mu, Sigma_inv * x_minus_mu);
 #    else
-  /* Combination of [3dgrt2024] Eq. (8). and [ptir-gs] Eq. (1), applied to the (x - mu) instead
-   * of the (P - mu). it might be obvious, but it was [ptir-gs] that inspired to look into this
-   * equation. */
-  const float3 e_o_g = S_inv_x_R_T * x_minus_mu;
-  const float e = dot(e_o_g, e_o_g);
+  /* Combination of [3dgrt2024] Eq. (8). and [ptir-gs] Eq. (1): the squared distance from the
+   * Gaussian center to the ray line in Gaussian space. Not S_inv * (x - mu), which loses all
+   * precision for near-2D splats (a scale of ~1e-9): the world space rounding of x (~1e-7) is
+   * divided by the scale. The direction is normalized before the cross product to avoid an
+   * overflow. */
+  const float3 c = cross(o_g, d_g * (1.0f / len(d_g)));
+  const float e = dot(c, c);
 #    endif
 
   /* Particle response.

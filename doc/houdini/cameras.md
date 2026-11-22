@@ -47,6 +47,19 @@ updates a running render. See Blender's manual for writing OSL camera shaders. B
 far distance along each ray from its position, replacing the camera's clipping range for that ray
 (for example to look through a wall). Leave it at (0, 0, 0) to use the clipping range. *Untested.*
 
+**Karma lens shaders:** a camera with Karma's Use Lens Shader on (Camera LOP, Karma tab) renders
+through a shipped OSL camera, unless it has a Cycles custom lens or panorama. CPU and OptiX only:
+other devices render the camera's projection with a warning.
+- Karma Physical Lens (`kma_physicallens`, as Lens Material or Lens Shader VOP): OpenCV distortion,
+  curvature, tilt, shift, tint, exposure and vignetting (`hdcycles_physical_lens.osl`).
+- Karma Room Lens (`kma_roomlens` Lens Shader VOP, `hdcycles_room_lens.osl`): the packed room map
+  that Karma Room Map reads, in Bake Box mode (the 5 walls of the box in a 3 x 3 grid, seen from
+  the camera with each ray starting at the box) and Bake Slice mode (4 depth ranges in the corner
+  tiles), with each ray clipped like Karma's (the clip range output above). Matches Karma CPU
+  tile by tile.
+- Karma UV Lens (`kma_uvlens`) renders a UV unwrap, which an OSL camera cannot: bake with the
+  Karma Texture Baker settings or the Bake render settings instead (a warning says so).
+
 Panoramic cameras look down the camera's -Z axis like any USD camera; an equirectangular camera
 sees all around it (render it at a 2:1 resolution). The fisheye types use the camera's aperture as
 the sensor size, so a 36 x 24 aperture behaves like Blender's default sensor. Houdini's own camera

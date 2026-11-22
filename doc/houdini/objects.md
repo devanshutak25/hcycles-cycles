@@ -235,7 +235,9 @@ Points render as spheres with the radius `widths / 2`. All primvar interpolation
 Gaussian Splats SOP or a PLY file) render as Cycles Gaussian splats: `positions`, `orientations`,
 `scales` and `opacities` (float or half) and the spherical harmonics coefficients
 (`radiance:sphericalHarmonicsCoefficients`, degree 0 to 3; higher degrees are cut at 3). Without
-coefficients a splat is mid grey (USD's DC signal of 0.5). Cycles stores the degree 1 to 3
+coefficients a splat has its `displayColor` (the Bake Gaussian Splats SOP writes only that unless
+Compute SPH Coefficients is on), in scene linear like Karma reads it, else it is mid grey (USD's DC
+signal of 0.5). Cycles stores the degree 1 to 3
 coefficients in 8 bits, clamped to [-1, 1]. Splats without a material use Cycles' default splat
 shader (the splat's view-dependent radiance as emission); a bound material replaces it.
 

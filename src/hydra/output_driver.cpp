@@ -346,8 +346,8 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       }
 
       const size_t channels = HdGetComponentCount(format);
-      /* Karma's motion vectors read the 4 floats of the motion pass: never fewer, the pass
-       * accessor writes 4 per pixel. */
+      /* Karma's motion vectors read all 4 floats of the motion pass: with 3, the pass accessor
+       * writes x, y and the next frame's x, not the vector the conversion needs. */
       const bool motionVector = HdCyclesSession::GetAovSourceName(aovBinding) == kMotionVector;
       const size_t readChannels = motionVector ? 4 : channels;
       // Avoid extra copy by mapping render buffer directly when dimensions/format match the tile

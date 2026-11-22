@@ -167,10 +167,14 @@ AOV_FOLDERS = [
              [("directglossyreflection", "C<RG>L", "lpe", "color3f")]),
             ("aov_lpe_indirectglossyreflection", "Indirect",
              [("indirectglossyreflection", "C<RG>.+L", "lpe", "color3f")]),
+            ("aov_lpe_albedoglossyreflection", "Albedo",
+             [("albedoglossyreflection", "C<RG>A", "lpe", "color3f")]),
         ]),
         ("Glossy Transmission", [
             ("aov_lpe_glossytransmission", "Combined",
              [("glossytransmission", "C<TG>.*L", "lpe", "color3f")]),
+            ("aov_lpe_albedoglossytransmission", "Albedo",
+             [("albedoglossytransmission", "C<TG>A", "lpe", "color3f")]),
         ]),
         ("Volume", [
             ("aov_lpe_combinedvolume", "Combined", [("combinedvolume", "CV.*L", "lpe", "color3f")]),

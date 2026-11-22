@@ -76,6 +76,13 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _lightLinkingDirty = true;
   }
 
+  // Nested dielectrics: whether a prim (an rprim or a material) uses a Karma Dielectric Priority.
+  // While any prim does, dielectrics without a priority take Karma's default 0, the highest
+  // priority, as in Karma, unless the cycles:integrator:dielectric_default_priority render setting
+  // is authored. Called with the scene locked.
+  void SetKarmaDielectricPriority(const PXR_NS::SdfPath &id, bool used);
+  void SetDielectricDefaultAuthored(bool authored);
+
   double GetStageMetersPerUnit() const
   {
     return _stageMetersPerUnit;
@@ -439,6 +446,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::unordered_map<std::string, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> _lightLinks;
   std::unordered_map<std::string, PXR_NS::VtArray<PXR_NS::TfToken>> _categories;
   bool _lightLinkingDirty = false;
+  void UpdateDielectricDefault();
+  std::set<PXR_NS::SdfPath> _karmaPriorityPrims;
+  bool _dielectricDefaultAuthored = false;
   std::map<CCL_NS::Light *, WorldMaterial> _worldMaterials;
   void SetLightShader(CCL_NS::Light *light, CCL_NS::Shader *shader);
   CCL_NS::Shader *GetWorldShader(CCL_NS::Light *light) const;

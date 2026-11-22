@@ -86,15 +86,14 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   // Per instance when the instancer has per-instance ray visibility settings, else empty
   std::vector<unsigned int> _instanceVisibility;
   bool _renderTagVisible = true;
-  const HdCyclesSession *_session = nullptr;
+  HdCyclesSession *_session = nullptr;
 
  private:
   void Initialize(PXR_NS::HdRenderParam *renderParam);
 
   void InitializeInstance(const int index);
   void SetPrimIdAttribute(CCL_NS::Object *instance) const;
-  void UpdateObjectSettings(CCL_NS::Scene *scene,
-                            const PXR_NS::HdContainerDataSourceHandle &primDs);
+  void UpdateObjectSettings(const PXR_NS::HdContainerDataSourceHandle &primDs);
   void SetInstancePrimvars(CCL_NS::Scene *scene,
                            const PXR_NS::HdContainerDataSourceHandle &primDs,
                            const std::vector<HdCyclesInstancer::Primvar> &primvars);

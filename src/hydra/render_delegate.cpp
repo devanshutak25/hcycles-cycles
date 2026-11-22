@@ -1432,6 +1432,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
           _renderParam->SetFilmExposure(scene->film->get_exposure());
         }
 
+        /* Karma priorities set the scene default when it is not authored (or no longer is). */
+        if (node == scene->integrator && socketName == "dielectric_default_priority") {
+          _renderParam->SetDielectricDefaultAuthored(!value.IsEmpty());
+        }
+
         /* The session overwrites the integrator sample subset with its own on every reset. */
         if (node == scene->integrator &&
             (socketName == "use_sample_subset" || socketName == "sample_subset_offset" ||

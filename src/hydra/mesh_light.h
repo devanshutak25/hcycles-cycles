@@ -10,6 +10,8 @@
 
 #include <pxr/usd/sdf/path.h>
 
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace CCL_NS {
@@ -79,6 +81,8 @@ class HdCyclesGeometryLight {
   std::vector<CCL_NS::Node *> _materialShaders;
   /* The emission of _shader: strength, temperature (0 none), multiple importance sampling. */
   float _key[5] = {-1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
+  /* The primvar and geometry AOVs _shader writes (HdCyclesSession::GetPrimvarAovs). */
+  std::vector<std::pair<std::string, std::string>> _aovs;
   bool _isLight = false;
   bool _lightGroup = false;
   /* Light filters are not supported: warned about once. */

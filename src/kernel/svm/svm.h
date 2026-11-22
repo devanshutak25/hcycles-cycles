@@ -334,6 +334,11 @@ ccl_device void svm_eval_nodes(KernelGlobals kg,
         IF_KERNEL_NODES_FEATURE (BUMP) {
           svm_node_set_normal(sd, stack, node);
         }
+        else {
+          /* Light and volume shaders skip bump, but later nodes may still read the output. */
+          stack_store_float3(
+              stack, node.normal_offset, stack_load_float3(stack, node.direction_offset));
+        }
       }
       break;
       SVM_CASE(NODE_ENTER_BUMP_EVAL)

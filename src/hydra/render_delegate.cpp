@@ -1986,7 +1986,22 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
   /* Like Blender, DLSS only denoises interactive renders. It needs an NVIDIA RTX GPU and a
    * driver with the DLSS Ray Reconstruction runtime (620 or newer). */
   const DeviceInfo &device = _renderParam->session->params.denoise_device;
-  if (!_renderParam->IsViewport() || !(device.denoisers & DENOISER_DLSS)) {
+  /* The device list's DLSS bit is only a candidate (device/cuda/device.cpp): ask the driver,
+   * once per GPU (cached), when DLSS is picked. */
+  const auto dlssSupported = [](const DeviceInfo &info) {
+    if (!(info.denoisers & DENOISER_DLSS)) {
+      return false;
+    }
+    if (info.multi_devices.empty()) {
+      return Denoiser::is_device_supported(DENOISER_DLSS, info);
+    }
+    return std::any_of(
+        info.multi_devices.begin(), info.multi_devices.end(), [](const DeviceInfo &sub) {
+          return (sub.denoisers & DENOISER_DLSS) &&
+                 Denoiser::is_device_supported(DENOISER_DLSS, sub);
+        });
+  };
+  if (!_renderParam->IsViewport() || !dlssSupported(device)) {
     const DenoiserType fallback = _renderParam->IsViewport() ?
                                       Denoiser::automatic_viewport_denoiser_type(device) :
                                       DENOISER_OPENIMAGEDENOISE;

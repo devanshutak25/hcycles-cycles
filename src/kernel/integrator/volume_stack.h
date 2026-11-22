@@ -367,11 +367,13 @@ ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
     return;
   }
   /* Object and default priorities only apply to dielectrics, see above. Entering through the
-   * transparency of a masked surface still enters, to leave it again on the other side. */
-  if (kernel_data_fetch(shaders, (sd->shader & SHADER_MASK)).volume_stack_priority <= 0 &&
+   * transparency of a masked surface still enters, to leave it again on the other side. Only
+   * entries are gated: an exit without an entry is ignored, and an entry whose dielectric has no
+   * weight at the exit (a mix driven by a texture or the ray type) must still leave. */
+  if (!(sd->runtime_flag & SR_BACKFACING) &&
+      kernel_data_fetch(shaders, (sd->shader & SHADER_MASK)).volume_stack_priority <= 0 &&
       (sd->medium_ior == 1.0f ||
-       ((label & LABEL_TRANSPARENT) &&
-        !(sd->runtime_flag & (SR_PRIORITY_MASKED | SR_BACKFACING)))))
+       ((label & LABEL_TRANSPARENT) && !(sd->runtime_flag & SR_PRIORITY_MASKED))))
   {
     return;
   }

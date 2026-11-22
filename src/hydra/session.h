@@ -262,6 +262,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     return _bakeShifts;
   }
   std::atomic<bool> bakeChanged = false;
+  /* Whether the bake target is made a shadow catcher: the Shadow Catcher pass is baked. */
+  bool BakesShadowCatcher() const
+  {
+    return _bakeShadowCatcher;
+  }
   /* Bake margin in pixels (Blender's Extend margin). */
   std::atomic<int> bakeMargin = 16;
   /* Space of baked normals (BakeNormalSpace: 0 world, 1 object, 2 tangent). */
@@ -552,6 +557,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::vector<std::string> _bakeSourcePrims;
   unsigned int _bakeSourcesVersion = 0;
   std::vector<BakeShift> _bakeShifts;
+  std::atomic<bool> _bakeShadowCatcher = false;
   mutable std::mutex _materialOverrideMutex;
   std::string _materialOverride;
   float _filmExposure = 1.0f;

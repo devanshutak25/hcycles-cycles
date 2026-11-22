@@ -450,8 +450,9 @@ Ambient Occlusion (`ao`), Position, Normal, UV, Roughness, Emit (`emission`) and
 Indirect and Color toggles like Blender's bake: Direct and Indirect give the light pass of either
 or both, with Color multiplied in (the Karma LPE of the same light paths, which includes the
 albedo), and Color alone the color pass. Shadow (`shadow_catcher`) is Blender's: the Shadow
-Catcher pass, with the Bake Object made a shadow catcher (the LOP authors
-`primvars:cycles:object:is_shadow_catcher` on it; other passes baked with it see a catcher too).
+Catcher pass: like Blender, while a Shadow Catcher render var is baked the delegate makes the baked
+instance of the Bake Object a shadow catcher (with or without this LOP; other passes baked with it
+see a catcher too).
 White is unshadowed. Not mapped: Blender's Combined light path toggles. *Untested*: the menu's
 render vars are checked, of the bakes only Roughness and Shadow.
 

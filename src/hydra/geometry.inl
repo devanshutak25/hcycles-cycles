@@ -517,14 +517,17 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
    * shortcut: hides every copy of the prototype (other instancers, its own path), not only the
    * one baked; track the baked object if scenes bake one of several. */
   const BakeSettings bake = _session->GetBake();
+  const std::string &path = Base::GetId().GetString();
+  const std::string usdPath = UsdPrimPath(path);
+  const bool isBakeObject = !bake.object.empty() && (path == bake.object || usdPath == bake.object);
   int bakeHidden = -1;
   if (bake.useSources()) {
-    const std::string &path = Base::GetId().GetString();
-    const std::string usdPath = UsdPrimPath(path);
-    bakeHidden = path == bake.object || usdPath == bake.object ? bake.instance :
-                 path == bake.cage || usdPath == bake.cage     ? 0 :
-                                                                 -1;
+    bakeHidden = isBakeObject                                ? bake.instance :
+                 path == bake.cage || usdPath == bake.cage ? 0 :
+                                                             -1;
   }
+  /* Like Blender, the Shadow bake makes the baked instance a shadow catcher. */
+  const int bakeCatcher = isBakeObject && _session->BakesShadowCatcher() ? bake.instance : -1;
   instanceRays |= bakeHidden >= 0 && size_t(bakeHidden) < _instances.size();
 
   _visibility = visibility;
@@ -561,6 +564,9 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
     }
     if (int(i) == bakeHidden) {
       _instanceVisibility[i] = 0;
+    }
+    if (int(i) == bakeCatcher) {
+      instance->set_is_shadow_catcher(true);
     }
     _session->SetObjectVisibility(
         instance,

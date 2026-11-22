@@ -356,20 +356,11 @@ for name in groups:
 # Blender's Bake Type: one more render var, the light ones by their Direct, Indirect and Color
 # influence (Blender's session.cpp bake passes; with Color, the light passes include the albedo)
 bake_type = top.parm("bake_type").evalAsString()
+if bake_type != "none" and not top.evalParm(hou.text.encodeParm("cycles:bake_object")):
+    warnings.append("Bake type " + bake_type + " needs a Bake Object")
 if bake_type in BAKE_DATA:
+    # Shadow: the delegate makes the Bake Object a shadow catcher, like Blender
     add_var(*BAKE_DATA[bake_type])
-    if bake_type == "shadow":
-        # Blender bakes Shadow with the Bake Object as a shadow catcher (session.cpp bake)
-        bake_prim = stage.GetPrimAtPath(top.evalParm(hou.text.encodeParm("cycles:bake_object"))
-                                        or "/")
-        if bake_prim and bake_prim.GetPath() != Sdf.Path.absoluteRootPath and \\
-                not bake_prim.IsInstanceProxy():
-            UsdGeom.PrimvarsAPI(bake_prim).CreatePrimvar(
-                "cycles:object:is_shadow_catcher", Sdf.ValueTypeNames.Bool,
-                UsdGeom.Tokens.constant).Set(True)
-        else:
-            warnings.append("Bake type shadow: the Bake Object is not a prim of the stage that "
-                            "can be edited; make it a shadow catcher (Cycles object settings)")
 elif bake_type in BAKE_LIGHT:
     name, lobe, lpe = BAKE_LIGHT[bake_type]
     direct, indirect, color = (top.evalParm("bake_use_pass_" + p)
@@ -805,16 +796,11 @@ def main():
     source = glossy.GetAttribute("sourceName").Get() if glossy else None
     if source != "glossy":
         raise RuntimeError("Unexpected bake type render var source %r" % source)
-    # Bake Type: Shadow bakes the Shadow Catcher pass with the Bake Object as a catcher
+    # Bake Type: Shadow bakes the Shadow Catcher pass
     test.parm("bake_type").set("shadow")
-    shadow_stage = test.stage()
-    shadow = shadow_stage.GetPrimAtPath("/Render/%s/Vars/BakeShadow" % test.name())
-    catcher = shadow_stage.GetPrimAtPath("/geo").GetAttribute(
-        "primvars:cycles:object:is_shadow_catcher")
-    if not shadow or shadow.GetAttribute("sourceName").Get() != "shadow_catcher" or \
-            not catcher or catcher.Get() is not True:
-        raise RuntimeError("Unexpected Shadow bake type: render var %r, catcher %r"
-                           % (shadow, catcher.Get() if catcher else None))
+    shadow = test.stage().GetPrimAtPath("/Render/%s/Vars/BakeShadow" % test.name())
+    if not shadow or shadow.GetAttribute("sourceName").Get() != "shadow_catcher":
+        raise RuntimeError("Unexpected Shadow bake type render var %r" % shadow)
     for parm in (bake_object, test.parm("bake_type"), test.parm("bake_use_pass_color")):
         parm.revertToDefaults()
     test.setInput(0, None)

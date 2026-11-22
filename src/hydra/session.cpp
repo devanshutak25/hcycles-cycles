@@ -1271,6 +1271,13 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
   }
 
+  /* Like Blender (session.cpp bake), the Shadow bake (the Shadow Catcher pass) makes the bake
+   * target a shadow catcher: the geometry sets it (UpdateObjectSettings) when synced again. */
+  const bool bakeShadowCatcher = !bake.object.empty() && passOfType.count(PASS_SHADOW_CATCHER);
+  if (_bakeShadowCatcher.exchange(bakeShadowCatcher) != bakeShadowCatcher) {
+    RequestResync(false, true);
+  }
+
   /* A motion pass added or removed while rendering, which the render settings did not have. */
   const std::vector<float> motionTimes = GetMotionTimes();
   _motionPassBound = motionPassBound;

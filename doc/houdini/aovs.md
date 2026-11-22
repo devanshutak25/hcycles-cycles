@@ -28,6 +28,7 @@ more render vars to the render product; the beauty (`color`, RGBA) is always ren
 | Indexes > Object Index | `IndexOB` | `object_id` | The object's **Pass Index** (Render Geometry Settings LOP, see [objects.md](objects.md#relations)), 0 when not set |
 | Indexes > Material Index | `IndexMA` | `material_id` | The material's **Pass Index** (`config:cycles:pass_id`, see [materials.md](materials.md)), 0 when not set |
 | Debug > Sample Count | `Debug Sample Count` | `sample_count` | Samples taken per pixel as a fraction of the render's samples, 0..1 (useful with adaptive sampling) |
+| Debug > Render Time | `Debug Render Time` | `render_time` | Render time per pixel in milliseconds. CPU only, like Blender's |
 
 The Z, Index, Normal, UV and Vector passes only see surfaces whose alpha is at least the
 **Alpha Threshold** (render settings, Passes panel, default 0.5).
@@ -37,6 +38,11 @@ The Z, Index, Normal, UV and Vector passes only see surfaces whose alpha is at l
 These are Blender's light passes, with Blender's EXR names. As in Blender, the Direct and Indirect
 passes hold the light without the surface color; multiply them with the Color pass to rebuild the
 contribution.
+
+The Volume toggles Scatter, Transmit and Majorant (`VolumeScatter`, `VolumeTransmit`,
+`VolumeMajorant`; Cycles passes `volume_scatter`, `volume_transmit`, `volume_majorant`) are
+Blender's debug passes of volume rendering (guiding scatter and transmit estimates, the majorant
+of null scattering), one float each.
 
 | Row | Direct | Indirect | Color |
 |---|---|---|---|

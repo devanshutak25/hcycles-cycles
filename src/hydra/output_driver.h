@@ -10,6 +10,7 @@
 #include "session/output_driver.h"
 
 #include <pxr/base/tf/token.h>
+#include <pxr/imaging/hd/aov.h>
 
 #include <mutex>
 #include <string>
@@ -26,8 +27,8 @@ class HdCyclesOutputDriver final : public CCL_NS::OutputDriver {
   bool read_render_tile(const Tile &tile) override;
 
   void update_render_buffers(const Tile &tile, bool final);
-  // The viewport depth as window depth
-  void convert_units(const PXR_NS::TfToken &aovName,
+  // The viewport depth as window depth, Karma's pixel samples as a count
+  void convert_units(const PXR_NS::HdRenderPassAovBinding &aovBinding,
                      float *data,
                      size_t num_pixels,
                      size_t channels) const;

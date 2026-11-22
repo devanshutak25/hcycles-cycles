@@ -600,7 +600,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::vector<uint64_t> _combinedWorldKey;
 
   size_t _numDefaultShaders = 0;
-  bool _resyncEnabled = false;
+  std::atomic<bool> _resyncEnabled = false;
   std::set<std::string> _resyncMaterialIds;
   mutable CCL_NS::thread_mutex _resyncMaterialIdsMutex;
   const bool _ownCyclesSession;

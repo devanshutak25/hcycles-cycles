@@ -581,7 +581,7 @@ void Scene::update_kernel_features()
         kernel_features |= KERNEL_FEATURE_OBJECT_MOTION;
       }
     }
-    if (object->get_is_shadow_catcher() && !geom->is_light()) {
+    if (is_shadow_catcher(object)) {
       kernel_features |= KERNEL_FEATURE_SHADOW_CATCHER;
     }
     if (geom->is_hair()) {
@@ -832,10 +832,7 @@ bool Scene::has_shadow_catcher()
   if (shadow_catcher_modified_) {
     has_shadow_catcher_ = false;
     for (Object *object : objects) {
-      /* Shadow catcher flags on lights only controls effect on other objects, it's
-       * not catching shadows itself. This is on by default, so ignore to avoid
-       * performance impact when there is no actual shadow catcher. */
-      if (object->get_is_shadow_catcher() && !object->get_geometry()->is_light()) {
+      if (is_shadow_catcher(object)) {
         has_shadow_catcher_ = true;
         break;
       }
@@ -845,6 +842,17 @@ bool Scene::has_shadow_catcher()
   }
 
   return has_shadow_catcher_;
+}
+
+bool Scene::is_shadow_catcher(const Object *object) const
+{
+  /* Shadow catcher flags on lights only controls effect on other objects, it's
+   * not catching shadows itself. This is on by default, so ignore to avoid
+   * performance impact when there is no actual shadow catcher. Paths only split at camera
+   * hits (or at the bake target), so objects invisible to the camera catch nothing either. */
+  return object->get_is_shadow_catcher() && !object->get_geometry()->is_light() &&
+         ((object->get_visibility() & PATH_RAY_VISIBILITY_CAMERA) ||
+          bake_manager->get_baking());
 }
 
 void Scene::tag_shadow_catcher_modified()

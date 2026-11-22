@@ -227,7 +227,10 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
   const bool isLight = lightDs != nullptr;
   /* Karma's CL, not CO: the camera sees a light (the material's emission too). */
   for (Object *instance : instances) {
-    instance->set_is_geometry_light(isLight);
+    if (instance->get_is_geometry_light() != isLight) {
+      instance->set_is_geometry_light(isLight);
+      instance->tag_update(scene);
+    }
   }
   if (isLight != _isLight) {
     _isLight = isLight;

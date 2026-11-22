@@ -79,8 +79,9 @@ overlay (frustum, guides) still draws the perspective projection.
 |---|---|---|---|
 | Shutter Curve | `cycles:camera:shutter_curve` | Constant | Weight of the motion blur samples over the shutter, from Shutter Open (left) to Shutter Close (right), like Blender's Shutter Curve. A Houdini float ramp. *Untested* |
 
-The ramp's spline bases are evaluated as Catmull-Rom; Constant and Linear keys are exact. A camera
-without a curve uses Cycles' constant shutter.
+The ramp is sampled like Karma's ramps (see Materials): Constant and Linear keys are exact,
+Monotone Cubic and B-Spline keys are approximations and the other spline bases are Catmull-Rom.
+A camera without a curve uses Cycles' constant shutter.
 
 ### Motion Blur > Rolling Shutter
 

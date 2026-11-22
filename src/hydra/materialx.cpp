@@ -12,8 +12,10 @@
 #include "util/log.h"
 #include "util/path.h"
 
+#include <pxr/base/gf/vec3f.h>
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
+#include <pxr/base/vt/types.h>
 #include <pxr/imaging/hd/dataSourceMaterialNetworkInterface.h>
 #include <pxr/imaging/hd/materialConnectionSchema.h>
 #include <pxr/imaging/hd/materialNodeSchema.h>
@@ -2269,6 +2271,42 @@ class Translator {
       }
       return camera ? Transform(v, base == "hitP" ? "point" : "normal", "world", "camera") : v;
     }
+    if (category == "kma_ramp") {
+      /* Karma's ramps (Houdini's Ramp Parameter VOPs) as a Color Ramp table of t. Their arrays
+       * are value strings, see CreateDocument(). */
+      const mx::NodeDefPtr def = NodeDef(node);
+      const auto items = [&](const char *name) {
+        mx::InputPtr in = node->getInput(name);
+        if ((!in || in->getValueString().empty()) && def) {
+          in = def->getActiveInput(name);
+        }
+        return in ? TfStringTokenize(in->getValueString(), ", ") : std::vector<std::string>();
+      };
+      const auto floats = [&](const char *name) {
+        std::vector<float> f;
+        for (const std::string &item : items(name)) {
+          f.push_back(std::strtof(item.c_str(), nullptr));
+        }
+        return f;
+      };
+      const int channels = outType == "color3" ? 3 : 1;
+      const std::vector<float> table = SampleRamp(
+          floats("keys"), floats("values"), channels, items("basis"));
+      const size_t size = table.size() / channels;
+      array<packed_float3> colors(size);
+      array<float> alphas(size);
+      for (size_t i = 0; i < size; ++i) {
+        const float *c = &table[i * channels];
+        colors[i] = channels == 3 ? make_float3(c[0], c[1], c[2]) : make_float3(c[0], c[0], c[0]);
+        alphas[i] = 1.0f;
+      }
+      RGBRampNode *ramp = static_cast<RGBRampNode *>(Create("rgb_ramp"));
+      ramp->set_ramp(colors);
+      ramp->set_ramp_alpha(alphas);
+      ramp->set_interpolate(true);
+      Link(input("t"), In(ramp, "Fac"));
+      return Of(Out(ramp, "Color"), Kind::Vec3);
+    }
     if (category == "kma_distance") {
       const Val normal = input("nN");
       if (output == "dir") {
@@ -4387,6 +4425,20 @@ const char *const kKarmaDefinitions = R"(<?xml version="1.0"?>
     <input name="modifierstartlevel" type="integer" value="1" />
     <output name="out" type="volumeshader" />
   </nodedef>
+  <nodedef name="kma_ramp_float" node="kma_ramp" nodegroup="karma">
+    <input name="t" type="float" value="0" />
+    <input name="keys" type="floatarray" value="0, 1" />
+    <input name="values" type="floatarray" value="0, 1" />
+    <input name="basis" type="stringarray" value="linear, linear" />
+    <output name="out" type="float" />
+  </nodedef>
+  <nodedef name="kma_ramp_color" node="kma_ramp" nodegroup="karma">
+    <input name="t" type="float" value="0" />
+    <input name="keys" type="floatarray" value="0, 1" />
+    <input name="values" type="color3array" value="0, 0, 0, 1, 1, 1" />
+    <input name="basis" type="stringarray" value="linear, linear" />
+    <output name="out" type="color3" />
+  </nodedef>
   <nodedef name="kma_whitewater" node="kma_whitewater" nodegroup="karma">
     <input name="absorption" type="color3" value="0, 0, 0" />
     <input name="scattering" type="color3" value="1, 1, 1" />
@@ -4765,6 +4817,34 @@ mx::NodePtr FindTerminalNode(const mx::DocumentPtr &doc, const std::string &name
   return nullptr;
 }
 
+/* A float, color or string array as a MaterialX array value, empty for other values. */
+std::string MtlxArrayString(const VtValue &value)
+{
+  std::vector<std::string> items;
+  if (value.IsHolding<VtFloatArray>()) {
+    for (const float f : value.UncheckedGet<VtFloatArray>()) {
+      items.push_back(TfStringify(f));
+    }
+  }
+  else if (value.IsHolding<VtVec3fArray>()) {
+    for (const GfVec3f &c : value.UncheckedGet<VtVec3fArray>()) {
+      for (int i = 0; i < 3; ++i) {
+        items.push_back(TfStringify(c[i]));
+      }
+    }
+  }
+  else if (value.IsHolding<VtTokenArray>()) {
+    for (const TfToken &token : value.UncheckedGet<VtTokenArray>()) {
+      items.push_back(token.GetString());
+    }
+  }
+  else if (value.IsHolding<VtStringArray>()) {
+    items.assign(value.UncheckedGet<VtStringArray>().begin(),
+                 value.UncheckedGet<VtStringArray>().end());
+  }
+  return TfStringJoin(items, ", ");
+}
+
 /* The MaterialX document of a terminal node and its upstream nodes, and the terminal's node in
  * it. */
 mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterface,
@@ -4804,6 +4884,11 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
           data.value = VtValue(SdfAssetPath(resolved, resolved));
           networkInterface.SetNodeParameterData(nodeName, param, data);
         }
+      }
+      /* HdMtlx writes arrays as empty strings: write them as MaterialX does (Karma's ramps). */
+      else if (const std::string arrayString = MtlxArrayString(data.value); !arrayString.empty()) {
+        data.value = VtValue(arrayString);
+        networkInterface.SetNodeParameterData(nodeName, param, data);
       }
     }
   }

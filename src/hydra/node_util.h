@@ -10,6 +10,9 @@
 
 #include <pxr/base/vt/value.h>
 
+#include <string>
+#include <vector>
+
 CCL_NAMESPACE_BEGIN
 class ShaderGraph;
 class ShaderOutput;
@@ -34,5 +37,14 @@ LightProjection BuildLightProjectionNodes(CCL_NS::ShaderGraph *graph,
                                           float vscale,
                                           float uoffset,
                                           float voffset);
+
+/* A Houdini ramp sampled at RAMP_TABLE_SIZE even positions in 0..1: `channels` floats per key in
+ * `values`, the key positions (evenly spaced when their count differs) and the interpolation of
+ * the segment from each key (Houdini's basis names, linear when missing). Returns `channels`
+ * floats per sample, the end values outside the keys. */
+std::vector<float> SampleRamp(std::vector<float> positions,
+                              const std::vector<float> &values,
+                              int channels,
+                              const std::vector<std::string> &bases);
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

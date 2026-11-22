@@ -8,6 +8,7 @@
 #include "scene/attribute.h"
 #include "scene/geometry.h"
 #include "scene/object.h"
+#include "util/colorspace.h"
 
 #include <pxr/base/gf/half.h>
 #include <pxr/base/gf/vec2f.h>
@@ -441,6 +442,14 @@ static bool KarmaRayVisible(const std::string &pattern, const std::string &ray)
     start = bar + 1;
   }
   return false;
+}
+
+ustring UsdImageColorSpace(const std::string &colorSpace)
+{
+  if (colorSpace.empty() || colorSpace == "auto" || colorSpace == "sRGB") {
+    return u_colorspace_auto;
+  }
+  return colorSpace == "raw" ? u_colorspace_data : ustring(colorSpace);
 }
 
 unsigned int KarmaRenderVisibility(const std::string &pattern)

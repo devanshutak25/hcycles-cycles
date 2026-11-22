@@ -445,6 +445,11 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       }
       _lastSettingsVersion = settingsVersion;
 
+      /* Simplify's Camera and Distance Culling for this camera, again after every sync, which
+       * may move objects or change their visibility. Culling only changes when the camera, the
+       * objects or the settings did, which all reset. */
+      _renderParam->CullObjects(scene);
+
       // Reset convergence state of all render buffers
       _renderParam->ResetConverged();
 

@@ -279,6 +279,10 @@ render.
 | Texture Resolution Render | `cycles:texture_resolution_render` | 1 | Scale factor (at most 1) for the resolution of image textures in final renders, with Simplify on. **Restarts the render.** |
 | Viewport | `cycles:texture_resolution` | 1 | The same for the viewport. Also in the viewport display options. **Restarts the render.** |
 | Volume Resolution | `cycles:volume_resolution` | 1 | Resolution of volumes (OpenVDB and Houdini volumes) in the viewport, with Simplify on. Like Blender's, the voxel grids are resampled with a box filter to the power of two at or below the value (0.6 and 0.5 halve the resolution, 0.25 quarters it), and final renders (husk) keep full resolution. Also in the viewport display options. **Restarts the render.** |
+| Camera Culling | `cycles:use_camera_cull` | Off | Hide objects whose bounding box is outside the camera view, in final renders (husk) with Simplify on, for objects with Use Camera Cull on (see [objects.md](objects.md)). Like Blender's: perspective and orthographic cameras only, culled objects also vanish from reflections, shadows and lighting, and are hidden (ray visibility 0), not left out of the BVH. Not in the viewport. |
+| Camera Cull Margin | `cycles:camera_cull_margin` | 0.1 | Margin around the camera view, as a fraction of the frame. |
+| Distance Culling | `cycles:use_distance_cull` | Off | Hide objects whose bounding box is further from the camera than Cull Distance, in final renders with Simplify on, for objects with Use Distance Cull on. With Camera Culling too, only objects both outside the view and far away are culled. |
+| Cull Distance | `cycles:distance_cull_margin` | 50 | Distance in scene units (0 turns Distance Culling off). |
 | Texture Size Limit | `cycles:texture_limit` | No Limit | Limit the size of image textures, for less memory use. Unlike Blender's, it also applies without Simplify (scenes set it up that way before Simplify existed). Choices: No Limit (`off`), 128 (`128`), 256 (`256`), 512 (`512`), 1024 (`1024`), 2048 (`2048`), 4096 (`4096`), 8192 (`8192`). Also in the viewport display options. **Restarts the render.** |
 
 ### Motion Blur

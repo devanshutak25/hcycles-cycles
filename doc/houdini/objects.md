@@ -83,6 +83,16 @@ Volume Scatter, with Karma's patterns (`*`, `-shadow`, `primary|shadow`,
 Karma's **Holdout Mode** (`primvars:karma:object:holdoutmode`) also works when these are not set:
 Matte makes the object a Holdout, Background a Shadow Catcher.
 
+### Visibility > Culling
+
+| Setting | USD attribute | Default | Description |
+|---|---|---|---|
+| Use Camera Cull | `primvars:cycles:object:use_camera_cull` | Off | Allow this object and its instances to be culled by Simplify's Camera Culling (final renders) |
+| Use Distance Cull | `primvars:cycles:object:use_distance_cull` | Off | Allow this object and its instances to be culled by Simplify's Distance Culling (final renders) |
+
+Each instance of a point instancer is tested on its own bounding box. Per-instance values of
+native instances are not read (the instanceable prim's value applies). Lights are never culled.
+
 ### Visibility > Caustics
 
 | Setting | USD attribute | Default | Description |

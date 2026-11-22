@@ -52,6 +52,10 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((simplifySubdivision, "cycles:simplify_subdivision")) \
     ((simplifySubdivisionRender, "cycles:simplify_subdivision_render")) \
     ((volumeResolution, "cycles:volume_resolution")) \
+    ((useCameraCull, "cycles:use_camera_cull")) \
+    ((useDistanceCull, "cycles:use_distance_cull")) \
+    ((cameraCullMargin, "cycles:camera_cull_margin")) \
+    ((distanceCullMargin, "cycles:distance_cull_margin")) \
     ((timeLimit, "cycles:time_limit")) \
     ((samples, "cycles:samples")) \
     ((sampleOffset, "cycles:sample_offset")) \

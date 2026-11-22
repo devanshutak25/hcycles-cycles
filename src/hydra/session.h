@@ -178,7 +178,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // max subdivision level of adaptive subdivision, offscreen dicing scale and the dicing camera
   // (camera prim path, empty for the render camera). Also Blender's Simplify Max Subdivision
   // (final renders and viewport): the highest refine level of meshes while Simplify is on, and
-  // Simplify Volume Resolution (viewport only, like Blender's).
+  // Simplify Volume Resolution (viewport only, like Blender's), and Simplify's Camera Culling
+  // and Distance Culling (final renders, CullObjects).
   struct DicingSettings {
     float rate = 1.0f;
     float previewRate = 8.0f;
@@ -189,6 +190,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     int simplifyLevel = 6;
     int previewSimplifyLevel = 6;
     float previewVolumeResolution = 1.0f;
+    bool useCameraCull = false;
+    bool useDistanceCull = false;
+    float cameraCullMargin = 0.1f;
+    float distanceCullMargin = 50.0f;
     bool operator==(const DicingSettings &other) const = default;
   };
   const DicingSettings &GetDicing() const
@@ -288,6 +293,16 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
     return _materialOverride;
   }
+
+  /* Blender's Camera Culling and Distance Culling: the ray visibility of a geometry instance and
+   * whether it may be culled (its use_camera_cull / use_distance_cull object settings).
+   * CullObjects() hides the culled ones for the render camera, after every sync. Lights are never
+   * culled. Called with the scene locked. */
+  void SetObjectVisibility(CCL_NS::Object *object,
+                           unsigned int visibility,
+                           bool cameraCull,
+                           bool distanceCull);
+  void CullObjects(CCL_NS::Scene *scene);
 
   void SetDicing(const DicingSettings &dicing)
   {
@@ -553,6 +568,13 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   bool _motionPassBound = false;
   PXR_NS::HdRenderPassAovBinding _displayAovBinding;
   PXR_NS::TfToken _stageUpAxis = PXR_NS::TfToken("Y");
+  struct CullState {
+    unsigned int visibility = 0;
+    bool camera = false;
+    bool distance = false;
+    bool culled = false;
+  };
+  std::unordered_map<CCL_NS::Object *, CullState> _cullObjects;
   CCL_NS::set<CCL_NS::Object *> _deletedObjects;
   CCL_NS::set<CCL_NS::Geometry *> _deletedGeometry;
   CCL_NS::set<CCL_NS::Shader *> _deletedShaders;

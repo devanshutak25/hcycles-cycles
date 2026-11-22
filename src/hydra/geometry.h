@@ -88,6 +88,9 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   // Per instance when the instancer has per-instance ray visibility settings, else empty
   std::vector<unsigned int> _instanceVisibility;
   bool _renderTagVisible = true;
+  // Blender's object Camera Cull and Distance Cull settings
+  bool _cameraCull = false;
+  bool _distanceCull = false;
   HdCyclesSession *_session = nullptr;
 
  private:

@@ -666,9 +666,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     _textureColorSpace = LightTextureColorSpace(primDs);
     PopulateShaderGraph(lightDs, renderParam);
   }
-  /* Need to update shader graph when transform changes in case transform was baked into it */
-  else if (_object->tfm_is_modified() && (_lightType == HdPrimTypeTokens->domeLight ||
-                                          _shader->has_surface_spatial_varying))
+  /* Need to update shader graph when transform changes in case transform was baked into it
+   * (_spatialVarying: compiling sets the shader's flag for any Geometry node). */
+  else if (_object->tfm_is_modified() &&
+           (_lightType == HdPrimTypeTokens->domeLight || _spatialVarying))
   {
     PopulateShaderGraph(lightDs, renderParam);
   }
@@ -1167,11 +1168,13 @@ static bool BuildBarndoorNodes(ShaderGraph *graph,
   if (!has(0) && !has(2) && !has(4) && !has(6) && !invert) {
     return false;
   }
+  /* The shading point in the light's object space, scale included, like usd_barndoor's
+   * vtransform to "space:object" (light sizes are not in the object transform). */
   const LightProjection projection = BuildLightProjectionNodes(
       graph, 45.0f, 1.0f, 1.0f, 0.0f, 0.0f);
   SeparateXYZNode *local = graph->create_node<SeparateXYZNode>();
   graph->connect(projection.local, local->input("Vector"));
-  const float cone = max(GfDegreesToRadians(coneAngleDeg), 1e-4f);
+  const float cone = std::max(float(GfDegreesToRadians(coneAngleDeg)), 1e-4f);
 
   ShaderOutput *factor = nullptr;
   const auto multiply = [&](ShaderOutput *value) {
@@ -1237,6 +1240,7 @@ static bool BuildBarndoorNodes(ShaderGraph *graph,
       smooth(reverse->output("Value"), doors[high], doors[high + 1]);
     }
   }
+  /* Inverted without doors: 1 - 1, a black light, as in usd_barndoor. */
   if (invert) {
     MathNode *inverted = graph->create_node<MathNode>();
     inverted->set_math_type(NODE_MATH_SUBTRACT);
@@ -1490,7 +1494,9 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
           doors[2 * i] = value(std::string(sides[i]));
           doors[2 * i + 1] = value(std::string(sides[i]) + "edge");
         }
-        hasSpatialVarying |= BuildBarndoorNodes(graph.get(), doors, invert, coneAngle, outputNode);
+        /* Not spatially varying for the transform rebuild: the nodes read the light's transform
+         * when rendering. */
+        BuildBarndoorNodes(graph.get(), doors, invert, coneAngle, outputNode);
       };
       /* shortcut: assumes Houdini's barn door API adapter gives barndoor<side> as light
        * parameters, unverified; check with a Light LOP's barn doors (lightfilters_s38 T8). */
@@ -1587,6 +1593,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
   shader->tag_update((Scene *)_light->get_owner());
 
   shader->has_surface_spatial_varying = hasSpatialVarying;
+  _spatialVarying = hasSpatialVarying;
 }
 
 void HdCyclesLight::Finalize(HdRenderParam *renderParam)

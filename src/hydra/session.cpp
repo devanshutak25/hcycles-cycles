@@ -616,9 +616,11 @@ void HdCyclesSession::UpdateScene()
     const bool anyVisible = std::any_of(domeObjects.begin(), domeObjects.end(), isVisible);
     std::vector<Light *> domes;
     const Object *firstDome = nullptr;
+    uint domeCamera = 0; /* The camera sees the world when it sees any of the domes. */
     for (const Object *object : domeObjects) {
       if (!anyVisible || isVisible(object)) {
         firstDome = firstDome ? firstDome : object;
+        domeCamera |= object->get_visibility() & PATH_RAY_VISIBILITY_CAMERA;
         domes.push_back(static_cast<Light *>(object->get_geometry()));
       }
     }
@@ -679,8 +681,9 @@ void HdCyclesSession::UpdateScene()
       scene->background->set_shader(shader);
       scene->background->set_transparent(_transparentBackground.value_or(false) || baking);
       /* Cycles takes the world's ray visibility from the background, not the light object. Camera
-       * visibility too, like Blender's World: the dome's camera visibility defaults to visible. */
-      scene->background->set_visibility(firstDome->get_visibility());
+       * visibility too, like Blender's World: a dome's camera visibility defaults to visible. */
+      scene->background->set_visibility(
+          (firstDome->get_visibility() & ~PATH_RAY_VISIBILITY_CAMERA) | domeCamera);
       scene->background->set_lightgroup(firstDome->get_lightgroup());
     }
 

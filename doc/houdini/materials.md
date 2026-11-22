@@ -324,6 +324,11 @@ it into a Cycles shader graph.
   (Ray Length), `direction`, `backface`, `hitP`, `hitN`, `hitNg` (not flipped toward the ray, as in
   Karma), their `_facing` and `_facingratio` variants and the `_camera` ones; other values (time,
   IDs, velocity, curve and fake caustics values) warn and give the node's default;
+  Karma's ramps (`kma_ramp_float`, `kma_ramp_color`: Ramp Parameter VOPs in a Karma Material
+  Builder, such as the Pyro Shader's density, fire and color ramps) as a Color Ramp of 256 samples
+  of the ramp: Constant and Linear keys as in Houdini, Monotone Cubic as a monotone cubic, B-Spline
+  as a uniform cubic B-spline of the values, and Catmull-Rom, Bezier and Hermite as Catmull-Rom
+  (the spline shapes are not verified against Karma); `t` is clamped to 0..1, so the ends hold;
   Karma Curvature (`kma_curvature`) from two Ambient Occlusion nodes of the object itself within
   Max Distance, one outside the surface (Concave) and one inside it (Convex), about the
   surface's true (faceted) normal unless Normal is connected, each times its

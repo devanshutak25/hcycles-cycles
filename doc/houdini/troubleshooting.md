@@ -184,8 +184,8 @@ These are the open limits of the current version that affect users.
 **AOVs**
 
 - Cycles has no light path expression engine; only Karma's common expressions are mapped.
-- Karma's shadow and unshadowed expressions, geometric normal, facing ratio, camera-space position,
-  element ID and motion vector AOVs render black.
+- Karma's shadow and unshadowed expressions, velocity, coat and subsurface tag AOVs render black
+  (see [aovs.md](aovs.md#karmas-aovs) for the ones that work).
 
 **Viewport**
 

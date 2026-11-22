@@ -23,6 +23,7 @@
 // After shader.h, so that Background::set_shader uses the correct set()
 #include "scene/background.h"
 #include "scene/shader_graph.h"
+#include "session/session.h"
 #include "scene/shader_nodes.h"
 #include "scene/shader_nodes_mx.h"
 #include "util/colorspace.h"

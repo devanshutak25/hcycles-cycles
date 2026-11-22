@@ -1682,7 +1682,18 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     HdMaterialSchema matSchema = HdMaterialSchema::GetFromParent(prim.dataSource);
     HdMaterialNetworkSchema network = getNetwork(matSchema);
 
-    const SceneLock lock(renderParam);
+    /* The viewport does not wait for the session thread's scene update (a light tree can take
+     * most of a second) to edit an existing material: like Blender's viewport sync, which skips
+     * while the scene is locked, it asks for this material's sync again (SendResync, after this
+     * sync) and leaves the dirty bits. Batch renders and the first sync (geometry binds _shader)
+     * wait. */
+    const bool tryLock = !session->session->params.background && _shader &&
+                         session->IsResyncEnabled();
+    const SceneLock lock(renderParam, tryLock);
+    if (!lock.OwnsLock()) {
+      session->RequestMaterialResync(id.GetString());
+      return;
+    }
 
     /* HD_CYCLES_TIMING_MATERIALS: print the translation time of each material sync. */
     static const bool printTiming = TfGetenvBool("HD_CYCLES_TIMING_MATERIALS", false);

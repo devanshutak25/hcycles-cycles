@@ -33,6 +33,9 @@ def log(message):
     print("[rendersettings2ds] " + message)
 
 
+NORMAL_AXES = {"pos_x": "+X", "pos_y": "+Y", "pos_z": "+Z", "neg_x": "-X", "neg_y": "-Y",
+               "neg_z": "-Z"}
+
 # Settings that are not node sockets, but session parameters of the delegate.
 SESSION_SETTINGS = {
     "cycles:device": {
@@ -122,6 +125,10 @@ SESSION_SETTINGS = {
     "cycles:bake_normal_space": {"type": "menu", "default": "tangent",
                                  "enum_values": {"tangent": "Tangent", "object": "Object",
                                                  "world": "World"}},
+    # Blender's normal bake Swizzle
+    "cycles:bake_normal_r": {"type": "menu", "default": "pos_x", "enum_values": NORMAL_AXES},
+    "cycles:bake_normal_g": {"type": "menu", "default": "pos_y", "enum_values": NORMAL_AXES},
+    "cycles:bake_normal_b": {"type": "menu", "default": "pos_z", "enum_values": NORMAL_AXES},
     "cycles:texture_limit": {
         "type": "menu",
         "default": "off",
@@ -746,6 +753,16 @@ LAYOUT = [
           "Space of baked Normal render vars: Tangent for normal maps (tangent along the UV "
           "map's U, bitangent along V, mapped to 0..1 like Blender's), Object, or World "
           "(Cycles' normal pass)."),
+        S("cycles:bake_normal_r", "Swizzle R",
+          "Axis to bake in the red channel of baked Normal render vars, like Blender's Swizzle. "
+          "A negative axis of tangent normals is 1 - value.",
+          disablewhen='{ cycles:bake_object == "" }'),
+        S("cycles:bake_normal_g", "G",
+          "Axis to bake in the green channel (-Y for DirectX style normal maps).",
+          disablewhen='{ cycles:bake_object == "" }'),
+        S("cycles:bake_normal_b", "B",
+          "Axis to bake in the blue channel.",
+          disablewhen='{ cycles:bake_object == "" }'),
         S("cycles:bake_margin", "Margin",
           "Extends the baked result as a post process filter, in pixels (Blender's Extend "
           "margin), so seams of the UV islands do not show.",

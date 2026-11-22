@@ -431,6 +431,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     scene->dicing_camera->set_offscreen_dicing_scale(_renderParam->GetDicing().offscreenScale);
 
     _renderParam->SetProjectionMatrix(renderPassState->GetProjectionMatrix());
+    _renderParam->SetRenderCamera(
+        {scene->camera->get_camera_type() == CAMERA_PERSPECTIVE, scene->camera->get_nearclip()});
 
     // Reset session if the session, scene, camera or AOV bindings changed. The session thread may
     // have updated the scene since the sync changed it (sceneChanged).

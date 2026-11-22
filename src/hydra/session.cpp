@@ -451,11 +451,11 @@ void HdCyclesSession::CullObjects(Scene *scene)
   /* Like Blender: with Simplify, for perspective and orthographic cameras; final (husk) renders
    * only, the viewport would rebuild the BVH at every camera move. Distance 0 is off. */
   const CameraType type = scene->camera->get_camera_type();
-  const bool supported = session->params.background && _dicing.simplify &&
+  const bool supported = session->params.background && _culling.simplify &&
                          (type == CAMERA_PERSPECTIVE || type == CAMERA_ORTHOGRAPHIC);
-  const bool sceneCamera = supported && _dicing.useCameraCull;
-  const bool sceneDistance = supported && _dicing.useDistanceCull &&
-                             _dicing.distanceCullMargin != 0.0f;
+  const bool sceneCamera = supported && _culling.useCameraCull;
+  const bool sceneDistance = supported && _culling.useDistanceCull &&
+                             _culling.distanceCullMargin != 0.0f;
   if (sceneCamera) {
     /* worldtondc of this camera (Blender's init_object). The update clears the camera's modified
      * flags, which Scene::update needs to upload the camera: tag it again. */
@@ -491,9 +491,9 @@ void HdCyclesSession::CullObjects(Scene *scene)
           bb[i] = geom->transform_applied ? corner : transform_point(&object->get_tfm(), corner);
         }
         const bool cameraCulled = useCamera &&
-                                  CameraCulled(scene->camera, bb, _dicing.cameraCullMargin);
+                                  CameraCulled(scene->camera, bb, _culling.cameraCullMargin);
         const bool distanceCulled = useDistance &&
-                                    DistanceCulled(scene->camera, bb, _dicing.distanceCullMargin);
+                                    DistanceCulled(scene->camera, bb, _culling.distanceCullMargin);
         /* Both on: culled only outside the view and far away. */
         culled = (cameraCulled && distanceCulled) || (cameraCulled && !useDistance) ||
                  (distanceCulled && !useCamera);

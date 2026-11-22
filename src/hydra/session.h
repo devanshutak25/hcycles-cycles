@@ -117,6 +117,12 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _projectionMatrix = projectionMatrix;
   }
 
+  // Shutter interval in frames (open, close), for Karma's motion vectors
+  std::pair<float, float> GetShutter() const
+  {
+    return {_shutterOpen, _shutterClose};
+  }
+
   // Shutter interval in frames, relative to the current frame: from the shutter:open/close render
   // settings (the Houdini viewport and husk), else from the first camera with an open shutter,
   // since geometry is synced before the render pass knows its camera.

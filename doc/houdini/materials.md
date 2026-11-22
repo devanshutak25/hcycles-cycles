@@ -393,6 +393,11 @@ it into a Cycles shader graph.
   closed object), a thin wall is untinted for a depth above 0, and a `transmission_weight` of 0 has
   no volume. Houdini's `standard_surface` graph ignores `transmission_depth`, so it always tints
   every interface.
+- `gltf_pbr` attenuation (KHR_materials_volume, untested against Karma): with `transmission` above
+  0, a `thickness` above 0 (0 is thin walled) and an `attenuation_distance` above 0 (unset is
+  infinite), the inside absorbs -ln(`attenuation_color`) / `attenuation_distance` per scene unit,
+  with the same volume limits as OpenPBR. Houdini's `gltf_pbr` graph builds this volume but leaves
+  it unconnected, so Karma renders the glass without it.
 - Disney shaders (untested): the sheen is Cycles' microfiber sheen, the clearcoat a coat of IOR 1.5
   with roughness 1 - gloss (as MaterialX's `disney_principled` graph), and `disney_brdf_2012`'s subsurface
   is subsurface scattering with Cycles' default radius. `disney_bsdf_2015`: a scatter distance above 0

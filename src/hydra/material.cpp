@@ -1358,17 +1358,35 @@ const char *const kGeometryAOVs[] = {
     "ray:hitdist",
     "ray:direction",
     "ray:primid",
+    "ray:element",
+    "ray:hituv",
 };
 
 /* Karma's geometry value `name` of the primary hit, from the Geometry node. */
 void AddGeometryAOV(ShaderGraph *graph, OutputAOVNode *aovNode, const string &name)
 {
   /* The polygon (face) index plus one, which ID AOVs subtract (-1 for the background), from
-   * the face attribute of meshes. Curves and points have none: -1 like the background. */
-  if (name == "ray:primid") {
+   * the face attribute of meshes. Curves and points have none: -1 like the background. Karma's
+   * ray:element is the same polygon index, 0 for curves and the background (output driver). */
+  if (name == "ray:primid" || name == "ray:element") {
     AttributeNode *attribute = graph->create_node<AttributeNode>();
     attribute->set_attribute(ustring(HdCyclesMaterial::kFaceIndexAttribute));
     graph->connect(attribute->output("Fac"), aovNode->input("Value"));
+    return;
+  }
+  /* Karma's face parameters: the corner attribute of meshes (mesh.cpp), (0, along the whole
+   * curve) on curves. Each is 0 on the other geometry type, so their sum. Points get 0. */
+  if (name == "ray:hituv") {
+    AttributeNode *attribute = graph->create_node<AttributeNode>();
+    attribute->set_attribute(ustring(HdCyclesMaterial::kHitUvAttribute));
+    HairInfoNode *hairInfo = graph->create_node<HairInfoNode>();
+    CombineXYZNode *curve = graph->create_node<CombineXYZNode>();
+    graph->connect(hairInfo->output("Intercept"), curve->input("Y"));
+    VectorMathNode *add = graph->create_node<VectorMathNode>();
+    add->set_math_type(NODE_VECTOR_MATH_ADD);
+    graph->connect(attribute->output("Vector"), add->input("Vector1"));
+    graph->connect(curve->output("Vector"), add->input("Vector2"));
+    graph->connect(add->output("Vector"), aovNode->input("Color"));
     return;
   }
   /* World distance from the camera ray's origin to the hit. */

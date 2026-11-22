@@ -426,6 +426,7 @@ reason is printed before it, at the default husk verbosity, for example
 | Extrusion | `cycles:bake_cage_extrusion` | 0 | Inflates the Bake Object along its normals by this distance (world units) for the ray starts, so Source surfaces outside it are hit. |
 | Max Ray Distance | `cycles:bake_max_ray_distance` | 0 | Longest distance from the ray start to the Source surface, 0 is no limit. |
 | Normal Space | `cycles:bake_normal_space` | Tangent | Space of baked Normal render vars: Tangent (a normal map: tangent along the UV map's U direction, bitangent along V, normal, mapped from -1..1 to 0..1 like Blender's), Object, or World (Cycles' normal pass). Tangents are MikkTSpace tangents, like Blender's. |
+| Swizzle R, G, B | `cycles:bake_normal_r`, `cycles:bake_normal_g`, `cycles:bake_normal_b` | +X, +Y, +Z | Axis baked into each channel of Normal render vars, like Blender's Swizzle (-Y in G for DirectX normal maps). Choices: `pos_x`, `pos_y`, `pos_z`, `neg_x`, `neg_y`, `neg_z`. A negative axis of Tangent normals (0..1) is 1 - value, of Object and World normals (-1..1, unlike Blender's 0..1) the negated value. Karma Texture Baker's `N`/`Nt` render vars keep their own shift filters. |
 | Margin | `cycles:bake_margin` | 16 | Extends the baked result around the UV islands, in pixels, so seams do not show (Blender's Extend margin). Applied to the final image (and husk's updates), not to progressive viewport updates. ID AOVs get no margin. |
 
 **Cycles Bake (Setup)** in the LOP Tab menu (Cycles and Rendering) adds a Cycles Render Settings LOP

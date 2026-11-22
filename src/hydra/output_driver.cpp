@@ -181,6 +181,29 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                              int(channels),
                              space);
         }
+        /* Blender's Swizzle (R, G, B = +X ... -Z, bake.cc normal_compress), as a shift of the
+         * converted normals: a negative axis of 0..1 tangent normals is 1 - value. Pixels the
+         * mesh does not cover stay 0 (skipped). Karma's N and Nt have their own shift filters. */
+        if (space == setting) {
+          BakeShift shift;
+          shift.skip = true;
+          bool identity = true;
+          for (int c = 0; c < 3; ++c) {
+            const int axis = _renderParam->bakeNormalSwizzle[c];
+            shift.swizzle[c] = axis % 3;
+            shift.scale[c] = axis < 3 ? 1.0f : -1.0f;
+            shift.offset[c] = (axis >= 3 && space == BakeNormalSpace::Tangent) ? 1.0f : 0.0f;
+            identity &= axis == c;
+          }
+          if (!identity) {
+            ApplyBakeShifts({shift},
+                            aovBinding.aovName.GetString(),
+                            false,
+                            data,
+                            size_t(tile.size.x) * tile.size.y,
+                            int(channels));
+          }
+        }
         return;
       }
     }

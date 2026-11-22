@@ -87,9 +87,11 @@ render session, and Houdini restarts the viewport render when they change (they 
 | Curves Shape | `cycles:curve_shape` |
 | Texture Cache, Auto Generate, Cache Directory | `cycles:use_texture_cache`, `cycles:auto_texture_cache`, `cycles:texture_cache_path` |
 | Texture Size Limit | `cycles:texture_limit` |
+| Simplify, Texture Resolution | `cycles:use_simplify`, `cycles:texture_resolution_render`, `cycles:texture_resolution` |
 | Curve Subdivisions | `cycles:curve_subdivisions` |
 | Pixel Size, Tile Size | `cycles:pixel_size`, `cycles:tile_size` |
 | Use Spatial Splits, Use Compact BVH | `cycles:use_spatial_splits`, `cycles:use_compact_bvh` |
+| BVH Time Steps, Use Curves BVH | `cycles:bvh_time_steps`, `cycles:use_curves_bvh` |
 
 Motion blur, the camera shutter and Motion Steps change without a restart.
 
@@ -269,7 +271,10 @@ render.
 
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
-| Texture Size Limit | `cycles:texture_limit` | No Limit | Limit the size of image textures, for less memory use. Choices: No Limit (`off`), 128 (`128`), 256 (`256`), 512 (`512`), 1024 (`1024`), 2048 (`2048`), 4096 (`4096`), 8192 (`8192`). Also in the viewport display options. **Restarts the render.** |
+| Simplify | `cycles:use_simplify` | Off | Enables the Texture Resolution settings, like Blender's Simplify. Also in the viewport display options. **Restarts the render.** |
+| Texture Resolution Render | `cycles:texture_resolution_render` | 1 | Scale factor (at most 1) for the resolution of image textures in final renders, with Simplify on. **Restarts the render.** |
+| Viewport | `cycles:texture_resolution` | 1 | The same for the viewport. Also in the viewport display options. **Restarts the render.** |
+| Texture Size Limit | `cycles:texture_limit` | No Limit | Limit the size of image textures, for less memory use. Unlike Blender's, it also applies without Simplify (scenes set it up that way before Simplify existed). Choices: No Limit (`off`), 128 (`128`), 256 (`256`), 512 (`512`), 1024 (`1024`), 2048 (`2048`), 4096 (`4096`), 8192 (`8192`). Also in the viewport display options. **Restarts the render.** |
 
 ### Motion Blur
 
@@ -355,6 +360,8 @@ a restart. `clay` was checked in renders (CPU and OptiX); a material path is *un
 |---|---|---|---|
 | Use Spatial Splits | `cycles:use_spatial_splits` | Off | Use BVH spatial splits: longer build time, faster render. CPU only (Embree). **Restarts the render.** |
 | Use Compact BVH | `cycles:use_compact_bvh` | On | Use a compact BVH structure: uses less memory but renders slower. CPU only (Embree). Blender turns it off (Blender Defaults button). **Restarts the render.** |
+| BVH Time Steps | `cycles:bvh_time_steps` | 0 | Split BVH primitives by this number of time steps (0..16) to speed up motion blur renders at the cost of memory. GPU only: Cycles' own BVH, not Embree. **Restarts the render.** |
+| Use Curves BVH | `cycles:use_curves_bvh` | On | Use a BVH type optimized for curves (more memory, faster render). GPU only, like BVH Time Steps. **Restarts the render.** |
 
 ### Performance > Texture Cache
 

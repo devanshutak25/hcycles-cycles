@@ -40,6 +40,11 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((useSpatialSplits, "cycles:use_spatial_splits")) \
     ((useCompactBvh, "cycles:use_compact_bvh")) \
     ((curveSubdivisions, "cycles:curve_subdivisions")) \
+    ((useSimplify, "cycles:use_simplify")) \
+    ((textureResolution, "cycles:texture_resolution")) \
+    ((textureResolutionRender, "cycles:texture_resolution_render")) \
+    ((bvhTimeSteps, "cycles:bvh_time_steps")) \
+    ((useCurvesBvh, "cycles:use_curves_bvh")) \
     ((timeLimit, "cycles:time_limit")) \
     ((samples, "cycles:samples")) \
     ((sampleOffset, "cycles:sample_offset")) \

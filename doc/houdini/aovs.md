@@ -56,7 +56,7 @@ of null scattering), one float each.
 | Emission | `Emit` | `emission` | Light emitted by surfaces seen directly |
 | Environment | `Env` | `background` | The world background seen directly |
 | Ambient Occlusion | `AO` | `ao` | Ambient occlusion |
-| Shadow Catcher | `Shadow Catcher` | `shadow_catcher` | Shadows and reflections on shadow catcher objects (see [objects.md](objects.md)). Like in Blender, without this pass final renders composite the shadows into the beauty (approximate shadow catcher: into its alpha with a transparent background, over the background otherwise); with it the beauty leaves them out. The viewport always composites them |
+| Shadow Catcher | `Shadow Catcher` | `shadow_catcher` | Shadows and reflections on shadow catcher objects (see [objects.md](objects.md)). Like in Blender, without this pass final renders composite the shadows into the beauty (approximate shadow catcher: into its alpha with a transparent background, over the background otherwise); with it the beauty leaves them out. The viewport always composites them. An authored `cycles:film:use_approximate_shadow_catcher` is ignored |
 
 ### Light Path Expressions
 

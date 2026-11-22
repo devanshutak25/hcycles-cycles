@@ -4662,13 +4662,23 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
         networkInterface.DeleteNodeParameter(nodeName, param);
         continue;
       }
-      /* HdMtlx writes the authored asset path (HdMtlxConvertToString): give it the resolved one,
-       * anchored to its layer, like UsdUVTexture (node_util.cpp). Unresolved paths stay as is. */
+      /* HdMtlx writes the authored asset path (HdMtlxConvertToString), so Cycles would open a
+       * relative one from the working directory: write the resolved path, which UsdUVTexture
+       * reads (node_util.cpp). Unresolved paths stay as is, and so do op: paths and tile tokens
+       * the resolver dropped, which the image code keys on (houdini_image.cpp, material.cpp). */
       HdMaterialNetworkInterface::NodeParamData data = networkInterface.GetNodeParameterData(
           nodeName, param);
       if (data.value.IsHolding<SdfAssetPath>()) {
-        const std::string resolved = data.value.UncheckedGet<SdfAssetPath>().GetResolvedPath();
-        if (!resolved.empty()) {
+        const SdfAssetPath &asset = data.value.UncheckedGet<SdfAssetPath>();
+        const std::string &authored = asset.GetAssetPath();
+        const std::string resolved = asset.GetResolvedPath();
+        const auto dropped = [&](const char *token) {
+          return authored.find(token) != std::string::npos &&
+                 resolved.find(token) == std::string::npos;
+        };
+        if (!resolved.empty() && !authored.starts_with("op:") && !dropped("<UDIM>") &&
+            !dropped("<UVTILE>"))
+        {
           data.value = VtValue(SdfAssetPath(resolved, resolved));
           networkInterface.SetNodeParameterData(nodeName, param, data);
         }

@@ -209,10 +209,17 @@ of its render vars as it can:
 | `AO` | Ambient occlusion |
 | `ray:pixelsamples` (Primary Samples) | Sample count, as Karma's number of samples per pixel |
 | The light path expressions listed above, and the beauty `C.*[LO]` | The matching Cycles light pass |
+| `ray:hitNg`, `ray:hitN_facing`, `ray:hitNg_facing` | Geometric normal; shading or geometric normal flipped toward the camera |
+| `ray:hitN_facingratio`, `ray:hitNg_facingratio` | Facing ratio: `abs(dot(N, I))` of the shading or geometric normal |
+| `ray:hitP_camera`, `ray:hitN_camera`, `ray:hitNg_camera` | Position (stage units) and normals in camera space, -Z forward like USD cameras |
 
-Other Karma AOVs (the shadow and unshadowed expressions, geometric normal, facing ratio,
-camera-space position, element ID, Karma's motion vectors, coat and subsurface tags) have no Cycles
-pass and render black. Karma's Cryptomatte render vars do not work with Cycles.
+The geometry values (`Ng`, facing ratios, camera space) are not Cycles passes: every material and
+the default shader compute them with shader nodes and write them to a shader AOV, like the primvar
+AOVs. Like other shader AOVs they hold the first surface the camera sees, without the Alpha
+Threshold test.
+
+Other Karma AOVs (the shadow and unshadowed expressions, element ID, Karma's motion vectors, coat
+and subsurface tags) have no Cycles pass and render black. Karma's Cryptomatte render vars do not work with Cycles.
 
 When both a Karma and a Cycles Render Settings LOP are in the chain, the Cycles LOP's
 **Set as Default Render Settings Prim** makes sure `husk`, ROPs and TOPs use the Cycles settings.

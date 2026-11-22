@@ -1343,12 +1343,95 @@ ShaderNode *HdCyclesMaterial::AddKarmaAOV(ShaderGraph *graph, const string &name
   return aov;
 }
 
+namespace {
+
+const char *const kGeometryAOVs[] = {
+    "ray:hitNg",
+    "ray:hitN_facing",
+    "ray:hitNg_facing",
+    "ray:hitN_facingratio",
+    "ray:hitNg_facingratio",
+    "ray:hitP_camera",
+    "ray:hitN_camera",
+    "ray:hitNg_camera",
+};
+
+/* Karma's geometry value `name` of the primary hit, from the Geometry node. */
+void AddGeometryAOV(ShaderGraph *graph, OutputAOVNode *aovNode, const string &name)
+{
+  GeometryNode *geometry = graph->create_node<GeometryNode>();
+  ShaderOutput *normal = geometry->output(name.find("Ng") != string::npos ? "True Normal" :
+                                                                            "Normal");
+
+  if (string_endswith(name, "_facingratio")) {
+    VectorMathNode *dot = graph->create_node<VectorMathNode>();
+    dot->set_math_type(NODE_VECTOR_MATH_DOT_PRODUCT);
+    graph->connect(normal, dot->input("Vector1"));
+    graph->connect(geometry->output("Incoming"), dot->input("Vector2"));
+    MathNode *abs = graph->create_node<MathNode>();
+    abs->set_math_type(NODE_MATH_ABSOLUTE);
+    graph->connect(dot->output("Value"), abs->input("Value1"));
+    graph->connect(abs->output("Value"), aovNode->input("Value"));
+    graph->connect(abs->output("Value"), aovNode->input("Color"));
+    return;
+  }
+
+  ShaderOutput *vector = normal;
+  if (name == "ray:hitP_camera") {
+    vector = geometry->output("Position");
+  }
+  else if (!string_endswith(name, "_facing")) {
+    /* Cycles flips the normals of back faces toward the ray, Karma's N and Ng are not flipped:
+     * times 1 - 2 * backfacing. */
+    MathNode *sign = graph->create_node<MathNode>();
+    sign->set_math_type(NODE_MATH_MULTIPLY_ADD);
+    sign->set_value2(-2.0f);
+    sign->set_value3(1.0f);
+    graph->connect(geometry->output("Backfacing"), sign->input("Value1"));
+    VectorMathNode *scale = graph->create_node<VectorMathNode>();
+    scale->set_math_type(NODE_VECTOR_MATH_SCALE);
+    graph->connect(normal, scale->input("Vector1"));
+    graph->connect(sign->output("Value"), scale->input("Scale"));
+    vector = scale->output("Vector");
+  }
+
+  if (string_endswith(name, "_camera")) {
+    VectorTransformNode *transform = graph->create_node<VectorTransformNode>();
+    transform->set_transform_type(name == "ray:hitP_camera" ? NODE_VECTOR_TRANSFORM_TYPE_POINT :
+                                                              NODE_VECTOR_TRANSFORM_TYPE_NORMAL);
+    transform->set_convert_from(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
+    transform->set_convert_to(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_CAMERA);
+    graph->connect(vector, transform->input("Vector"));
+    /* Cycles' camera looks down +Z, USD's (and Karma's camera space) down -Z. */
+    VectorMathNode *flip = graph->create_node<VectorMathNode>();
+    flip->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+    flip->set_vector2(make_float3(1.0f, 1.0f, -1.0f));
+    graph->connect(transform->output("Vector"), flip->input("Vector1"));
+    vector = flip->output("Vector");
+  }
+
+  graph->connect(vector, aovNode->input("Color"));
+}
+
+}  // namespace
+
+bool HdCyclesMaterial::IsGeometryAOV(const string &sourceName)
+{
+  return std::find(std::begin(kGeometryAOVs), std::end(kGeometryAOVs), sourceName) !=
+         std::end(kGeometryAOVs);
+}
+
 void HdCyclesMaterial::AddPrimvarAOVs(ShaderGraph *graph,
                                       const std::vector<std::pair<string, string>> &aovs)
 {
   for (const auto &[passName, primvar] : aovs) {
     OutputAOVNode *aovNode = graph->create_node<OutputAOVNode>();
     aovNode->set_name(ustring(passName));
+
+    if (IsGeometryAOV(primvar)) {
+      AddGeometryAOV(graph, aovNode, primvar);
+      continue;
+    }
 
     AttributeNode *attributeNode = graph->create_node<AttributeNode>();
     attributeNode->set_attribute(ustring(primvar));

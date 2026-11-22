@@ -20,21 +20,15 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
-// Cycles writes the distance along the camera axis (1e10 for background), Hydra expects window
-// depth in 0..1 like an OpenGL depth buffer. Houdini uses it for the tumble pivot.
-void convert_depth(float *depth, const size_t num_pixels, const GfMatrix4d &projection)
+/* Cycles writes the distance along the camera axis (1e10 for background), which is the viewport's
+ * "linear" depth style (UsdRenderers.json), Karma's: Houdini projects it with its own (also
+ * reverse-Z) projection for the composite, tumble pivot and picking. Background is 0 there. */
+void convert_depth(float *depth, const size_t num_pixels)
 {
   for (size_t i = 0; i < num_pixels; ++i) {
     if (depth[i] >= 1e9f) {
-      depth[i] = 1.0f;
-      continue;
+      depth[i] = 0.0f;
     }
-    // Point on the view axis at that distance (camera looks down -Z)
-    const double z = -depth[i];
-    const double clip_z = z * projection[2][2] + projection[3][2];
-    const double clip_w = z * projection[2][3] + projection[3][3];
-    const double ndc_z = clip_w != 0.0 ? clip_z / clip_w : 1.0;
-    depth[i] = float(std::clamp(ndc_z * 0.5 + 0.5, 0.0, 1.0));
   }
 }
 
@@ -51,7 +45,7 @@ const TfToken kKarmaObjectId("ray:objectid");
 /* Cycles starts camera rays on the near clip plane (kernel/camera/camera.h), so its Ray Length
  * is from there, Karma's ray:hitdist from the camera: add the distance to the near plane along
  * the pixel's ray. near / cos for perspective cameras (the ray through the pixel centre, from
- * the projection like convert_depth), near for orthographic and panoramic ones. Pixels without
+ * the projection), near for orthographic and panoramic ones. Pixels without
  * a hit (0) stay 0. shortcut: the lens offset of depth of field and a crop (data window) inside
  * the display window are ignored; take them from the Cycles camera if a render needs them. */
 void add_near_clip(float *data,
@@ -133,7 +127,7 @@ void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBindin
                                          const size_t channels) const
 {
   if (aovBinding.aovName == HdAovTokens->depth && channels == 1 && _renderParam->IsViewport()) {
-    convert_depth(data, num_pixels, _renderParam->GetProjectionMatrix());
+    convert_depth(data, num_pixels);
   }
   else if ((HdCyclesSession::GetAovSourceName(aovBinding) == kKarmaPrimId ||
             HdCyclesSession::GetAovSourceName(aovBinding) == kKarmaObjectId) &&

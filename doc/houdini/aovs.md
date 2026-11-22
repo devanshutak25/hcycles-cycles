@@ -248,8 +248,10 @@ displayed AOV with every update. To keep the viewport responsive, the AOVs that 
 (depth, IDs and the inputs of slap comps) are refreshed about 0.25 seconds after a change and then
 once per second; final renders write all of them completely.
 
-In the viewport the depth AOV is converted to the window depth that Houdini uses to draw guides
-and handles over the render; files rendered with `husk` keep the camera distance in stage units.
+In the viewport the depth AOV is the camera distance in Houdini's linear depth style, like Karma's
+(0 for the background): Houdini projects it to draw guides, handles and the grid over the render,
+also with a dome light. Files rendered with `husk` keep the camera distance in stage units, with
+1e10 for the background.
 
 ## Slap comps
 

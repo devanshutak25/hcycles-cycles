@@ -191,8 +191,17 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                                   VtValue::Cast<std::string>(name->second)
                                       .GetWithDefault(aovBinding.aovName.GetString()) :
                                   aovBinding.aovName.GetString();
-      ApplyBakeShifts(
-          bakeShifts, aov, data, size_t(tile.size.x) * tile.size.y, int(channels));
+      const string passName = _renderParam->GetPassName(aovBinding.aovName);
+      const auto &passes = _renderParam->session->scene->passes;
+      const bool isCryptomatte = std::any_of(passes.begin(), passes.end(), [&](const Pass *pass) {
+        return pass->get_type() == PASS_CRYPTOMATTE && pass->get_name() == passName;
+      });
+      ApplyBakeShifts(bakeShifts,
+                      aov,
+                      isCryptomatte,
+                      data,
+                      size_t(tile.size.x) * tile.size.y,
+                      int(channels));
     }
   };
 

@@ -57,6 +57,8 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
 
   /* Object color of every instance, from a constant displayColor value. */
   void SetInstanceColor(const PXR_NS::VtValue &value);
+  /* Object alpha of every instance, from a constant displayOpacity value. */
+  void SetInstanceAlpha(const PXR_NS::VtValue &value);
 
   /* The first numPoints of the points primvar, at the motion steps when they move over the
    * shutter. `points` is its value at the current frame. `remap`, if set, converts the points

@@ -369,6 +369,11 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       else if (std == ATTR_STD_VERTEX_COLOR && interpolation.first == HdInterpolationConstant) {
         SetInstanceColor(value);
       }
+      else if (primvarName == HdTokens->displayOpacity &&
+               interpolation.first == HdInterpolationConstant)
+      {
+        SetInstanceAlpha(value);
+      }
 
       // Skip attributes that are not needed
       const std::vector<ustring> names = RequestedPrimvarNames(

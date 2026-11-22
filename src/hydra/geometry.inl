@@ -585,6 +585,10 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
   if (!color) {
     color = find(Cd);
   }
+  /* The Object Info alpha from a per-instance displayOpacity, like the color. */
+  const bool ownAlpha = ReadPrimvarInterpolation(ownPrimvars, HdTokens->displayOpacity) ==
+                        HdInterpolationConstant;
+  const HdCyclesInstancer::Primvar *alpha = find(HdTokens->displayOpacity);
 
   for (size_t i = 0; i < _instances.size(); ++i) {
     Object *instance = _instances[i];
@@ -593,6 +597,9 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
                                                                      color->values[i * 3 + 1],
                                                                      color->values[i * 3 + 2]) :
                                                          make_float3(0.8f, 0.8f, 0.8f));
+    }
+    if (!ownAlpha) {
+      instance->set_alpha((alpha && alpha->width == 1) ? alpha->values[i] : 1.0f);
     }
 
     instance->attributes.resize(2); /* Keep the instanceId and primId. */
@@ -610,6 +617,25 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstanceColor(const VtValue &value)
     for (Object *instance : _instances) {
       instance->set_color(make_float3(color[0], color[1], color[2]));
     }
+  }
+}
+
+template<typename Base, typename CyclesBase>
+void HdCyclesGeometry<Base, CyclesBase>::SetInstanceAlpha(const VtValue &value)
+{
+  /* Like Blender's object color alpha, which the Object Info node reads. */
+  float alpha = 1.0f;
+  if (value.IsHolding<VtFloatArray>() && value.GetArraySize() == 1) {
+    alpha = value.UncheckedGet<VtFloatArray>()[0];
+  }
+  else if (value.IsHolding<float>()) {
+    alpha = value.UncheckedGet<float>();
+  }
+  else {
+    return;
+  }
+  for (Object *instance : _instances) {
+    instance->set_alpha(alpha);
   }
 }
 
@@ -787,6 +813,7 @@ void HdCyclesGeometry<Base, CyclesBase>::InitializeInstance(int index)
   SetPrimIdAttribute(instance);
 
   instance->set_color(index > 0 ? _instances[0]->get_color() : make_float3(0.8f, 0.8f, 0.8f));
+  instance->set_alpha(index > 0 ? _instances[0]->get_alpha() : 1.0f);
   instance->set_random_id(hash_uint2(hash_string(_geom->name.c_str()), index));
   // Pass Index of the object, like in Blender (UpdateObjectSettings)
   if (index > 0) {

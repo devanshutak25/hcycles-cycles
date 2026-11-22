@@ -484,12 +484,14 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
    * shortcut: hides every copy of the prototype (other instancers, its own path), not only the
    * one baked; track the baked object if scenes bake one of several. */
   const BakeSettings bake = _session->GetBake();
-  const std::string &path = Base::GetId().GetString();
-  const std::string usdPath = UsdPrimPath(path);
-  const int bakeHidden = !bake.useSources()                             ? -1 :
-                         path == bake.object || usdPath == bake.object ? bake.instance :
-                         path == bake.cage || usdPath == bake.cage     ? 0 :
-                                                                         -1;
+  int bakeHidden = -1;
+  if (bake.useSources()) {
+    const std::string &path = Base::GetId().GetString();
+    const std::string usdPath = UsdPrimPath(path);
+    bakeHidden = path == bake.object || usdPath == bake.object ? bake.instance :
+                 path == bake.cage || usdPath == bake.cage     ? 0 :
+                                                                 -1;
+  }
   instanceRays |= bakeHidden >= 0 && size_t(bakeHidden) < _instances.size();
 
   _visibility = visibility;

@@ -405,8 +405,9 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
   /* The bake UV map of the bake target (or a point instancer prototype of it, by its USD
    * path), exported even when no shader reads it. */
   const BakeSettings bake = _session->GetBake();
-  const bool isBakeTarget = bake.object == GetId().GetString() ||
-                            bake.object == UsdPrimPath(GetId().GetString());
+  const bool isBakeTarget = !bake.object.empty() &&
+                            (bake.object == GetId().GetString() ||
+                             bake.object == UsdPrimPath(GetId().GetString()));
   const TfToken bakeUVName = isBakeTarget ? TfToken(bake.uvMap) : TfToken();
 
   const std::pair<HdInterpolation, AttributeElement> interpolations[] = {

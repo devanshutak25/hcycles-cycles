@@ -34,6 +34,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((visibleVolumeScatter, "inputs:cycles:light:visible_volume_scatter"))
     ((useMis, "inputs:cycles:light:use_mis"))
     ((lightgroup, "inputs:cycles:light:lightgroup"))
+    ((karmaLpeTag, "inputs:karma:light:lpetag"))
 );
 // clang-format on
 
@@ -205,8 +206,12 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
     _object->set_visibility(visibility);
-    _object->set_lightgroup(
-        ustring(GetTypedValue<std::string>(lightDs, _tokens->lightgroup, std::string())));
+    /* Without a light group, Karma's LPE tag: its per-light AOVs are light groups. */
+    std::string lightgroup = GetTypedValue<std::string>(lightDs, _tokens->lightgroup, "");
+    if (lightgroup.empty()) {
+      lightgroup = GetTypedValue<std::string>(lightDs, _tokens->karmaLpeTag, "");
+    }
+    _object->set_lightgroup(ustring(lightgroup));
   }
 
   if (_mesh->is_modified()) {

@@ -14,6 +14,7 @@
 #  include "integrator/denoiser_oidn_gpu.h"  // IWYU pragma: keep
 
 #  include "util/string.h"
+#  include "util/time.h"
 #  ifdef _WIN32
 #    include "util/windows.h"
 #  endif
@@ -191,6 +192,8 @@ void device_cuda_info(vector<DeviceInfo> &devices)
                             (unsigned int)pci_location[1],
                             (unsigned int)pci_location[2]);
 
+    /* hdCycles: how long the denoiser probes take (device enumeration is on the UI thread). */
+    double probe_start = time_dt();
 #  if defined(WITH_OPENIMAGEDENOISE)
 #    if OIDN_VERSION >= 20300
     if (oidnIsCUDADeviceSupported(num)) {
@@ -199,12 +202,18 @@ void device_cuda_info(vector<DeviceInfo> &devices)
 #    endif
       info.denoisers |= DENOISER_OPENIMAGEDENOISE;
     }
+    LOG_DEBUG << "hdCycles: OpenImageDenoise CUDA probe of \"" << name << "\" took "
+              << time_dt() - probe_start << " s";
+    probe_start = time_dt();
 #  endif
 #  if defined(WITH_DLSS)
     if (DLSSDenoiser::is_device_supported(info)) {
       info.denoisers |= DENOISER_DLSS;
     }
+    LOG_DEBUG << "hdCycles: DLSS (NGX) probe of \"" << name << "\" took "
+              << time_dt() - probe_start << " s";
 #  endif
+    (void)probe_start;
 
     /* If device has a kernel timeout and no compute preemption, we assume
      * it is connected to a display and will freeze the display while doing

@@ -119,11 +119,15 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _projectionMatrix = projectionMatrix;
   }
 
-  /* The camera being rendered, for the output driver (Karma's ray:hitdist): Cycles starts camera
-   * rays on its near clip plane. Set by the render pass. */
+  /* The camera being rendered, for the output driver: Cycles starts camera rays on its near
+   * clip plane (Karma's ray:hitdist), and Karma's motion vectors span its shutter in frames (the
+   * shutter:open/close render settings, else the camera's). Set by the render pass on every
+   * render, read on the render thread. */
   struct RenderCamera {
     bool perspective = false;
     float nearclip = 0.0f;
+    float shutterOpen = 0.0f;
+    float shutterClose = 0.0f;
   };
   RenderCamera GetRenderCamera() const
   {
@@ -137,10 +141,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _renderCamera = camera;
   }
 
-  // Shutter interval in frames (open, close), for Karma's motion vectors
-  std::pair<float, float> GetShutter() const
+  // The shutter:open/close render settings (frames), if set
+  std::optional<std::pair<float, float>> GetShutterSetting() const
   {
-    return {_shutterOpen, _shutterClose};
+    return _shutterFromSettings ? std::optional(std::pair(_shutterOpen, _shutterClose)) :
+                                  std::nullopt;
   }
 
   // Shutter interval in frames, relative to the current frame: from the shutter:open/close render

@@ -367,7 +367,7 @@ a restart. `clay` was checked in renders (CPU and OptiX); a material path is *un
 
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
-| Use Spatial Splits | `cycles:use_spatial_splits` | Off | Use BVH spatial splits: longer build time, faster render. CPU only (Embree), final (`husk`) renders only: like Blender, the viewport's dynamic BVH ignores it. **Restarts the render.** |
+| Use Spatial Splits | `cycles:use_spatial_splits` | Off | Use BVH spatial splits: longer build time, faster render. CPU only (Embree), and only with the static BVH (`HD_CYCLES_BVH_TYPE=static`, see [rendering.md](rendering.md)): like Blender's viewport, the dynamic BVH that renders use by default ignores it. **Restarts the render.** |
 | Use Compact BVH | `cycles:use_compact_bvh` | On | Use a compact BVH structure: uses less memory but renders slower. CPU only (Embree). Blender turns it off (Blender Defaults button). **Restarts the render.** |
 | BVH Time Steps | `cycles:bvh_time_steps` | 0 | Split BVH primitives by this number of time steps (0..16) to speed up motion blur renders at the cost of memory. Only BVH2 devices use it (CUDA, HIP and Metal without hardware ray tracing): no effect with OptiX or Embree (CPU). **Restarts the render.** |
 | Use Curves BVH | `cycles:use_curves_bvh` | On | Use a BVH type optimized for curves (more memory, faster render). Only BVH2 devices, like BVH Time Steps (no effect with OptiX or Embree). **Restarts the render.** |

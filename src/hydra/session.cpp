@@ -970,6 +970,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   }
 
   std::unordered_map<int, const Pass *> passOfType;
+  /* Film gives each light group name one slot: AOVs of the same group read its first pass. */
+  std::unordered_map<string, const Pass *> passOfLightgroup;
   std::vector<std::pair<string, string>> primvarAovs;
   bool motionPassBound = false;
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
@@ -1026,6 +1028,14 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       }
     }
 
+    if (!lightgroup.empty()) {
+      const auto existing = passOfLightgroup.find(lightgroup);
+      if (existing != passOfLightgroup.end()) {
+        _passNames[aovBinding.aovName] = existing->second->get_name().string();
+        continue;
+      }
+    }
+
     // Light group passes are not denoised (like in Blender)
     const PassMode mode = lightgroup.empty() ? PassMode::DENOISED : PassMode::NOISY;
 
@@ -1055,6 +1065,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
     if (lightgroup.empty()) {
       passOfType[type] = pass;
+    }
+    else {
+      passOfLightgroup[lightgroup] = pass;
     }
   }
 

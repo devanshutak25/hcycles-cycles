@@ -240,6 +240,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<int> bakeMargin = 16;
   /* Space of baked normals (BakeNormalSpace: 0 world, 1 object, 2 tangent). */
   std::atomic<int> bakeNormalSpace = 2;
+  /* Axis of the baked normals in R, G and B (Blender's Swizzle: 0..2 +X..+Z, 3..5 -X..-Z). */
+  std::atomic<int> bakeNormalSwizzle[3] = {0, 1, 2};
 
   // The cycles:material_override render setting: empty, "clay" or the path of the material that
   // every material renders as. Set outside of syncs, read by material syncs.

@@ -1546,6 +1546,22 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       ++_settingsVersion;
     }
   }
+  else if (key == HdCyclesRenderSettingsTokens->bakeNormalR ||
+           key == HdCyclesRenderSettingsTokens->bakeNormalG ||
+           key == HdCyclesRenderSettingsTokens->bakeNormalB)
+  {
+    static const std::string axes[] = {"pos_x", "pos_y", "pos_z", "neg_x", "neg_y", "neg_z"};
+    const int channel = key == HdCyclesRenderSettingsTokens->bakeNormalR ? 0 :
+                        key == HdCyclesRenderSettingsTokens->bakeNormalG ? 1 :
+                                                                           2;
+    const std::string axis = GetStringSetting(value, axes[channel]);
+    const auto found = std::find(std::begin(axes), std::end(axes), axis);
+    const int index = found != std::end(axes) ? int(found - std::begin(axes)) : channel;
+    /* Output only: restart the render, so a finished one gets it too. */
+    if (_renderParam->bakeNormalSwizzle[channel].exchange(index) != index) {
+      ++_settingsVersion;
+    }
+  }
   else if (key == HdCyclesRenderSettingsTokens->bakeMargin) {
     const int bakeMargin = std::max(0, VtValue::Cast<int>(value).GetWithDefault(16));
     /* Output only: restart the render, so a finished one gets it too. */

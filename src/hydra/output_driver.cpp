@@ -95,6 +95,15 @@ void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBindin
   if (aovBinding.aovName == HdAovTokens->depth && channels == 1 && _renderParam->IsViewport()) {
     convert_depth(data, num_pixels, _renderParam->GetProjectionMatrix());
   }
+  else if (HdCyclesSession::IsHoldoutShadow(aovBinding)) {
+    /* Karma's holdout shadow is the occluded fraction of the light, Cycles' shadow catcher pass
+     * the unoccluded one (1 off catchers, above 1 with light from CG objects). */
+    for (size_t i = 0; i < num_pixels; ++i) {
+      for (size_t c = 0; c < std::min<size_t>(channels, 3); ++c) {
+        data[i * channels + c] = std::max(0.0f, 1.0f - data[i * channels + c]);
+      }
+    }
+  }
   else if (HdCyclesSession::GetAovSourceName(aovBinding) == kPixelSamples) {
     /* Cycles' sample count pass is the fraction of the samples rendered, Karma's the count:
      * times the samples the tile's passes are divided by. (The session progress lags one work

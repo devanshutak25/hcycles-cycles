@@ -594,14 +594,14 @@ LAYOUT = [
           viewport=True),
         S("cycles:simplify_subdivision_render", "Max Subdivision Render",
           "Highest subdivision level (refine level) of subdivision meshes in final renders, "
-          "with Simplify. It lowers the refine level of subdivision (Catmull-Clark/bilinear, "
-          "non-adaptive) meshes; Houdini's complexity gives at most 3. Like Blender's, it does "
-          "not limit Adaptive Subdivision (see Max Subdivisions).",
+          "with Simplify. It lowers the refine level of Catmull-Clark/bilinear meshes; "
+          "Houdini's complexity setting usually gives 0-3. Like Blender's, it does not limit "
+          "Adaptive Subdivision dicing (see Max Subdivisions).",
           range=(0, 6, True, False), disablewhen="{ cycles:use_simplify == 0 }"),
         S("cycles:simplify_subdivision", "Max Subdivision Viewport",
           "Highest subdivision level (refine level) of subdivision meshes in the viewport, "
-          "with Simplify. It lowers the refine level of subdivision (Catmull-Clark/bilinear, "
-          "non-adaptive) meshes; Houdini's complexity gives at most 3.",
+          "with Simplify. It lowers the refine level of Catmull-Clark/bilinear meshes; "
+          "Houdini's complexity setting usually gives 0-3.",
           range=(0, 6, True, False), viewport=True,
           disablewhen="{ cycles:use_simplify == 0 }"),
         S("cycles:texture_resolution_render", "Texture Resolution Render",

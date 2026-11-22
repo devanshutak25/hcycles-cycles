@@ -9,6 +9,7 @@
 #include "scene/geometry.h"
 #include "scene/object.h"
 #include "util/colorspace.h"
+#include "util/md5.h"
 
 #include <pxr/base/gf/half.h>
 #include <pxr/base/gf/vec2f.h>
@@ -20,9 +21,18 @@
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/tokens.h>
+#include <pxr/usd/ar/asset.h>
+#include <pxr/usd/ar/packageUtils.h>
+#include <pxr/usd/ar/resolvedPath.h>
+#include <pxr/usd/ar/resolver.h>
 
+#include <OpenImageIO/filesystem.h>
+
+#include <filesystem>
+#include <fstream>
 #include <mutex>
 #include <set>
+#include <unordered_map>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -546,6 +556,111 @@ unsigned int KarmaLightContributions(const HdContainerDataSourceHandle &light)
     }
   }
   return visibility;
+}
+
+/* Write the packaged file at path to destination, unless it is there already. Other threads and
+ * processes may write the same file: write a file of our own, then move it. */
+static bool ExtractPackagedFile(const std::string &path, const std::filesystem::path &destination)
+{
+  std::error_code ec;
+  if (std::filesystem::exists(destination, ec)) {
+    return true;
+  }
+  const std::shared_ptr<ArAsset> asset = ArGetResolver().OpenAsset(ArResolvedPath(path));
+  const std::shared_ptr<const char> buffer = asset ? asset->GetBuffer() : nullptr;
+  if (!buffer) {
+    return false;
+  }
+  std::filesystem::create_directories(destination.parent_path(), ec);
+  const std::filesystem::path temporary = OIIO::Filesystem::unique_path(
+      destination.string() + ".%%%%%%%%.tmp");
+  {
+    std::ofstream file(temporary, std::ios::binary);
+    file.write(buffer.get(), std::streamsize(asset->GetSize()));
+    if (!file) {
+      file.close();
+      std::filesystem::remove(temporary, ec);
+      return false;
+    }
+  }
+  std::filesystem::rename(temporary, destination, ec);
+  if (ec) {
+    std::filesystem::remove(temporary, ec);
+    return std::filesystem::exists(destination, ec);
+  }
+  return true;
+}
+
+/* Copies rather than an ImageLoader reading through the resolver: Cycles' OIIO loader then
+ * handles these files like any other (color space, UDIM tiles, texture cache, IES and gobo files
+ * read by name), and houdini_image.cpp converts the .rat files of a package the same way. */
+std::string ResolvePackagedFile(const std::string &filename)
+{
+  /* Source of each copy, so that resolving a copy again (Reload Textures) copies a changed
+   * package again; also skips probing the tiles of a pattern again. */
+  static std::mutex mutex;
+  static std::unordered_map<std::string, std::string> sources;
+  std::string source = filename;
+  {
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (const auto it = sources.find(filename); it != sources.end()) {
+      source = it->second;
+    }
+  }
+  if (!ArIsPackageRelativePath(source)) {
+    return filename;
+  }
+
+  /* Named by the path and the outermost package's size and time, so a changed package is copied
+   * again. */
+  const std::filesystem::path package(ArSplitPackageRelativePathOuter(source).first);
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(package, ec);
+  const auto mtime = std::filesystem::last_write_time(package, ec).time_since_epoch().count();
+  MD5Hash md5;
+  md5.append(source + "|" + std::to_string(size) + "|" + std::to_string(mtime));
+  const std::filesystem::path directory = std::filesystem::temp_directory_path(ec) /
+                                          "hdcycles_usdz" / md5.get_hex();
+  const std::string name =
+      std::filesystem::path(ArSplitPackageRelativePathInner(source).second).filename().string();
+  const std::string resolved = (directory / name).string();
+  {
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (sources.count(resolved)) {
+      return resolved;
+    }
+  }
+
+  const bool udim = name.find("<UDIM>") != std::string::npos;
+  const std::string token = udim ? "<UDIM>" : "<UVTILE>";
+  bool found = false;
+  if (udim || name.find(token) != std::string::npos) {
+    /* The token of the innermost file name is the last one of the path.
+     * shortcut: probes tiles 1001-1100 (u1-u10, v1-v10) like UsdImaging's UDIM resolve, list the
+     * package's files when a scene has more. */
+    const size_t inPath = source.rfind(token);
+    const size_t inName = name.find(token);
+    for (int i = 0; i < 100; i++) {
+      const std::string tile = udim ? std::to_string(1001 + i) :
+                                      "u" + std::to_string(i % 10 + 1) + "_v" +
+                                          std::to_string(i / 10 + 1);
+      const std::string tileSource = std::string(source).replace(inPath, token.size(), tile);
+      const std::string tileName = std::string(name).replace(inName, token.size(), tile);
+      found |= ExtractPackagedFile(tileSource, directory / tileName);
+    }
+  }
+  else {
+    found = ExtractPackagedFile(source, directory / name);
+  }
+  if (!found) {
+    TF_WARN("Could not read %s from its package to %s",
+            source.c_str(),
+            directory.string().c_str());
+    return filename;
+  }
+  const std::lock_guard<std::mutex> lock(mutex);
+  sources[resolved] = source;
+  return resolved;
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

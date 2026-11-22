@@ -1042,7 +1042,7 @@ static void BuildGoboNodes(ShaderGraph *graph,
                            const float halfAngleDeg,
                            ShaderNode *outputNode)
 {
-  std::string filename = FilterString(filter, _tokens->map);
+  std::string filename = ResolvePackagedFile(FilterString(filter, _tokens->map));
 #ifdef WITH_HOUDINI_IMAGES
   filename = HdCycles::ResolveHoudiniImage(filename);
 #endif
@@ -1326,6 +1326,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       if (filename.empty()) {
         filename = assetPath.GetAssetPath();
       }
+      filename = ResolvePackagedFile(filename);
 
       if (!filename.empty()) {
         IESLightNode *iesNode = graph->create_node<IESLightNode>();
@@ -1388,6 +1389,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       if (filename.empty()) {
         filename = assetPath.GetAssetPath();
       }
+      filename = ResolvePackagedFile(filename);
 #ifdef WITH_HOUDINI_IMAGES
       filename = HdCycles::ResolveHoudiniImage(filename);
 #endif

@@ -1505,19 +1505,27 @@ void HdCyclesMaterial::AddPrimvarAOVs(ShaderGraph *graph,
  * to it on disk. shortcut: only the <UDIM> token, add <UVTILE> when a scene uses it. */
 void HdCyclesMaterial::SetUdimTiles(ShaderGraph *graph)
 {
+  /* Files inside USDZ packages and Houdini's .rat textures, as files OpenImageIO reads (before the
+   * UDIM tiles are listed). */
+  const auto resolve = [](auto *node) {
+    std::string filename = ResolvePackagedFile(node->get_filename().string());
 #ifdef WITH_HOUDINI_IMAGES
-  /* Houdini's .rat textures, as files OpenImageIO reads (before the UDIM tiles are listed). */
+    filename = HdCycles::ResolveHoudiniImage(filename);
+#endif
+    node->set_filename(ustring(filename));
+  };
   for (ShaderNode *node : graph->nodes) {
     if (node->type == ImageTextureNode::get_node_type()) {
-      ImageTextureNode *image = static_cast<ImageTextureNode *>(node);
-      image->set_filename(ustring(HdCycles::ResolveHoudiniImage(image->get_filename().string())));
+      resolve(static_cast<ImageTextureNode *>(node));
     }
     else if (node->type == EnvironmentTextureNode::get_node_type()) {
-      EnvironmentTextureNode *image = static_cast<EnvironmentTextureNode *>(node);
-      image->set_filename(ustring(HdCycles::ResolveHoudiniImage(image->get_filename().string())));
+      resolve(static_cast<EnvironmentTextureNode *>(node));
+    }
+    else if (node->type == IESLightNode::get_node_type()) {
+      IESLightNode *ies = static_cast<IESLightNode *>(node);
+      ies->set_filename(ustring(ResolvePackagedFile(ies->get_filename().string())));
     }
   }
-#endif
   for (ShaderNode *node : graph->nodes) {
     if (node->type != ImageTextureNode::get_node_type()) {
       continue;

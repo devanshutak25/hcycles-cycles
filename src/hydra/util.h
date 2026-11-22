@@ -207,4 +207,12 @@ int VelocityBlurMode(const PXR_NS::VtValue &value);
  * volume, sss in a Render Visibility pattern). All of them when it is not authored. */
 unsigned int KarmaLightContributions(const PXR_NS::HdContainerDataSourceHandle &light);
 
+/* A file inside a USDZ package (the resolved path of a packaged texture or IES profile,
+ * "scene.usdz[maps/a.exr]"), which OpenImageIO cannot open: the file read through the asset
+ * resolver and written once to a cache directory, with the same file name (format and color space
+ * rules key on it). A <UDIM> or <UVTILE> name writes every tile found in the package and gives the
+ * pattern of the copies. Other file names, and files that fail to read, are returned as they
+ * are. Thread safe. */
+std::string ResolvePackagedFile(const std::string &filename);
+
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

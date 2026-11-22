@@ -1319,7 +1319,8 @@ class Translator {
                                &Translator::AtomicCompositing<InputFn>,
                                &Translator::AtomicPhysics<InputFn>,
                                &Translator::AtomicKarma<InputFn>,
-                               &Translator::AtomicHextile<InputFn>})
+                               &Translator::AtomicHextile<InputFn>,
+                               &Translator::AtomicRoomMap<InputFn>})
     {
       if (std::optional<Val> v = (this->*section)(
               category, node, output, kind, outType, input, supported))
@@ -2350,6 +2351,268 @@ class Translator {
 
     (void)output;
     return std::nullopt;
+  }
+
+  /* Karma Room Map (kma_roommap) as a node graph: HOUroommapUDIM of Houdini's GLSL port
+   * ($HFS/houdini/glsl/houlib/GL32/roommap.func), with Karma's conventions where the port swaps
+   * them (row vectors: the frame turns the wall normals, the tangents transform as vectors).
+   * The window frame is position, tangent and bitangent (the roomP, tangentu and tangentv
+   * primvars of Room Map Frame). The view ray enters a box behind the window, and the wall it
+   * hits is looked up in the packed room map that Karma Room Lens renders (3 x 3 tiles: the back
+   * wall in the centre, the side walls left and right of it, the floor below and the ceiling
+   * above), then the enabled slices are laid over it front to back. Seen from behind it is black,
+   * outside the window the fallback. */
+  template<typename InputFn>
+  ccl_never_inline std::optional<Val> AtomicRoomMap(const std::string &category,
+                                                    const mx::NodePtr & /*node*/,
+                                                    const std::string &output,
+                                                    const Kind /*kind*/,
+                                                    const std::string & /*outType*/,
+                                                    const InputFn &input,
+                                                    bool & /*supported*/)
+  {
+    if (category != "kma_roommap") {
+      return std::nullopt;
+    }
+    const auto c = [](const float x) { return Const(x); };
+    const auto v3 = [](const float x, const float y, const float z) { return Const(x, y, z); };
+    const auto comp = [&](const Val &v, const int i) { return Component(v, i); };
+    const auto add = [&](const Val &a, const Val &b) { return Math("add", a, b); };
+    const auto mul = [&](const Val &a, const Val &b) { return Math("multiply", a, b); };
+    const auto less = [&](const Val &a, const Val &b) { return Math("less_than", a, b); };
+    const auto clampf = [&](const Val &x, const float lo, const float hi) {
+      return Math("minimum", Math("maximum", x, c(lo)), c(hi));
+    };
+    /* 1 for x in center +- half. */
+    const auto within = [&](const Val &x, const float center, const float half) {
+      return less(Math("absolute", Math("subtract", x, c(center))), c(half));
+    };
+    /* x * scale / 3 + offset. */
+    const auto third = [&](const Val &x, const float scale, const float offset) {
+      return Math("multiply_add", x, c(scale / 3.0f), c(offset));
+    };
+    const auto sum = [&](const std::vector<std::pair<Val, Val>> &terms) {
+      Val result = c(0.0f);
+      for (const auto &[weight, value] : terms) {
+        result = Math("multiply_add", weight, value, result);
+      }
+      return result;
+    };
+
+    std::string file = input("file").str;
+    if (file.empty()) {
+      return output == "texcoord" || output == "normal" ? v3(0.0f, 0.0f, 0.0f) :
+                                                          input("fallback");
+    }
+    /* Karma finds its default (karma/roommap_debug.exr) in the texture path, $HFS/houdini/pic.
+     * shortcut: only $HFS/houdini/pic; search HOUDINI_TEXTURE_PATH if other relative files are
+     * used. */
+    const std::string hfs = TfGetenv("HFS");
+    if (!hfs.empty() && path_is_relative(file) && !path_exists(file) &&
+        path_exists(path_join(path_join(hfs, "houdini/pic"), file)))
+    {
+      file = path_join(path_join(hfs, "houdini/pic"), file);
+    }
+    const std::string cs = input("sourceColorSpace").str;
+    const ustring colorspace = cs.empty() || cs == "auto" ? u_colorspace_auto :
+                                                            ustring(CyclesColorSpace(cs));
+    const auto lookup = [&](const Val &uv) {
+      ShaderNode *image = Create("image_texture");
+      SetString(image, "filename", file);
+      image->set(*image->type->find_input(ustring("colorspace")), colorspace);
+      SetEnum(image, "extension", "clamp");
+      Link(uv, In(image, "Vector"));
+      return ImageColor(image);
+    };
+
+    /* The window frame. ulen and vlen, the room size in u and v, are those of the wired
+     * tangents. */
+    Val roomP = input("position"), tu = input("tangent"), tv = input("bitangent");
+    const Val ulen = VMath("length", tu, c(0.0f), c(0.0f), true);
+    const Val vlen = VMath("length", tv, c(0.0f), c(0.0f), true);
+    if (input("worldspace").c.x != 0.0f) {
+      roomP = Transform(roomP, "point", "object", "world");
+      tu = Transform(tu, "vector", "object", "world");
+      tv = Transform(tv, "vector", "object", "world");
+    }
+    const Val uu = VMath("normalize", tu), vv = VMath("normalize", tv);
+    const Val ww = VMath("normalize", VMath("cross_product", uu, vv));
+    const Val toViewer = Geometry("Incoming");
+    const Val facing = Math("greater_than", Dot(toViewer, ww), c(0.0f));
+    /* Position and view direction in the window frame (z 0 on the window).
+     * shortcut: projects on the frame, exact for orthogonal tangents (Room Map Frame's); invert
+     * the frame matrix if skewed frames must match Karma. A tiny offset avoids dividing by 0. */
+    const Val rel = VMath("subtract", Geometry("Position"), roomP);
+    const Val pos = Combine(Dot(rel, uu), Dot(rel, vv), c(0.0f));
+    const Val dir = VMath("add",
+                          Scale(Combine(Dot(toViewer, uu), Dot(toViewer, vv), Dot(toViewer, ww)),
+                                c(-1.0f)),
+                          v3(1e-7f, 1e-7f, 1e-7f));
+    const Val dirPositive = Combine(Math("greater_than", comp(dir, 0), c(0.0f)),
+                                    Math("greater_than", comp(dir, 1), c(0.0f)),
+                                    c(0.0f));
+
+    /* room_scale_offset: both of its branches are scale * len and shift * len * (scale - 1) / 2,
+     * with the scale at least 1 in u and v. */
+    const Val scale = Scale(input("room_scale"), input("room_uniform_scale"));
+    const Val lens = Combine(ulen, vlen, mul(add(ulen, vlen), c(0.5f)));
+    const Val s = Combine(Math("maximum", comp(scale, 0), c(1.0f)),
+                          Math("maximum", comp(scale, 1), c(1.0f)),
+                          comp(scale, 2));
+    const Val roomScale = VMath("multiply", s, lens);
+    const Val shift = input("window_shift");
+    const Val roomOffset = Scale(
+        VMath("multiply",
+              VMath("multiply",
+                    Combine(clampf(comp(shift, 0), -1.0f, 1.0f),
+                            clampf(comp(shift, 1), -1.0f, 1.0f),
+                            c(0.0f)),
+                    lens),
+              VMath("subtract", s, v3(1.0f, 1.0f, 1.0f))),
+        c(0.5f));
+
+    /* box_ray: the ray start (with the room offset) and the ray distances to the planes x, y and
+     * z of the box it goes towards, the back plane at depth * scale.z (the window at scale.z).
+     * shortcut: the box corner is (0, 0, 1), as everywhere inside the window. */
+    const Val bias = Scale(dir, c(0.001f));
+    const auto boxRay = [&](const Val &boxScale, const Val &offset, const Val &depth) {
+      const Val origin = VMath(
+          "add",
+          VMath("subtract", pos, bias),
+          VMath("add", VMath("multiply", boxScale, v3(0.5f, 0.5f, 1.0f)), offset));
+      const Val boxP = VMath(
+          "multiply", Combine(comp(dirPositive, 0), comp(dirPositive, 1), depth), boxScale);
+      return std::make_pair(origin, VMath("divide", VMath("subtract", boxP, origin), dir));
+    };
+    const auto hit = [&](const Val &origin, const Val &t) {
+      return VMath("multiply_add", dir, t, origin);
+    };
+
+    /* packedmap_box: the wall masks (one of them is 1) and the uv of the wall hit. */
+    const auto [origin, ray] = boxRay(roomScale, roomOffset, c(0.0f));
+    const Val corner = VMath("divide", origin, roomScale);
+    const Val valid = mul(facing,
+                          mul(within(comp(corner, 0), 0.5f, 0.5f + 1e-6f),
+                              within(comp(corner, 1), 0.5f, 0.5f + 1e-6f)));
+    const Val rx = comp(ray, 0), ry = comp(ray, 1), rz = comp(ray, 2);
+    const Val maskFront = mul(less(rz, rx), less(rz, ry));
+    const Val floors = mul(Math("subtract", c(1.0f), less(rz, ry)), less(ry, rx));
+    const Val sides = mul(Math("subtract", c(1.0f), less(rz, rx)),
+                          Math("subtract", c(1.0f), less(ry, rx)));
+    const Val maskRight = mul(sides, comp(dirPositive, 0));
+    const Val maskLeft = Math("subtract", sides, maskRight);
+    const Val maskCeil = mul(floors, comp(dirPositive, 1));
+    const Val maskFloor = Math("subtract", floors, maskCeil);
+    const float cut = 0.001f; /* ROOM_BORDER_CUT */
+    const auto normalized = [&](const Val &p) {
+      return VMath("minimum",
+                   VMath("maximum", VMath("divide", p, roomScale), v3(cut, cut, cut)),
+                   v3(1.0f - cut, 1.0f - cut, 1.0f - cut));
+    };
+    const Val back = normalized(hit(origin, rz));
+    const Val wall = normalized(hit(origin, rx));
+    const Val flat = normalized(hit(origin, ry));
+    const int roomUdim = int(input("room_offset").c.x);
+    const Val u = sum({{maskFront, third(comp(back, 0), 1.0f, 1.0f / 3.0f)},
+                       {maskLeft, third(comp(wall, 2), -1.0f, 1.0f / 3.0f)},
+                       {maskRight, third(comp(wall, 2), 1.0f, 2.0f / 3.0f)},
+                       {floors, third(comp(flat, 0), 1.0f, 1.0f / 3.0f)}});
+    const Val v = sum({{maskFront, third(comp(back, 1), 1.0f, 1.0f / 3.0f)},
+                       {sides, third(comp(wall, 1), 1.0f, 1.0f / 3.0f)},
+                       {maskCeil, third(comp(flat, 2), 1.0f, 2.0f / 3.0f)},
+                       {maskFloor, third(comp(flat, 2), -1.0f, 1.0f / 3.0f)}});
+    const Val color = lookup(Combine(add(u, c(float(roomUdim % 10))),
+                                     add(v, c(float(roomUdim / 10))),
+                                     c(0.0f)));
+    Val result = Of(color.out, Kind::Vec3);
+    /* Wall normals into the room, in the window frame. */
+    Val normal = VMath(
+        "multiply_add",
+        vv,
+        Math("subtract", maskFloor, maskCeil),
+        VMath("multiply_add", uu, Math("subtract", maskLeft, maskRight), Scale(ww, maskFront)));
+
+    /* Slices, back to front: sorted by depth (position z) at build time, like slices_sort.
+     * shortcut: connected positions keep their order; sort them in the graph if one is animated. */
+    std::vector<int> slices;
+    bool sortable = true;
+    for (int i = 1; i <= 4; ++i) {
+      const std::string name = "slice" + std::to_string(i);
+      if (input(name.c_str()).c.x != 0.0f) {
+        slices.push_back(i);
+        sortable &= input((name + "_position").c_str()).isConstant();
+      }
+    }
+    if (sortable) {
+      std::stable_sort(slices.begin(), slices.end(), [&](const int a, const int b) {
+        return input(("slice" + std::to_string(a) + "_position").c_str()).c.z >
+               input(("slice" + std::to_string(b) + "_position").c_str()).c.z;
+      });
+    }
+    /* packedmap_slice: the uv in the tile of a slice, 0..1 before the slice scale. */
+    const auto sliceUV = [&](const Val &sliceScale, const Val &offset, const Val &depth) {
+      const auto [origin0, ray0] = boxRay(roomScale, v3(0.0f, 0.0f, 0.0f), depth);
+      const Val q = VMath("divide", VMath("add", hit(origin0, comp(ray0, 2)), offset), roomScale);
+      return VMath("add",
+                   VMath("divide", VMath("subtract", q, v3(0.5f, 0.5f, 0.5f)), sliceScale),
+                   v3(0.5f, 0.5f, 0.0f));
+    };
+    const Val maskScale = VMath("multiply", roomScale, v3(0.997f, 0.997f, 1.0f));
+    Val sliceColor = v3(0.0f, 0.0f, 0.0f), sliceAlpha = c(1.0f);
+    for (const int i : slices) {
+      const std::string name = "slice" + std::to_string(i);
+      const Val position = input((name + "_position").c_str());
+      const Val sliceScale = input((name + "_scale").c_str());
+      const int udim = int(input((name + "_offset").c_str()).c.x);
+      const Val depth = Math("subtract", c(1.0f), comp(position, 2));
+      const Val maskRay = boxRay(maskScale, roomOffset, depth).second;
+      const Val mask = mul(less(comp(maskRay, 2), comp(maskRay, 0)),
+                           less(comp(maskRay, 2), comp(maskRay, 1)));
+      /* slice_shift of the slice position in the window, scaled by the slice and the room. */
+      const Val half = VMath(
+          "multiply_add", sliceScale, v3(0.5f, 0.5f, 0.0f), v3(0.5f, 0.5f, 0.0f));
+      const Val offset = VMath(
+          "multiply_add",
+          VMath("multiply", half, VMath("multiply", lens, scale)),
+          Combine(clampf(Math("multiply", comp(position, 0), c(-1.0f)), -1.0f, 1.0f),
+                  clampf(Math("multiply", comp(position, 1), c(-1.0f)), -1.0f, 1.0f),
+                  c(0.0f)),
+          roomOffset);
+      const Val t = Scale(sliceUV(sliceScale, offset, depth), c(1.0f / 3.0f));
+      const Val inTile = mul(within(comp(t, 0), 1.0f / 6.0f, 1.0f / 6.0f - cut),
+                             within(comp(t, 1), 1.0f / 6.0f, 1.0f / 6.0f - cut));
+      /* The corner tiles from the bottom left, clockwise. */
+      const float tileU = (i == 3 || i == 4) ? 2.0f / 3.0f : 0.0f;
+      const float tileV = (i == 2 || i == 3) ? 2.0f / 3.0f : 0.0f;
+      const Val slice = lookup(Combine(add(comp(t, 0), c(tileU + float(udim % 10))),
+                                       add(comp(t, 1), c(tileV + float(udim / 10))),
+                                       c(0.0f)));
+      /* Associated alpha, over the slices behind it. */
+      const Val weight = mul(inTile, mask);
+      const Val keep = Math("multiply_add",
+                            Math("minimum", Component(slice, 3), c(1.0f)),
+                            Math("multiply", weight, c(-1.0f)),
+                            c(1.0f));
+      sliceColor = VMath(
+          "multiply_add", sliceColor, keep, Scale(Of(slice.out, Kind::Vec3), weight));
+      sliceAlpha = mul(sliceAlpha, keep);
+      normal = VMath("multiply_add", normal, keep, Scale(ww, Math("subtract", c(1.0f), keep)));
+    }
+    if (!slices.empty()) {
+      result = VMath("multiply_add", result, sliceAlpha, sliceColor);
+    }
+
+    if (output == "texcoord") {
+      if (slices.empty()) {
+        return v3(0.0f, 0.0f, 0.0f);
+      }
+      const Val t = sliceUV(roomScale, roomOffset, c(1.0f));
+      return Scale(Combine(comp(t, 0), comp(t, 1), c(0.0f)), valid);
+    }
+    if (output == "normal") {
+      return Scale(Mix(Kind::Vec3, input("mix_normal"), normal, input("surf_normal")), valid);
+    }
+    return Scale(Mix(Kind::Vec3, valid, input("fallback"), result), facing);
   }
 
   /* Hex tiling: MaterialX's hextiledimage and hextilednormalmap (as Karma runs them, VEX
@@ -4056,6 +4319,41 @@ const char *const kKarmaDefinitions = R"(<?xml version="1.0"?>
     <input name="position" type="vector3" defaultgeomprop="Pobject" />
     <output name="out" type="vector3" />
     <output name="weights" type="vector3" />
+  </nodedef>
+  <nodedef name="kma_roommap" node="kma_roommap" nodegroup="karma">
+    <input name="sourceColorSpace" type="string" value="auto" />
+    <input name="file" type="filename" value="karma/roommap_debug.exr" />
+    <input name="room_offset" type="integer" value="0" />
+    <input name="room_uniform_scale" type="float" value="1" />
+    <input name="room_scale" type="vector3" value="1, 1, 1" />
+    <input name="window_shift" type="vector2" value="0, 0" />
+    <input name="slice_offset" type="integer" value="0" />
+    <input name="slice1" type="integer" value="0" />
+    <input name="slice1_position" type="vector3" value="0, 0, 0" />
+    <input name="slice1_scale" type="vector2" value="1, 1" />
+    <input name="slice1_offset" type="integer" value="0" />
+    <input name="slice2" type="integer" value="0" />
+    <input name="slice2_position" type="vector3" value="0, 0, 0.2" />
+    <input name="slice2_scale" type="vector2" value="1, 1" />
+    <input name="slice2_offset" type="integer" value="0" />
+    <input name="slice3" type="integer" value="0" />
+    <input name="slice3_position" type="vector3" value="0, 0, 0.4" />
+    <input name="slice3_scale" type="vector2" value="1, 1" />
+    <input name="slice3_offset" type="integer" value="0" />
+    <input name="slice4" type="integer" value="0" />
+    <input name="slice4_position" type="vector3" value="0, 0, 0.6" />
+    <input name="slice4_scale" type="vector2" value="1, 1" />
+    <input name="slice4_offset" type="integer" value="0" />
+    <input name="fallback" type="color3" value="0, 0, 0" />
+    <input name="position" type="vector3" value="0, 0, 0" />
+    <input name="tangent" type="vector3" value="0, 0, 0" />
+    <input name="bitangent" type="vector3" value="0, 0, 0" />
+    <input name="mix_normal" type="float" value="0" />
+    <input name="surf_normal" type="vector3" value="0, 0, 0" />
+    <input name="worldspace" type="integer" value="1" />
+    <output name="out" type="color3" />
+    <output name="normal" type="vector3" />
+    <output name="texcoord" type="vector2" />
   </nodedef>
   <nodedef name="kma_light_projection" node="kma_light_projection" nodegroup="karma">
     <input name="usecone" type="integer" value="1" />

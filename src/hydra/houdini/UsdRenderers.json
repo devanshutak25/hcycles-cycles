@@ -7,7 +7,7 @@
         "drawmodesupport" : false,
         "needsdepth" : false,
         "needsselection" : true,
-        "depthstyle" : "opengl",
+        "depthstyle" : "linear",
         "restartrendersettings" : [ "cycles:device", "cycles:use_cpu_too", "cycles:gpu_devices",
                                     "cycles:threads", "cycles:shading_system",
                                     "cycles:use_resolution_divider", "cycles:pixel_size",

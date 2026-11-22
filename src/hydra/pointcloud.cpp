@@ -8,6 +8,7 @@
 #include "hydra/util.h"
 #include "scene/pointcloud.h"
 #include "util/color.h"
+#include "util/colorspace.h"
 #include "util/hash.h"
 #include "util/types_spherical_harmonics.h"
 
@@ -383,10 +384,17 @@ void HdCyclesPoints::PopulateGaussianSplats(HdSceneDelegate *sceneDelegate)
 
   /* Without coefficients, the display color like Karma: Houdini's SOP Import of a Bake GSplats SOP
    * (Compute SPH Coefficients off by default) writes only the color, as primvars:displayColor
-   * (scene linear). Cycles reads 0.5 + C0 * DC as sRGB. Else a 0 DC coefficient (0.5, USD).
-   * The spherical harmonics are not blurred: every step has the frame's DC. */
+   * (scene linear). Cycles reads 0.5 + C0 * DC as sRGB Rec.709, so a non-Rec.709 scene linear
+   * (ACEScg) is converted to Rec.709 first; colors outside Rec.709 clip at 0. Else a 0 DC
+   * coefficient (0.5, USD). The spherical harmonics are not blurred: every step has the frame's
+   * DC. */
   const VtVec3fArray displayColor = hasSH ? VtVec3fArray() :
                                             ReadSplatFloat3(primvars, HdTokens->displayColor);
+  const bool sceneIsRec709 = std::string(ColorSpaceManager::get_scene_linear_interop_id()) ==
+                             "lin_rec709_scene";
+  const Transform sceneToRec709 = ColorSpaceManager::get_xyz_to_rec709() *
+                                  transform_inverse(
+                                      ColorSpaceManager::get_xyz_to_scene_linear_rgb());
   const auto fillBase = [&](const VtFloatArray &opacities, float4 *base) {
     for (size_t i = 0; i < n; ++i) {
       float3 dc = zero_float3();
@@ -395,8 +403,11 @@ void HdCyclesPoints::PopulateGaussianSplats(HdSceneDelegate *sceneDelegate)
       }
       else if (!displayColor.empty()) {
         const GfVec3f &c = displayColor[displayColor.size() == n ? i : 0];
-        dc = (color_linear_to_srgb_v3(make_float3(c[0], c[1], c[2])) - make_float3(0.5f)) /
-             0.28209479177387814f;
+        float3 linear = make_float3(c[0], c[1], c[2]);
+        if (!sceneIsRec709) {
+          linear = transform_direction(&sceneToRec709, linear);
+        }
+        dc = (color_linear_to_srgb_v3(linear) - make_float3(0.5f)) / 0.28209479177387814f;
       }
       base[i] = make_float4(dc.x, dc.y, dc.z, i < opacities.size() ? opacities[i] : 1.0f);
     }

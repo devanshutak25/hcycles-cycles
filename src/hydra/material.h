@@ -52,6 +52,8 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
 
   /* Karma's ray:hitNg, ray:hitP_camera, ... render var sources, which shaders can compute. */
   static bool IsGeometryAOV(const std::string &sourceName);
+  /* Face attribute of meshes with the polygon index plus one, for Karma's ray:primid. */
+  static constexpr const char *kFaceIndexAttribute = "hdcycles:face_index";
 
   // Tiles of the image textures with "<UDIM>" in the file name, found on disk
   static void SetUdimTiles(CCL_NS::ShaderGraph *graph);

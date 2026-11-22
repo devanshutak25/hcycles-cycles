@@ -1355,11 +1355,21 @@ const char *const kGeometryAOVs[] = {
     "ray:hitP_camera",
     "ray:hitN_camera",
     "ray:hitNg_camera",
+    "ray:primid",
 };
 
 /* Karma's geometry value `name` of the primary hit, from the Geometry node. */
 void AddGeometryAOV(ShaderGraph *graph, OutputAOVNode *aovNode, const string &name)
 {
+  /* The polygon (face) index plus one, which ID AOVs subtract (-1 for the background), from
+   * the face attribute of meshes. Curves and points have none: -1 like the background. */
+  if (name == "ray:primid") {
+    AttributeNode *attribute = graph->create_node<AttributeNode>();
+    attribute->set_attribute(ustring(HdCyclesMaterial::kFaceIndexAttribute));
+    graph->connect(attribute->output("Fac"), aovNode->input("Value"));
+    return;
+  }
+
   GeometryNode *geometry = graph->create_node<GeometryNode>();
   ShaderOutput *normal = geometry->output(name.find("Ng") != string::npos ? "True Normal" :
                                                                             "Normal");

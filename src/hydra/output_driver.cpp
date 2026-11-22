@@ -393,10 +393,13 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       }
       convert_units(aovBinding, tile, pixels.data(), tile.size.x * tile.size.y, channels);
       // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)
-      const bool isId = format == HdFormatInt32 &&
-                        HdCyclesSession::GetAovSourceName(aovBinding) != kPixelSamples &&
-                        HdCyclesSession::GetAovSourceName(aovBinding) != kKarmaElement;
-      if (!isId) {
+      const TfToken source = HdCyclesSession::GetAovSourceName(aovBinding);
+      const bool isId = format == HdFormatInt32 && source != kPixelSamples &&
+                        source != kKarmaElement;
+      /* The bake margin and shifts would average or offset IDs, also in float images. */
+      const bool holdsIds = isId || source == kKarmaElement || source == kKarmaPrimId ||
+                            source == kKarmaObjectId;
+      if (!holdsIds) {
         bakeNormals(aovBinding, pixels.data(), channels);
         bakeMargin(aovBinding, pixels.data(), channels);
       }

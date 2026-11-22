@@ -112,6 +112,8 @@ AOV_FOLDERS = [
         ]),
         ("Indexes", [
             ("aov_object_index", "Object Index", [("IndexOB", "object_id", "raw", "float")]),
+            ("aov_material_index", "Material Index",
+             [("IndexMA", "material_id", "raw", "float")]),
         ]),
         ("Debug", [
             ("aov_sample_count", "Sample Count",

@@ -405,7 +405,7 @@ reason is printed before it, at the default husk verbosity, for example
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
 | Bake Object | `cycles:bake_object` | (empty) | Mesh prim to bake. The render is then the mesh's UV space instead of the camera view, like Blender's Bake: each pixel shades the point of the surface that covers it in the UV map, at the render resolution. Empty renders the camera view. |
-| Instance | `cycles:bake_instance` | 0 | Instance of an instanced Bake Object to bake: its instance index in the point instancer (the `instanceId` AOV). *Untested.* |
+| Instance | `cycles:bake_instance` | 0 | Instance of an instanced Bake Object to bake: its instance index in the point instancer (the `instanceId` AOV). The Bake Object is the prototype's USD path (Hydra renders it under a `ForInstancer...` child, which is matched too). A Bake Object or instance that is not found warns, with the meshes of the same name. |
 | UV Map | `cycles:bake_uv_map` | (empty) | UV primvar the image maps, like Blender's active UV map (e.g. `uv2`); the mesh exports it for the bake even when no shader reads it. Empty uses the default UV map (`st`, `uv`, then the first texture coordinate primvar). Tangent space normals use per triangle tangents for maps other than the default one. *Untested.* |
 | UDIM | `cycles:bake_udim` | 1001 | UDIM tile the image holds: 1001 is the UV map's 0..1 square, 1002 the one to its right, 1011 the one above it. |
 | Selected to Active | `cycles:bake_use_selected_to_active` | off | Bakes the shading of the Source prims onto the Bake Object, like Blender's Selected to Active: a ray from each pixel's point of the Bake Object goes inwards along its normal (smooth faces: the interpolated vertex normal) and the Source surface it hits is shaded. *Untested.* |
@@ -432,15 +432,23 @@ Selected to Active casts the rays on the CPU (Embree) when the render starts, al
 
 **Karma Texture Baker:** the render settings it writes (one prim per UDIM tile) set the bake when
 no Cycles bake setting is authored: Low Res Mesh is the Bake Object, the UV attribute the UV Map,
-the tile the UDIM, Trace mode turns on Selected to Active with every visible mesh as Source (the
-baker hides the others with Render Visibility, which hides them from Selected to Active too), a
-Topology Match cage is the Cage Object, Trace Bias the Extrusion (also for Cage Offset) and Trace
-Max the Max Ray Distance. Its render vars N (world space), Nt (tangent space in -1..1, as Karma
-writes it) and P (world space) are baked in one render. Not supported, with a warning: UV Match
-mode (the Low Res Mesh is baked alone), the UV Match cage, trace bias or max from an attribute or
-texture (the constant is used), P in a bounding box space (written in world space); render vars
-without a Cycles pass (occlusion, curvature, thickness, the shader exports, ...) give the unknown
-pass warning.
+the tile the UDIM, Trace mode turns on Selected to Active with every visible mesh as Source
+(Source `/`: the baker hides the meshes its High Res Mesh pattern does not match with Render
+Visibility, and a Source of `/` skips meshes hidden from all rays; named Sources are baked from also
+when hidden), a Topology Match cage is the Cage Object, Trace Bias the Extrusion (also for Cage
+Offset) and Trace Max the Max Ray Distance. Its render vars N (world space), Nt (tangent space in
+-1..1, as Karma writes it) and P (world space) are baked in one render. The baker's Normal Range
+(0..1), Green Up and World Space (Left Y-up, Left or Right Z-up) settings are `shift` filters in
+`karma:global:imagefilter`, applied to the AOVs they name after the margin, as Karma does (swizzle,
+then scale and offset; the order of these two is assumed). Not supported, with a warning: UV Match
+mode (the Low Res Mesh is baked alone), the UV Match cage, trace sets (rays hit every mesh visible
+to rays), trace bias or max from an attribute or texture (the constants are used), P in a bounding
+box space (written in world space); render vars without a Cycles pass (occlusion, curvature,
+thickness, the shader exports, ...) give the unknown pass warning.
+
+Render vars with the source name N or Nt are Cycles' normal pass also outside a bake (in a Karma
+setup, N was black before): Nt is then the world space normal, not a tangent space one, and a
+primvar or AOV Output named N or Nt needs another render var source name (`primvars:N`).
 
 ## Settings without a UI
 
@@ -472,7 +480,7 @@ made plain lighting differ.
 | Path Traced Samples | `karma:global:pathtracedsamples` | Max Samples |
 | Diffuse, Reflection, Refraction, Volume Limit | `karma:object:diffuselimit`, `reflectlimit`, `refractlimit`, `volumelimit` (on the render settings) | Max Bounces > Diffuse, Glossy, Transmission, Volume; Total is their sum (Karma has no total limit) |
 | Color Limit (indirect) | `karma:global:colorlimit`, or `colorlimitindirect` when `colorlimitindlinked` is off | Clamping > Indirect Light (the direct clamp is left alone: Cycles' direct clamp also clamps emission and the background) |
-| Denoiser image filter | `karma:global:imagefilter` | Denoise on or off, and the Denoiser for OIDN or OptiX |
+| Denoiser image filter | `karma:global:imagefilter` | Denoise on or off, and the Denoiser for OIDN or OptiX; its `shift` filters (scale, offset, swizzle of the AOVs they name) apply to the output |
 | Dicing Quality Scale | `karma:global:dicingqualityscale` | Dicing Rate Render (inverse: quality 2 is half the rate) |
 | Offscreen Quality | `karma:global:offscreenquality` | Offscreen Scale (inverse) |
 | Dicing Camera | `karma:global:dicingcamera` | Dicing Camera |

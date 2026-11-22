@@ -4542,6 +4542,7 @@ const char *const kKarmaDefinitions = R"(<?xml version="1.0"?>
     <output name="p2" type="vector2" />
     <output name="p3" type="vector2" />
   </nodedef>
+  )" /* MSVC C2026: split the raw string literal below 16 KB. */ R"(
   <nodedef name="kma_voronoinoise2d_vector2" node="kma_voronoinoise2d" nodegroup="karma">
     <input name="texcoord" type="vector2" value="0, 0" />
     <input name="jitter" type="float" value="1" />

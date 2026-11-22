@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/mesh_light.h"
+#include "hydra/material.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
 #include "kernel/types.h"
@@ -291,8 +292,11 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
       _shader = scene->create_node<Shader>();
       _shader->name = id.GetString();
     }
-    if (!std::equal(std::begin(key), std::end(key), std::begin(_key))) {
+    if (!std::equal(std::begin(key), std::end(key), std::begin(_key)) ||
+        _aovs != session->GetPrimvarAovs())
+    {
       std::copy(std::begin(key), std::end(key), std::begin(_key));
+      _aovs = session->GetPrimvarAovs();
       unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
       EmissionNode *emission = graph->create_node<EmissionNode>();
       emission->set_color(strength);
@@ -308,6 +312,9 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
         graph->connect(multiply->output("Vector"), emission->input("Color"));
       }
       graph->connect(emission->output("Emission"), graph->output()->input("Surface"));
+      /* The ID, primvar and geometry AOVs, like every material writes them. */
+      HdCyclesMaterial::AddIdAOVs(graph.get());
+      HdCyclesMaterial::AddPrimvarAOVs(graph.get(), _aovs);
       _shader->set_emission_sampling_method(useMis ? EMISSION_SAMPLING_AUTO :
                                                      EMISSION_SAMPLING_NONE);
       _shader->set_graph(std::move(graph));
@@ -329,12 +336,22 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
     geom->set_used_shaders(shaders);
   }
 
-  /* The light's light group (Cycles tab of the light, else Karma's LPE tag), over the object's. */
+  /* The light's light group (Cycles tab of the light) over the object's; Karma's LPE tag of the
+   * light only when the object has no Cycles light group (a Cycles group beats a Karma tag). */
   std::string lightgroup = isLight ? GetTypedValue<std::string>(
                                          lightDs, _tokens->lightgroup, std::string()) :
                                      std::string();
   if (isLight && lightgroup.empty()) {
-    lightgroup = GetTypedValue<std::string>(lightDs, _tokens->karmaLpeTag, std::string());
+    const VtValue objectGroup = ReadPrimvar(HdPrimvarsSchema::GetFromParent(primDs),
+                                            TfToken("cycles:object:lightgroup"));
+    const std::string group = objectGroup.IsHolding<VtStringArray>() &&
+                                      !objectGroup.UncheckedGet<VtStringArray>().empty() ?
+                                  objectGroup.UncheckedGet<VtStringArray>()[0] :
+                                  VtValue::Cast<std::string>(objectGroup).GetWithDefault(
+                                      std::string());
+    if (group.empty()) {
+      lightgroup = GetTypedValue<std::string>(lightDs, _tokens->karmaLpeTag, std::string());
+    }
   }
   const bool restoreObjectSettings = lightgroup.empty() && _lightGroup;
   if (!lightgroup.empty()) {

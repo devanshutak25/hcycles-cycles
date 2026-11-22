@@ -1987,7 +1987,8 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
    * driver with the DLSS Ray Reconstruction runtime (620 or newer). */
   const DeviceInfo &device = _renderParam->session->params.denoise_device;
   /* The device list's DLSS bit is only a candidate (device/cuda/device.cpp): ask the driver,
-   * once per GPU (cached), when DLSS is picked. */
+   * once per GPU (cached), when DLSS is picked. Not under the scene lock (a scratch integrator,
+   * UpdateDenoiser). With several GPUs every one must pass, since any of them may denoise. */
   const auto dlssSupported = [](const DeviceInfo &info) {
     if (!(info.denoisers & DENOISER_DLSS)) {
       return false;
@@ -1995,7 +1996,7 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
     if (info.multi_devices.empty()) {
       return Denoiser::is_device_supported(DENOISER_DLSS, info);
     }
-    return std::any_of(
+    return std::all_of(
         info.multi_devices.begin(), info.multi_devices.end(), [](const DeviceInfo &sub) {
           return (sub.denoisers & DENOISER_DLSS) &&
                  Denoiser::is_device_supported(DENOISER_DLSS, sub);

@@ -792,13 +792,26 @@ void OSLShaderManager::device_update_specific(Device *device,
 
   /* compile each shader to OSL shader groups. Compiling can decode tiles of UDIM sets that
    * shaders compiled before, also in earlier updates (ImageManager::conform_udim_tiles): then
-   * compile all of them again with the final compression. */
+   * compile the shaders with UDIM images again with the final compression. */
+  const auto uses_udim = [](const Shader *shader) {
+    for (const ShaderNode *node : shader->graph->nodes) {
+      if (node->type == ImageTextureNode::get_node_type() &&
+          !static_cast<const ImageTextureNode *>(node)->get_tiles().empty())
+      {
+        return true;
+      }
+    }
+    return false;
+  };
   TaskPool task_pool;
   bool recompile = false;
   do {
     for (Shader *shader : scene->shaders) {
       assert(shader->graph);
       if (recompile) {
+        if (!uses_udim(shader)) {
+          continue;
+        }
         shader->tag_modified();
       }
 

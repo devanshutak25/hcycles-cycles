@@ -1664,8 +1664,28 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   {
     UpdateDenoiser();
   }
-  /* Also after the sample count, adaptive sampling and denoiser settings it depends on. */
-  if (UpdateSampling()) {
+  /* No socket of their own: restart the render, so the denoiser gets its passes from the start
+   * (and a finished render is denoised again). */
+  if (key == HdCyclesRenderSettingsTokens->denoisingInputPasses ||
+      key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses)
+  {
+    ++_settingsVersion;
+  }
+  /* After the settings it reads: its own, the sample count, adaptive sampling, the denoiser and
+   * the viewport. The frame only matters with Animated Seed (Houdini sets it during playback). */
+  const bool samplingInput =
+      TfStringStartsWith(key.GetString(), "cycles:integrator:") ||
+      key == HdCyclesRenderSettingsTokens->samples ||
+      key == HdCyclesRenderSettingsTokens->autoScramblingDistance ||
+      key == HdCyclesRenderSettingsTokens->previewScramblingDistance ||
+      key == HdCyclesRenderSettingsTokens->useAnimatedSeed ||
+      key == HdCyclesRenderSettingsTokens->denoisingInputPasses ||
+      key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses ||
+      key == HdCyclesRenderSettingsTokens->houdiniViewport ||
+      (key == HdCyclesRenderSettingsTokens->houdiniFrame &&
+       VtValue::Cast<bool>(GetRenderSetting(HdCyclesRenderSettingsTokens->useAnimatedSeed))
+           .GetWithDefault(false));
+  if (samplingInput && UpdateSampling()) {
     ++_settingsVersion;
   }
 
@@ -1800,34 +1820,43 @@ bool HdCyclesDelegate::UpdateSampling()
   /* Scrambling distance, automatic from the sample count, only for the Classic (Tabulated Sobol)
    * pattern and in the viewport only with its Viewport toggle. DLSS accumulates 1 sample renders,
    * which scrambling makes too different. */
-  float scrambling = std::max(
-      0.0f,
-      VtValue::Cast<float>(find(HdCyclesRenderSettingsTokens->scramblingDistance))
-          .GetWithDefault(1.0f));
-  if (enabled(HdCyclesRenderSettingsTokens->autoScramblingDistance)) {
-    int samples = session->params.samples;
-    if (samples == 0) {
-      samples = 4096;
-    }
-    if (integrator->get_use_adaptive_sampling()) {
-      /* The automatic min samples depend on the sample count, which the session sets on reset. */
-      integrator->set_aa_samples(session->params.samples);
-      samples = std::min(samples, integrator->get_adaptive_sampling().min_samples);
-    }
-    scrambling *= 4.0f / sqrtf(float(samples));
-  }
-  if ((viewport && !enabled(HdCyclesRenderSettingsTokens->previewScramblingDistance)) ||
-      pattern != SAMPLING_PATTERN_TABULATED_SOBOL ||
-      (integrator->get_use_denoise() && integrator->get_denoiser_type() == DENOISER_DLSS))
+  float scrambling = 1.0f;
+  bool aaSamplesChanged = false;
+  if (!((viewport && !enabled(HdCyclesRenderSettingsTokens->previewScramblingDistance)) ||
+        pattern != SAMPLING_PATTERN_TABULATED_SOBOL ||
+        (integrator->get_use_denoise() && integrator->get_denoiser_type() == DENOISER_DLSS)))
   {
-    scrambling = 1.0f;
+    scrambling = std::max(
+        0.0f,
+        VtValue::Cast<float>(find(HdCyclesRenderSettingsTokens->scramblingDistance))
+            .GetWithDefault(1.0f));
+    if (enabled(HdCyclesRenderSettingsTokens->autoScramblingDistance)) {
+      int samples = session->params.samples;
+      if (samples == 0) {
+        samples = 4096;
+      }
+      if (integrator->get_use_adaptive_sampling()) {
+        /* The automatic min samples depend on the sample count, which the session sets on
+         * reset: set it here (and restart) so they are known now. */
+        const SceneLock lock(_renderParam.get());
+        aaSamplesChanged = integrator->get_aa_samples() != session->params.samples;
+        integrator->set_aa_samples(session->params.samples);
+        /* 0 when adaptive sampling is off for the denoiser upscale. */
+        samples = std::max(1, std::min(samples, integrator->get_adaptive_sampling().min_samples));
+      }
+      scrambling *= 4.0f / sqrtf(float(samples));
+    }
   }
 
   /* Animated seed: a seed per frame, and per subframe. */
   int seed = VtValue::Cast<int>(find(HdCyclesRenderSettingsTokens->seed)).GetWithDefault(0);
   if (enabled(HdCyclesRenderSettingsTokens->useAnimatedSeed)) {
-    const double frame = VtValue::Cast<double>(find(HdCyclesRenderSettingsTokens->houdiniFrame))
-                             .GetWithDefault(0.0);
+    double frame = VtValue::Cast<double>(find(HdCyclesRenderSettingsTokens->houdiniFrame))
+                       .GetWithDefault(0.0);
+    /* A whole frame from time * fps rounding (2.9999999) is that frame, not a subframe. */
+    if (std::abs(frame - std::round(frame)) < 1e-4) {
+      frame = std::round(frame);
+    }
     const int cfra = int(std::floor(frame));
     const float subframe = float(frame - cfra);
     uint animatedSeed = hash_uint2(uint(cfra), uint(seed));

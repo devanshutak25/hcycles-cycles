@@ -7,6 +7,7 @@
 #include "hydra/bake.h"
 #include "hydra/render_buffer.h"
 #include "hydra/session.h"
+#include "integrator/path_trace_tile.h"
 
 #include "scene/pass.h"
 #include "scene/scene.h"
@@ -61,6 +62,7 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
 }
 
 void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBinding,
+                                         const Tile &tile,
                                          float *data,
                                          const size_t num_pixels,
                                          const size_t channels) const
@@ -69,9 +71,13 @@ void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBindin
     convert_depth(data, num_pixels, _renderParam->GetProjectionMatrix());
   }
   else if (HdCyclesSession::GetAovSourceName(aovBinding) == kPixelSamples) {
-    /* Cycles' sample count pass is the fraction of the samples rendered, Karma's the count.
-     * shortcut: the sample count of the last tile written, exact for husk's single tile. */
-    const float samples = float(_renderParam->session->progress.get_current_sample());
+    /* Cycles' sample count pass is the fraction of the samples rendered, Karma's the count:
+     * times the samples the tile's passes are divided by. (The session progress lags one work
+     * behind the tile written: husk's final tile read 1 sample.) */
+    const PathTraceTile *const pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile);
+    const float samples = float(pathTraceTile ?
+                                    pathTraceTile->get_num_samples() :
+                                    _renderParam->session->progress.get_current_sample());
     for (size_t i = 0; i < num_pixels * channels; ++i) {
       data[i] = std::round(data[i] * samples);
     }
@@ -261,7 +267,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         float *const data = static_cast<float *>(renderBuffer->Map());
         TF_VERIFY(
             tile.get_pass_pixels(_renderParam->GetPassName(aovBinding.aovName), channels, data));
-        convert_units(aovBinding, data, tile.size.x * tile.size.y, channels);
+        convert_units(aovBinding, tile, data, tile.size.x * tile.size.y, channels);
         bakeNormals(aovBinding, data, channels);
         bakeMargin(aovBinding, data, channels);
         renderBuffer->Unmap();
@@ -271,7 +277,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         if (tile.get_pass_pixels(
                 _renderParam->GetPassName(aovBinding.aovName), channels, pixels.data()))
         {
-          convert_units(aovBinding, pixels.data(), tile.size.x * tile.size.y, channels);
+          convert_units(aovBinding, tile, pixels.data(), tile.size.x * tile.size.y, channels);
           // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)
           const bool isId = format == HdFormatInt32 &&
                             HdCyclesSession::GetAovSourceName(aovBinding) != kPixelSamples;

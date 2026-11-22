@@ -1007,6 +1007,18 @@ CAMERA_SETTINGS = {
     "primvars:cycles:camera:rolling_shutter_duration": {"type": "float", "default": 0.1},
     "primvars:cycles:camera:custom_script": {"type": "file", "default": ""},
     "primvars:cycles:camera:shutter_curve": {"type": "ramp", "default": 2},
+    "primvars:cycles:camera:stereo_eye": {"type": "menu", "default": "none",
+                                          "enum_values": {"none": "None", "left": "Left",
+                                                          "right": "Right"}},
+    "primvars:cycles:camera:convergence_mode": {"type": "menu", "default": "offaxis",
+                                                "enum_values": {"offaxis": "Off-Axis",
+                                                                "parallel": "Parallel",
+                                                                "toe": "Toe-in"}},
+    "primvars:cycles:camera:convergence_distance": {"type": "float", "default": 1.95},
+    "primvars:cycles:camera:interocular_distance": {"type": "float", "default": 0.065},
+    "primvars:cycles:camera:use_pole_merge": {"type": "boolean", "default": False},
+    "primvars:cycles:camera:pole_merge_angle_from": {"type": "float", "default": 60.0},
+    "primvars:cycles:camera:pole_merge_angle_to": {"type": "float", "default": 75.0},
 }
 
 
@@ -1099,6 +1111,41 @@ CAMERA_LAYOUT = [
                  "2pos ( 1 ) 2value ( 1 ) 2interp ( linear )"),
                 ("rampshowcontrolsdefault", "0"))),
     ], open=True),
+    P("Stereoscopy", [
+        S("primvars:cycles:camera:stereo_eye", "Spherical Stereo Eye",
+          "Render one eye of a VR panorama with Blender's Spherical Stereo: each pixel's ray "
+          "starts from an eye turned around the middle of the eyes. Render the left and the "
+          "right eye in two renders. Only Panorama Types and custom lenses: perspective stereo "
+          "is two cameras (Houdini's stereo camera rigs), like Blender's non-spherical stereo."),
+        S("primvars:cycles:camera:interocular_distance", "Interocular Distance",
+          "Distance between the eyes, in scene units (0.065 is 6.5 cm in meters).",
+          range=(0, 1, True, False),
+          disablewhen="{ primvars:cycles:camera:stereo_eye == none }"),
+        S("primvars:cycles:camera:convergence_mode", "Mode",
+          "Convergence of the eyes: Off-Axis and Toe-in turn them towards the Convergence "
+          "Distance (the same for spherical stereo), Parallel keeps them parallel.",
+          disablewhen="{ primvars:cycles:camera:stereo_eye == none }"),
+        S("primvars:cycles:camera:convergence_distance", "Convergence Plane Distance",
+          "Distance at which the eyes converge (zero parallax), in scene units.",
+          range=(0.00001, 100, True, False),
+          disablewhen="{ primvars:cycles:camera:stereo_eye == none } "
+                      "{ primvars:cycles:camera:convergence_mode == parallel }"),
+        S("primvars:cycles:camera:use_pole_merge", "Use Pole Merge",
+          "Fade the eye distance to 0 towards the poles (the camera's up and down), to avoid "
+          "the stereo artifacts there.",
+          disablewhen="{ primvars:cycles:camera:stereo_eye == none }"),
+        S("primvars:cycles:camera:pole_merge_angle_from", "Pole Merge Start Angle",
+          "Angle above or below the horizon at which the eye distance starts to fade, in "
+          "degrees.",
+          range=(0, 90, True, True),
+          disablewhen="{ primvars:cycles:camera:stereo_eye == none } "
+                      "{ primvars:cycles:camera:use_pole_merge == 0 }"),
+        S("primvars:cycles:camera:pole_merge_angle_to", "Pole Merge End Angle",
+          "Angle above or below the horizon at which the eye distance is 0, in degrees.",
+          range=(0, 90, True, True),
+          disablewhen="{ primvars:cycles:camera:stereo_eye == none } "
+                      "{ primvars:cycles:camera:use_pole_merge == 0 }"),
+    ]),
 ]
 
 

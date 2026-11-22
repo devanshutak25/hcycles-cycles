@@ -22,6 +22,7 @@
 #include <cfloat>
 #include <cmath>
 #include <cstring>
+#include <mutex>
 #include <set>
 #include <vector>
 
@@ -728,9 +729,21 @@ std::vector<BakeShift> ParseBakeShifts(const std::string &imageFilters)
   JsParseError error;
   const JsValue root = JsParseString(imageFilters, &error);
   if (!root.IsArray()) {
-    TF_WARN("Could not parse the Karma image filters, line %u: %s: no shift filter applied",
-            error.line,
-            error.reason.c_str());
+    /* Once per value: each SetRenderSetting of it parses it again. */
+    static std::mutex mutex;
+    static std::string warned;
+    const std::lock_guard lock(mutex);
+    if (warned != imageFilters) {
+      warned = imageFilters;
+      if (root.IsNull() && !error.reason.empty()) {
+        TF_WARN("Could not parse the Karma image filters, line %u: %s: no shift filter applied",
+                error.line,
+                error.reason.c_str());
+      }
+      else {
+        TF_WARN("The Karma image filters are not a JSON array: no shift filter applied");
+      }
+    }
     return shifts;
   }
   const auto number = [](const JsValue &value, float &out) {
@@ -807,7 +820,9 @@ void ApplyBakeShifts(const std::vector<BakeShift> &shifts,
     return;
   }
   for (const BakeShift &shift : shifts) {
-    if (std::find(shift.aovs.begin(), shift.aovs.end(), aov) == shift.aovs.end()) {
+    if (!shift.aovs.empty() &&
+        std::find(shift.aovs.begin(), shift.aovs.end(), aov) == shift.aovs.end())
+    {
       continue;
     }
     for (size_t i = 0; i < numPixels; ++i) {
@@ -818,6 +833,7 @@ void ApplyBakeShifts(const std::vector<BakeShift> &shifts,
         continue;
       }
       const float alpha = shift.premultiplied && channels >= 4 ? p[3] : 1.0f;
+      /* A copy: Karma 22.0 swizzles in place (its Left Z-up gives (x, z, -z), y is lost). */
       const float in[3] = {p[0], p[1], p[2]};
       for (int c = 0; c < 3; ++c) {
         p[c] = in[shift.swizzle[c]] * shift.scale[c] + shift.offset[c] * alpha;

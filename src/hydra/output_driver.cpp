@@ -132,6 +132,12 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
   const auto *const displayBuffer = static_cast<HdCyclesRenderBuffer *>(
       displayAovBinding.renderBuffer);
   const bool skipDisplayAov = !final && displayBuffer && displayBuffer->HasResource();
+  /* With a dome light the shown color AOV comes here instead of the display driver
+   * (HdCyclesRenderPass::_Execute): it is written on every update, the others as below. */
+  const HdRenderPassAovBindingVector &aovBindings = _renderParam->GetAovBindings();
+  const bool domeColor = !displayBuffer && !aovBindings.empty() &&
+                         aovBindings.front().aovName == HdAovTokens->color &&
+                         aovBindings.front().renderBuffer;
 
   /* The Houdini viewport reads the AOVs it does not display only on demand: depth for the tumble
    * pivot, IDs for picking, slap comp inputs. Reading them back takes 30-50 ms per update of a 2K
@@ -140,7 +146,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
    * changes of a tumble come faster, so tumbling does not wait for them), then at most once a
    * second. The final update writes all of them. */
   bool skipOtherAovs = false;
-  if (skipDisplayAov && _renderParam->IsViewport()) {
+  if (!final && (skipDisplayAov || domeColor) && _renderParam->IsViewport()) {
     double totalTime, renderTime;
     _renderParam->session->progress.get_time(totalTime, renderTime);
     const double time = time_dt();
@@ -245,9 +251,10 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
     }
   };
 
-  for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
+  for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
-      if (aovBinding == displayAovBinding ? skipDisplayAov : skipOtherAovs) {
+      const bool shownColor = domeColor && &aovBinding == &aovBindings.front();
+      if (aovBinding == displayAovBinding ? skipDisplayAov : (skipOtherAovs && !shownColor)) {
         continue;
       }
 

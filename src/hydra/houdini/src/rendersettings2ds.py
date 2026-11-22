@@ -103,6 +103,9 @@ SESSION_SETTINGS = {
     "cycles:use_simplify": {"type": "boolean", "default": False},
     "cycles:texture_resolution": {"type": "float", "default": 1.0},
     "cycles:texture_resolution_render": {"type": "float", "default": 1.0},
+    # Blender's Simplify Max Subdivision (viewport, final renders)
+    "cycles:simplify_subdivision": {"type": "int", "default": 6},
+    "cycles:simplify_subdivision_render": {"type": "int", "default": 6},
     "cycles:bvh_time_steps": {"type": "int", "default": 0},
     "cycles:use_curves_bvh": {"type": "boolean", "default": True},
     # Blender's Subdivision panel, for objects with Adaptive Subdivision
@@ -561,9 +564,19 @@ LAYOUT = [
     ]),
     P("Simplify", [
         S("cycles:use_simplify", "Simplify",
-          "Enable the Texture Resolution settings, like Blender's Simplify. Changing it restarts "
-          "the render.",
+          "Enable the Max Subdivision and Texture Resolution settings, like Blender's Simplify. "
+          "Changing it restarts the render.",
           viewport=True),
+        S("cycles:simplify_subdivision_render", "Max Subdivision Render",
+          "Highest subdivision level (refine level) of subdivision meshes in final renders, "
+          "with Simplify. Like Blender's, it does not limit Adaptive Subdivision (see Max "
+          "Subdivisions).",
+          range=(0, 6, True, False), disablewhen="{ cycles:use_simplify == 0 }"),
+        S("cycles:simplify_subdivision", "Max Subdivision Viewport",
+          "Highest subdivision level (refine level) of subdivision meshes in the viewport, "
+          "with Simplify.",
+          range=(0, 6, True, False), viewport=True,
+          disablewhen="{ cycles:use_simplify == 0 }"),
         S("cycles:texture_resolution_render", "Texture Resolution Render",
           "Scale factor for the resolution of image textures in final renders, with Simplify. "
           "Changing it restarts the render.",

@@ -12,7 +12,7 @@
 
 #include <map>
 #include <string>
-#include <utility>
+#include <tuple>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -30,14 +30,17 @@ class HdCyclesField final : public PXR_NS::HdField {
   /* The field's image with Blender's volume Clipping and Precision (NanoVDB bits: 32 full, 16
    * half, 0 variable) of the volume reading it, loaded once per combination the volumes use.
    * Combinations no volume holds any more are released. Empty without a file. Called with the
-   * scene locked. */
-  CCL_NS::ImageHandle GetImageHandle(CCL_NS::Scene *scene, float clipping, int precision);
+   * scene locked. Resolution is Blender's Simplify Volume Resolution (1 for full resolution). */
+  CCL_NS::ImageHandle GetImageHandle(CCL_NS::Scene *scene,
+                                     float clipping,
+                                     int precision,
+                                     float resolution);
 
  private:
   std::string _filename;
   std::string _gridName;
   int _fieldIndex = -1;
-  std::map<std::pair<float, int>, CCL_NS::ImageHandle> _handles;
+  std::map<std::tuple<float, int, float>, CCL_NS::ImageHandle> _handles;
   bool _houdiniField;
 };
 

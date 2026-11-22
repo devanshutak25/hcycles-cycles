@@ -232,6 +232,15 @@ class Translator {
     return v.kind != Kind::None;
   }
 
+  /* Set for the translator of a material's surface terminal: OpenPBR transmission_depth and glTF
+   * attenuation then build the interior volume of the surface, for the material's Volume. */
+  bool interiorVolume = false;
+
+  const Val &Interior() const
+  {
+    return _interior;
+  }
+
   /* Karma's AOVs (kma_aov): the inputs "aov:<name>" of a surface shader node. */
   void OutputAovInputs(const mx::NodePtr &node)
   {
@@ -279,6 +288,8 @@ class Translator {
            Val>
       _curvature;
   std::set<std::string> _warned;
+  /* Interior volume closure of the surface, see interiorVolume. */
+  Val _interior;
 
   void Warn(const std::string &message)
   {
@@ -3726,7 +3737,8 @@ class Translator {
                 const Val &transmissionWeight,
                 const Val &transmissionColor,
                 const Val &thinWall,
-                const Val &transmissionDepth)
+                const Val &transmissionDepth,
+                const bool interior = false)
   {
     if (!IsZero(subsurfaceWeight)) {
       color = Mix(Kind::Vec3, subsurfaceWeight, color, subsurfaceColor);
@@ -3735,9 +3747,44 @@ class Translator {
       color = Mix(Kind::Vec3,
                   transmissionWeight,
                   color,
-                  TransmissionColor(transmissionColor, thinWall, transmissionDepth));
+                  TransmissionColor(transmissionColor, thinWall, transmissionDepth, interior));
     }
     return color;
+  }
+
+  /* Homogeneous interior medium of a transmissive surface (OpenPBR's dielectric_volume), in
+   * coefficients per unit length: the extinction -ln(T) / d transmits T after
+   * the distance d. T is clamped to 1e-6, for which Cycles' logarithm of 0 gives 0 (clear, not
+   * opaque). The absorption is the extinction less the scattering, shifted up to >= 0 as in the
+   * OpenPBR graph. A distance <= 0 gives no medium. Only the first one of a material is kept. */
+  bool InteriorVolume(const Val &color,
+                      const Val &distance,
+                      const Val &scatter,
+                      const Val &anisotropy)
+  {
+    if (_interior.kind != Kind::None) {
+      Warn("several interior volumes (transmission_depth): only the first is used");
+      return false;
+    }
+    const Val inv = Math("divide", Math("greater_than", distance, Const(0.0f)), distance);
+    const Val ln = Op(Kind::Vec3,
+                      "logarithm",
+                      nullptr,
+                      VMath("maximum", color, Const(1e-6f, 1e-6f, 1e-6f)),
+                      Const(2.718281828f));
+    const Val extinction = Scale(ln, Math("multiply", inv, Const(-1.0f)));
+    const Val scattering = Scale(scatter, inv);
+    const Val absorption = VMath("subtract", extinction, scattering);
+    const Val lowest = Math("minimum",
+                            Math("minimum", Component(absorption, 0), Component(absorption, 1)),
+                            Math("minimum", Component(absorption, 2), Const(0.0f)));
+    ShaderNode *volume = Create("volume_coefficients");
+    Link(VMath("subtract", absorption, lowest), In(volume, "Absorption Coefficients"));
+    Link(scattering, In(volume, "Scatter Coefficients"));
+    Link(anisotropy, In(volume, "Anisotropy"));
+    Link(Const(0.0f, 0.0f, 0.0f), In(volume, "Emission Coefficients"));
+    _interior = Of(Out(volume, "Volume"), Kind::Closure);
+    return true;
   }
 
   /* MaterialX graphs tint the transmission at every interface (dielectric_bsdf), so a closed
@@ -3745,15 +3792,28 @@ class Translator {
    * interface by the square root of its base color: square the color, except for a thin wall,
    * which Cycles tints by the base color once, as the graph does. With a transmission depth > 0
    * (OpenPBR only; a connected depth counts as > 0) the graph leaves the interfaces untinted and
-   * absorbs in the volume, which is not supported: the color then tints as the Principled BSDF
-   * does, and a thin wall, which has no volume, is untinted. */
-  Val TransmissionColor(const Val &color, const Val &thinWall, const Val &depth)
+   * absorbs in the volume: with the interior volume the surface is untinted where the depth is
+   * > 0. Without it (a mixed Cycles network, a second OpenPBR) the color tints as the Principled
+   * BSDF does. A thin wall, which has no volume, is untinted. */
+  Val TransmissionColor(const Val &color,
+                        const Val &thinWall,
+                        const Val &depth,
+                        const bool interior = false)
   {
     if (!depth.isConstant() || depth.c.x > 0.0f) {
+      const Val white = Const(1.0f, 1.0f, 1.0f);
+      if (interior) {
+        return depth.isConstant() ? white :
+                                    Mix(Kind::Vec3,
+                                        Math("greater_than", depth, Const(0.0f)),
+                                        TransmissionColor(color, thinWall, Const(0.0f)),
+                                        white);
+      }
       if (!thinWall.isConstant() || thinWall.c.x != 1.0f) {
         Warn(
-            "transmission_depth is not supported: the transmission color tints the surface, "
-            "without absorption or scattering in the volume");
+            "transmission_depth without an interior volume (a mixed Cycles network or a second "
+            "OpenPBR): the transmission color tints the surface, without absorption or "
+            "scattering in the volume");
       }
       return IsZero(thinWall) ? color : Mix(Kind::Vec3, thinWall, color, Const(1.0f, 1.0f, 1.0f));
     }
@@ -3808,13 +3868,25 @@ class Translator {
   {
     Principled p;
     const Val baseColor = input("base_color");
+    /* The interior of a closed transmissive surface with a depth > 0 (a connected depth counts)
+     * is OpenPBR's volume. It is not weighted by transmission_weight, as in the graph. */
+    const Val transmissionWeight = input("transmission_weight");
+    const Val thinWall = input("geometry_thin_walled"), depth = input("transmission_depth");
+    const bool interior = interiorVolume && !IsZero(transmissionWeight) &&
+                          !(depth.isConstant() && depth.c.x <= 0.0f) &&
+                          !(thinWall.isConstant() && thinWall.c.x == 1.0f) &&
+                          InteriorVolume(input("transmission_color"),
+                                         depth,
+                                         input("transmission_scatter"),
+                                         input("transmission_scatter_anisotropy"));
     p.baseColor = BaseColor(Mul(Kind::Vec3, baseColor, input("base_weight")),
                             input("subsurface_weight"),
                             input("subsurface_color"),
-                            input("transmission_weight"),
+                            transmissionWeight,
                             input("transmission_color"),
-                            input("geometry_thin_walled"),
-                            input("transmission_depth"));
+                            thinWall,
+                            depth,
+                            interior);
     const Val coatWeight = input("coat_weight");
     if (!IsZero(coatWeight)) {
       /* Darkening of the base under the coat by internal reflections, as in the OpenPBR node
@@ -4597,6 +4669,7 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
 
   unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
   bool anyLinked = false;
+  Val interior;
 
   for (const TfToken &terminalName : networkInterface.GetTerminalNames()) {
     const char *graphInput = terminalName == MaterialXTokens->surface      ? "Surface" :
@@ -4623,11 +4696,28 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
     }
 
     Translator translator(graph.get(), doc, materialId);
+    translator.interiorVolume = terminalName == MaterialXTokens->surface;
     const Val result = translator.Eval(node, "out");
     translator.OutputAovInputs(node);
+    if (translator.Interior().out) {
+      interior = translator.Interior();
+    }
     if (result.out) {
       graph->connect(result.out, graph->output()->input(graphInput));
       anyLinked = true;
+    }
+  }
+
+  /* The interior volume of the surface is the material's volume, unless one is authored. */
+  if (interior.out) {
+    ShaderInput *volume = graph->output()->input("Volume");
+    if (volume->link) {
+      TF_WARN("MaterialX material %s: the volume terminal replaces the interior volume of the "
+              "surface (transmission_depth)",
+              materialId.GetText());
+    }
+    else {
+      graph->connect(interior.out, volume);
     }
   }
 

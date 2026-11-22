@@ -644,7 +644,8 @@ LightProjection BuildLightProjectionNodes(ShaderGraph *graph,
   distance->set_math_type(NODE_VECTOR_MATH_LENGTH);
   graph->connect(local->output("Vector"), distance->input("Vector1"));
 
-  return {uv->output("Vector"), distance->output("Value"), valid->output("Value")};
+  return {uv->output("Vector"), distance->output("Value"), valid->output("Value"),
+          local->output("Vector")};
 }
 
 /* shortcut: bezier and hermite are evaluated as catmull-rom, bspline as a uniform cubic B-spline

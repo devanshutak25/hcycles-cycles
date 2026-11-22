@@ -46,7 +46,9 @@
 #include <pxr/usd/usdLux/tokens.h>
 
 #include <algorithm>
+#include <array>
 #include <set>
+#include <tuple>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -76,6 +78,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (kma)
     ((gobo, "kma_lfilter_gobo"))
     ((gel, "kma_lfilter_gel"))
+    ((barndoor, "kma_lfilter_barndoor"))
     (map)
     (wrap)
     (decal)
@@ -110,8 +113,8 @@ static bool FirstLightWarning(const std::string &key)
   return warned.insert(key).second;
 }
 
-/* The inputs of Karma's gobo and gel light filters with their schema defaults: only authored
- * inputs reach Hydra. */
+/* The inputs of Karma's gobo, gel and barndoor light filters with their schema defaults: only
+ * authored inputs reach Hydra. The barndoor's sides and edges default to 0 (FilterFloat). */
 static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
 {
   static const std::map<TfToken, VtValue> gel = {
@@ -142,7 +145,15 @@ static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
       {_tokens->invert, VtValue(0)},
       {_tokens->blur, VtValue(0.0f)},
   };
-  return id == _tokens->gobo ? gobo : gel;
+  static const std::map<TfToken, VtValue> barndoor = {
+      {_tokens->tint, VtValue(GfVec3f(1.0f))},
+      {_tokens->intensity, VtValue(1.0f)},
+      {_tokens->exposure, VtValue(0.0f)},
+      {_tokens->diffuse, VtValue(1.0f)},
+      {_tokens->specular, VtValue(1.0f)},
+      {_tokens->invert, VtValue(0)},
+  };
+  return id == _tokens->gobo ? gobo : id == _tokens->barndoor ? barndoor : gel;
 }
 
 static float FilterFloat(const HdCyclesLightFilter &filter, const TfToken &name)
@@ -185,8 +196,8 @@ static std::string FilterString(const HdCyclesLightFilter &filter, const TfToken
   return "";
 }
 
-/* The gobo and gel light filters of a light ("light:filters"), in order. Other filters (barndoor,
- * attenuation, blocker, RenderMan's) are warned about and left out. The filter prims are not
+/* The gobo, gel and barndoor light filters of a light ("light:filters"), in order. Other filters
+ * (attenuation, blocker, RenderMan's) are warned about and left out. The filter prims are not
  * synced: they stay in the scene index as "lightFilter" prims, with the filter as the
  * "lightFilter" terminal of their "kma" material network. */
 std::vector<HdCyclesLightFilter> ReadLightFilters(
@@ -222,7 +233,7 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
     if (filterId.IsEmpty()) {
       filterId = GetTypedValue<TfToken>(node.GetRenderContextNodeIdentifiers(), _tokens->kma);
     }
-    if (filterId != _tokens->gobo && filterId != _tokens->gel) {
+    if (filterId != _tokens->gobo && filterId != _tokens->gel && filterId != _tokens->barndoor) {
       warn((filterId.IsEmpty() ? std::string("this light filter") : filterId.GetString()) +
            " is not supported, ignored");
       continue;
@@ -281,6 +292,13 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
       if (FilterFloat(filter, _tokens->blur) > 0.0f) {
         warn("gobo blur is approximated with cubic interpolation");
       }
+    }
+    if (filterId == _tokens->barndoor &&
+        (lightType == HdPrimTypeTokens->domeLight ||
+         lightType == HdPrimTypeTokens->distantLight || cylinder))
+    {
+      warn("a barndoor of a dome, distant or cylinder light has no doors: only its tint, "
+           "intensity and exposure apply");
     }
     for (const TfToken &name : {_tokens->diffuse, _tokens->specular}) {
       const float value = FilterFloat(filter, name);
@@ -1130,6 +1148,109 @@ static void BuildGoboNodes(ShaderGraph *graph,
   SpliceColorMultiply(graph, outputNode, front->output("Vector"));
 }
 
+/* Houdini's barndoors (usd_barndoor in usd_light.h), for Karma's barndoor light filter and the
+ * light's own HoudiniLightBarnDoorAPI: `doors` are left, leftedge, right, rightedge, top, topedge,
+ * bottom, bottomedge in fractions of the cone. Per axis, the angle of the shading point around the
+ * light's Y (X) axis is fit from one cone edge to the other to 0..1, and each door cuts from its
+ * side with a smoothstep over its edge. Multiplies the light color (by 1 minus the factor when
+ * inverted); false when there is nothing to cut.
+ * shortcut: which side `left` cuts (+X by usd_barndoor, along the direction from the light origin
+ * to the shading point) and inverting the product are not calibrated against Karma; calibrate
+ * with test/lightfilters_s38 T1, T4 and T6. */
+static bool BuildBarndoorNodes(ShaderGraph *graph,
+                               const std::array<float, 8> &doors,
+                               const bool invert,
+                               const float coneAngleDeg,
+                               ShaderNode *outputNode)
+{
+  const auto has = [&](const int i) { return doors[i] > 1e-5f || doors[i + 1] > 1e-5f; };
+  if (!has(0) && !has(2) && !has(4) && !has(6) && !invert) {
+    return false;
+  }
+  const LightProjection projection = BuildLightProjectionNodes(
+      graph, 45.0f, 1.0f, 1.0f, 0.0f, 0.0f);
+  SeparateXYZNode *local = graph->create_node<SeparateXYZNode>();
+  graph->connect(projection.local, local->input("Vector"));
+  const float cone = max(GfDegreesToRadians(coneAngleDeg), 1e-4f);
+
+  ShaderOutput *factor = nullptr;
+  const auto multiply = [&](ShaderOutput *value) {
+    if (factor) {
+      MathNode *product = graph->create_node<MathNode>();
+      product->set_math_type(NODE_MATH_MULTIPLY);
+      graph->connect(factor, product->input("Value1"));
+      graph->connect(value, product->input("Value2"));
+      value = product->output("Value");
+    }
+    factor = value;
+  };
+  /* VEX smooth(door, door + edge, value): a step without an edge (MapRange needs a range). */
+  const auto smooth = [&](ShaderOutput *value, const float door, const float edge) {
+    if (edge > 0.0f) {
+      MapRangeNode *step = graph->create_node<MapRangeNode>();
+      step->set_range_type(NODE_MAP_RANGE_SMOOTHSTEP);
+      step->set_from_min(door);
+      step->set_from_max(door + edge);
+      step->set_to_min(0.0f);
+      step->set_to_max(1.0f);
+      graph->connect(value, step->input("Value"));
+      multiply(step->output("Result"));
+    }
+    else {
+      MathNode *step = graph->create_node<MathNode>();
+      step->set_math_type(NODE_MATH_GREATER_THAN);
+      step->set_value2(door);
+      graph->connect(value, step->input("Value1"));
+      multiply(step->output("Value"));
+    }
+  };
+  /* nval = fit(|atan2(z, x)|, pi/2 - cone, pi/2 + cone, 0, 1): left cuts from nval 0 and right
+   * from nval 1; on Y bottom from 0 and top from 1. */
+  const std::tuple<const char *, int, int> axes[] = {{"X", 0, 2}, {"Y", 6, 4}};
+  for (const auto &[axis, low, high] : axes) {
+    if (!has(low) && !has(high)) {
+      continue;
+    }
+    MathNode *angle = graph->create_node<MathNode>();
+    angle->set_math_type(NODE_MATH_ARCTAN2);
+    graph->connect(local->output("Z"), angle->input("Value1"));
+    graph->connect(local->output(axis), angle->input("Value2"));
+    MathNode *absolute = graph->create_node<MathNode>();
+    absolute->set_math_type(NODE_MATH_ABSOLUTE);
+    graph->connect(angle->output("Value"), absolute->input("Value1"));
+    MapRangeNode *nval = graph->create_node<MapRangeNode>();
+    nval->set_range_type(NODE_MAP_RANGE_LINEAR);
+    nval->set_from_min(M_PI_2_F - cone);
+    nval->set_from_max(M_PI_2_F + cone);
+    nval->set_to_min(0.0f);
+    nval->set_to_max(1.0f);
+    nval->set_clamp(true);
+    graph->connect(absolute->output("Value"), nval->input("Value"));
+    if (has(low)) {
+      smooth(nval->output("Result"), doors[low], doors[low + 1]);
+    }
+    if (has(high)) {
+      MathNode *reverse = graph->create_node<MathNode>();
+      reverse->set_math_type(NODE_MATH_SUBTRACT);
+      reverse->set_value1(1.0f);
+      graph->connect(nval->output("Result"), reverse->input("Value2"));
+      smooth(reverse->output("Value"), doors[high], doors[high + 1]);
+    }
+  }
+  if (invert) {
+    MathNode *inverted = graph->create_node<MathNode>();
+    inverted->set_math_type(NODE_MATH_SUBTRACT);
+    inverted->set_value1(1.0f);
+    inverted->set_value2(1.0f);
+    if (factor) {
+      graph->connect(factor, inverted->input("Value2"));
+    }
+    factor = inverted->output("Value");
+  }
+  SpliceColorMultiply(graph, outputNode, factor);
+  return true;
+}
+
 void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &lightContainer,
                                         HdRenderParam *renderParam)
 {
@@ -1359,6 +1480,29 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
         if (filter.id == _tokens->gobo) {
           BuildGoboNodes(graph.get(), filter, coneAngle < 90.0f ? coneAngle : 45.0f, outputNode);
           hasSpatialVarying = true;
+        }
+      }
+      /* Barndoors: the light's own (HoudiniLightBarnDoorAPI), then each barndoor filter. */
+      const auto barndoor = [&](const auto &value, const bool invert) {
+        static const char *const sides[] = {"left", "right", "top", "bottom"};
+        std::array<float, 8> doors;
+        for (int i = 0; i < 4; ++i) {
+          doors[2 * i] = value(std::string(sides[i]));
+          doors[2 * i + 1] = value(std::string(sides[i]) + "edge");
+        }
+        hasSpatialVarying |= BuildBarndoorNodes(graph.get(), doors, invert, coneAngle, outputNode);
+      };
+      /* shortcut: assumes Houdini's barn door API adapter gives barndoor<side> as light
+       * parameters, unverified; check with a Light LOP's barn doors (lightfilters_s38 T8). */
+      barndoor(
+          [&](const std::string &name) {
+            return GetTypedValue<float>(lightContainer, TfToken("barndoor" + name), 0.0f);
+          },
+          false);
+      for (const HdCyclesLightFilter &filter : _filters) {
+        if (filter.id == _tokens->barndoor) {
+          barndoor([&](const std::string &name) { return FilterFloat(filter, TfToken(name)); },
+                   FilterFloat(filter, _tokens->invert) != 0.0f);
         }
       }
     }

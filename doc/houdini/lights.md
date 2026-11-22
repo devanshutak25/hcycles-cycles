@@ -156,7 +156,7 @@ Limits:
 
 ## Light filters
 
-Karma's **gobo** and **gel** light filters (Light Filter Library LOP, assigned with the light's
+Karma's **gobo**, **gel** and **barndoor** light filters (Light Filter Library LOP, assigned with the light's
 Light Filters parameter, `light:filters`) are supported on all lights except geometry lights
 (cylinder lights only take the gel and the constant tint, intensity and exposure), matched against
 Karma CPU renders:
@@ -171,12 +171,19 @@ Karma CPU renders:
   the scale; only verified at scale 2). Wrap decal (with the Border color outside), repeat and
   streak; Invert; Effect scales the map. Blur is approximated with cubic interpolation. Tint,
   Intensity, Exposure, Diffuse and Specular as for gels. Behind the light the gobo is black.
+- **Barndoor**: Left, Right, Top and Bottom cut the light from that side, in fractions of the
+  light's Cone Angle (1 reaches across the cone; a cone of 90 or more spans the half space), each
+  Edge adds a soft gradient of that width; Invert keeps the cut part. Same math as Houdini's
+  `usd_barndoor` (`usd_light.h`), with straight cuts through the light's origin. The light's own
+  barn doors (`HoudiniLightBarnDoorAPI`, `barndoorleft` ...) use the same math. Tint, Intensity,
+  Exposure, Diffuse and Specular as for gels. *Not yet matched against Karma*: which side Left
+  cuts (+X here) and Invert are uncalibrated.
 - A connected Tint or Intensity (for example a noise or ramp of the **Light Projection** VOP,
   `kma_light_projection`) is translated as MaterialX nodes in the light's shader. The projection
   node gives `uv`, `z` (the distance from the light) and `valid`; Orthographic is not supported.
 
-Limits: barndoor, attenuation and blocker filters and RenderMan's filters are ignored with a
-warning. Gobos of dome, distant and cylinder lights only apply their tint, intensity and
+Limits: attenuation and blocker filters and RenderMan's filters are ignored with a
+warning. Gobos and barndoors of dome, distant and cylinder lights only apply their tint, intensity and
 exposure, and a Light Projection of a dome or distant light gives uv 0.5, z 1 and valid 1. A gobo
 map that is not found (or a UDIM map) gives no gobo. Diffuse and Specular other than 0 or 1 (other
 than 1 on cylinder lights) count as 1, and connected inputs of cylinder light filters use their

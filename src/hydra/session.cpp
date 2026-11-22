@@ -165,12 +165,12 @@ PassType AovToPassType(const HdRenderPassAovBinding &aovBinding)
     return type;
   }
 
-  // Other Karma ray values are not supported
-  if (TfStringStartsWith(name, "ray:")) {
+  // Other Karma ray values are not supported, but for the geometry values every shader writes
+  if (TfStringStartsWith(name, "ray:") && !HdCyclesMaterial::IsGeometryAOV(name)) {
     return PASS_NONE;
   }
 
-  // Shader AOVs, and primvars written to an AOV by every shader
+  // Shader AOVs, and primvars (or geometry values) written to an AOV by every shader
   const HdFormat format = aovBinding.renderBuffer ? aovBinding.renderBuffer->GetFormat() :
                                                     HdFormatInvalid;
   return HdGetComponentCount(format) == 1 ? PASS_AOV_VALUE : PASS_AOV_COLOR;
@@ -182,6 +182,9 @@ string HdCyclesSession::GetPrimvar(const string &sourceName, const TfToken &sour
 {
   if (GetPassType(TfToken(sourceName)) != PASS_NONE) {
     return string();
+  }
+  if (HdCyclesMaterial::IsGeometryAOV(sourceName)) {
+    return sourceName;
   }
   if (TfStringStartsWith(sourceName, "primvars:")) {
     return sourceName.substr(strlen("primvars:"));

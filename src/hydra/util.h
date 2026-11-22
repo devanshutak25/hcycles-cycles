@@ -18,6 +18,7 @@
 #include <pxr/imaging/hd/types.h>
 #include <pxr/usd/sdf/path.h>
 
+#include <algorithm>
 #include <functional>
 #include <vector>
 
@@ -183,10 +184,10 @@ unsigned int KarmaRenderVisibility(const std::string &pattern);
 
 /* Cycles nested dielectric priority of Karma's Dielectric Priority (karma:object:dielectricpriority,
  * karma:dielectricpriority): Karma's 0 is the highest and larger numbers are lower, Cycles' larger
- * numbers are higher and 0 is none. */
+ * numbers are higher and 0 is none. Karma 999 and above all become the lowest priority 1. */
 inline int KarmaDielectricPriority(const int priority)
 {
-  return priority < 999 ? 1000 - priority : 1;
+  return std::max(1, 1000 - priority);
 }
 
 /* Karma's Velocity Blur (karma:object:vblur, karma:object:instance_vblur): 0 none, 1 velocity,

@@ -9,6 +9,7 @@
 #include "scene/shader_nodes.h"
 #include "util/colorspace.h"
 #include "util/ies.h"
+#include "util/log.h"
 #include "util/path.h"
 
 #include <pxr/base/tf/getenv.h>
@@ -295,6 +296,8 @@ class Translator {
   {
     if (_warned.insert(message).second) {
       TF_WARN("MaterialX material %s: %s", _materialId.GetText(), message.c_str());
+      /* husk hides TF warnings, the Cycles log reaches its output. */
+      LOG_WARNING << "MaterialX material " << _materialId.GetString() << ": " << message;
     }
   }
 

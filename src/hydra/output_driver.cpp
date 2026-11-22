@@ -42,6 +42,43 @@ void convert_depth(float *depth, const size_t num_pixels, const GfMatrix4d &proj
 const TfToken kPixelSamples("ray:pixelsamples");
 // Karma's motion vectors, from the Cycles motion pass
 const TfToken kMotionVector("ray:motionvector");
+// Karma's camera distance to the hit, from the Light Path node's Ray Length
+const TfToken kHitDist("ray:hitdist");
+
+/* Cycles starts camera rays on the near clip plane (kernel/camera/camera.h), so its Ray Length
+ * is from there, Karma's ray:hitdist from the camera: add the distance to the near plane along
+ * the pixel's ray. near / cos for perspective cameras (the ray through the pixel centre, from
+ * the projection like convert_depth), near for orthographic and panoramic ones. Pixels without
+ * a hit (0) stay 0. shortcut: the lens offset of depth of field and a crop (data window) inside
+ * the display window are ignored; take them from the Cycles camera if a render needs them. */
+void add_near_clip(float *data,
+                   const OutputDriver::Tile &tile,
+                   const size_t channels,
+                   const HdCyclesSession::RenderCamera &camera,
+                   const GfMatrix4d &projection)
+{
+  const GfMatrix4d inverse = projection.GetInverse();
+  for (int y = 0; y < tile.size.y; ++y) {
+    for (int x = 0; x < tile.size.x; ++x) {
+      float offset = camera.nearclip;
+      if (camera.perspective) {
+        const double ndcX = (tile.offset.x + x + 0.5) / tile.full_size.x * 2.0 - 1.0;
+        const double ndcY = (tile.offset.y + y + 0.5) / tile.full_size.y * 2.0 - 1.0;
+        /* Point on the near plane in view space, which looks down -Z. */
+        const GfVec3d p = inverse.Transform(GfVec3d(ndcX, ndcY, -1.0));
+        const double length = p.GetLength();
+        const double cosine = length > 0.0 ? -p[2] / length : 1.0;
+        offset = cosine > 0.0 ? float(camera.nearclip / cosine) : camera.nearclip;
+      }
+      float *pixel = data + (size_t(y) * tile.size.x + x) * channels;
+      for (size_t c = 0; c < std::min<size_t>(channels, 3); ++c) {
+        if (pixel[c] > 0.0f) {
+          pixel[c] += offset;
+        }
+      }
+    }
+  }
+}
 
 /* Cycles' motion pass (motion blur off) holds xy = raster(t - 1) - raster(t) and
  * zw = raster(t) - raster(t + 1) in pixels, y up. Karma's motion vector is the raster
@@ -94,6 +131,13 @@ void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBindin
 {
   if (aovBinding.aovName == HdAovTokens->depth && channels == 1 && _renderParam->IsViewport()) {
     convert_depth(data, num_pixels, _renderParam->GetProjectionMatrix());
+  }
+  else if (HdCyclesSession::GetAovSourceName(aovBinding) == kHitDist) {
+    add_near_clip(data,
+                  tile,
+                  channels,
+                  _renderParam->GetRenderCamera(),
+                  _renderParam->GetProjectionMatrix());
   }
   else if (HdCyclesSession::IsHoldoutShadow(aovBinding)) {
     /* Karma's holdout shadow is the occluded fraction of the light, Cycles' shadow catcher pass

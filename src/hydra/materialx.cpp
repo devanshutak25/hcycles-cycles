@@ -3752,8 +3752,8 @@ class Translator {
     return color;
   }
 
-  /* Homogeneous interior medium of a transmissive surface (OpenPBR's dielectric_volume), in
-   * coefficients per unit length: the extinction -ln(T) / d transmits T after
+  /* Homogeneous interior medium of a transmissive surface (OpenPBR's dielectric_volume, glTF's
+   * attenuation), in coefficients per unit length: the extinction -ln(T) / d transmits T after
    * the distance d. T is clamped to 1e-6, for which Cycles' logarithm of 0 gives 0 (clear, not
    * opaque). The absorption is the extinction less the scattering, shifted up to >= 0 as in the
    * OpenPBR graph. A distance <= 0 gives no medium. Only the first one of a material is kept. */
@@ -3763,7 +3763,7 @@ class Translator {
                       const Val &anisotropy)
   {
     if (_interior.kind != Kind::None) {
-      Warn("several interior volumes (transmission_depth): only the first is used");
+      Warn("several interior volumes (transmission_depth, attenuation): only the first is used");
       return false;
     }
     const Val inv = Math("divide", Math("greater_than", distance, Const(0.0f)), distance);
@@ -4153,6 +4153,17 @@ class Translator {
     p.roughness = input("roughness");
     p.ior = input("ior");
     p.transmissionWeight = input("transmission");
+    /* KHR_materials_volume: Beer's attenuation inside a closed transmissive surface. A thickness
+     * of 0 is thin walled and an attenuation distance of 0 (unset) is infinite: no volume.
+     * Houdini's graph builds this volume but leaves it unconnected, so Karma renders none. */
+    const Val thickness = input("thickness"), distance = input("attenuation_distance");
+    if (interiorVolume && !IsZero(p.transmissionWeight) &&
+        !(thickness.isConstant() && thickness.c.x <= 0.0f) &&
+        !(distance.isConstant() && distance.c.x <= 0.0f))
+    {
+      InteriorVolume(
+          input("attenuation_color"), distance, Const(0.0f, 0.0f, 0.0f), Const(0.0f));
+    }
     p.specularLevel = Math("multiply", input("specular"), Const(0.5f));
     p.specularTint = input("specular_color");
     p.sheenWeight = Const(1.0f);
@@ -4718,7 +4729,7 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
     ShaderInput *volume = graph->output()->input("Volume");
     if (volume->link) {
       TF_WARN("MaterialX material %s: the volume terminal replaces the interior volume of the "
-              "surface (transmission_depth)",
+              "surface (transmission_depth, attenuation)",
               materialId.GetText());
     }
     else {

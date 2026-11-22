@@ -18,6 +18,7 @@
 #include <pxr/imaging/hd/materialConnectionSchema.h>
 #include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hdMtlx/hdMtlx.h>
+#include <pxr/usd/sdf/assetPath.h>
 
 #include <MaterialXCore/Document.h>
 #include <MaterialXCore/Unit.h>
@@ -4659,6 +4660,18 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
     for (const TfToken &param : networkInterface.GetAuthoredNodeParameterNames(nodeName)) {
       if (param.GetString().starts_with("karma:")) {
         networkInterface.DeleteNodeParameter(nodeName, param);
+        continue;
+      }
+      /* HdMtlx writes the authored asset path (HdMtlxConvertToString): give it the resolved one,
+       * anchored to its layer, like UsdUVTexture (node_util.cpp). Unresolved paths stay as is. */
+      HdMaterialNetworkInterface::NodeParamData data = networkInterface.GetNodeParameterData(
+          nodeName, param);
+      if (data.value.IsHolding<SdfAssetPath>()) {
+        const std::string resolved = data.value.UncheckedGet<SdfAssetPath>().GetResolvedPath();
+        if (!resolved.empty()) {
+          data.value = VtValue(SdfAssetPath(resolved, resolved));
+          networkInterface.SetNodeParameterData(nodeName, param, data);
+        }
       }
     }
   }

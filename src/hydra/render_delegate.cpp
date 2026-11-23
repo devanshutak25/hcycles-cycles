@@ -1820,6 +1820,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses ||
       key == HdCyclesRenderSettingsTokens->previewDenoisingPrefilter ||
       key == HdCyclesRenderSettingsTokens->previewDenoisingQuality ||
+      key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality ||
       key == HdCyclesRenderSettingsTokens->houdiniViewport)
   {
     /* The menus have no socket of their own: restart the render when they change the passes, so
@@ -1827,7 +1828,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     if (UpdateDenoiser() && (key == HdCyclesRenderSettingsTokens->denoisingInputPasses ||
                              key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses ||
                              key == HdCyclesRenderSettingsTokens->previewDenoisingPrefilter ||
-                             key == HdCyclesRenderSettingsTokens->previewDenoisingQuality))
+                             key == HdCyclesRenderSettingsTokens->previewDenoisingQuality ||
+                             key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality))
     {
       ++_settingsVersion;
     }
@@ -2018,16 +2020,37 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
     return;
   }
 
-  /* What Blender's viewport sets for DLSS. Every sample is denoised, at full resolution: the
-   * output driver only writes full resolution passes, which the other AOVs need.
-   * shortcut: no upscale modes, add them when the output driver can write upscaled AOVs. */
+  /* What Blender's viewport sets for DLSS. Every sample is denoised. */
   integrator->set_denoiser_passes(DENOISER_PASS_ALBEDO | DENOISER_PASS_SPECULAR_ALBEDO |
                                   DENOISER_PASS_NORMAL | DENOISER_PASS_ROUGHNESS |
                                   DENOISER_PASS_DEPTH | DENOISER_PASS_BACKWARD_MOTION |
                                   DENOISER_PASS_SPECULAR_MOTION);
   integrator->set_denoise_start_sample(0);
-  integrator->set_denoiser_quality(DENOISER_QUALITY_HIGH);
-  integrator->set_denoiser_upscale_factor(1.0f);
+  /* Blender's viewport Upscale Mode (sync.cpp), None by default: path trace at 1 / factor of the
+   * resolution, DLSS upscales the color, the output driver upsamples the other AOVs (nearest). */
+  const auto upscale = _settingsMap.find(
+      HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality);
+  const std::string mode = upscale != _settingsMap.end() ? GetStringSetting(upscale->second, "") :
+                                                           "none";
+  float factor = 1.0f;
+  DenoiserQuality quality = DENOISER_QUALITY_HIGH;
+  if (mode == "quality") {
+    factor = 1.5f;
+  }
+  else if (mode == "balanced") {
+    factor = 1.0f / 0.58f;
+    quality = DENOISER_QUALITY_BALANCED;
+  }
+  else if (mode == "performance") {
+    factor = 2.0f;
+    quality = DENOISER_QUALITY_FAST;
+  }
+  else if (mode == "ultra_performance") {
+    factor = 3.0f;
+    quality = DENOISER_QUALITY_FAST;
+  }
+  integrator->set_denoiser_quality(quality);
+  integrator->set_denoiser_upscale_factor(factor);
 }
 
 bool HdCyclesDelegate::UpdateSampling()

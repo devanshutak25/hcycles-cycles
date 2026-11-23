@@ -75,6 +75,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((previewDenoisingInputPasses, "cycles:preview_denoising_input_passes")) \
     ((previewDenoisingPrefilter, "cycles:preview_denoising_prefilter")) \
     ((previewDenoisingQuality, "cycles:preview_denoising_quality")) \
+    ((previewDenoisingUpscaleQuality, "cycles:preview_denoising_upscale_quality")) \
     ((houdiniViewport, "houdini:viewport")) \
     (resolution) \
     (pixelAspectRatio) \

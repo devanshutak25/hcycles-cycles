@@ -795,10 +795,14 @@ void PathTrace::update_display(const RenderWork &render_work)
   const double start_time = time_dt();
 
   /* Output drivers read full resolution tiles: skip the reduced resolution start of viewport
-   * renders, they keep the previous full resolution result until then. */
+   * renders, they keep the previous full resolution result until then. hdCycles: not the
+   * denoiser upscale (DLSS), the denoised passes have the full resolution and PathTraceTile
+   * scales up the noisy ones. */
   if (output_driver_ &&
-      render_state_.effective_big_tile_params.window_width == big_tile_params_.window_width &&
-      render_state_.effective_big_tile_params.window_height == big_tile_params_.window_height)
+      render_state_.effective_denoised_big_tile_params.window_width ==
+          big_tile_params_.window_width &&
+      render_state_.effective_denoised_big_tile_params.window_height ==
+          big_tile_params_.window_height)
   {
     LOG_DEBUG << "Invoke buffer update callback.";
 
@@ -1218,7 +1222,8 @@ int PathTrace::get_num_render_tile_samples() const
 }
 
 bool PathTrace::get_render_tile_pixels(const PassAccessor &pass_accessor,
-                                       const PassAccessor::Destination &destination)
+                                       const PassAccessor::Destination &destination,
+                                       const bool use_effective_params)
 {
   if (full_frame_state_.render_buffers) {
     return pass_accessor.get_render_tile_pixels(full_frame_state_.render_buffers, destination);
@@ -1239,7 +1244,9 @@ bool PathTrace::get_render_tile_pixels(const PassAccessor &pass_accessor,
     if (!success) {
       return;
     }
-    if (!path_trace_work->get_render_tile_pixels(pass_accessor, destination)) {
+    if (!path_trace_work->get_render_tile_pixels(
+            pass_accessor, destination, use_effective_params))
+    {
       success = false;
     }
   });
@@ -1297,6 +1304,15 @@ const BufferParams &PathTrace::get_render_tile_params() const
   }
 
   return big_tile_params_;
+}
+
+const BufferParams &PathTrace::get_effective_render_tile_params() const
+{
+  if (full_frame_state_.render_buffers) {
+    return full_frame_state_.render_buffers->params;
+  }
+
+  return render_state_.effective_big_tile_params;
 }
 
 bool PathTrace::has_denoised_result() const

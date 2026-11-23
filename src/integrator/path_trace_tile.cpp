@@ -9,6 +9,10 @@
 #include "scene/pass.h"
 #include "session/buffers.h"
 
+#include "util/vector.h"
+
+#include <algorithm>
+
 CCL_NAMESPACE_BEGIN
 
 PathTraceTile::PathTraceTile(PathTrace &path_trace)
@@ -70,7 +74,38 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
   const PassAccessorCPU pass_accessor(pass_access_info, exposure, num_samples);
   const PassAccessor::Destination destination(pixels, num_channels);
 
-  return path_trace_.get_render_tile_pixels(pass_accessor, destination);
+  /* hdCycles: with the denoiser upscale (DLSS) the noisy passes are rendered at a lower
+   * resolution, packed at the start of the buffers; only the denoised ones have the tile's.
+   * Scale the noisy ones up to it (nearest pixel: IDs stay exact). Upstream Blender only shows
+   * the denoised display pass, through the display driver. */
+  const BufferParams &low_params = path_trace_.get_effective_render_tile_params();
+  const int64_t low_width = low_params.window_width;
+  const int64_t low_height = low_params.window_height;
+  const int64_t width = buffer_params.window_width;
+  const int64_t height = buffer_params.window_height;
+  if (pass->mode == PassMode::DENOISED || low_width <= 0 || low_height <= 0 ||
+      (low_width == width && low_height == height))
+  {
+    return path_trace_.get_render_tile_pixels(pass_accessor, destination);
+  }
+
+  /* Rows of the buffer width, which the works offset their slices by. */
+  vector<float> low_pixels(size_t(std::max<int64_t>(low_params.width, low_width)) *
+                           std::max<int64_t>(low_params.height, low_height) * num_channels);
+  if (!path_trace_.get_render_tile_pixels(
+          pass_accessor, PassAccessor::Destination(low_pixels.data(), num_channels), true))
+  {
+    return false;
+  }
+  for (int64_t y = 0; y < height; y++) {
+    const float *low_row = low_pixels.data() + (y * low_height / height) * low_width * num_channels;
+    float *row = pixels + y * width * num_channels;
+    for (int64_t x = 0; x < width; x++) {
+      std::copy_n(low_row + (x * low_width / width) * num_channels, num_channels, row);
+      row += num_channels;
+    }
+  }
+  return true;
 }
 
 int PathTraceTile::get_num_samples() const

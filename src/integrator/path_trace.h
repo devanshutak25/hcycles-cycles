@@ -150,9 +150,14 @@ class PathTrace {
    *
    * NOTE: Expects buffers to be copied to the host using `copy_render_tile_from_device()`.
    *
-   * Returns false if any of the accessor's `get_render_tile_pixels()` returned false. */
+   * Returns false if any of the accessor's `get_render_tile_pixels()` returned false.
+   *
+   * hdCycles: with `use_effective_params` the noisy passes are read at the resolution they are
+   * rendered at (`get_effective_render_tile_params()`), lower than the tile's with the denoiser
+   * upscale. Denoised passes always have the tile's resolution. */
   bool get_render_tile_pixels(const PassAccessor &pass_accessor,
-                              const PassAccessor::Destination &destination);
+                              const PassAccessor::Destination &destination,
+                              bool use_effective_params = false);
 
   /* Set pass data for baking. */
   bool set_render_tile_pixels(PassAccessor &pass_accessor, const PassAccessor::Source &source);
@@ -174,6 +179,8 @@ class PathTrace {
    * NOTE: If the full-frame buffer processing is in progress, returns parameters of the full-frame
    * instead. */
   const BufferParams &get_render_tile_params() const;
+  /* hdCycles: the same at the resolution the noisy passes are rendered at. */
+  const BufferParams &get_effective_render_tile_params() const;
 
   /* Generate full multi-line report of the rendering process, including rendering parameters,
    * times, and so on. */

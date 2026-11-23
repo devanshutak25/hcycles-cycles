@@ -156,8 +156,9 @@ Limits:
 
 ## Light filters
 
-Karma's **gobo**, **gel** and **barndoor** light filters (Light Filter Library LOP, assigned with the light's
-Light Filters parameter, `light:filters`) are supported on all lights except geometry lights
+Karma's **gobo**, **gel**, **barndoor** and **blocker** light filters (Light Filter Library LOP, or
+the Karma Blocker Light Filter LOP, assigned with the light's Light Filters parameter,
+`light:filters`) are supported on all lights except geometry lights
 (cylinder lights only take the gel and the constant tint, intensity and exposure), matched against
 Karma CPU renders:
 
@@ -179,13 +180,22 @@ Karma CPU renders:
   so the cuts of an area light are soft by its size. The light's own barn doors
   (`HoudiniLightBarnDoorAPI`, `barndoorleft` ...) use the same math. Tint, Intensity, Exposure,
   Diffuse and Specular as for gels: the tint colors the whole light. Calibrated on Karma CPU.
+- **Blocker**: the light of the surfaces and volumes inside its Shape (a sphere of Radius, a
+  capsule along Y of Height and Radius, or a Width x Height x Depth box with a Rounded Corner
+  radius, centered in the space of the prim that Space names, else of the filter prim) is
+  multiplied by its Tint, Intensity and Exposure; Invert blocks outside the shape instead.
+  Falloff softens the edge. As in Karma, the blocker works at the lit point, not along the light's
+  rays: a surface behind it stays lit. Unauthored Intensity and Falloff are 0 and 0.1, as the LOP
+  authors them. *Not yet matched against Karma*: the falloff (here a smoothstep inward from the
+  surface), the capsule length (here Height between the centers of its caps) and the rounded
+  corner. Moving a Space prim other than the filter does not update the light in the viewport.
 - A connected Tint or Intensity (for example a noise or ramp of the **Light Projection** VOP,
   `kma_light_projection`) is translated as MaterialX nodes in the light's shader. The projection
   node gives `uv`, `z` (the distance from the light) and `valid`; Orthographic is not supported.
 
-Limits: attenuation and blocker filters and RenderMan's filters are ignored with a
-warning. Gobos and barndoors of dome, distant and cylinder lights only apply their tint, intensity and
-exposure, and a Light Projection of a dome or distant light gives uv 0.5, z 1 and valid 1. A gobo
+Limits: attenuation filters and RenderMan's filters are ignored with a warning, and so are
+blockers of dome, distant and cylinder lights and the connected inputs of blockers. Gobos and
+barndoors of dome, distant and cylinder lights only apply their tint, intensity and exposure, and a Light Projection of a dome or distant light gives uv 0.5, z 1 and valid 1. A gobo
 map that is not found (or a UDIM map) gives no gobo. Diffuse and Specular other than 0 or 1 (other
 than 1 on cylinder lights) count as 1, and connected inputs of cylinder light filters use their
 defaults. A gel can make the light negative (contrast on a dim light): it then subtracts light, as in Karma. Light filter linking is not supported: the filters of a

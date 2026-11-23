@@ -545,7 +545,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     if (lightgroup.empty()) {
       lightgroup = GetTypedValue<std::string>(lightDs, _tokens->karmaLpeTag, "");
     }
-    _object->set_lightgroup(ustring(lightgroup));
+    _object->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     /* UpdateScene() gives the world the light group of the first dome light. */
 
     if (auto ds = GetTypedDataSource<bool>(lightDs, HdLightTokens->shadowEnable)) {

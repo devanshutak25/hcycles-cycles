@@ -1274,7 +1274,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     pass->set_mode(mode);
     pass->set_name(ustring(aovBinding.aovName.GetString()));
     pass->set_include_albedo(includeAlbedo);
-    pass->set_lightgroup(ustring(lightgroup));
+    /* ustring("") is not the null ustring(): Film merges passes by light group pointer. */
+    pass->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     // Shader AOV passes are matched to AOV Output nodes by name, primvar AOVs get their own
     if (type == PASS_AOV_COLOR || type == PASS_AOV_VALUE) {
       const TfToken sourceName = GetSourceName(aovBinding);

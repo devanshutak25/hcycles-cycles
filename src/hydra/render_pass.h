@@ -36,8 +36,10 @@ class HdCyclesRenderPass final : public PXR_NS::HdRenderPass {
   // Selected to Active sources resolved last, and the scene state version then
   std::string _lastBakeSources;
   unsigned int _lastBakeSourcesVersion = ~0u;
-  // Camera of the last execute, a camera cut resets the DLSS history
+  // Camera prim of the last execute with one, a camera cut resets the DLSS history
   PXR_NS::SdfPath _lastCameraId;
+  // Whether the last execute's camera had the interactive motion pass (no motion blur)
+  bool _lastInteractiveMotion = false;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

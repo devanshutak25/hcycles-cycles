@@ -1239,12 +1239,14 @@ class Translator {
     const auto input = [&](const char *name) { return Input(node, name, scope); };
 
     /* Surface shaders map to the Principled BSDF, even when MaterialX defines them as node
-     * graphs of its own BSDFs: Cycles has no layering of BSDFs. */
+     * graphs of its own BSDFs: Cycles has no layering of BSDFs. OpenPBR has a node of its own,
+     * the approximation by the Principled BSDF stays available for comparison. */
     if (category == "standard_surface") {
       return StandardSurface(input);
     }
     if (category == "open_pbr_surface") {
-      return OpenPbrSurface(input);
+      static const bool principled = TfGetenvBool("HD_CYCLES_MTLX_OPENPBR_PRINCIPLED", false);
+      return principled ? OpenPbrSurface(input) : OpenPbrBsdf(input);
     }
     if (category == "UsdPreviewSurface") {
       return UsdPreviewSurface(input);
@@ -4173,6 +4175,25 @@ class Translator {
     p.normal = input("geometry_normal");
     p.tangent = input("geometry_tangent");
     return CreatePrincipled(p);
+  }
+
+  /* OpenPBR Surface as Cycles' OpenPBR BSDF, which has every input: its sockets are the
+   * MaterialX inputs in words ("Specular IOR" is specular_ior). The BSDF builds the interior
+   * volume of transmission_depth itself. */
+  template<typename InputFn> Val OpenPbrBsdf(const InputFn &input)
+  {
+    ShaderNode *bsdf = Create("open_pbr_bsdf");
+    for (ShaderInput *in : bsdf->inputs) {
+      if (in->flags() & SocketType::SVM_INTERNAL) {
+        continue;
+      }
+      std::string name = in->name().string();
+      for (char &c : name) {
+        c = (c == ' ') ? '_' : char(std::tolower(static_cast<unsigned char>(c)));
+      }
+      LinkGeom(input(name.c_str()), in);
+    }
+    return Of(Out(bsdf, "BSDF"), Kind::Closure);
   }
 
   /* Normal incidence reflectance of a dielectric, ((ior - 1) / (ior + 1))^2. */

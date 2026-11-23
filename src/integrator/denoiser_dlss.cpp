@@ -469,12 +469,7 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
   /* hdCycles: drop the history of another view (a camera cut, DenoiseParams::history_id) instead
    * of blending it in through motion vectors that do not connect the two views. */
   const bool reset = reset_history_ || last_history_id_ != context.denoise_params.history_id;
-  reset_history_ = false;
-  last_history_id_ = context.denoise_params.history_id;
   params->Set(NVSDK_NGX_Parameter_Reset, reset ? 1 : 0);
-  if (reset) {
-    LOG_DEBUG << "DLSS history reset, history id " << last_history_id_;
-  }
 
   params->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, context.pixel_jitter.x);
   params->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, context.pixel_jitter.y);
@@ -499,6 +494,15 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
   const NVSDK_NGX_Result result = NVSDK_NGX_CUDA_EvaluateFeature(handle_, params, nullptr);
 
   NVSDK_NGX_CUDA_DestroyParameters(params);
+
+  /* hdCycles: the reset is done once an evaluation used it. */
+  if (NVSDK_NGX_SUCCEED(result)) {
+    if (reset) {
+      LOG_DEBUG << "DLSS history reset, history id " << context.denoise_params.history_id;
+    }
+    reset_history_ = false;
+    last_history_id_ = context.denoise_params.history_id;
+  }
 
   return NVSDK_NGX_SUCCEED(result);
 }

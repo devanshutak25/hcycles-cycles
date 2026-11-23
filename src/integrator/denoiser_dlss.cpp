@@ -472,6 +472,9 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
   reset_history_ = false;
   last_history_id_ = context.denoise_params.history_id;
   params->Set(NVSDK_NGX_Parameter_Reset, reset ? 1 : 0);
+  if (reset) {
+    LOG_DEBUG << "DLSS history reset, history id " << last_history_id_;
+  }
 
   params->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, context.pixel_jitter.x);
   params->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, context.pixel_jitter.y);

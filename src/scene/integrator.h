@@ -157,6 +157,10 @@ class Integrator : public Node {
   DenoiseParams get_denoise_params() const;
   GuidingParams get_guiding_params(const Device *device) const;
 
+  /* hdCycles: DenoiseParams::history_id, the host bumps it at a camera cut. Not a socket: the cut
+   * resets the render already, a modified integrator would also update the device. */
+  int denoise_history_id = 0;
+
   bool is_modified() const;
   void clear_modified();
 };

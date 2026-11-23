@@ -549,6 +549,7 @@ DenoiseParams Integrator::get_denoise_params() const
   denoise_params.prefilter = denoiser_prefilter;
   denoise_params.quality = denoiser_quality;
   denoise_params.upscale_factor = denoiser_upscale_factor;
+  denoise_params.history_id = denoise_history_id;
 
   if (scene_has_shadow_catcher_) {
     /* Disable upscaling with shadow catcher, since not all passes required for shadow catcher

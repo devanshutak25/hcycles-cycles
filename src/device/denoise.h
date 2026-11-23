@@ -89,6 +89,10 @@ class DenoiseParams : public Node {
   DenoiserQuality quality = DENOISER_QUALITY_HIGH;
   float upscale_factor = 1.0f;
 
+  /* hdCycles: a temporal denoiser (DLSS) drops its history when this changes (a camera cut).
+   * Not a socket, so a change does not count as modified parameters. */
+  int history_id = 0;
+
   static const NodeEnum *get_type_enum();
   static const NodeEnum *get_prefilter_enum();
   static const NodeEnum *get_quality_enum();

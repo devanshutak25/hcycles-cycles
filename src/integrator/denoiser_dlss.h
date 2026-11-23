@@ -59,6 +59,9 @@ class DLSSDenoiser : public DenoiserGPU {
   int last_width_ = 0;
   int last_height_ = 0;
   float last_upscale_factor_ = 0.0f;
+  /* hdCycles: NGX Reset for the next evaluation. */
+  bool reset_history_ = true;
+  int last_history_id_ = 0;
 };
 
 CCL_NAMESPACE_END

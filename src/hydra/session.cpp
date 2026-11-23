@@ -1161,7 +1161,10 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   scene->delete_nodes(set<Pass *>(scene_passes.begin(), scene_passes.end()));
 
   // Update passes with requested AOV bindings
-  _aovBindings = aovBindings;
+  {
+    const std::lock_guard<std::mutex> readLock(_aovBindingsReadMutex);
+    _aovBindings = aovBindings;
+  }
   _passNames.clear();
 
   // Cryptomatte: the kernel writes every rank of the enabled types, in this order, so create all
@@ -1504,12 +1507,45 @@ string HdCyclesSession::GetPassName(const TfToken &aovName) const
   return it != _passNames.end() ? it->second : aovName.GetString();
 }
 
+/* The short lock is enough to use the bound buffers: RemoveAovBinding() takes it too before a
+ * buffer is deleted. */
+bool HdCyclesSession::AovBindingsConverged() const
+{
+  const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);
+  for (const HdRenderPassAovBinding &aovBinding : _aovBindings) {
+    if (aovBinding.renderBuffer && !aovBinding.renderBuffer->IsConverged()) {
+      return false;
+    }
+  }
+  return true;
+}
+
 void HdCyclesSession::ResetConverged()
 {
-  const auto lock = LockAovBindings();
+  const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);
+  ++_convergedResets;
   for (const HdRenderPassAovBinding &aovBinding : _aovBindings) {
     if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
       renderBuffer->SetConverged(false);
+    }
+  }
+}
+
+unsigned int HdCyclesSession::GetConvergedResets() const
+{
+  const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);
+  return _convergedResets;
+}
+
+void HdCyclesSession::MarkConverged(const unsigned int resets)
+{
+  const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);
+  if (resets != _convergedResets) {
+    return;
+  }
+  for (const HdRenderPassAovBinding &aovBinding : _aovBindings) {
+    if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
+      renderBuffer->SetConverged(true);
     }
   }
 }
@@ -1551,6 +1587,7 @@ void HdCyclesSession::RemoveAovBinding(HdRenderBuffer *renderBuffer)
 {
   // Waits for the output driver to stop writing to the buffer, which is deleted after this
   const auto lock = LockAovBindings();
+  const std::lock_guard<std::mutex> readLock(_aovBindingsReadMutex);
   for (HdRenderPassAovBinding &aovBinding : _aovBindings) {
     if (renderBuffer == aovBinding.renderBuffer) {
       aovBinding.renderBuffer = nullptr;

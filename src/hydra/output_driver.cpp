@@ -112,14 +112,11 @@ HdCyclesOutputDriver::HdCyclesOutputDriver(HdCyclesSession *renderParam)
 void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
 {
   const auto bindingsLock = _renderParam->LockAovBindings();
+  const unsigned int resets = _renderParam->GetConvergedResets();
   update_render_buffers(tile, true);
 
-  // Update convergence state of all render buffers
-  for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
-    if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
-      renderBuffer->SetConverged(true);
-    }
-  }
+  // Update convergence state of all render buffers, unless the render pass reset meanwhile
+  _renderParam->MarkConverged(resets);
 }
 
 void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBinding,

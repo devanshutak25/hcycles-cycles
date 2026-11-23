@@ -393,7 +393,15 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   }
 
   /* The Cycles session thread writes the AOVs (output driver) while Hydra changes the bindings
-   * and deletes render buffers: the output driver holds this while using the bound buffers. */
+   * and deletes render buffers: the output driver holds this while using the bound buffers.
+   *
+   * It holds it for a whole update (30-60 ms with a dome light), so Houdini's UI thread
+   * (IsConverged, Execute, the display driver's draw) must not wait for it. The bindings are
+   * also guarded by a short lock (_aovBindingsReadMutex): changing them (SyncAovBindings,
+   * RemoveAovBinding, SetDisplayAovBinding) takes this lock and then the short one, reading
+   * them takes either one. GetAovBindings(), GetDisplayAovBinding(), AovBindingsConverged() and
+   * ResetConverged() take only the short one. Lock order: the scene mutex, this one, the short
+   * one, a render buffer's LockData(); nothing takes this one while it holds the short one. */
   std::unique_lock<std::recursive_mutex> LockAovBindings() const
   {
     return std::unique_lock(_aovBindingsMutex);
@@ -411,21 +419,25 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   PXR_NS::HdRenderPassAovBinding GetDisplayAovBinding() const
   {
-    const auto lock = LockAovBindings();
+    const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);
     return _displayAovBinding;
   }
 
   void SetDisplayAovBinding(const PXR_NS::HdRenderPassAovBinding &aovBinding)
   {
     const auto lock = LockAovBindings();
+    const std::lock_guard<std::mutex> readLock(_aovBindingsReadMutex);
     _displayAovBinding = aovBinding;
   }
 
   PXR_NS::HdRenderPassAovBindingVector GetAovBindings() const
   {
-    const auto lock = LockAovBindings();
+    const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);
     return _aovBindings;
   }
+
+  // Whether every bound render buffer is converged
+  bool AovBindingsConverged() const;
 
   // Returns true when the primvar AOVs changed: materials then need to be rebuilt, and geometry
   // to export the primvars.
@@ -498,6 +510,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   // Mark the render buffers as not converged, so that the render pass is executed again
   void ResetConverged();
+  // The number of ResetConverged() calls so far, for MarkConverged()
+  unsigned int GetConvergedResets() const;
+  /* Mark the render buffers as converged, unless ResetConverged() ran after `resets` was read:
+   * it does not wait for the output driver's final write. */
+  void MarkConverged(unsigned int resets);
 
   // With scene indices, Hydra only syncs a prim again when the scene changes it, not when the
   // render delegate marks it dirty. Changes only the delegate knows about request a sync here,
@@ -627,6 +644,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   double _framesPerSecond = 0.0;
   std::optional<bool> _transparentBackground;
   mutable std::recursive_mutex _aovBindingsMutex;
+  // Guards _aovBindings, _displayAovBinding and _convergedResets (see LockAovBindings)
+  mutable std::mutex _aovBindingsReadMutex;
+  unsigned int _convergedResets = 0;
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
   std::unordered_map<PXR_NS::TfToken, std::string, PXR_NS::TfToken::HashFunctor> _passNames;
   std::vector<std::pair<std::string, std::string>> _primvarAovs;

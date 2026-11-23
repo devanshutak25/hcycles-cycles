@@ -4902,10 +4902,12 @@ HdContainerDataSourceHandle UniqueNodeNames(const SdfPath &materialId,
   std::map<TfToken, TfToken> renamed;
   for (const TfToken &name : names) {
     const SdfPath path(name.GetString());
-    if (name != keep && path.IsAbsolutePath() && path.IsPrimPath() && count[path.GetName()] > 1) {
+    /* UsdImaging names the nodes relative to the material (pyroshader/kma_pyrofirecolor1/ramp1)
+     * or by absolute path, depending on the scene index path that built the network. */
+    if (name != keep && path.IsPrimPath() && count[path.GetName()] > 1) {
       /* The new leaf must not be any node's leaf: HdMtlx merges by leaf. "/" and "_" both become
        * "_", and a top-level node's path is its leaf, so add a number when needed. */
-      const std::string base = TfMakeValidIdentifier(path.GetString().substr(1));
+      const std::string base = TfMakeValidIdentifier(TfStringTrimLeft(path.GetString(), "/"));
       std::string leaf = base;
       for (int i = 1; count.count(leaf); i++) {
         leaf = base + "_" + std::to_string(i);

@@ -167,6 +167,16 @@ principled_bsdf_emission(KernelGlobals kg,
   return weight;
 }
 
+/* Nested dielectrics: the OpenPBR coat reflects against the medium outside, as the Principled
+ * BSDF's coat (and OSL's coat closure). At most as dense: the coat reflects nothing then. */
+ccl_device_inline void openpbr_nested_coat_ior(const ccl_private ShaderData *sd,
+                                               ccl_private Coat &coat)
+{
+  if (coat.weight > 0.0f && sd->opposite_ior != 1.0f) {
+    coat.ior = fmaxf(coat.ior / sd->opposite_ior, 1.0f);
+  }
+}
+
 /* Compute emission attenuated by coat and sheen for OpenPBR BSDF, and return the weight of the
  * layers after emission. */
 ccl_device_inline Spectrum openpbr_bsdf_emission(KernelGlobals kg,
@@ -277,8 +287,14 @@ ccl_device
         const ccl_global SVMNodeOpenPBRBsdfData &data = svm_node_get<SVMNodeOpenPBRBsdfData>(
             kg, &offset);
 
+        /* A surface masked by a nested dielectric has no emission either, as with the BSDFs. */
+        if (sd->runtime_flag & SR_PRIORITY_MASKED) {
+          return offset;
+        }
+
         const float3 N = openpbr_geometry_normal(sd, data, stack);
         Coat coat = openpbr_coat(data, stack, N);
+        openpbr_nested_coat_ior(sd, coat);
         openpbr_bsdf_emission(kg, sd, stack, data, coat, N, ray_visibility, path_flag, mix_weight);
         break;
       }
@@ -555,8 +571,16 @@ ccl_device
       const ccl_global SVMNodeOpenPBRBsdfData &data = svm_node_get<SVMNodeOpenPBRBsdfData>(
           kg, &offset);
 
+      /* Nested dielectrics, as for the Principled BSDF: the specular IOR is the medium's. */
+      const float absolute_ior = fmaxf(stack_load(stack, data.specular_ior), CLOSURE_EPS);
+      if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, absolute_ior))
+      {
+        break;
+      }
+
       const float3 N = openpbr_geometry_normal(sd, data, stack);
       Coat coat = openpbr_coat(data, stack, N);
+      openpbr_nested_coat_ior(sd, coat);
       Spectrum weight = openpbr_bsdf_emission(
           kg, sd, stack, data, coat, N, ray_visibility, path_flag, mix_weight);
 
@@ -569,7 +593,7 @@ ccl_device
 
       const Base base = openpbr_base(data, stack);
       const Transmission transmission = openpbr_transmission(data, stack);
-      const Specular specular = openpbr_specular(data, stack, coat, backfacing);
+      const Specular specular = openpbr_specular(data, stack, coat, backfacing, sd->opposite_ior);
       const Subsurface subsurface = openpbr_subsurface(data, stack);
 
       weight *= openpbr_coat_darkening(

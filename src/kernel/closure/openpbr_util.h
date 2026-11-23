@@ -170,12 +170,14 @@ ccl_device_forceinline float openpbr_modulate_ior(const float ior, const float w
 ccl_device_inline Specular openpbr_specular(const ccl_global SVMNodeOpenPBRBsdfData &data,
                                             ccl_private float *ccl_restrict stack,
                                             const ccl_private Coat &coat,
-                                            const bool backfacing)
+                                            const bool backfacing,
+                                            const float outside_ior = 1.0f)
 {
   Specular specular;
   specular.color = rgb_to_spectrum(saturate(stack_load(stack, data.specular_color)));
   specular.weight = closure_weight_cutoff(stack_load(stack, data.specular_weight));
-  specular.ior = max(stack_load(stack, data.specular_ior), CLOSURE_EPS);
+  /* Relative to the medium outside, for nested dielectrics. */
+  specular.ior = max(stack_load(stack, data.specular_ior), CLOSURE_EPS) / outside_ior;
   specular.roughness = saturatef(stack_load(stack, data.specular_roughness));
 
   /* We need to figure out what we should do with the coat_ior and specular_ior when coming from

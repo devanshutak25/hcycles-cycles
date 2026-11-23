@@ -173,11 +173,12 @@ Karma CPU renders:
   Intensity, Exposure, Diffuse and Specular as for gels. Behind the light the gobo is black.
 - **Barndoor**: Left, Right, Top and Bottom cut the light from that side, in fractions of the
   light's Cone Angle (1 reaches across the cone; a cone of 90 or more spans the half space), each
-  Edge adds a soft gradient of that width; Invert keeps the cut part. Same math as Houdini's
-  `usd_barndoor` (`usd_light.h`), with straight cuts through the light's origin. The light's own
-  barn doors (`HoudiniLightBarnDoorAPI`, `barndoorleft` ...) use the same math. Tint, Intensity,
-  Exposure, Diffuse and Specular as for gels. *Not yet matched against Karma*: which side Left
-  cuts (+X here) and Invert are uncalibrated.
+  Edge adds a soft gradient of that width inward from the door; Invert keeps the cut part. Left
+  cuts the light's -X side, Right +X, Top +Y and Bottom -Y. Same math as Houdini's
+  `usd_barndoor` (`usd_light.h`), mirrored, on the direction from the sampled point of the light,
+  so the cuts of an area light are soft by its size. The light's own barn doors
+  (`HoudiniLightBarnDoorAPI`, `barndoorleft` ...) use the same math. Tint, Intensity, Exposure,
+  Diffuse and Specular as for gels: the tint colors the whole light. Calibrated on Karma CPU.
 - A connected Tint or Intensity (for example a noise or ramp of the **Light Projection** VOP,
   `kma_light_projection`) is translated as MaterialX nodes in the light's shader. The projection
   node gives `uv`, `z` (the distance from the light) and `valid`; Orthographic is not supported.

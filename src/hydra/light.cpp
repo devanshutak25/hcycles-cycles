@@ -1150,13 +1150,13 @@ static void BuildGoboNodes(ShaderGraph *graph,
 
 /* Houdini's barndoors (usd_barndoor in usd_light.h), for Karma's barndoor light filter and the
  * light's own HoudiniLightBarnDoorAPI: `doors` are left, leftedge, right, rightedge, top, topedge,
- * bottom, bottomedge in fractions of the cone. Per axis, the angle of the shading point around the
- * light's Y (X) axis is fit from one cone edge to the other to 0..1, and each door cuts from its
- * side with a smoothstep over its edge. Multiplies the light color (by 1 minus the factor when
- * inverted); false when there is nothing to cut.
- * shortcut: which side `left` cuts (+X by usd_barndoor, along the direction from the light origin
- * to the shading point) and inverting the product are not calibrated against Karma; calibrate
- * with test/lightfilters_s38 T1, T4 and T6. */
+ * bottom, bottomedge in fractions of the cone. Per axis, the angle of the direction to the shading
+ * point around the light's Y (X) axis is fit from one cone edge to the other to 0..1, and each
+ * door cuts from its side with a smoothstep over its edge. Multiplies the light color (by 1 minus
+ * the product of the doors when inverted); false when there is nothing to cut. Matched against
+ * Karma CPU (test/lightfilters_s38, notes/session39/a4_barndoor.md): left cuts the light's -X,
+ * right +X, top +Y, bottom -Y (mirrored from usd_barndoor as read), the edge is a smoothstep
+ * inward from the door, and an area light's doors are soft by its size. */
 static bool BuildBarndoorNodes(ShaderGraph *graph,
                                const std::array<float, 8> &doors,
                                const bool invert,
@@ -1167,12 +1167,17 @@ static bool BuildBarndoorNodes(ShaderGraph *graph,
   if (!has(0) && !has(2) && !has(4) && !has(6) && !invert) {
     return false;
   }
-  /* The shading point in the light's object space, scale included, like usd_barndoor's
-   * vtransform to "space:object" (light sizes are not in the object transform). */
-  const LightProjection projection = BuildLightProjectionNodes(
-      graph, 45.0f, 1.0f, 1.0f, 0.0f, 0.0f);
+  /* The direction from the sampled point of the light to the shading point (Karma: the cut of a
+   * 0.2 wide rect light ramps over 0.2 on the floor, T6), in the light's object space with its
+   * scale, like usd_barndoor's vtransform to "space:object". */
+  GeometryNode *geometry = graph->create_node<GeometryNode>();
+  VectorTransformNode *direction = graph->create_node<VectorTransformNode>();
+  direction->set_transform_type(NODE_VECTOR_TRANSFORM_TYPE_VECTOR);
+  direction->set_convert_from(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
+  direction->set_convert_to(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_OBJECT);
+  graph->connect(geometry->output("Incoming"), direction->input("Vector"));
   SeparateXYZNode *local = graph->create_node<SeparateXYZNode>();
-  graph->connect(projection.local, local->input("Vector"));
+  graph->connect(direction->output("Vector"), local->input("Vector"));
   const float cone = std::max(float(GfDegreesToRadians(coneAngleDeg)), 1e-4f);
 
   ShaderOutput *factor = nullptr;
@@ -1206,9 +1211,9 @@ static bool BuildBarndoorNodes(ShaderGraph *graph,
       multiply(step->output("Value"));
     }
   };
-  /* nval = fit(|atan2(z, x)|, pi/2 - cone, pi/2 + cone, 0, 1): left cuts from nval 0 and right
-   * from nval 1; on Y bottom from 0 and top from 1. */
-  const std::tuple<const char *, int, int> axes[] = {{"X", 0, 2}, {"Y", 6, 4}};
+  /* nval = fit(|atan2(z, x)|, pi/2 - cone, pi/2 + cone, 0, 1) is 0 at the cone's +X edge: right
+   * cuts from nval 0 and left from nval 1; on Y top from 0 and bottom from 1 (Karma T1-T6). */
+  const std::tuple<const char *, int, int> axes[] = {{"X", 2, 0}, {"Y", 4, 6}};
   for (const auto &[axis, low, high] : axes) {
     if (!has(low) && !has(high)) {
       continue;

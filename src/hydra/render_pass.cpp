@@ -410,13 +410,26 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
 
     scene->film->set_exposure(_renderParam->GetFilmExposure() * exposureScale);
 
-    // Another camera (or none) is a cut: DLSS drops the history of the previous view
-    const HdCamera *const passCamera = renderPassState->GetCamera();
-    const SdfPath cameraId = passCamera ? passCamera->GetId() : SdfPath();
-    if (cameraId != _lastCameraId) {
-      _lastCameraId = cameraId;
-      ++scene->integrator->denoise_history_id;
+    /* Another camera prim is a cut: DLSS drops the history of the previous view. A pass without
+     * a camera prim is not one: it keeps the last camera, so a host that sends one in between
+     * does not reset every frame. */
+    bool cameraCut = false;
+    if (const HdCamera *const passCamera = renderPassState->GetCamera()) {
+      if (passCamera->GetId() != _lastCameraId) {
+        cameraCut = !_lastCameraId.IsEmpty();
+        _lastCameraId = passCamera->GetId();
+        ++scene->integrator->denoise_history_id;
+      }
     }
+    /* The interactive motion pass moves the camera from motion[0]: after a cut that is the other
+     * camera, after motion blur a shutter sample. Start without camera motion then. */
+    const bool interactiveMotion = scene->need_motion() == Scene::MOTION_PASS_INTERACTIVE;
+    if (interactiveMotion && (cameraCut || !_lastInteractiveMotion)) {
+      array<Transform> motion(2);
+      motion[0] = motion[1] = scene->camera->get_matrix();
+      scene->camera->set_motion(motion);
+    }
+    _lastInteractiveMotion = interactiveMotion;
 
     /* Adaptive subdivision dices in pixels of the render camera, like Blender's default dicing
      * camera, or of the Dicing Camera setting's camera (with the render resolution). Only

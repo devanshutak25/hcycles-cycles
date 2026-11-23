@@ -4882,10 +4882,15 @@ HdContainerDataSourceHandle UniqueNodeNames(const SdfPath &materialId,
   for (const TfToken &name : names) {
     const SdfPath path(name.GetString());
     if (name != keep && path.IsAbsolutePath() && path.IsPrimPath() && count[path.GetName()] > 1) {
-      renamed[name] = TfToken(
-          path.GetParentPath()
-              .AppendChild(TfToken(TfMakeValidIdentifier(path.GetString().substr(1))))
-              .GetString());
+      /* The new leaf must not be any node's leaf: HdMtlx merges by leaf. "/" and "_" both become
+       * "_", and a top-level node's path is its leaf, so add a number when needed. */
+      const std::string base = TfMakeValidIdentifier(path.GetString().substr(1));
+      std::string leaf = base;
+      for (int i = 1; count.count(leaf); i++) {
+        leaf = base + "_" + std::to_string(i);
+      }
+      count[leaf] = 1;
+      renamed[name] = TfToken(path.GetParentPath().AppendChild(TfToken(leaf)).GetString());
     }
   }
   if (renamed.empty()) {

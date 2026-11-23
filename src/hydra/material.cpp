@@ -1868,11 +1868,14 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
 
     /* Geometry only exports the primvars that shaders read when it is synced. With a static BVH,
      * geometry whose transform was applied is synced again when it gains or loses displacement or
-     * SSS (HdCyclesGeometry::Sync), which no rprim dirty bit reports. */
+     * SSS (HdCyclesGeometry::Sync), which no rprim dirty bit reports. A changed true displacement
+     * starts again from the authored points and normals (HdCyclesMesh::Populate), like Blender
+     * exports the mesh again: Cycles would evaluate it on the displaced points and normals. */
     const bool background =
         static_cast<HdCyclesSession *>(renderParam)->session->params.background;
-    if (existed && (_shader->attributes.modified(attributes) ||
-                    (background && staticBvhInputs(_shader) != oldStaticBvhInputs)))
+    if (existed &&
+        (_shader->attributes.modified(attributes) || _shader->need_update_displacement ||
+         (background && staticBvhInputs(_shader) != oldStaticBvhInputs)))
     {
       static_cast<HdCyclesSession *>(renderParam)->RequestResync(false, true);
     }

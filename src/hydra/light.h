@@ -9,6 +9,7 @@
 #include "util/transform.h"
 #include "util/types.h"
 
+#include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/vt/types.h>
 #include <pxr/imaging/hd/changeTracker.h>
 #include <pxr/imaging/hd/dataSource.h>
@@ -55,7 +56,8 @@ class HdCyclesLightInstances {
   PXR_NS::HdChangeTracker *_tracker = nullptr;
 };
 
-/* A Karma light filter of a light (kma_lfilter_gobo, _gel or _barndoor, "light:filters"). */
+/* A Karma light filter of a light (kma_lfilter_gobo, _gel, _barndoor or _blocker,
+ * "light:filters"). */
 struct HdCyclesLightFilter {
   PXR_NS::SdfPath path;
   PXR_NS::TfToken id;
@@ -65,9 +67,12 @@ struct HdCyclesLightFilter {
   std::map<PXR_NS::TfToken, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> links;
   /* Material network of the filter and its prim, for the connected inputs. */
   PXR_NS::HdContainerDataSourceHandle network, primDs;
+  /* A blocker's space: the world transform of the prim its shape is in. */
+  PXR_NS::GfMatrix4d space = PXR_NS::GfMatrix4d(1.0);
 };
 
-/* The gobo and gel light filters of a light of type `lightType`, warning once about the rest. */
+/* The gobo, gel, barndoor and blocker light filters of a light of type `lightType`, warning once
+ * about the rest. */
 std::vector<HdCyclesLightFilter> ReadLightFilters(PXR_NS::HdSceneDelegate *sceneDelegate,
                                                   const PXR_NS::HdContainerDataSourceHandle &lightDs,
                                                   const PXR_NS::SdfPath &id,

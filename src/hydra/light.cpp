@@ -79,6 +79,14 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((gobo, "kma_lfilter_gobo"))
     ((gel, "kma_lfilter_gel"))
     ((barndoor, "kma_lfilter_barndoor"))
+    ((blocker, "kma_lfilter_blocker"))
+    (shape)
+    (radius)
+    (width)
+    (height)
+    (depth)
+    (roundedcorner)
+    (space)
     (map)
     (wrap)
     (decal)
@@ -113,8 +121,8 @@ static bool FirstLightWarning(const std::string &key)
   return warned.insert(key).second;
 }
 
-/* The inputs of Karma's gobo, gel and barndoor light filters with their schema defaults: only
- * authored inputs reach Hydra. The barndoor's sides and edges default to 0 (FilterFloat). */
+/* The inputs of Karma's gobo, gel, barndoor and blocker light filters with their schema defaults:
+ * only authored inputs reach Hydra. The barndoor's sides and edges default to 0 (FilterFloat). */
 static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
 {
   static const std::map<TfToken, VtValue> gel = {
@@ -153,7 +161,29 @@ static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
       {_tokens->specular, VtValue(1.0f)},
       {_tokens->invert, VtValue(0)},
   };
-  return id == _tokens->gobo ? gobo : id == _tokens->barndoor ? barndoor : gel;
+  /* The blocker's intensity and falloff are those of its shader (Sdr) and of the Karma Blocker
+   * Light Filter LOP, not the schema's 1 and 0 (no effect).
+   * shortcut: Karma's value for an unauthored intensity is not verified (lightfilters_s38 B6).
+   * The blocker has no diffuse and specular inputs: 1 keeps the light's ray visibility. */
+  static const std::map<TfToken, VtValue> blocker = {
+      {_tokens->shape, VtValue(TfToken("sphere"))},
+      {_tokens->radius, VtValue(0.5f)},
+      {_tokens->width, VtValue(1.0f)},
+      {_tokens->height, VtValue(1.0f)},
+      {_tokens->depth, VtValue(1.0f)},
+      {_tokens->roundedcorner, VtValue(0.1f)},
+      {_tokens->falloff, VtValue(0.1f)},
+      {_tokens->tint, VtValue(GfVec3f(1.0f))},
+      {_tokens->intensity, VtValue(0.0f)},
+      {_tokens->exposure, VtValue(0.0f)},
+      {_tokens->invert, VtValue(0)},
+      {_tokens->diffuse, VtValue(1.0f)},
+      {_tokens->specular, VtValue(1.0f)},
+  };
+  return id == _tokens->gobo     ? gobo :
+         id == _tokens->barndoor ? barndoor :
+         id == _tokens->blocker  ? blocker :
+                                   gel;
 }
 
 static float FilterFloat(const HdCyclesLightFilter &filter, const TfToken &name)
@@ -196,8 +226,8 @@ static std::string FilterString(const HdCyclesLightFilter &filter, const TfToken
   return "";
 }
 
-/* The gobo, gel and barndoor light filters of a light ("light:filters"), in order. Other filters
- * (attenuation, blocker, RenderMan's) are warned about and left out. The filter prims are not
+/* The gobo, gel, barndoor and blocker light filters of a light ("light:filters"), in order. Other
+ * filters (attenuation, RenderMan's) are warned about and left out. The filter prims are not
  * synced: they stay in the scene index as "lightFilter" prims, with the filter as the
  * "lightFilter" terminal of their "kma" material network. */
 std::vector<HdCyclesLightFilter> ReadLightFilters(
@@ -233,7 +263,9 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
     if (filterId.IsEmpty()) {
       filterId = GetTypedValue<TfToken>(node.GetRenderContextNodeIdentifiers(), _tokens->kma);
     }
-    if (filterId != _tokens->gobo && filterId != _tokens->gel && filterId != _tokens->barndoor) {
+    if (filterId != _tokens->gobo && filterId != _tokens->gel && filterId != _tokens->barndoor &&
+        filterId != _tokens->blocker)
+    {
       warn((filterId.IsEmpty() ? std::string("this light filter") : filterId.GetString()) +
            " is not supported, ignored");
       continue;
@@ -273,11 +305,46 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
     for (const auto &link : filter.links) {
 #ifdef WITH_HYDRA_MATERIALX
       /* MaterialX nodes in the light shader (PopulateShaderGraph). */
-      if ((link.first == _tokens->tint || link.first == _tokens->intensity) && !cylinder) {
+      if ((link.first == _tokens->tint || link.first == _tokens->intensity) && !cylinder &&
+          filterId != _tokens->blocker)
+      {
         continue;
       }
 #endif
       warn("connected input " + link.first.GetString() + " is not supported, its default is used");
+    }
+    if (filterId == _tokens->blocker) {
+      /* Its tint and intensity are the light inside it, not factors of the whole light. */
+      filter.links.clear();
+      if (lightType == HdPrimTypeTokens->domeLight ||
+          lightType == HdPrimTypeTokens->distantLight || cylinder)
+      {
+        warn("a blocker of a dome, distant or cylinder light is ignored");
+      }
+      const std::string shape = FilterString(filter, _tokens->shape);
+      if (shape != "sphere" && shape != "capsule" && shape != "box") {
+        warn("blocker shape " + shape + " is not supported, it is a sphere");
+      }
+      /* The shape is in the space of the prim its space input names (the Karma Blocker Light
+       * Filter LOP authors the filter's own path), else of the filter prim.
+       * shortcut: transform edits of another space prim do not update the light; map them to
+       * its lights in HdCyclesResyncSceneIndex if blockers get animated that way. */
+      const std::string space = FilterString(filter, _tokens->space);
+      SdfPath spacePath = path;
+      if (!space.empty() && SdfPath::IsValidPathString(space)) {
+        spacePath = SdfPath(space).MakeAbsolutePath(path);
+      }
+      else if (!space.empty()) {
+        warn("blocker space " + space + " is not a prim path, the filter's own space is used");
+      }
+      const HdSceneIndexPrim spacePrim = spacePath == path ? prim :
+                                                             GetPrim(sceneDelegate, spacePath);
+      if (const auto matrix = HdXformSchema::GetFromParent(spacePrim.dataSource).GetMatrix()) {
+        filter.space = matrix->GetTypedValue(0.0f);
+      }
+      else if (!space.empty()) {
+        warn("blocker space " + space + " has no transform, the blocker is in world space");
+      }
     }
     if (filterId == _tokens->gobo) {
       if (lightType == HdPrimTypeTokens->domeLight ||
@@ -340,6 +407,10 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
 float3 ApplyLightFilterColor(float3 light, const std::vector<HdCyclesLightFilter> &filters)
 {
   for (const HdCyclesLightFilter &filter : filters) {
+    /* A blocker's tint, intensity and exposure are the light inside it (BuildBlockerNodes). */
+    if (filter.id == _tokens->blocker) {
+      continue;
+    }
     const auto value = [&](const TfToken &name, const float unlinked) {
       return filter.links.count(name) ? unlinked : FilterFloat(filter, name);
     };
@@ -1259,6 +1330,132 @@ static bool BuildBarndoorNodes(ShaderGraph *graph,
   return true;
 }
 
+/* Karma's blocker light filter: the light of the shading points inside its shape, centered in its
+ * space, is multiplied by its tint, intensity and exposure; with Invert, of the points outside. The
+ * shape is a sphere, a capsule along Y or a box with rounded corners, the falloff softens its edge.
+ * Karma blocks at the shading point, not along the light's rays: the floor under a blocker stays
+ * lit while a sphere inside it darkens (test/lightfilters_s38 B0).
+ * shortcut: the falloff as a smoothstep inward from the surface, the capsule's height between
+ * the centers of its caps and the rounded corner as a radius are guesses; calibrate with
+ * lightfilters_s38 B1-B3. */
+static void BuildBlockerNodes(ShaderGraph *graph,
+                              const HdCyclesLightFilter &filter,
+                              ShaderNode *outputNode)
+{
+  const float3 inside = FilterColor(filter, _tokens->tint) *
+                        FilterFloat(filter, _tokens->intensity) *
+                        exp2f(FilterFloat(filter, _tokens->exposure));
+  if (inside == one_float3()) {
+    return;
+  }
+  const LightProjection projection = BuildLightProjectionNodes(
+      graph, 45.0f, 1.0f, 1.0f, 0.0f, 0.0f);
+
+  /* The shading point in the blocker's space (GfMatrix4d transforms row vectors). */
+  const GfMatrix4d toSpace = filter.space.GetInverse();
+  CombineXYZNode *point = graph->create_node<CombineXYZNode>();
+  ShaderOutput *coordinates[3];
+  for (int j = 0; j < 3; ++j) {
+    VectorMathNode *dot = graph->create_node<VectorMathNode>();
+    dot->set_math_type(NODE_VECTOR_MATH_DOT_PRODUCT);
+    dot->set_vector2(make_float3(toSpace[0][j], toSpace[1][j], toSpace[2][j]));
+    graph->connect(projection.world, dot->input("Vector1"));
+    MathNode *add = graph->create_node<MathNode>();
+    add->set_math_type(NODE_MATH_ADD);
+    add->set_value2(float(toSpace[3][j]));
+    graph->connect(dot->output("Value"), add->input("Value1"));
+    coordinates[j] = add->output("Value");
+    graph->connect(coordinates[j], point->input(j == 0 ? "X" : j == 1 ? "Y" : "Z"));
+  }
+  /* Math of a and b, or of a and the constant c when b is null. */
+  const auto math = [&](const NodeMathType type, ShaderOutput *a, ShaderOutput *b, const float c) {
+    MathNode *node = graph->create_node<MathNode>();
+    node->set_math_type(type);
+    node->set_value2(c);
+    graph->connect(a, node->input("Value1"));
+    if (b) {
+      graph->connect(b, node->input("Value2"));
+    }
+    return node->output("Value");
+  };
+  const auto vectorMath = [&](const NodeVectorMathType type, ShaderOutput *a, const float3 b) {
+    VectorMathNode *node = graph->create_node<VectorMathNode>();
+    node->set_math_type(type);
+    node->set_vector2(b);
+    graph->connect(a, node->input("Vector1"));
+    return node;
+  };
+
+  /* The signed distance to the surface of the shape, negative inside. */
+  ShaderOutput *distance;
+  const std::string shape = FilterString(filter, _tokens->shape);
+  if (shape == "box") {
+    const float3 half = 0.5f * max(make_float3(FilterFloat(filter, _tokens->width),
+                                               FilterFloat(filter, _tokens->height),
+                                               FilterFloat(filter, _tokens->depth)),
+                                   zero_float3());
+    const float corner = clamp(FilterFloat(filter, _tokens->roundedcorner), 0.0f, reduce_min(half));
+    ShaderOutput *absolute =
+        vectorMath(NODE_VECTOR_MATH_ABSOLUTE, point->output("Vector"), zero_float3())
+            ->output("Vector");
+    ShaderOutput *q = vectorMath(NODE_VECTOR_MATH_SUBTRACT, absolute, half - make_float3(corner))
+                          ->output("Vector");
+    ShaderOutput *beyond = vectorMath(NODE_VECTOR_MATH_MAXIMUM, q, zero_float3())->output("Vector");
+    ShaderOutput *outside =
+        vectorMath(NODE_VECTOR_MATH_LENGTH, beyond, zero_float3())->output("Value");
+    SeparateXYZNode *qs = graph->create_node<SeparateXYZNode>();
+    graph->connect(q, qs->input("Vector"));
+    ShaderOutput *largest = math(NODE_MATH_MAXIMUM,
+                                 math(NODE_MATH_MAXIMUM, qs->output("X"), qs->output("Y"), 0.0f),
+                                 qs->output("Z"),
+                                 0.0f);
+    ShaderOutput *within = math(NODE_MATH_MINIMUM, largest, nullptr, 0.0f);
+    distance = math(
+        NODE_MATH_SUBTRACT, math(NODE_MATH_ADD, outside, within, 0.0f), nullptr, corner);
+  }
+  else {
+    ShaderOutput *offset = point->output("Vector");
+    if (shape == "capsule") {
+      /* From the nearest point of its axis segment. */
+      const float half = 0.5f * std::max(FilterFloat(filter, _tokens->height), 0.0f);
+      ClampNode *axis = graph->create_node<ClampNode>();
+      axis->set_min(-half);
+      axis->set_max(half);
+      graph->connect(coordinates[1], axis->input("Value"));
+      CombineXYZNode *nearest = graph->create_node<CombineXYZNode>();
+      graph->connect(axis->output("Result"), nearest->input("Y"));
+      VectorMathNode *subtract = vectorMath(NODE_VECTOR_MATH_SUBTRACT, offset, zero_float3());
+      graph->connect(nearest->output("Vector"), subtract->input("Vector2"));
+      offset = subtract->output("Vector");
+    }
+    ShaderOutput *length = vectorMath(NODE_VECTOR_MATH_LENGTH, offset, zero_float3())
+                               ->output("Value");
+    distance = math(NODE_MATH_SUBTRACT, length, nullptr, FilterFloat(filter, _tokens->radius));
+  }
+
+  /* The weight of the blocker: 1 inside (outside when inverted), 0 beyond its falloff. */
+  const bool invert = FilterFloat(filter, _tokens->invert) != 0.0f;
+  const float falloff = FilterFloat(filter, _tokens->falloff);
+  ShaderOutput *weight;
+  if (falloff > 0.0f) {
+    MapRangeNode *ramp = graph->create_node<MapRangeNode>();
+    ramp->set_range_type(NODE_MAP_RANGE_SMOOTHSTEP);
+    ramp->set_from_min(-falloff);
+    ramp->set_from_max(0.0f);
+    ramp->set_to_min(invert ? 0.0f : 1.0f);
+    ramp->set_to_max(invert ? 1.0f : 0.0f);
+    graph->connect(distance, ramp->input("Value"));
+    weight = ramp->output("Result");
+  }
+  else {
+    weight = math(invert ? NODE_MATH_GREATER_THAN : NODE_MATH_LESS_THAN, distance, nullptr, 0.0f);
+  }
+  /* 1 + weight * (inside - 1). */
+  VectorMathNode *factor = vectorMath(NODE_VECTOR_MATH_MULTIPLY_ADD, weight, inside - one_float3());
+  factor->set_vector3(one_float3());
+  SpliceColorMultiply(graph, outputNode, factor->output("Vector"));
+}
+
 void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &lightContainer,
                                         HdRenderParam *renderParam)
 {
@@ -1514,6 +1711,10 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
         if (filter.id == _tokens->barndoor) {
           barndoor([&](const std::string &name) { return FilterFloat(filter, TfToken(name)); },
                    FilterFloat(filter, _tokens->invert) != 0.0f);
+        }
+        /* No hasSpatialVarying: the blocker's transform is in the nodes, the light's is not. */
+        if (filter.id == _tokens->blocker) {
+          BuildBlockerNodes(graph.get(), filter, outputNode);
         }
       }
     }

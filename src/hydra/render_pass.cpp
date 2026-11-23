@@ -410,6 +410,14 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
 
     scene->film->set_exposure(_renderParam->GetFilmExposure() * exposureScale);
 
+    // Another camera (or none) is a cut: DLSS drops the history of the previous view
+    const HdCamera *const passCamera = renderPassState->GetCamera();
+    const SdfPath cameraId = passCamera ? passCamera->GetId() : SdfPath();
+    if (cameraId != _lastCameraId) {
+      _lastCameraId = cameraId;
+      ++scene->integrator->denoise_history_id;
+    }
+
     /* Adaptive subdivision dices in pixels of the render camera, like Blender's default dicing
      * camera, or of the Dicing Camera setting's camera (with the render resolution). Only
      * tessellation reads it, so changes do not restart the render. */

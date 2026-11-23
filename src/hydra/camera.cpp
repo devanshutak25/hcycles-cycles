@@ -53,6 +53,22 @@ static Transform convert_camera_transform(const GfMatrix4d &matrix, const Camera
          make_transform(0.0f, -1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, -1.0f, 0.0f, 0.0f, 0.0f);
 }
 
+/* Like Blender's viewport (two camera motion steps), an interactive motion pass (the DLSS guides)
+ * moves the render camera from where the previous render saw it: Camera::update_interactive_motion
+ * stores that transform in motion[0] after each device update. A static camera has no motion.
+ * Final renders (MOTION_PASS) and motion blur keep the USD transform samples. Needs the matrix set. */
+static bool SetInteractiveCameraMotion(Scene *scene, Camera *cam)
+{
+  if (cam != scene->camera || scene->need_motion() != Scene::MOTION_PASS_INTERACTIVE) {
+    return false;
+  }
+  array<Transform> motion(2);
+  motion[0] = cam->get_motion().size() == 2 ? cam->get_motion()[0] : cam->get_matrix();
+  motion[1] = cam->get_matrix();
+  cam->set_motion(motion);
+  return true;
+}
+
 namespace {
 
 /* A "<ns>:<rest>" camera attribute outside the camera schema, empty if not authored: attributes
@@ -808,16 +824,18 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
                                          CameraUtilConformWindowPolicy windowPolicy,
                                          float aspectRatio) const
 {
-  const bool panorama = ApplyCyclesSettings(
-      _settings, cam, static_cast<HdCyclesSession *>(renderParam)->session->scene.get());
+  Scene *const scene = static_cast<HdCyclesSession *>(renderParam)->session->scene.get();
+  const bool panorama = ApplyCyclesSettings(_settings, cam, scene);
   ApplyCameraSettings(
       renderParam, _data, windowPolicy, cam, aspectRatio, panorama, _zoomPre, _zoomPost);
 
-  array<Transform> motion(_transformSamples.count);
-  for (size_t i = 0; i < _transformSamples.count; ++i) {
-    motion[i] = convert_camera_transform(_transformSamples.values[i], cam);
+  if (!SetInteractiveCameraMotion(scene, cam)) {
+    array<Transform> motion(_transformSamples.count);
+    for (size_t i = 0; i < _transformSamples.count; ++i) {
+      motion[i] = convert_camera_transform(_transformSamples.values[i], cam);
+    }
+    cam->set_motion(motion);
   }
-  cam->set_motion(motion);
   cam->set_use_perspective_motion(cam->get_fov_pre() != cam->get_fov() ||
                                   cam->get_fov_post() != cam->get_fov());
 
@@ -924,13 +942,14 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
   GfCamera data;
   data.SetFromViewAndProjectionMatrix(worldToViewMatrix, projectionMatrix);
 
-  ApplyCyclesSettings(
-      CyclesSettings(), cam, static_cast<HdCyclesSession *>(renderParam)->session->scene.get());
+  Scene *const scene = static_cast<HdCyclesSession *>(renderParam)->session->scene.get();
+  ApplyCyclesSettings(CyclesSettings(), cam, scene);
   ApplyCameraSettings(renderParam, data, CameraUtilFit, cam, aspectRatio);
 
   // No camera prim: no motion blur, not the transforms and shutter of the camera rendered before
-  array<Transform> motion;
-  cam->set_motion(motion);
+  if (!SetInteractiveCameraMotion(scene, cam)) {
+    cam->set_motion(array<Transform>());
+  }
   cam->set_use_perspective_motion(false);
   cam->set_shuttertime(1.0f);
   cam->set_motion_position(MOTION_POSITION_CENTER);

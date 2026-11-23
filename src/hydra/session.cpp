@@ -1520,6 +1520,10 @@ bool HdCyclesSession::AovBindingsConverged() const
   return true;
 }
 
+/* Does not wait for an output driver write in progress (the viewport's UI thread resets on every
+ * edit). Its pixels of the previous render may land after this, as they could land after the
+ * reset before: the buffers show the previous image until the new render's first update
+ * overwrites it either way. Only the converged flags must not follow them (MarkConverged). */
 void HdCyclesSession::ResetConverged()
 {
   const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);

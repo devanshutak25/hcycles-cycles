@@ -258,6 +258,9 @@ void HdCyclesDisplayDriver::zero()
 
 void HdCyclesDisplayDriver::draw(const Params &params)
 {
+  /* Used after GetDisplayAovBinding()'s lock: draw() runs in the render pass's Execute, on the
+   * thread that also removes render buffers (Hydra's change processing, Finalize ->
+   * RemoveAovBinding), so the buffer cannot be deleted meanwhile. */
   auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(
       _renderParam->GetDisplayAovBinding().renderBuffer);
   if (!renderBuffer ||  // Ensure this render buffer matches the texture dimensions

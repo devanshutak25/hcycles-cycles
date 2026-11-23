@@ -8,6 +8,7 @@
 #include "hydra/config.h"
 
 #include <pxr/imaging/hd/renderPass.h>
+#include <pxr/usd/sdf/path.h>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -35,6 +36,8 @@ class HdCyclesRenderPass final : public PXR_NS::HdRenderPass {
   // Selected to Active sources resolved last, and the scene state version then
   std::string _lastBakeSources;
   unsigned int _lastBakeSourcesVersion = ~0u;
+  // Camera of the last execute, a camera cut resets the DLSS history
+  PXR_NS::SdfPath _lastCameraId;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

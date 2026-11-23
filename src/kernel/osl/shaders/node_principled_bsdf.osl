@@ -146,14 +146,8 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
   if (metallic < 1.0 && TransmissionWeight > CLOSURE_WEIGHT_CUTOFF) {
     float eta = max(IOR, 1e-5);
     if (ThinWall) {
-      closure color ThinGlassBSDF = thin_glass(Normal,
-                                               vector(0.0),
-                                               specular_tint,
-                                               clamped_base_color,
-                                               eta,
-                                               r2,
-                                               ThinFilmThickness,
-                                               ThinFilmIOR);
+      closure color ThinGlassBSDF = thin_glass(
+          Normal, specular_tint, clamped_base_color, eta, r2, ThinFilmThickness, ThinFilmIOR, 0);
       BSDF = mix(ThinGlassBSDF, BSDF, 1.0 - transmission);
     }
     else {
@@ -207,7 +201,8 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
   if (coat_weight > CLOSURE_WEIGHT_CUTOFF) {
     float coat_ior = max(CoatIOR, 1.0);
     float coat_alpha = clamp(CoatRoughness, 0.0, 1.0);
-    closure color CoatBSDF = coat_bsdf(CoatTint, coat_ior, coat_alpha, CoatNormal);
+    closure color CoatBSDF = coat_bsdf(
+        CoatTint, coat_ior, coat_alpha, 0.0, 0.0, CoatNormal, vector(0.0));
     BSDF = layer(coat_weight * CoatBSDF, BSDF);
   }
 

@@ -115,6 +115,10 @@ set(SRC_OSL
   node_rgb_to_bw.osl
 )
 
+set(SRC_OSL ${SRC_OSL}
+  node_open_pbr_bsdf.osl
+)
+
 get_filename_component(OSL_SHADER_HINT ${OSL_COMPILER} DIRECTORY)
 
 set(_osl_SEARCH_DIRS
@@ -191,6 +195,7 @@ foreach(_file ${SRC_OSL})
       ${OSL_COMPILER} -q -O2
         -I"${CMAKE_CURRENT_SOURCE_DIR}"
         -I"${OSL_SHADER_DIR}"
+        -I"${LIBDIR}/materialx/libraries/stdlib/genosl/include"
         -o ${_OSO_FILE}
         ${_OSL_FILE}
     DEPENDS ${_OSL_FILE} ${SRC_OSL_HEADERS} ${OSL_COMPILER}

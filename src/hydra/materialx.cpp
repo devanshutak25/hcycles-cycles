@@ -4862,6 +4862,80 @@ std::string MtlxArrayString(const VtValue &value)
   return TfStringJoin(items, ", ");
 }
 
+/* HdMtlx (USD 26.05) names a document node after the last element of its path, and adds a node
+ * with the name of an earlier node to that node: nodes of nested NodeGraphs with one name (the
+ * mtlxswitch1 of kma_pyrofirecolor and of kma_pyrosmokecolor) became one node with the inputs of
+ * both. Rename those nodes after their whole path, as later USD does, except `keep`, which the
+ * caller names. The parent path stays, which HdMtlx names the node graph after. */
+HdContainerDataSourceHandle UniqueNodeNames(const SdfPath &materialId,
+                                            const HdContainerDataSourceHandle &network,
+                                            const HdContainerDataSourceHandle &primContainer,
+                                            const TfToken &keep)
+{
+  HdDataSourceMaterialNetworkInterface networkInterface(materialId, network, primContainer);
+  const TfTokenVector names = networkInterface.GetNodeNames();
+  std::map<std::string, int> count;
+  for (const TfToken &name : names) {
+    ++count[SdfPath(name.GetString()).GetName()];
+  }
+  std::map<TfToken, TfToken> renamed;
+  for (const TfToken &name : names) {
+    const SdfPath path(name.GetString());
+    if (name != keep && path.IsAbsolutePath() && path.IsPrimPath() && count[path.GetName()] > 1) {
+      renamed[name] = TfToken(
+          path.GetParentPath()
+              .AppendChild(TfToken(TfMakeValidIdentifier(path.GetString().substr(1))))
+              .GetString());
+    }
+  }
+  if (renamed.empty()) {
+    return network;
+  }
+
+  for (const auto &[from, to] : renamed) {
+    networkInterface.SetNodeType(to, networkInterface.GetNodeType(from));
+    for (const TfToken &param : networkInterface.GetAuthoredNodeParameterNames(from)) {
+      networkInterface.SetNodeParameterData(
+          to, param, networkInterface.GetNodeParameterData(from, param));
+    }
+    for (const TfToken &input : networkInterface.GetNodeInputConnectionNames(from)) {
+      networkInterface.SetNodeInputConnection(
+          to, input, networkInterface.GetNodeInputConnection(from, input));
+    }
+    networkInterface.DeleteNode(from);
+  }
+  const auto renameNode = [&](TfToken &nodeName) {
+    const auto it = renamed.find(nodeName);
+    if (it == renamed.end()) {
+      return false;
+    }
+    nodeName = it->second;
+    return true;
+  };
+  for (const TfToken &name : names) {
+    const auto it = renamed.find(name);
+    const TfToken &node = it == renamed.end() ? name : it->second;
+    for (const TfToken &input : networkInterface.GetNodeInputConnectionNames(node)) {
+      HdMaterialNetworkInterface::InputConnectionVector connections =
+          networkInterface.GetNodeInputConnection(node, input);
+      bool changed = false;
+      for (HdMaterialNetworkInterface::InputConnection &connection : connections) {
+        changed |= renameNode(connection.upstreamNodeName);
+      }
+      if (changed) {
+        networkInterface.SetNodeInputConnection(node, input, connections);
+      }
+    }
+  }
+  for (const TfToken &terminal : networkInterface.GetTerminalNames()) {
+    auto [found, connection] = networkInterface.GetTerminalConnection(terminal);
+    if (found && renameNode(connection.upstreamNodeName)) {
+      networkInterface.SetTerminalConnection(terminal, connection);
+    }
+  }
+  return networkInterface.Finish();
+}
+
 /* The MaterialX document of a terminal node and its upstream nodes, and the terminal's node in
  * it. */
 mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterface,
@@ -4996,7 +5070,9 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
   }
 
   HdDataSourceMaterialNetworkInterface networkInterface(
-      materialId, network.GetContainer(), primContainer);
+      materialId,
+      UniqueNodeNames(materialId, network.GetContainer(), primContainer, TfToken()),
+      primContainer);
 
   unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
   bool anyLinked = false;
@@ -5085,7 +5161,9 @@ bool LinkMaterialXNode(ShaderGraph *graph,
   auto &[node, translator] = it->second;
   if (inserted) {
     HdDataSourceMaterialNetworkInterface networkInterface(
-        materialId, network.GetContainer(), primContainer);
+        materialId,
+        UniqueNodeNames(materialId, network.GetContainer(), primContainer, nodeName),
+        primContainer);
     mx::DocumentPtr doc;
     node = CreateDocument(networkInterface, libraries, materialId, nodeName, nodeName, doc);
     if (node) {

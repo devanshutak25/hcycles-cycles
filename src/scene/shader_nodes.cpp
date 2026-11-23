@@ -2924,7 +2924,10 @@ bool OpenPBRBsdfNode::has_surface_bssrdf()
 
 bool OpenPBRBsdfNode::has_volume()
 {
-  return is_possibly_nonzero("Transmission Weight") && is_possibly_nonzero("Transmission Depth");
+  /* A thin wall has no interior and ignores the depth (OpenPBR Surface specification v1.1,
+   * Section 3.9). Without this it would lose its transmission color to the volume. */
+  return !is_thin_wall() && is_possibly_nonzero("Transmission Weight") &&
+         is_possibly_nonzero("Transmission Depth");
 }
 
 bool OpenPBRBsdfNode::has_dispersion()

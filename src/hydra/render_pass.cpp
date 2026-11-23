@@ -201,7 +201,13 @@ bool HdCyclesRenderPass::IsConverged() const
     return false;
   }
 
-  // Without the AOV bindings lock, which the output driver holds for a whole update
+  /* The viewport does not wait for the AOV bindings lock, which the output driver holds for a
+   * whole update. husk does: the final write marks the buffers converged under it, so _Execute
+   * cannot see a render that is being written as unconverged and start() it again once done. */
+  std::unique_lock<std::recursive_mutex> bindingsLock;
+  if (session->params.background) {
+    bindingsLock = _renderParam->LockAovBindings();
+  }
   return _renderParam->AovBindingsConverged();
 }
 

@@ -9,7 +9,7 @@
 #include "scene/pass.h"
 #include "session/buffers.h"
 
-#include "util/vector.h"
+#include "util/tbb.h"
 
 #include <algorithm>
 
@@ -77,34 +77,37 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
   /* hdCycles: with the denoiser upscale (DLSS) the noisy passes are rendered at a lower
    * resolution, packed at the start of the buffers; only the denoised ones have the tile's.
    * Scale the noisy ones up to it (nearest pixel: IDs stay exact). Upstream Blender only shows
-   * the denoised display pass, through the display driver. */
+   * the denoised display pass, through the display driver. The volume guiding passes are
+   * denoised in place, at the lower resolution. */
   const BufferParams &low_params = path_trace_.get_effective_render_tile_params();
   const int64_t low_width = low_params.window_width;
   const int64_t low_height = low_params.window_height;
   const int64_t width = buffer_params.window_width;
   const int64_t height = buffer_params.window_height;
-  if (pass->mode == PassMode::DENOISED || low_width <= 0 || low_height <= 0 ||
+  if ((pass->mode == PassMode::DENOISED && !is_volume_guiding_pass(pass->type)) ||
+      low_width <= 0 || low_height <= 0 ||
       (low_width == width && low_height == height))
   {
     return path_trace_.get_render_tile_pixels(pass_accessor, destination);
   }
 
   /* Rows of the buffer width, which the works offset their slices by. */
-  vector<float> low_pixels(size_t(std::max<int64_t>(low_params.width, low_width)) *
-                           std::max<int64_t>(low_params.height, low_height) * num_channels);
+  low_pixels_.resize(size_t(std::max<int64_t>(low_params.width, low_width)) *
+                     std::max<int64_t>(low_params.height, low_height) * num_channels);
   if (!path_trace_.get_render_tile_pixels(
-          pass_accessor, PassAccessor::Destination(low_pixels.data(), num_channels), true))
+          pass_accessor, PassAccessor::Destination(low_pixels_.data(), num_channels), true))
   {
     return false;
   }
-  for (int64_t y = 0; y < height; y++) {
-    const float *low_row = low_pixels.data() + (y * low_height / height) * low_width * num_channels;
+  parallel_for(int64_t(0), height, [&](const int64_t y) {
+    const float *low_row = low_pixels_.data() +
+                           (y * low_height / height) * low_width * num_channels;
     float *row = pixels + y * width * num_channels;
     for (int64_t x = 0; x < width; x++) {
       std::copy_n(low_row + (x * low_width / width) * num_channels, num_channels, row);
       row += num_channels;
     }
-  }
+  });
   return true;
 }
 

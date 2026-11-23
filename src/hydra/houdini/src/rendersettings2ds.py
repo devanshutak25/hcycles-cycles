@@ -80,6 +80,13 @@ SESSION_SETTINGS = {
     "cycles:preview_denoising_quality": {"type": "menu", "default": "balanced",
                                          "enum_values": {"high": "High", "balanced": "Balanced",
                                                          "fast": "Fast"}},
+    # Blender's viewport DLSS Upscale Mode, None (no upscaling) by default, not Blender's Balanced
+    "cycles:preview_denoising_upscale_quality": {
+        "type": "menu",
+        "default": "none",
+        "enum_values": {"none": "None", "quality": "Quality", "balanced": "Balanced",
+                        "performance": "Performance", "ultra_performance": "Ultra Performance"},
+    },
     "cycles:auto_scrambling_distance": {"type": "boolean", "default": False},
     "cycles:preview_scrambling_distance": {"type": "boolean", "default": False},
     "cycles:use_animated_seed": {"type": "boolean", "default": False},
@@ -350,6 +357,13 @@ LAYOUT = [
                   "default Balanced).",
                   viewport=True,
                   hidewhen="{ cycles:integrator:denoiser_type != openimagedenoise }"),
+                S("cycles:preview_denoising_upscale_quality", "Viewport Upscale Mode",
+                  "DLSS renders the viewport at a lower resolution and upscales the denoised "
+                  "image: Quality renders at 1/1.5 of the resolution, Balanced at 0.58, "
+                  "Performance at 1/2 and Ultra Performance at 1/3. Other AOVs (depth, IDs) "
+                  "are scaled up from the lower resolution and look blocky. Viewport only.",
+                  viewport=True,
+                  hidewhen="{ cycles:integrator:denoiser_type != dlss }"),
                 S("cycles:integrator:denoise_start_sample", "Start Sample",
                   "Sample to start denoising the interactive render at.",
                   range=(0, 64, True, False), viewport=True,

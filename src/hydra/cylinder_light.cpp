@@ -217,7 +217,7 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     if (lightgroup.empty()) {
       lightgroup = GetTypedValue<std::string>(lightDs, _tokens->karmaLpeTag, "");
     }
-    _object->set_lightgroup(ustring(lightgroup));
+    _object->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
   }
 
   if (_mesh->is_modified()) {

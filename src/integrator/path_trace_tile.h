@@ -6,6 +6,8 @@
 
 #include "session/output_driver.h"
 
+#include "util/vector.h"
+
 CCL_NAMESPACE_BEGIN
 
 /* PathTraceTile
@@ -31,6 +33,8 @@ class PathTraceTile : public OutputDriver::Tile {
  private:
   PathTrace &path_trace_;
   mutable bool copied_from_device_;
+  /* hdCycles: a pass at the lower resolution of the denoiser upscale, reused by the tile's passes. */
+  mutable vector<float> low_pixels_;
 };
 
 CCL_NAMESPACE_END

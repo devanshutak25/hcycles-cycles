@@ -26,8 +26,7 @@ class HdCyclesOutputDriver final : public CCL_NS::OutputDriver {
   bool update_render_tile(const Tile &tile) override;
   bool read_render_tile(const Tile &tile) override;
 
-  /* False when a buffer was resized meanwhile and not written. */
-  bool update_render_buffers(const Tile &tile, bool final);
+  void update_render_buffers(const Tile &tile, bool final);
   // The viewport depth with 0 for the background, Karma's pixel samples as a count
   void convert_units(const PXR_NS::HdRenderPassAovBinding &aovBinding,
                      const Tile &tile,

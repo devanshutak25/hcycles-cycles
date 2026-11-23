@@ -201,13 +201,8 @@ bool HdCyclesRenderPass::IsConverged() const
     return false;
   }
 
-  for (const HdRenderPassAovBinding &aovBinding : _renderParam->GetAovBindings()) {
-    if (aovBinding.renderBuffer && !aovBinding.renderBuffer->IsConverged()) {
-      return false;
-    }
-  }
-
-  return true;
+  // Without the AOV bindings lock, which the output driver holds for a whole update
+  return _renderParam->AovBindingsConverged();
 }
 
 void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassState,

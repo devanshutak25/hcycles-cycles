@@ -948,7 +948,8 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
 
   // No camera prim: no motion blur, not the transforms and shutter of the camera rendered before
   if (!SetInteractiveCameraMotion(scene, cam)) {
-    cam->set_motion(array<Transform>());
+    array<Transform> noMotion;
+    cam->set_motion(noMotion);
   }
   cam->set_use_perspective_motion(false);
   cam->set_shuttertime(1.0f);

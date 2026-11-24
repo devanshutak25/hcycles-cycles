@@ -34,6 +34,7 @@
   "ShaderNodeBsdfHair": "Shader",
   "ShaderNodeBsdfHairPrincipled": "Shader",
   "ShaderNodeBsdfMetallic": "Shader",
+  "ShaderNodeBsdfOpenPBR": "Shader",
   "ShaderNodeBsdfPrincipled": "Shader",
   "ShaderNodeBsdfRayPortal": "Shader",
   "ShaderNodeBsdfRefraction": "Shader",
@@ -3048,6 +3049,863 @@
    "panels": [
     "Thin Film"
    ]
+  },
+  "ShaderNodeBsdfOpenPBR": {
+   "blender_idname": "ShaderNodeBsdfOpenPBR",
+   "fixed": {},
+   "items": [
+    {
+     "default": 1.0,
+     "description": "Scalar multiplier of the Base Color",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Base Weight",
+     "kind": "input",
+     "label": "Base Weight",
+     "panel": "Base",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": [
+      0.8,
+      0.8,
+      0.8,
+      1.0
+     ],
+     "description": "Color of the diffuse lobe, and the metallic reflection at normal incidence",
+     "hard_range": [
+      0.0,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Base Color",
+     "kind": "input",
+     "label": "Base Color",
+     "panel": "Base",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "COLOR",
+     "type": "RGBA"
+    },
+    {
+     "default": 0.0,
+     "description": "Blends between dielectric and metallic components. At 0.0 the material is fully dielectric, at 1.0 it is fully metallic",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Base Metalness",
+     "kind": "input",
+     "label": "Base Metalness",
+     "panel": "Base",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 0.0,
+     "description": "Roughness of the diffuse lobe. 0.0 is perfect Lambertian reflection, 1.0 is fully Oren-Nayar",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Base Diffuse Roughness",
+     "kind": "input",
+     "label": "Base Diffuse Roughness",
+     "panel": "Base",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 1.0,
+     "description": "Modulates the dielectric reflectivity at normal incidence, and the metallic reflection lobe. When it is 0.0, the specular reflection disappears entirely; when above 1.0, the reflectivity is increased above the level specified by Specular IOR",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Specular Weight",
+     "kind": "input",
+     "label": "Specular Weight",
+     "panel": "Specular",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "description": "Tints the dielectric reflection lobe, and the metallic reflection at near-grazing incidence",
+     "hard_range": [
+      0.0,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Specular Color",
+     "kind": "input",
+     "label": "Specular Color",
+     "panel": "Specular",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "COLOR",
+     "type": "RGBA"
+    },
+    {
+     "default": 0.3,
+     "description": "Specifies microfacet roughness for both dielectric and metallic components. 0.0 is perfect mirror reflection, 1.0 is completely rough",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Specular Roughness",
+     "kind": "input",
+     "label": "Specular Roughness",
+     "panel": "Specular",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 0.0,
+     "description": "Amount of anisotropy for glossy, transmission and metallic components. Higher values give elongated highlights along the tangent direction",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Specular Roughness Anisotropy",
+     "kind": "input",
+     "label": "Specular Roughness Anisotropy",
+     "panel": "Specular",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 1.5,
+     "description": "Controls the refractive index of the dielectric. For most materials, the IOR is between 1.0 (vacuum and air) and 4.0 (germanium). The default value of 1.5 is a good approximation for glass",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Specular IOR",
+     "kind": "input",
+     "label": "Specular IOR",
+     "panel": "Specular",
+     "soft_range": [
+      1.0,
+      3.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 0.0,
+     "description": "Blends between transmission and other opaque components (glossy-diffuse and subsurface)",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Transmission Weight",
+     "kind": "input",
+     "label": "Transmission Weight",
+     "panel": "Transmission",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "description": "Tint the dielectric refraction",
+     "hard_range": [
+      0.0,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Transmission Color",
+     "kind": "input",
+     "label": "Transmission Color",
+     "panel": "Transmission",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "COLOR",
+     "type": "RGBA"
+    },
+    {
+     "default": 0.0,
+     "description": "Controls the depth into the medium at which the transmission color is realized; if zero, interior medium is absent, and transmission color acts as a constant (on-surface) transmission tint",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Transmission Depth",
+     "kind": "input",
+     "label": "Transmission Depth",
+     "panel": "Transmission",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "DISTANCE",
+     "type": "VALUE"
+    },
+    {
+     "default": [
+      0.0,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "description": "Scattering coefficient of the interior medium",
+     "hard_range": [
+      0.0,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Transmission Scatter",
+     "kind": "input",
+     "label": "Transmission Scatter",
+     "panel": "Transmission",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "COLOR",
+     "type": "RGBA"
+    },
+    {
+     "default": 0.0,
+     "description": "Directionality of the scattering of the interior medium. Zero is isotropic, negative is backward, positive is forward",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Transmission Scatter Anisotropy",
+     "kind": "input",
+     "label": "Transmission Scatter Anisotropy",
+     "panel": "Transmission",
+     "soft_range": [
+      -1.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 0.0,
+     "description": "Linearly scales the amount of dispersion",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Transmission Dispersion Scale",
+     "kind": "input",
+     "label": "Transmission Dispersion Scale",
+     "panel": "Transmission",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 20.0,
+     "description": "Abbe number of the base dielectric medium. Smaller number gives stronger dispersion",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Transmission Dispersion Abbe Number",
+     "kind": "input",
+     "label": "Transmission Dispersion Abbe Number",
+     "panel": "Transmission",
+     "soft_range": [
+      9.0,
+      91.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 0.0,
+     "description": "Blends between diffuse-glossy and subsurface components",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Subsurface Weight",
+     "kind": "input",
+     "label": "Subsurface Weight",
+     "panel": "Subsurface",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": [
+      0.8,
+      0.8,
+      0.8,
+      1.0
+     ],
+     "description": "The observed reflection albedo color of the subsurface",
+     "hard_range": [
+      0.0,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Subsurface Color",
+     "kind": "input",
+     "label": "Subsurface Color",
+     "panel": "Subsurface",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "COLOR",
+     "type": "RGBA"
+    },
+    {
+     "default": 1.0,
+     "description": "The average distance that a ray travels through the medium before being absorbed or scattered. Together with Subsurface Radius Scale, this controls the apparent density of the medium",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Subsurface Radius",
+     "kind": "input",
+     "label": "Subsurface Radius",
+     "panel": "Subsurface",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": [
+      1.0,
+      0.5,
+      0.25,
+      1.0
+     ],
+     "description": "Multiplier to Subsurface Radius per color channel. The default value approximates Rayleigh scattering",
+     "hard_range": [
+      0.0,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Subsurface Radius Scale",
+     "kind": "input",
+     "label": "Subsurface Radius Scale",
+     "panel": "Subsurface",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "COLOR",
+     "type": "RGBA"
+    },
+    {
+     "default": 0.0,
+     "description": "Directionality of scattering within the subsurface medium. Zero scatters uniformly in all directions, positive values scatter more in the forward direction, and negative values scatter more backwards. For example, skin has been measured to have an anisotropy of 0.8",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Subsurface Scatter Anisotropy",
+     "kind": "input",
+     "label": "Subsurface Scatter Anisotropy",
+     "panel": "Subsurface",
+     "soft_range": [
+      -1.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 0.0,
+     "description": "Coverage weight of the coat layer",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Coat Weight",
+     "kind": "input",
+     "label": "Coat Weight",
+     "panel": "Coat",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "description": "Observed tint color of the underlying base at normal incidence due to absorption in the coat",
+     "hard_range": [
+      0.0,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Coat Color",
+     "kind": "input",
+     "label": "Coat Color",
+     "panel": "Coat",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "COLOR",
+     "type": "RGBA"
+    },
+    {
+     "default": 0.0,
+     "description": "Roughness of the coat layer",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Coat Roughness",
+     "kind": "input",
+     "label": "Coat Roughness",
+     "panel": "Coat",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 0.0,
+     "description": "Anisotropy of the coat layer",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Coat Roughness Anisotropy",
+     "kind": "input",
+     "label": "Coat Roughness Anisotropy",
+     "panel": "Coat",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 1.6,
+     "description": "Refractive index of the coat layer",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Coat IOR",
+     "kind": "input",
+     "label": "Coat IOR",
+     "panel": "Coat",
+     "soft_range": [
+      1.0,
+      3.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 1.0,
+     "description": "Default to 1 for physically correct darkening effect due to internal reflections in the coat. When set to 0, the base albedo is boosted so that the observed coated color matches the specified base layer color",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Coat Darkening",
+     "kind": "input",
+     "label": "Coat Darkening",
+     "panel": "Coat",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 0.0,
+     "description": "Coverage weight of the fuzz layer",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Fuzz Weight",
+     "kind": "input",
+     "label": "Fuzz Weight",
+     "panel": "Fuzz",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "description": "Color of the fuzz reflection",
+     "hard_range": [
+      0.0,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Fuzz Color",
+     "kind": "input",
+     "label": "Fuzz Color",
+     "panel": "Fuzz",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "COLOR",
+     "type": "RGBA"
+    },
+    {
+     "default": 0.5,
+     "description": "Controls how fiber-like the fuzz layer is. At low roughness the fuzz produces a high-sheen fabric appearance, while at high roughness it produces a dusty appearance",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Fuzz Roughness",
+     "kind": "input",
+     "label": "Fuzz Roughness",
+     "panel": "Fuzz",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 0.0,
+     "description": "Emission luminance, in cd/m^2 (aka. nits)",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Emission Luminance",
+     "kind": "input",
+     "label": "Emission Luminance",
+     "panel": "Emission",
+     "soft_range": [
+      0.0,
+      1000.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": [
+      1.0,
+      1.0,
+      1.0,
+      1.0
+     ],
+     "description": "Color of light emission from the surface",
+     "hard_range": [
+      0.0,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Emission Color",
+     "kind": "input",
+     "label": "Emission Color",
+     "panel": "Emission",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "COLOR",
+     "type": "RGBA"
+    },
+    {
+     "default": 0.0,
+     "description": "Coverage weight of the thin film",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Thin Film Weight",
+     "kind": "input",
+     "label": "Thin Film Weight",
+     "panel": "Thin Film",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 0.5,
+     "description": "Thickness of the thin film in micrometers",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Thin Film Thickness",
+     "kind": "input",
+     "label": "Thin Film Thickness",
+     "panel": "Thin Film",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "WAVELENGTH_UM",
+     "type": "VALUE"
+    },
+    {
+     "default": 1.4,
+     "description": "Refractive index of the thin film",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Thin Film IOR",
+     "kind": "input",
+     "label": "Thin Film IOR",
+     "panel": "Thin Film",
+     "soft_range": [
+      1.0,
+      3.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": 1.0,
+     "description": "Controls the transparency of the material, at 0.0 it is fully transparent, and at 1.0 fully opaque",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": false,
+     "identifier": "Geometry Opacity",
+     "kind": "input",
+     "label": "Geometry Opacity",
+     "panel": "Geometry",
+     "soft_range": [
+      0.0,
+      1.0
+     ],
+     "subtype": "FACTOR",
+     "type": "VALUE"
+    },
+    {
+     "default": false,
+     "description": "When enabled, the geometry becomes a thin structure with the same material on both sides. Useful for modeling thin objects such as window, papers and leaves",
+     "hide_value": false,
+     "identifier": "Geometry Thin Walled",
+     "kind": "input",
+     "label": "Geometry Thin Walled",
+     "panel": "Geometry",
+     "type": "BOOLEAN"
+    },
+    {
+     "default": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "description": "Shading normal of the base layer",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": true,
+     "identifier": "Geometry Normal",
+     "kind": "input",
+     "label": "Geometry Normal",
+     "panel": "Geometry",
+     "soft_range": [
+      -10000.0,
+      10000.0
+     ],
+     "subtype": "NONE",
+     "type": "VECTOR"
+    },
+    {
+     "default": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "description": "Tangent direction of the anisotropy on the base layer",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": true,
+     "identifier": "Geometry Tangent",
+     "kind": "input",
+     "label": "Geometry Tangent",
+     "panel": "Geometry",
+     "soft_range": [
+      -10000.0,
+      10000.0
+     ],
+     "subtype": "NONE",
+     "type": "VECTOR"
+    },
+    {
+     "default": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "description": "Shading normal of the coat layer",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": true,
+     "identifier": "Geometry Coat Normal",
+     "kind": "input",
+     "label": "Geometry Coat Normal",
+     "panel": "Geometry",
+     "soft_range": [
+      -10000.0,
+      10000.0
+     ],
+     "subtype": "NONE",
+     "type": "VECTOR"
+    },
+    {
+     "default": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "description": "Tangent direction of the anisotropy on the coat layer",
+     "hard_range": [
+      -3.4028234663852886e+38,
+      3.4028234663852886e+38
+     ],
+     "hide_value": true,
+     "identifier": "Geometry Coat Tangent",
+     "kind": "input",
+     "label": "Geometry Coat Tangent",
+     "panel": "Geometry",
+     "soft_range": [
+      -10000.0,
+      10000.0
+     ],
+     "subtype": "NONE",
+     "type": "VECTOR"
+    }
+   ],
+   "label": "OpenPBR",
+   "outputs": [
+    {
+     "identifier": "BSDF",
+     "label": "BSDF",
+     "type": "SHADER"
+    }
+   ],
+   "panels": [
+    "Base",
+    "Specular",
+    "Transmission",
+    "Subsurface",
+    "Coat",
+    "Fuzz",
+    "Emission",
+    "Thin Film",
+    "Geometry"
+   ],
+   "source": "Hand-written, not dumped: Blender 5.3 has no OpenPBR node. From node_declare() in node_shader_bsdf_open_pbr.cc of blender PR 161383 (WIP) at head c7f00c58ab6f67992678b85603f4d0547179f167. The GPU-only Weight input is left out. Re-check when the PR lands and the file is dumped again."
   },
   "ShaderNodeBsdfPrincipled": {
    "blender_idname": "ShaderNodeBsdfPrincipled",

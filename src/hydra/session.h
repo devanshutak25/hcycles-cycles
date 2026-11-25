@@ -13,7 +13,9 @@
 #include "util/thread.h"
 #include "util/transform.h"
 
+#include <pxr/base/tf/token.h>
 #include <pxr/imaging/hd/renderDelegate.h>
+#include <pxr/usd/sdf/path.h>
 
 #include <algorithm>
 #include <atomic>
@@ -24,6 +26,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -566,6 +569,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<bool> materialsResyncing = false;
   // Prims were marked dirty for the next sync, which restarts the render
   std::atomic<bool> resyncPending = false;
+  // Deferred prims (DeferSync) were marked dirty for the next sync. No restart: their sync
+  // resets the render like any edit (sceneChanged), this only keeps it unconverged until then.
+  std::atomic<bool> deferredPending = false;
   // Scene changes the render was not reset for yet, set by SceneLock with the scene locked. The
   // session thread updates the device and clears the update tags whenever it gets the lock, also
   // between a sync and the render pass that resets the render for it.
@@ -596,8 +602,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   bool IsResyncing() const
   {
     const std::lock_guard<CCL_NS::thread_mutex> lock(_resyncMaterialIdsMutex);
-    return resyncMaterials || resyncRprims || resyncPending || !_resyncMaterialIds.empty() ||
-           !_deferredSyncs.empty();
+    return resyncMaterials || resyncRprims || resyncPending || deferredPending ||
+           !_resyncMaterialIds.empty() || !_deferredSyncs.empty();
   }
 
  private:

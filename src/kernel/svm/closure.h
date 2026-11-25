@@ -441,8 +441,8 @@ ccl_device
               const float dispersion_scale = saturatef(
                   stack_load(stack, data.transmission_dispersion_scale));
               const float abbe_number = fmaxf(
-                  stack_load(stack, data.transmission_dispersion_abbe_number), CLOSURE_EPS);
-              const float inv_abbe = dispersion_scale / abbe_number;
+                  stack_load(stack, data.transmission_dispersion_abbe_number), 0.0f);
+              const float inv_abbe = safe_divide(dispersion_scale, abbe_number);
               bsdf->ior = backfacing ? 1.0f / ior : ior;
               bsdf->ior = bsdf_glass_ior(sd, bsdf->ior, inv_abbe);
 

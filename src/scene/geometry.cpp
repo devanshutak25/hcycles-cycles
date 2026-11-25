@@ -918,78 +918,81 @@ void GeometryManager::device_update(Device *device,
     return;
   }
 
-  /* Tessellate meshes that are using subdivision */
-  const scoped_callback_timer timer([scene, num_tessellation](double time) {
-    if (scene->update_stats) {
-      scene->update_stats->geometry.times.add_entry(
-          {(num_tessellation) ? "device_update (tessellation and tangents)" :
-                                "device_update (tangents)",
-           time});
-    }
-  });
+  /* Tessellate meshes that are using subdivision. The timer is scoped to this block, at
+   * function scope it also measured all later stages of the update. */
+  {
+    const scoped_callback_timer timer([scene, num_tessellation](double time) {
+      if (scene->update_stats) {
+        scene->update_stats->geometry.times.add_entry(
+            {(num_tessellation) ? "device_update (tessellation and tangents)" :
+                                  "device_update (tangents)",
+             time});
+      }
+    });
 
-  Camera *dicing_camera = scene->dicing_camera;
-  if (num_tessellation) {
-    dicing_camera->set_screen_size(dicing_camera->get_full_width(),
-                                   dicing_camera->get_full_height());
-    dicing_camera->update(scene);
+    Camera *dicing_camera = scene->dicing_camera;
+    if (num_tessellation) {
+      dicing_camera->set_screen_size(dicing_camera->get_full_width(),
+                                     dicing_camera->get_full_height());
+      dicing_camera->update(scene);
+    }
+
+    size_t i = 0;
+    thread_mutex status_mutex;
+    parallel_for_each(scene->geometry.begin(), scene->geometry.end(), [&](Geometry *geom) {
+      if (progress.get_cancel()) {
+        return;
+      }
+
+      if (!(geom->is_modified() && geom->is_mesh())) {
+        return;
+      }
+
+      Mesh *mesh = static_cast<Mesh *>(geom);
+      /* Apply generated attribute if needed or remove if not needed */
+      mesh->update_generated(scene);
+
+      if (num_tessellation && mesh->need_tessellation()) {
+        {
+          const thread_scoped_lock status_lock(status_mutex);
+          string msg = "Tessellating ";
+          if (mesh->name.empty()) {
+            msg += string_printf("%u/%u", (uint)(i + 1), (uint)num_tessellation);
+          }
+          else {
+            msg += string_printf(
+                "%s %u/%u", mesh->name.c_str(), (uint)(i + 1), (uint)num_tessellation);
+          }
+
+          progress.set_status("Updating Mesh", msg);
+          i++;
+        }
+
+        SubdParams subd_params(mesh);
+        subd_params.dicing_rate = mesh->get_subd_dicing_rate();
+        subd_params.max_level = mesh->get_subd_max_level();
+        if (mesh->get_subd_adaptive_space() == Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL) {
+          subd_params.objecttoworld = mesh->get_subd_objecttoworld();
+          subd_params.camera = dicing_camera;
+        }
+
+        try {
+          mesh->tessellate(subd_params);
+        }
+        catch (const std::overflow_error &e) {
+          /* The split stops before the mesh is resized, so the mesh keeps its previous state. */
+          LOG_ERROR << mesh->name << ": " << e.what();
+          progress.set_error(string(e.what()) + " for " + mesh->name.string());
+        }
+      }
+
+      /* Apply tangents for generated and UVs (if any need them) or remove if not needed */
+      mesh->update_tangents(scene, true);
+      if (!mesh->has_true_displacement()) {
+        mesh->update_tangents(scene, false);
+      }
+    });
   }
-
-  size_t i = 0;
-  thread_mutex status_mutex;
-  parallel_for_each(scene->geometry.begin(), scene->geometry.end(), [&](Geometry *geom) {
-    if (progress.get_cancel()) {
-      return;
-    }
-
-    if (!(geom->is_modified() && geom->is_mesh())) {
-      return;
-    }
-
-    Mesh *mesh = static_cast<Mesh *>(geom);
-    /* Apply generated attribute if needed or remove if not needed */
-    mesh->update_generated(scene);
-
-    if (num_tessellation && mesh->need_tessellation()) {
-      {
-        const thread_scoped_lock status_lock(status_mutex);
-        string msg = "Tessellating ";
-        if (mesh->name.empty()) {
-          msg += string_printf("%u/%u", (uint)(i + 1), (uint)num_tessellation);
-        }
-        else {
-          msg += string_printf(
-              "%s %u/%u", mesh->name.c_str(), (uint)(i + 1), (uint)num_tessellation);
-        }
-
-        progress.set_status("Updating Mesh", msg);
-        i++;
-      }
-
-      SubdParams subd_params(mesh);
-      subd_params.dicing_rate = mesh->get_subd_dicing_rate();
-      subd_params.max_level = mesh->get_subd_max_level();
-      if (mesh->get_subd_adaptive_space() == Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL) {
-        subd_params.objecttoworld = mesh->get_subd_objecttoworld();
-        subd_params.camera = dicing_camera;
-      }
-
-      try {
-        mesh->tessellate(subd_params);
-      }
-      catch (const std::overflow_error &e) {
-        /* The split stops before the mesh is resized, so the mesh keeps its previous state. */
-        LOG_ERROR << mesh->name << ": " << e.what();
-        progress.set_error(string(e.what()) + " for " + mesh->name.string());
-      }
-    }
-
-    /* Apply tangents for generated and UVs (if any need them) or remove if not needed */
-    mesh->update_tangents(scene, true);
-    if (!mesh->has_true_displacement()) {
-      mesh->update_tangents(scene, false);
-    }
-  });
 
   if (progress.get_cancel()) {
     return;

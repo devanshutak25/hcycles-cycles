@@ -6,6 +6,8 @@
 
 #include "graph/node.h"
 
+#include "util/projection.h"
+
 CCL_NAMESPACE_BEGIN
 
 enum DenoiserType {
@@ -32,6 +34,7 @@ enum DenoiserPass {
   DENOISER_PASS_DEPTH = 1 << 4,
   DENOISER_PASS_BACKWARD_MOTION = 1 << 5,
   DENOISER_PASS_SPECULAR_MOTION = 1 << 6,
+  DENOISER_PASS_SPECULAR_HIT_DISTANCE = 1 << 7,
 };
 
 using DenoiserPassMask = int;
@@ -92,6 +95,11 @@ class DenoiseParams : public Node {
   /* hdCycles: a temporal denoiser (DLSS) drops its history when this changes (a camera cut).
    * Not a socket, so a change does not count as modified parameters. */
   int history_id = 0;
+
+  /* hdCycles: the view of the render, for DLSS-RR's specular hit distance guide: world to camera
+   * and camera to NDC (Camera::worldtondc). Not sockets, the session sets them from the camera. */
+  ProjectionTransform worldtocamera = projection_identity();
+  ProjectionTransform cameratondc = projection_identity();
 
   static const NodeEnum *get_type_enum();
   static const NodeEnum *get_prefilter_enum();

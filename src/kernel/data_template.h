@@ -137,6 +137,7 @@ KERNEL_STRUCT_MEMBER(film, int, pass_denoising_roughness)
 KERNEL_STRUCT_MEMBER(film, int, pass_denoising_depth)
 KERNEL_STRUCT_MEMBER(film, int, pass_denoising_backward_motion)
 KERNEL_STRUCT_MEMBER(film, int, pass_denoising_specular_motion)
+KERNEL_STRUCT_MEMBER(film, int, pass_denoising_specular_hit_distance)
 KERNEL_STRUCT_MEMBER(film, int, denoising_pass_options_flag)
 /* AOVs. */
 KERNEL_STRUCT_MEMBER(film, int, pass_aov_color)
@@ -159,7 +160,6 @@ KERNEL_STRUCT_MEMBER(film, int, pass_bake_object)
 KERNEL_STRUCT_MEMBER(film, int, pass_visible_lights)
 /* Padding to a multiple of 16 bytes. */
 KERNEL_STRUCT_MEMBER(film, int, pad_visible_lights1)
-KERNEL_STRUCT_MEMBER(film, int, pad_visible_lights2)
 KERNEL_STRUCT_END(KernelFilm)
 
 /* Integrator. */

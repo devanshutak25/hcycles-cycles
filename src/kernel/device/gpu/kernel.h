@@ -1161,6 +1161,7 @@ ccl_gpu_kernel(GPU_KERNEL_BLOCK_NUM_THREADS, GPU_KERNEL_MAX_REGISTERS)
                              const uint64_t normal_roughness_surface,
                              const uint64_t motion_surface,
                              const uint64_t specular_motion_surface,
+                             const uint64_t specular_hit_distance_surface,
                              const ccl_global float *render_buffer,
                              const int render_offset,
                              const int render_stride,
@@ -1173,6 +1174,7 @@ ccl_gpu_kernel(GPU_KERNEL_BLOCK_NUM_THREADS, GPU_KERNEL_MAX_REGISTERS)
                              const int render_pass_roughness,
                              const int render_pass_motion,
                              const int render_pass_specular_motion,
+                             const int render_pass_specular_hit_distance,
                              const int full_x,
                              const int full_y,
                              const int width,
@@ -1273,6 +1275,15 @@ ccl_gpu_kernel(GPU_KERNEL_BLOCK_NUM_THREADS, GPU_KERNEL_MAX_REGISTERS)
     motion_value.y = motion_in[1] * pixel_scale;
 
     surf2Dwrite(motion_value, specular_motion_surface, x * sizeof(float2), y);
+  }
+
+  /* Specular hit distance pass. */
+  if (render_pass_specular_hit_distance != PASS_UNUSED) {
+    const ccl_global float *hit_distance_in = buffer + render_pass_specular_hit_distance;
+
+    const float hit_distance_value = hit_distance_in[0] * pixel_scale;
+
+    surf2Dwrite(hit_distance_value, specular_hit_distance_surface, x * sizeof(float), y);
   }
 #endif
 }

@@ -225,15 +225,26 @@ ccl_device_forceinline void film_write_denoising_features_surface(KernelGlobals 
       film_write_pass_float(buffer + kernel_data.film.pass_denoising_specular_motion + 1,
                             denoising_specular_motion.y);
     }
+
+    if (kernel_data.film.pass_denoising_specular_hit_distance != PASS_UNUSED) {
+      /* World space distance from the primary surface, for DLSS-RR. Minus tmin so segments
+       * through transparent surfaces add up to the full distance, like the depth pass. */
+      const float hit_distance = ensure_finite(sd->ray_length -
+                                               INTEGRATOR_STATE(state, ray, tmin));
+      film_write_pass_float(buffer + kernel_data.film.pass_denoising_specular_hit_distance,
+                            hit_distance);
+    }
   }
 
   /* Portion deferred to the next bounce. Specularity uses the feature weight, transparent
    * always passes through. */
   Spectrum deferred_albedo = specular_albedo * deferred_feature_weight + transparent_albedo;
 
-  /* When not following reflections, but the specular motion pass is enabled, still need to
-   * continue to the first bounce, but with no weight for the albedo pass. */
-  if (!follow_reflections && kernel_data.film.pass_denoising_specular_motion == PASS_UNUSED) {
+  /* When not following reflections, but the specular motion or hit distance pass is enabled,
+   * still need to continue to the first bounce, but with no weight for the albedo pass. */
+  if (!follow_reflections && kernel_data.film.pass_denoising_specular_motion == PASS_UNUSED &&
+      kernel_data.film.pass_denoising_specular_hit_distance == PASS_UNUSED)
+  {
     deferred_albedo = transparent_albedo;
   }
   if (reduce_max(fabs(deferred_albedo)) > 1e-4f) {
@@ -320,12 +331,28 @@ ccl_device_forceinline void film_write_denoising_features_background(KernelGloba
     return;
   }
 
+  /* Sky value DLSS-RR asks for in the specular hit distance (FP16 max). */
+  const float sky_hit_distance = 65504.0f;
+
   /* Do not write default background denoising data for secondary paths. */
   if (INTEGRATOR_STATE(state, path, bounce) != 0) {
+    /* Except the hit distance of a reflection of the primary surface that sees the sky. */
+    if (kernel_data.film.pass_denoising_specular_hit_distance != PASS_UNUSED &&
+        INTEGRATOR_STATE(state, path, bounce) == 1 && (path_flag & PATH_RAY_REFLECT))
+    {
+      ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
+      film_write_pass_float(buffer + kernel_data.film.pass_denoising_specular_hit_distance,
+                            sky_hit_distance);
+    }
     return;
   }
 
   ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
+
+  if (kernel_data.film.pass_denoising_specular_hit_distance != PASS_UNUSED) {
+    film_write_pass_float(buffer + kernel_data.film.pass_denoising_specular_hit_distance,
+                          sky_hit_distance);
+  }
 
   if (kernel_data.film.pass_denoising_depth != PASS_UNUSED) {
     const Spectrum denoising_feature_throughput = INTEGRATOR_STATE(

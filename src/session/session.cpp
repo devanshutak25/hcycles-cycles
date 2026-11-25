@@ -349,7 +349,11 @@ RenderWork Session::run_update_for_next_iteration()
 
   /* Update denoiser settings. */
   {
-    const DenoiseParams denoise_params = scene->integrator->get_denoise_params();
+    DenoiseParams denoise_params = scene->integrator->get_denoise_params();
+    /* hdCycles: the view for DLSS-RR's specular hit distance guide, the camera is up to date. */
+    const Camera *cam = scene->camera;
+    denoise_params.worldtocamera = ProjectionTransform(cam->worldtocamera);
+    denoise_params.cameratondc = cam->worldtondc * cam->cameratoworld;
     path_trace_->set_denoiser_params(denoise_params);
   }
 

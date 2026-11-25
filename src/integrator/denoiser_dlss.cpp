@@ -136,6 +136,7 @@ DLSSDenoiser::~DLSSDenoiser()
   tex_normal_roughness_.destroy();
   tex_motion_.destroy();
   tex_specular_motion_.destroy();
+  tex_specular_hit_distance_.destroy();
   tex_output_.destroy();
 
   if (ngx_device_ == nullptr) {
@@ -246,6 +247,7 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
   tex_normal_roughness_.destroy();
   tex_motion_.destroy();
   tex_specular_motion_.destroy();
+  tex_specular_hit_distance_.destroy();
   tex_output_.destroy();
 
   /* Feature creation fails below these dimensions.
@@ -333,6 +335,8 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
           cuda_device, context.buffer_params.width, context.buffer_params.height, 2) ||
       !tex_specular_motion_.init(
           cuda_device, context.buffer_params.width, context.buffer_params.height, 2) ||
+      !tex_specular_hit_distance_.init(
+          cuda_device, context.buffer_params.width, context.buffer_params.height, 1) ||
       !tex_output_.init(cuda_device,
                         context.denoised_buffer_params.width,
                         context.denoised_buffer_params.height,
@@ -348,6 +352,7 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
     tex_normal_roughness_.destroy();
     tex_motion_.destroy();
     tex_specular_motion_.destroy();
+    tex_specular_hit_distance_.destroy();
     tex_output_.destroy();
 
     return false;
@@ -440,6 +445,8 @@ bool DLSSDenoiser::denoise_filter_guiding_preprocess(DenoiseContext &context)
       PASS_DENOISING_BACKWARD_MOTION);
   const int pass_specular_motion = context.buffer_params.get_pass_offset(
       PASS_DENOISING_SPECULAR_MOTION);
+  const int pass_specular_hit_distance = context.buffer_params.get_pass_offset(
+      PASS_DENOISING_SPECULAR_HIT_DISTANCE);
 
   const DeviceKernelArguments args(&tex_depth_.surface_handle,
                                    &tex_diffuse_albedo_.surface_handle,
@@ -447,6 +454,7 @@ bool DLSSDenoiser::denoise_filter_guiding_preprocess(DenoiseContext &context)
                                    &tex_normal_roughness_.surface_handle,
                                    &tex_motion_.surface_handle,
                                    &tex_specular_motion_.surface_handle,
+                                   &tex_specular_hit_distance_.surface_handle,
                                    &context.render_buffers->buffer.device_pointer,
                                    &buffer_params.offset,
                                    &buffer_params.stride,
@@ -459,6 +467,7 @@ bool DLSSDenoiser::denoise_filter_guiding_preprocess(DenoiseContext &context)
                                    &pass_roughness,
                                    &pass_backward_motion,
                                    &pass_specular_motion,
+                                   &pass_specular_hit_distance,
                                    &buffer_params.full_x,
                                    &buffer_params.full_y,
                                    &buffer_params.width,
@@ -500,6 +509,35 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
   params->Set(NVSDK_NGX_Parameter_MotionVectors, &tex_motion_.texture_handle);
   params->Set(NVSDK_NGX_Parameter_GBuffer_SpecularMvec, &tex_specular_motion_.texture_handle);
   params->Set(NVSDK_NGX_Parameter_Output, &tex_output_.surface_handle);
+
+  /* Specular hit distance with the two matrices RR needs to use it (RR guide 3.4.9). NGX matrices
+   * are row major with the vector on the left (v * M), so the transpose of the Cycles ones. They
+   * have to stay alive until the evaluation below. */
+  float world_to_view[16];
+  float view_to_clip[16];
+  if (context.buffer_params.get_pass_offset(PASS_DENOISING_SPECULAR_HIT_DISTANCE) != PASS_UNUSED)
+  {
+    /* NDC [0, 1] to clip [-1, 1], with Y flipped: Cycles raster Y (the texture rows) goes up,
+     * while NGX takes the first row as the top of the image. */
+    const ProjectionTransform view_to_clip_tfm = transform_translate(-1.0f, 1.0f, 0.0f) *
+                                                 transform_scale(2.0f, -2.0f, 1.0f) *
+                                                 context.denoise_params.cameratondc;
+    const auto to_ngx = [](const ProjectionTransform &tfm, float *ngx) {
+      const float4 rows[4] = {tfm.x, tfm.y, tfm.z, tfm.w};
+      for (int i = 0; i < 4; i++) {
+        for (int j = 0; j < 4; j++) {
+          ngx[i * 4 + j] = rows[j][i];
+        }
+      }
+    };
+    to_ngx(context.denoise_params.worldtocamera, world_to_view);
+    to_ngx(view_to_clip_tfm, view_to_clip);
+
+    params->Set(NVSDK_NGX_Parameter_DLSSD_SpecularHitDistance,
+                &tex_specular_hit_distance_.texture_handle);
+    params->Set(NVSDK_NGX_Parameter_DLSS_WORLD_TO_VIEW_MATRIX, static_cast<void *>(world_to_view));
+    params->Set(NVSDK_NGX_Parameter_DLSS_VIEW_TO_CLIP_MATRIX, static_cast<void *>(view_to_clip));
+  }
 
   params->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width,
               context.buffer_params.width);

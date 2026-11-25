@@ -54,6 +54,7 @@ class DLSSDenoiser : public DenoiserGPU {
   CUDATexture tex_normal_roughness_;
   CUDATexture tex_motion_;
   CUDATexture tex_specular_motion_;
+  CUDATexture tex_specular_hit_distance_;
   CUDATexture tex_output_;
 
   int last_width_ = 0;

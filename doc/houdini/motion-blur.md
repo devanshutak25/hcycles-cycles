@@ -5,6 +5,9 @@ points, velocities, instancers, volume velocity fields and the camera. Without t
 Blur setting (a Karma Render Settings LOP, or a Render Settings LOP that does not set it) it is on
 while the camera's shutter is open, like Karma, unless `disableMotionBlur` is on.
 
+So a camera with an open shutter (the Camera LOP's default is -0.25 to 0.25) now turns motion blur on,
+and the Vector pass is empty, unless the Cycles Motion Blur setting is authored off.
+
 ## Turning it on
 
 1. Turn on **Motion Blur** in the render settings (Motion Blur panel, `cycles:integrator:motion_blur`).

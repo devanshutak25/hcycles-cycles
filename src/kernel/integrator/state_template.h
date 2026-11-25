@@ -66,13 +66,15 @@ KERNEL_STRUCT_MEMBER(path, PackedSpectrum, throughput, KERNEL_FEATURE_PATH_TRACI
 /* Factor to multiple with throughput to get remove any guiding PDFS.
  * Such throughput without guiding PDFS is used for Russian roulette termination. */
 KERNEL_STRUCT_MEMBER(path, float, unguided_throughput, KERNEL_FEATURE_PATH_GUIDING)
-/* Ratio of throughput to distinguish diffuse / glossy / transmission render passes. */
+/* Ratio of throughput to distinguish diffuse / glossy / transmission render passes.
+ * Preserve float precision: independent half rounding leaks reflection energy into the
+ * implicit transmission remainder, which cannot reconstruct a zero-transmission material. */
 KERNEL_STRUCT_MEMBER(path,
-                     SpectrumCompressedOnGPU,
+                     PackedSpectrum,
                      pass_diffuse_weight,
                      KERNEL_FEATURE_LIGHT_PASSES)
 KERNEL_STRUCT_MEMBER(path,
-                     SpectrumCompressedOnGPU,
+                     PackedSpectrum,
                      pass_glossy_weight,
                      KERNEL_FEATURE_LIGHT_PASSES)
 /* Denoising. */

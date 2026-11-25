@@ -412,6 +412,22 @@ void HdCyclesSession::CreateSession(const SessionParams &params, const ScenePara
     scene->default_background->tag_update(scene);
   }
 
+  /* Karma's defaults where Cycles' differ: volumes without a material scatter white (Cycles' 0.5
+   * grey), and Volume Limit 0 (Blender's Volume Bounces too, Cycles' 7) while the Cycles setting
+   * is not authored (SetRenderSetting resets it to 0 when unset). */
+  {
+    unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+
+    PrincipledVolumeNode *principled = graph->create_node<PrincipledVolumeNode>();
+    principled->set_color(one_float3());
+
+    graph->connect(principled->output("Volume"), graph->output()->input("Volume"));
+
+    scene->default_volume->set_graph(std::move(graph));
+    scene->default_volume->tag_update(scene);
+  }
+  scene->integrator->set_max_volume_bounce(0);
+
   UpdateDefaultSurface();
 
   _numDefaultShaders = scene->shaders.size();

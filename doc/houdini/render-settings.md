@@ -211,7 +211,7 @@ The **Sample Subset** toggle in the panel header turns the panel on; the other s
 | Diffuse | `cycles:integrator:max_diffuse_bounce` | 7 | Maximum number of diffuse reflection bounces, bounded by total maximum. Also in the viewport display options. |
 | Glossy | `cycles:integrator:max_glossy_bounce` | 7 | Maximum number of glossy reflection bounces, bounded by total maximum. Also in the viewport display options. |
 | Transmission | `cycles:integrator:max_transmission_bounce` | 7 | Maximum number of transmission bounces, bounded by total maximum. Also in the viewport display options. |
-| Volume | `cycles:integrator:max_volume_bounce` | 7 | Maximum number of volumetric scattering events. Also in the viewport display options. |
+| Volume | `cycles:integrator:max_volume_bounce` | 7 | Maximum number of volumetric scattering events. Not set: 0, like Karma's Volume Limit and Blender. Also in the viewport display options. |
 | Transparent | `cycles:integrator:transparent_max_bounce` | 7 | Maximum number of transparent bounces. This is independent of maximum number of other bounces. Also in the viewport display options. |
 
 ### Light Paths > Clamping

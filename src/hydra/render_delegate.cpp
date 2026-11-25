@@ -1798,6 +1798,10 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
         const std::unique_ptr<Node> scratch = node->type->create(node->type);
         if (value.IsEmpty()) {
           scratch->set_default_value(*socket);
+          /* Karma's Volume Limit default, as on a new scene (HdCyclesSession::CreateSession). */
+          if (node == scene->integrator && socketName == "max_volume_bounce") {
+            static_cast<Integrator *>(scratch.get())->set_max_volume_bounce(0);
+          }
         }
         else {
           /* From the current value: one SetNodeValue cannot convert (an unknown menu item)

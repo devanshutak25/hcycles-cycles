@@ -499,7 +499,8 @@ LAYOUT = [
               "Maximum number of transmission bounces, bounded by total maximum.",
               range=(0, 32, True, False), viewport=True),
             S("cycles:integrator:max_volume_bounce", "Volume",
-              "Maximum number of volumetric scattering events.",
+              "Maximum number of volumetric scattering events. Not set: 0, like Karma's Volume "
+              "Limit and Blender.",
               range=(0, 32, True, False), viewport=True),
             S("cycles:integrator:transparent_max_bounce", "Transparent",
               "Maximum number of transparent bounces. This is independent of maximum number of "

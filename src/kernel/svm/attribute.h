@@ -56,8 +56,18 @@ ccl_device_inline void svm_node_attr_store(const NodeAttributeOutputType type,
   if (type == NODE_ATTR_OUTPUT_FLOAT3) {
     stack_store(stack, out_offset, f);
   }
+  else if constexpr (is_dual_v<Float3Type>) {
+    /* Scalar attributes are carried as three identical components. Averaging
+     * them again can change their last bits, moving a ramp step or changing a
+     * White Noise hash. Preserve exact scalar values and derivatives. */
+    FloatType scalar = average(f);
+    scalar.val = attribute_select_constant(f.val.x, f.val.y, f.val.z, f.val.x, scalar.val);
+    scalar.dx = attribute_select_constant(f.dx.x, f.dx.y, f.dx.z, f.dx.x, scalar.dx);
+    scalar.dy = attribute_select_constant(f.dy.x, f.dy.y, f.dy.z, f.dy.x, scalar.dy);
+    stack_store(stack, out_offset, scalar);
+  }
   else {
-    stack_store(stack, out_offset, FloatType(average(f)));
+    stack_store(stack, out_offset, attribute_select_constant(f.x, f.y, f.z, f.x, average(f)));
   }
 }
 

@@ -1042,6 +1042,10 @@ ccl_device void osl_closure_uniform_edf_setup(KernelGlobals kg,
     }
     weight *= object_volume_density(kg, sd->object);
   }
+  else if (sd->runtime_flag & SR_PRIORITY_MASKED) {
+    /* A surface masked by a nested dielectric emits nothing, as in SVM. */
+    return;
+  }
   emission_setup(sd, rgb_to_spectrum(weight));
 }
 

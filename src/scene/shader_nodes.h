@@ -627,6 +627,7 @@ class PrincipledBsdfNode : public BsdfBaseNode {
  public:
   SHADER_NODE_CLASS(PrincipledBsdfNode)
 
+  bool is_thin_wall();
   bool subsurface_has_positive_weight();
   bool has_surface_bssrdf() override;
   bool has_bssrdf_bump() override;
@@ -682,8 +683,6 @@ class PrincipledBsdfNode : public BsdfBaseNode {
  protected:
   /* Checks whether the given weight input is potentially non-zero. */
   bool has_nonzero_weight(const char *name);
-  /* Checks whether the mode is surely thin-walled. */
-  bool is_thin_wall();
 };
 
 class TranslucentBsdfNode : public BsdfNode {

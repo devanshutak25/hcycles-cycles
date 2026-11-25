@@ -194,11 +194,25 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
       cuDevice, &discovery_info, &requirement);
 
   if (NVSDK_NGX_SUCCEED(result)) {
+    const int support = requirement.FeatureSupported;
+    if (support != NVSDK_NGX_FeatureSupportResult_Supported) {
+      LOG_WARNING << "DLSS is not available on " << device.description << ": "
+                  << ((support & NVSDK_NGX_FeatureSupportResult_DriverVersionUnsupported) ?
+                          "driver too old" :
+                      (support & NVSDK_NGX_FeatureSupportResult_AdapterUnsupported) ?
+                          "GPU not supported" :
+                      (support & NVSDK_NGX_FeatureSupportResult_OSVersionBelowMinimumSupported) ?
+                          "OS too old" :
+                          "feature not present")
+                  << " (NGX support result " << support << ")";
+    }
     const thread_scoped_lock lock(supported_mutex);
     supported_cache.emplace(device.num, requirement.FeatureSupported);
     return requirement.FeatureSupported == NVSDK_NGX_FeatureSupportResult_Supported;
   }
   else {
+    LOG_WARNING << "DLSS is not available on " << device.description
+                << ": NGX feature query failed (result 0x" << std::hex << unsigned(result) << ")";
     return false;
   }
 }

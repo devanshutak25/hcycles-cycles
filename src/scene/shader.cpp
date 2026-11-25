@@ -633,6 +633,12 @@ void ShaderManager::device_update_post(Device *device,
   /* This runs after kernels have been loaded, so can copy to device. */
   dscene->shaders.copy_to_device_if_modified();
   dscene->svm_nodes.copy_to_device_if_modified();
+  if (!device->have_error()) {
+    /* Retain clean buffers across camera-only updates. Recompilation frees
+     * and reallocates these arrays, which marks them modified again. */
+    dscene->shaders.clear_modified();
+    dscene->svm_nodes.clear_modified();
+  }
 }
 
 void ShaderManager::tag_lights_for_compiled_shaders(Scene *scene)

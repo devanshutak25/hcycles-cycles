@@ -1597,11 +1597,16 @@ bool HdCyclesSession::CanDeferSync(const double deferredSince) const
 
 void HdCyclesSession::DeferSync(const SdfPath &id, const TfToken &sprimType)
 {
+  bool first;
   {
     const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
+    first = _deferredSyncs.empty();
     _deferredSyncs.emplace_back(id, sprimType);
   }
-  ResetConverged();
+  /* Once per SendResync() round: IsResyncing() keeps the render unconverged until it is synced. */
+  if (first) {
+    ResetConverged();
+  }
 }
 
 std::vector<std::pair<SdfPath, TfToken>> HdCyclesSession::TakeDeferredSyncs()

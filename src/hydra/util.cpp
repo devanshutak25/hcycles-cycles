@@ -460,8 +460,13 @@ static bool KarmaRayVisible(const std::string &pattern, const std::string &ray)
 
 ustring UsdImageColorSpace(const std::string &colorSpace)
 {
-  if (colorSpace.empty() || colorSpace == "auto" || colorSpace == "sRGB") {
+  if (colorSpace.empty() || colorSpace == "auto") {
     return u_colorspace_auto;
+  }
+  /* Cycles' built-in sRGB, which every OCIO config has (Houdini's has no space of that name),
+   * also for float images. */
+  if (colorSpace == "sRGB") {
+    return u_colorspace_srgb;
   }
   if (colorSpace == "raw" || colorSpace == "identity") {
     return u_colorspace_data;

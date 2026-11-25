@@ -1638,8 +1638,11 @@ bool HdCyclesSession::CanDeferSync(const double deferredSince) const
 {
   /* HD_CYCLES_DEFER_SYNC=0: viewport syncs wait for the scene lock, like batch renders. */
   static const bool deferSync = TfGetenvBool("HD_CYCLES_DEFER_SYNC", true);
+  /* 2 s: longer than a heavy scene update (a light tree of 1M emitters takes 0.6 s), which a
+   * shorter cap would wait out on the UI thread. No starvation: the session thread only locks
+   * for updates that syncs started, and deferred prims start none. */
   return deferSync && !session->params.background && _resyncEnabled &&
-         (deferredSince == 0.0 || time_dt() - deferredSince < 0.5);
+         (deferredSince == 0.0 || time_dt() - deferredSince < 2.0);
 }
 
 void HdCyclesSession::DeferSync(const SdfPath &id, const TfToken &sprimType)

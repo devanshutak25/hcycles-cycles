@@ -164,7 +164,6 @@ static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
   };
   /* The blocker's intensity and falloff are those of its shader (Sdr) and of the Karma Blocker
    * Light Filter LOP, not the schema's 1 and 0 (no effect).
-   * shortcut: Karma's value for an unauthored intensity is not verified (lightfilters_s38 B6).
    * The blocker has no diffuse and specular inputs: 1 keeps the light's ray visibility. */
   static const std::map<TfToken, VtValue> blocker = {
       {_tokens->shape, VtValue(TfToken("sphere"))},
@@ -327,24 +326,24 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
         warn("blocker shape " + shape + " is not supported, it is a sphere");
       }
       /* The shape is in the space of the prim its space input names (the Karma Blocker Light
-       * Filter LOP authors the filter's own path), else of the filter prim.
+       * Filter LOP authors the filter's own path), else in world space: Karma ignores the filter
+       * prim's own transform when space is unauthored (lightfilters_s38 B7).
        * shortcut: transform edits of another space prim do not update the light; map them to
        * its lights in HdCyclesResyncSceneIndex if blockers get animated that way. */
       const std::string space = FilterString(filter, _tokens->space);
-      SdfPath spacePath = path;
       if (!space.empty() && SdfPath::IsValidPathString(space)) {
-        spacePath = SdfPath(space).MakeAbsolutePath(path);
+        const SdfPath spacePath = SdfPath(space).MakeAbsolutePath(path);
+        const HdSceneIndexPrim spacePrim = spacePath == path ? prim :
+                                                               GetPrim(sceneDelegate, spacePath);
+        if (const auto matrix = HdXformSchema::GetFromParent(spacePrim.dataSource).GetMatrix()) {
+          filter.space = matrix->GetTypedValue(0.0f);
+        }
+        else {
+          warn("blocker space " + space + " has no transform, the blocker is in world space");
+        }
       }
       else if (!space.empty()) {
-        warn("blocker space " + space + " is not a prim path, the filter's own space is used");
-      }
-      const HdSceneIndexPrim spacePrim = spacePath == path ? prim :
-                                                             GetPrim(sceneDelegate, spacePath);
-      if (const auto matrix = HdXformSchema::GetFromParent(spacePrim.dataSource).GetMatrix()) {
-        filter.space = matrix->GetTypedValue(0.0f);
-      }
-      else if (!space.empty()) {
-        warn("blocker space " + space + " has no transform, the blocker is in world space");
+        warn("blocker space " + space + " is not a prim path, the blocker is in world space");
       }
     }
     if (filterId == _tokens->gobo) {
@@ -1352,9 +1351,9 @@ static bool BuildBarndoorNodes(ShaderGraph *graph,
  * shape is a sphere, a capsule along Y or a box with rounded corners, the falloff softens its edge.
  * Karma blocks at the shading point, not along the light's rays: the floor under a blocker stays
  * lit while a sphere inside it darkens (test/lightfilters_s38 B0).
- * shortcut: the falloff as a smoothstep inward from the surface, the capsule's height between
- * the centers of its caps and the rounded corner as a radius are guesses; calibrate with
- * lightfilters_s38 B1-B3. */
+ * The falloff is a smoothstep centered on the surface and the capsule's height is between the
+ * centers of its caps, as in Karma (lightfilters_s38 B1, B3).
+ * shortcut: the rounded corner as a radius is a guess; calibrate with a box of a larger corner. */
 static void BuildBlockerNodes(ShaderGraph *graph,
                               const HdCyclesLightFilter &filter,
                               ShaderNode *outputNode)
@@ -1457,8 +1456,8 @@ static void BuildBlockerNodes(ShaderGraph *graph,
   if (falloff > 0.0f) {
     MapRangeNode *ramp = graph->create_node<MapRangeNode>();
     ramp->set_range_type(NODE_MAP_RANGE_SMOOTHSTEP);
-    ramp->set_from_min(-falloff);
-    ramp->set_from_max(0.0f);
+    ramp->set_from_min(-0.5f * falloff);
+    ramp->set_from_max(0.5f * falloff);
     ramp->set_to_min(invert ? 0.0f : 1.0f);
     ramp->set_to_max(invert ? 1.0f : 0.0f);
     graph->connect(distance, ramp->input("Value"));

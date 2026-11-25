@@ -1144,6 +1144,7 @@ void HdCyclesDelegate::Update()
   if (_renderParam->resyncPending.exchange(false)) {
     ++_settingsVersion;
   }
+  _renderParam->deferredPending = false;
 }
 
 void HdCyclesDelegate::SendResync()
@@ -1151,17 +1152,19 @@ void HdCyclesDelegate::SendResync()
   if (!_renderIndex) {
     return;
   }
+  /* Checked before taking the requests: they stay queued until the scene index is found. */
+  HdCyclesResyncSceneIndexPtr resyncSceneIndex = GetResyncSceneIndex();
+  if (!resyncSceneIndex) {
+    if (_renderParam->IsResyncing()) {
+      TF_WARN("No Cycles resync scene index, changed render settings may need a render restart");
+    }
+    return;
+  }
   const bool materials = _renderParam->resyncMaterials.exchange(false);
   const bool rprims = _renderParam->resyncRprims.exchange(false);
   const std::set<std::string> materialIds = _renderParam->TakeMaterialResyncs();
   const std::vector<std::pair<SdfPath, TfToken>> deferred = _renderParam->TakeDeferredSyncs();
-  if (!(materials || rprims || !materialIds.empty() || !deferred.empty()) || !_renderIndex) {
-    return;
-  }
-
-  HdCyclesResyncSceneIndexPtr resyncSceneIndex = GetResyncSceneIndex();
-  if (!resyncSceneIndex) {
-    TF_WARN("No Cycles resync scene index, changed render settings may need a render restart");
+  if (!(materials || rprims || !materialIds.empty() || !deferred.empty())) {
     return;
   }
 
@@ -1214,7 +1217,13 @@ void HdCyclesDelegate::SendResync()
     }
   }
   resyncSceneIndex->Resync(entries);
-  _renderParam->resyncPending = true;
+  /* One restart per round for the resync requests, none for deferred prims only. */
+  if (materials || rprims || !materialIds.empty()) {
+    _renderParam->resyncPending = true;
+  }
+  if (!deferred.empty()) {
+    _renderParam->deferredPending = true;
+  }
 }
 
 HdCyclesResyncSceneIndexPtr HdCyclesDelegate::GetResyncSceneIndex()

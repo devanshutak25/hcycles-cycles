@@ -274,7 +274,8 @@ ccl_device_inline T triangle_attribute_dfdx(const ccl_private differential &du,
                                             const ccl_private T &f1,
                                             const ccl_private T &f2)
 {
-  return du.dx * f1 + dv.dx * f2 - (du.dx + dv.dx) * f0;
+  return attribute_select_constant(
+      f0, f1, f2, make_zero<T>(), du.dx * f1 + dv.dx * f2 - (du.dx + dv.dx) * f0);
 }
 
 /* Partial derivative of f w.r.t. in x, namely ∂f/∂y, similarly computed as ∂f/∂x above. */
@@ -285,7 +286,8 @@ ccl_device_inline T triangle_attribute_dfdy(const ccl_private differential &du,
                                             const ccl_private T &f1,
                                             const ccl_private T &f2)
 {
-  return du.dy * f1 + dv.dy * f2 - (du.dy + dv.dy) * f0;
+  return attribute_select_constant(
+      f0, f1, f2, make_zero<T>(), du.dy * f1 + dv.dy * f2 - (du.dy + dv.dy) * f0);
 }
 
 /* Read attributes on various triangle elements. T is the return type, which can be a plain type
@@ -319,7 +321,8 @@ ccl_device T triangle_attribute(KernelGlobals kg,
 
     if constexpr (is_dual_v<T>) {
       T result;
-      result.val = triangle_interpolate(sd->u, sd->v, f[0], f[1], f[2]);
+      result.val = attribute_select_constant(
+          f[0], f[1], f[2], f[0], triangle_interpolate(sd->u, sd->v, f[0], f[1], f[2]));
 #ifdef __RAY_DIFFERENTIALS__
       result.dx = triangle_attribute_dfdx(sd->du, sd->dv, f[0], f[1], f[2]);
       result.dy = triangle_attribute_dfdy(sd->du, sd->dv, f[0], f[1], f[2]);
@@ -327,7 +330,8 @@ ccl_device T triangle_attribute(KernelGlobals kg,
       return result;
     }
     else {
-      return triangle_interpolate(sd->u, sd->v, f[0], f[1], f[2]);
+      return attribute_select_constant(
+          f[0], f[1], f[2], f[0], triangle_interpolate(sd->u, sd->v, f[0], f[1], f[2]));
     }
   }
 

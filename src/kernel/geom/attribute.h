@@ -12,6 +12,54 @@
 
 CCL_NAMESPACE_BEGIN
 
+/* Preserve exactly uniform field components through interpolation. Weighted sums
+ * can change their last bits even when all source values agree; float hashes
+ * (such as White Noise) then turn a constant per-copy field into visible noise.
+ * Keep the ordinary interpolation for varying components, without quantizing
+ * user values or changing interpolation of unrelated geometry quantities. */
+ccl_device_inline float attribute_select_constant(
+    const float a, const float b, const float c, const float uniform, const float varying)
+{
+  return a == b && a == c ? uniform : varying;
+}
+
+ccl_device_inline float2 attribute_select_constant(
+    const float2 a, const float2 b, const float2 c, const float2 uniform, const float2 varying)
+{
+  return make_float2(attribute_select_constant(a.x, b.x, c.x, uniform.x, varying.x),
+                     attribute_select_constant(a.y, b.y, c.y, uniform.y, varying.y));
+}
+
+ccl_device_inline float3 attribute_select_constant(
+    const float3 a, const float3 b, const float3 c, const float3 uniform, const float3 varying)
+{
+  return make_float3(attribute_select_constant(a.x, b.x, c.x, uniform.x, varying.x),
+                     attribute_select_constant(a.y, b.y, c.y, uniform.y, varying.y),
+                     attribute_select_constant(a.z, b.z, c.z, uniform.z, varying.z));
+}
+
+ccl_device_inline float4 attribute_select_constant(
+    const float4 a, const float4 b, const float4 c, const float4 uniform, const float4 varying)
+{
+  return make_float4(attribute_select_constant(a.x, b.x, c.x, uniform.x, varying.x),
+                     attribute_select_constant(a.y, b.y, c.y, uniform.y, varying.y),
+                     attribute_select_constant(a.z, b.z, c.z, uniform.z, varying.z),
+                     attribute_select_constant(a.w, b.w, c.w, uniform.w, varying.w));
+}
+
+/* Quaternion attributes are read through the same triangle and curve readers. */
+ccl_device_inline Quaternion attribute_select_constant(const Quaternion a,
+                                                        const Quaternion b,
+                                                        const Quaternion c,
+                                                        const Quaternion uniform,
+                                                        const Quaternion varying)
+{
+  return make_quaternion(attribute_select_constant(a.w, b.w, c.w, uniform.w, varying.w),
+                         attribute_select_constant(a.x, b.x, c.x, uniform.x, varying.x),
+                         attribute_select_constant(a.y, b.y, c.y, uniform.y, varying.y),
+                         attribute_select_constant(a.z, b.z, c.z, uniform.z, varying.z));
+}
+
 /* Attributes
  *
  * We support an arbitrary number of attributes on various mesh elements.

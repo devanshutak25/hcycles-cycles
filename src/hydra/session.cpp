@@ -41,6 +41,7 @@
 #include <cfloat>
 #include <cstring>
 #include <unordered_map>
+#include <unordered_set>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -69,14 +70,10 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {TfToken("Nt"), PASS_NORMAL},
     {TfToken("__bake_P"), PASS_POSITION},
     // Blender's view layer pass names where they differ from Cycles' (USD Nodes' render vars for
-    // Cycles; the others, diffuse_direct, mist, ..., are Cycles' names too)
-    {TfToken("z"), PASS_DEPTH},
-    {TfToken("vector"), PASS_MOTION},
+    // Cycles). Only names no shader AOV is likely to have: these are looked up before shader AOVs,
+    // so Blender's z, vector, emit, environment and ambient_occlusion are not mapped.
     {TfToken("object_index"), PASS_OBJECT_ID},
     {TfToken("material_index"), PASS_MATERIAL_ID},
-    {TfToken("emit"), PASS_EMISSION},
-    {TfToken("environment"), PASS_BACKGROUND},
-    {TfToken("ambient_occlusion"), PASS_AO},
 };
 
 // Light path expressions of Karma's AOVs, matched to the Cycles light passes holding the same
@@ -194,24 +191,36 @@ bool ParseCryptomatte(const string &name, CryptomatteType &type, int &index)
 }
 
 // Render vars with the source name "lightgroup:<name>" are the combined pass of a light group:
-// the lights and objects whose "lightgroup" setting is <name>. USD Nodes (Blender add-on) writes
-// "lightgroup_<name>".
-const char *const kLightgroupPrefixes[] = {"lightgroup:", "lightgroup_"};
+// the lights and objects whose "lightgroup" setting is <name>.
+const char *const kLightgroupPrefix = "lightgroup:";
+// USD Nodes (Blender add-on) writes "lightgroup_<name>": a light group only when the scene has
+// one of that name, else a shader AOV as before.
+const char *const kUsdNodesLightgroupPrefix = "lightgroup_";
 
-// The light group a render var's source name selects, empty when none.
-string LightgroupOf(const string &sourceName)
+// Whether a render var's source name selects a light group, and which one in `lightgroup` (empty
+// for "lightgroup:", the combined pass).
+bool LightgroupOf(const string &sourceName,
+                  const std::unordered_set<string> &sceneLightgroups,
+                  string &lightgroup)
 {
-  for (const char *prefix : kLightgroupPrefixes) {
-    if (TfStringStartsWith(sourceName, prefix)) {
-      return sourceName.substr(strlen(prefix));
+  if (TfStringStartsWith(sourceName, kLightgroupPrefix)) {
+    lightgroup = sourceName.substr(strlen(kLightgroupPrefix));
+    return true;
+  }
+  if (TfStringStartsWith(sourceName, kUsdNodesLightgroupPrefix)) {
+    const string name = sourceName.substr(strlen(kUsdNodesLightgroupPrefix));
+    if (sceneLightgroups.count(name)) {
+      lightgroup = name;
+      return true;
     }
   }
-  return string();
+  return false;
 }
 
 // Light path expressions, light groups, Hydra AOVs, then Cycles pass names ("diffuse_direct",
 // "mist", ...), then shader AOVs written by the AOV Output node, matched by name.
-PassType AovToPassType(const HdRenderPassAovBinding &aovBinding)
+PassType AovToPassType(const HdRenderPassAovBinding &aovBinding,
+                       const std::unordered_set<string> &sceneLightgroups)
 {
   const string lpe = GetLpe(aovBinding);
   if (!lpe.empty()) {
@@ -220,7 +229,8 @@ PassType AovToPassType(const HdRenderPassAovBinding &aovBinding)
 
   const TfToken sourceName = GetSourceName(aovBinding);
   const string &name = sourceName.GetString();
-  if (!LightgroupOf(name).empty()) {
+  string lightgroup;
+  if (LightgroupOf(name, sceneLightgroups, lightgroup)) {
     return PASS_COMBINED;
   }
 
@@ -1222,6 +1232,21 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   bool shadowCatcherBound = false;
   /* Karma's CO (the emission pass), which has no lights. */
   bool lpeEmissionBound = false;
+  /* The light groups of the objects and lights, for USD Nodes' "lightgroup_<name>" render vars,
+   * read only when one is bound.
+   * shortcut: a light group first set after the AOV bindings sync is not seen until they change;
+   * resync the bindings on light group changes if USD Nodes viewport edits need it. */
+  std::unordered_set<string> sceneLightgroups;
+  for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
+    if (TfStringStartsWith(GetSourceName(aovBinding).GetString(), kUsdNodesLightgroupPrefix)) {
+      for (const Object *object : scene->objects) {
+        if (!object->get_lightgroup().empty()) {
+          sceneLightgroups.insert(object->get_lightgroup().string());
+        }
+      }
+      break;
+    }
+  }
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     const string sourceName = GetSourceName(aovBinding).GetString();
     CryptomatteType cryptomatteType;
@@ -1231,7 +1256,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       continue;
     }
 
-    const PassType type = AovToPassType(aovBinding);
+    const PassType type = AovToPassType(aovBinding, sceneLightgroups);
     if (type == PASS_NONE) {
       TF_WARN("Unknown pass %s", aovBinding.aovName.GetText());
       continue;
@@ -1256,9 +1281,10 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
 
     const bool includeAlbedo = !GetLpe(aovBinding).empty();
-    const string lightgroupOfName = LightgroupOf(sourceName);
-    const string lightgroup = !lightgroupOfName.empty() ? lightgroupOfName :
-                                                          LpeLightgroup(GetLpe(aovBinding));
+    string lightgroup;
+    if (!LightgroupOf(sourceName, sceneLightgroups, lightgroup)) {
+      lightgroup = LpeLightgroup(GetLpe(aovBinding));
+    }
 
     // The kernel writes one buffer per pass type, so AOVs of the same type (the beauty and a
     // "C.*[LO]" LPE, for example) read the first pass of that type. Shader AOVs and light groups

@@ -2,6 +2,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <stdexcept>
+
 #include "bvh/bvh.h"
 
 #include "device/device.h"
@@ -972,7 +974,14 @@ void GeometryManager::device_update(Device *device,
         subd_params.camera = dicing_camera;
       }
 
-      mesh->tessellate(subd_params);
+      try {
+        mesh->tessellate(subd_params);
+      }
+      catch (const std::overflow_error &e) {
+        /* The split stops before the mesh is resized, so the mesh keeps its previous state. */
+        LOG_ERROR << mesh->name << ": " << e.what();
+        progress.set_error(string(e.what()) + " for " + mesh->name.string());
+      }
     }
 
     /* Apply tangents for generated and UVs (if any need them) or remove if not needed */

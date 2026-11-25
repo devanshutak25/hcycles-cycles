@@ -61,10 +61,11 @@ ccl_device T curve_attribute(KernelGlobals kg,
 
     const BaseT f0 = attribute_data_fetch<BaseT>(kg, desc.element, desc.offset + k0);
     const BaseT f1 = attribute_data_fetch<BaseT>(kg, desc.element, desc.offset + k1);
+    const BaseT value = attribute_select_constant(f0, f1, f1, f0, mix(f0, f1, sd->u));
 
     if constexpr (is_dual_v<T>) {
       T result;
-      result.val = mix(f0, f1, sd->u);
+      result.val = value;
 #  ifdef __RAY_DIFFERENTIALS__
       result.dx = curve_attribute_dfdx(sd->du, f0, f1);
       result.dy = curve_attribute_dfdy(sd->du, f0, f1);
@@ -72,7 +73,7 @@ ccl_device T curve_attribute(KernelGlobals kg,
       return result;
     }
     else {
-      return mix(f0, f1, sd->u);
+      return value;
     }
   }
 

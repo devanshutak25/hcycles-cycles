@@ -15,6 +15,7 @@
 #include "scene/scene.h"
 #include "session/session.h"
 #include "util/hash.h"
+#include "util/time.h"
 
 #include <pxr/imaging/hd/categoriesSchema.h>
 #include <pxr/imaging/hd/materialBindingSchema.h>
@@ -69,15 +70,34 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     return;
   }
 
+  auto *const session = static_cast<HdCyclesSession *>(renderParam);
+  const SdfPath &id = Base::GetId();
+
+  /* The viewport does not wait for the session thread's scene update to edit an existing prim,
+   * like HdCyclesMaterial::Sync: it keeps the dirty bits itself, clears them in the change
+   * tracker (which ignores a resync of bits still set there) and asks for a sync again
+   * (SendResync). The first sync creates the geometry with its own lock and always waits.
+   * Locked before the instancer and visibility updates, which clear their dirty bits; the
+   * instancer sync takes no scene lock. */
+  const bool tryLock = _geom && session->CanDeferSync(_deferredSince);
   Initialize(renderParam);
+  const SceneLock lock(renderParam, tryLock);
+  if (!lock.OwnsLock()) {
+    if (_deferredSince == 0.0) {
+      _deferredSince = time_dt();
+    }
+    _deferredBits |= *dirtyBits;
+    *dirtyBits = HdChangeTracker::Clean;
+    session->DeferSync(id, TfToken());
+    return;
+  }
+  _deferredSince = 0.0;
+  *dirtyBits |= std::exchange(_deferredBits, HdDirtyBits(0));
 
   Base::_UpdateInstancer(sceneDelegate, dirtyBits);
   HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), Base::GetInstancerId());
   Base::_UpdateVisibility(sceneDelegate, dirtyBits);
 
-  const SceneLock lock(renderParam);
-
-  const SdfPath &id = Base::GetId();
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, id);
   const HdContainerDataSourceHandle &primDs = prim.dataSource;
 

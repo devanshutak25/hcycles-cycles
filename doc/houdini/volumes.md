@@ -18,7 +18,7 @@ their grids from Houdini, so no files need to be written first.
 ## Shading volumes
 
 A volume without a material renders with Cycles' default volume shader, which shows the `density`
-field as grey smoke, like Karma does. A volume shader that reads no field (a constant absorption
+field as white smoke, like Karma does. A volume shader that reads no field (a constant absorption
 or emission) fills the bounds of the density field (or of the first field), like Karma fills the
 field's extent.
 
@@ -67,7 +67,8 @@ Volume rendering is controlled in two places.
 | Max Steps | `cycles:integrator:volume_max_steps` | 1024 | With Biased on: maximum number of steps through a volume |
 
 The Light Paths panel's **Max Bounces > Volume** sets how many times light can scatter inside
-volumes (default 7). More bounces brighten dense, bright volumes like clouds.
+volumes: 7 on the Cycles Render Settings LOP, 0 when not set (like Karma's Volume Limit and
+Blender). More bounces brighten dense, bright volumes like clouds.
 
 **Material settings, Volume panel** of the USD Cycles Material Builder's Settings tab (see
 [materials.md](materials.md#the-settings-tab)):

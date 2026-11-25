@@ -576,7 +576,7 @@ void Camera::device_update(Device * /*device*/, DeviceScene *dscene, Scene *scen
   if (kernel_camera.shuttertime != -1.0f) {
     vector<float> shutter_table;
     const bool uniform_shutter = shutter_curve.size() == 0 ||
-                                 (shutter_curve[0] > 0.0f &&
+                                 (shutter_curve[0] > 0.0f && isfinite_safe(shutter_curve[0]) &&
                                   std::all_of(shutter_curve.begin(),
                                               shutter_curve.end(),
                                               [this](const float value) {

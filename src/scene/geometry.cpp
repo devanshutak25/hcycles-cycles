@@ -986,6 +986,11 @@ void GeometryManager::device_update(Device *device,
         }
       }
 
+      /* A failed or cancelled tessellation is not finished: do not build tangents on it. */
+      if (progress.get_cancel() || progress.get_error()) {
+        return;
+      }
+
       /* Apply tangents for generated and UVs (if any need them) or remove if not needed */
       mesh->update_tangents(scene, true);
       if (!mesh->has_true_displacement()) {

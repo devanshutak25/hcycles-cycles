@@ -2469,7 +2469,8 @@ ccl_device_forceinline void integrate_volume_direct_light(
 {
   PROFILING_INIT(kg, PROFILING_SHADE_VOLUME_DIRECT_LIGHT);
 
-  if (!kernel_data.integrator.use_direct_light || ls.emitter_id == EMITTER_NONE) {
+  if (!kernel_data.integrator.use_direct_light || ls.emitter_id == EMITTER_NONE ||
+      is_zero(throughput)) {
     return;
   }
 

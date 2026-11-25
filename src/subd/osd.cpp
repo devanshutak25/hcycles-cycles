@@ -214,7 +214,8 @@ bool TopologyRefinerFactory<OsdMesh>::assignFaceVaryingTopology(TopologyRefiner 
       merge_smooth_fvar<float2>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
     }
     else if (Attribute::same_storage(subd_attr.type, TypeVector)) {
-      merge_smooth_fvar<float3>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
+      merge_smooth_fvar<packed_float3>(
+          mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
     }
     else if (Attribute::same_storage(subd_attr.type, TypeFloat4)) {
       merge_smooth_fvar<float4>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);

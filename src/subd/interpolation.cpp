@@ -626,7 +626,8 @@ void SubdAttributeInterpolation::setup_attribute_type(const Attribute &subd_attr
       if (osd_mesh.use_smooth_fvar(subd_attr)) {
         for (const auto &merged_fvar : osd_mesh.merged_fvars) {
           if (&merged_fvar.attr == &subd_attr) {
-            if constexpr (std::is_same_v<typename T::Type, float2>) {
+            if constexpr (std::is_same_v<typename T::Type, float2> ||
+                          std::is_same_v<typename T::Type, packed_float3>) {
               setup_attribute_corner_smooth<T>(mesh_attr, merged_fvar.channel, merged_fvar.values);
               return;
             }

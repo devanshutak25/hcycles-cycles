@@ -213,6 +213,9 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
   else {
     LOG_WARNING << "DLSS is not available on " << device.description
                 << ": NGX feature query failed (result 0x" << std::hex << unsigned(result) << ")";
+    /* Cache the failure too: warn once and skip the slow query on later calls. */
+    const thread_scoped_lock lock(supported_mutex);
+    supported_cache.emplace(device.num, NVSDK_NGX_FeatureSupportResult_AdapterUnsupported);
     return false;
   }
 }

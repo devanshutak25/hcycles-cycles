@@ -116,6 +116,10 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   // Color space of the texture:file image (its colorSpace metadata), empty for automatic
   std::string _textureColorSpace;
   std::vector<HdCyclesLightFilter> _filters;
+  /* Dirty bits of syncs skipped while the scene was locked (HdCyclesSession::CanDeferSync), and
+   * the time_dt() of the first of them, 0 when none is. */
+  PXR_NS::HdDirtyBits _deferredBits = 0;
+  double _deferredSince = 0.0;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

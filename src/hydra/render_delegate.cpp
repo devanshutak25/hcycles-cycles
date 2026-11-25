@@ -1831,6 +1831,33 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     }
   }
 
+  /* Without the Cycles Motion Blur setting, motion blur is on while the shutter is open, as in
+   * Karma: husk and the Houdini viewport send the camera's shutter as shutter:open / close.
+   * disableMotionBlur keeps it off, so the Vector pass still gets the motion (Cycles writes none
+   * with motion blur). shortcut: a shutter only on the camera (a host that sends no shutter
+   * settings) leaves it off; set it from the camera sync if one needs it. */
+  static const TfToken motionBlurSetting("cycles:integrator:motion_blur");
+  if ((key == motionBlurSetting || key == HdCyclesRenderSettingsTokens->shutterOpen ||
+       key == HdCyclesRenderSettingsTokens->shutterClose ||
+       key == HdCyclesRenderSettingsTokens->disableMotionBlur ||
+       key == HdCyclesRenderSettingsTokens->instantaneousShutter) &&
+      !_settingsMap.count(motionBlurSetting))
+  {
+    const auto shutter = _renderParam->GetShutterSetting();
+    Integrator *const integrator = scene->integrator;
+    const std::unique_ptr<Node> scratch = integrator->type->create(integrator->type);
+    static_cast<Integrator &>(*scratch).set_motion_blur(shutter &&
+                                                        shutter->second > shutter->first &&
+                                                        !_renderParam->IsMotionBlurDisabled());
+    if (CopyChangedSockets(_renderParam.get(),
+                           integrator,
+                           *scratch,
+                           {integrator->type->find_input(ustring("motion_blur"))}))
+    {
+      ++_settingsVersion;
+    }
+  }
+
   /* Motion blur on or off, or a new shutter: geometry and cameras need their motion steps. */
   if (_renderParam->GetMotionTimes() != motionTimes) {
     _renderParam->RequestResync(false, true);

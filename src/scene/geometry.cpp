@@ -1177,9 +1177,14 @@ void GeometryManager::device_update(Device *device,
         scene->update_stats->geometry.times.add_entry({"device_update (compute bounds)", time});
       }
     });
-    for (Object *object : scene->objects) {
-      object->compute_bounds(motion_blur);
-    }
+    /* Each object only writes its own bounds. With motion blur every moving object samples its
+     * transform 128 times, so compute them in parallel. */
+    parallel_for(blocked_range<size_t>(0, scene->objects.size(), 32),
+                 [&](const blocked_range<size_t> &r) {
+                   for (size_t i = r.begin(); i != r.end(); i++) {
+                     scene->objects[i]->compute_bounds(motion_blur);
+                   }
+                 });
   }
 
   if (progress.get_cancel()) {

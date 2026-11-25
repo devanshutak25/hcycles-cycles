@@ -292,7 +292,7 @@ The **Motion Blur** toggle in the panel header turns the panel on; the other set
 
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
-| Motion Blur | `cycles:integrator:motion_blur` | Off | Render motion blur over the shutter of the camera (Shutter Open and Close on the Camera LOP, in frames), from animated transforms, points and instances, velocities and accelerations of points and instances, and velocity fields of volumes (vel, v or velocity). The Vector pass is empty with motion blur, like in Blender. Also in the viewport display options. |
+| Motion Blur | `cycles:integrator:motion_blur` | Off | Render motion blur over the shutter of the camera (Shutter Open and Close on the Camera LOP, in frames), from animated transforms, points and instances, velocities and accelerations of points and instances, and velocity fields of volumes (vel, v or velocity). The Vector pass is empty with motion blur, like in Blender. Not set: on while the shutter is open, like Karma. Also in the viewport display options. |
 | Motion Steps | `cycles:motion_steps` | 1 | Accuracy of motion blur of transforms, points and instances: more steps use more memory (2^steps + 1 motion samples over the shutter, like Blender's object motion steps). Objects can have their own transform and deformation samples instead (Render Geometry Settings LOP, see [motion-blur.md](motion-blur.md#transform-and-deformation-samples)). |
 
 ### Film

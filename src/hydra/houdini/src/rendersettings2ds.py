@@ -664,7 +664,8 @@ LAYOUT = [
           "Render motion blur over the shutter of the camera (Shutter Open and Close on the "
           "Camera LOP, in frames), from animated transforms, points and instances, velocities "
           "and accelerations of points and instances, and velocity fields of volumes (vel, v "
-          "or velocity). The Vector pass is empty with motion blur, like in Blender.",
+          "or velocity). The Vector pass is empty with motion blur, like in Blender. Not set: on "
+          "while the shutter is open, like Karma.",
           viewport=True),
         S("cycles:motion_steps", "Motion Steps",
           "Accuracy of motion blur of transforms, points and instances: more steps use more "

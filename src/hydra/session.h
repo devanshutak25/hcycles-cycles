@@ -177,6 +177,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _motionBlurDisabled = disabled;
   }
 
+  bool IsMotionBlurDisabled() const
+  {
+    return _motionBlurDisabled;
+  }
+
   // Blender's motion steps of objects: 2^steps + 1 motion times over the shutter
   void SetMotionSteps(const int steps)
   {

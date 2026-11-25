@@ -690,11 +690,13 @@ ccl_device_inline float noise_scale4(const float result)
 
 ccl_device_inline float snoise_1d(float p)
 {
-  const float precision_correction = 0.5f * float(fabsf(p) >= 1000000.0f);
   /* Repeat Perlin noise texture every 100000.0 on each axis to prevent floating point
    * representation issues. */
-  /* The 1D variant of fmod is called fmodf. */
-  p = fmodf(p, 100000.0f) + precision_correction;
+  if (UNLIKELY(fabsf(p) >= 100000.0f)) {
+    const float precision_correction = 0.5f * float(fabsf(p) >= 1000000.0f);
+    /* The 1D variant of fmod is called fmodf. */
+    p = fmodf(p, 100000.0f) + precision_correction;
+  }
 
   return noise_scale1(perlin_1d(p));
 }
@@ -706,13 +708,15 @@ ccl_device_inline float noise_1d(const float p)
 
 ccl_device_inline float snoise_2d(float2 p)
 {
-  const float2 precision_correction = 0.5f *
-                                      mask(fabs(p) >= make_float2(1000000.0f), one_float2());
-
   /* Repeat Perlin noise texture every 100000.0f on each axis to prevent floating point
    * representation issues. This causes discontinuities every 100000.0f, however at such scales
    * this usually shouldn't be noticeable. */
-  p = fmod(p, 100000.0f) + precision_correction;
+  const auto need_correction = fabs(p) >= make_float2(100000.0f);
+  if (UNLIKELY(need_correction.x || need_correction.y)) {
+    const float2 precision_correction = 0.5f *
+                                        mask(fabs(p) >= make_float2(1000000.0f), one_float2());
+    p = fmod(p, 100000.0f) + precision_correction;
+  }
 
   return noise_scale2(perlin_2d(p.x, p.y));
 }
@@ -724,13 +728,15 @@ ccl_device_inline float noise_2d(const float2 p)
 
 ccl_device_inline float snoise_3d(float3 p)
 {
-  const float3 precision_correction = 0.5f *
-                                      mask(fabs(p) >= make_float3(1000000.0f), one_float3());
-
   /* Repeat Perlin noise texture every 100000.0f on each axis to prevent floating point
    * representation issues. This causes discontinuities every 100000.0f, however at such scales
    * this usually shouldn't be noticeable. */
-  p = fmod(p, 100000.0f) + precision_correction;
+  const auto need_correction = fabs(p) >= make_float3(100000.0f);
+  if (UNLIKELY(need_correction.x || need_correction.y || need_correction.z)) {
+    const float3 precision_correction = 0.5f *
+                                        mask(fabs(p) >= make_float3(1000000.0f), one_float3());
+    p = fmod(p, 100000.0f) + precision_correction;
+  }
 
   return noise_scale3(perlin_3d(p.x, p.y, p.z));
 }
@@ -742,13 +748,15 @@ ccl_device_inline float noise_3d(const float3 p)
 
 ccl_device_inline float snoise_4d(float4 p)
 {
-  const float4 precision_correction = 0.5f *
-                                      mask(fabs(p) >= make_float4(1000000.0f), one_float4());
-
   /* Repeat Perlin noise texture every 100000.0f on each axis to prevent floating point
    * representation issues. This causes discontinuities every 100000.0f, however at such scales
    * this usually shouldn't be noticeable. */
-  p = fmod(p, 100000.0f) + precision_correction;
+  const auto need_correction = fabs(p) >= make_float4(100000.0f);
+  if (UNLIKELY(need_correction.x || need_correction.y || need_correction.z || need_correction.w)) {
+    const float4 precision_correction = 0.5f *
+                                        mask(fabs(p) >= make_float4(1000000.0f), one_float4());
+    p = fmod(p, 100000.0f) + precision_correction;
+  }
 
   return noise_scale4(perlin_4d(p.x, p.y, p.z, p.w));
 }

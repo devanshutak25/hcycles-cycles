@@ -1,12 +1,14 @@
 # Motion blur
 
 Cycles renders motion blur from the motion that USD describes: animated transforms, deforming
-points, velocities, instancers, volume velocity fields and the camera. It is off by default.
+points, velocities, instancers, volume velocity fields and the camera. Without the Cycles Motion
+Blur setting (a Karma Render Settings LOP, or a Render Settings LOP that does not set it) it is on
+while the camera's shutter is open, like Karma, unless `disableMotionBlur` is on.
 
 ## Turning it on
 
 1. Turn on **Motion Blur** in the render settings (Motion Blur panel, `cycles:integrator:motion_blur`).
-   It is also in the viewport's display options.
+   It is also in the viewport's display options. When set, on or off, it always wins over the shutter.
 2. Set the shutter on the camera: **Shutter Open** and **Shutter Close** on the Camera LOP, in
    frames relative to the current frame (for example -0.25 and 0.25 for a 180 degree shutter
    centered on the frame).

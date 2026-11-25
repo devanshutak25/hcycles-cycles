@@ -19,6 +19,9 @@ extern ustring u_colorspace_scene_linear;
 extern ustring u_colorspace_scene_linear_srgb;
 /* sRGB. */
 extern ustring u_colorspace_srgb;
+/* sRGB for float images, automatic detection for byte images (USD's "sRGB" source color space,
+ * which automatic detection already reads as sRGB for byte images). */
+extern ustring u_colorspace_srgb_float;
 
 class ColorSpaceProcessor;
 struct Transform;

@@ -463,10 +463,10 @@ ustring UsdImageColorSpace(const std::string &colorSpace)
   if (colorSpace.empty() || colorSpace == "auto") {
     return u_colorspace_auto;
   }
-  /* Cycles' built-in sRGB, which every OCIO config has (Houdini's has no space of that name),
-   * also for float images. */
+  /* Cycles' builtin sRGB transform (__builtin_srgb, not an OCIO color space) for float images,
+   * which automatic detection reads as linear. Byte images keep automatic detection. */
   if (colorSpace == "sRGB") {
-    return u_colorspace_srgb;
+    return u_colorspace_srgb_float;
   }
   if (colorSpace == "raw" || colorSpace == "identity") {
     return u_colorspace_data;

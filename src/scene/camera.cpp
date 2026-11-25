@@ -29,13 +29,13 @@
 
 CCL_NAMESPACE_BEGIN
 
-static float shutter_curve_eval(float x, array<float> &shutter_curve)
+static float shutter_curve_eval(float x, const array<float> &shutter_curve)
 {
   if (shutter_curve.size() == 0) {
     return 1.0f;
   }
 
-  x = saturatef(x) * shutter_curve.size() - 1;
+  x = saturatef(x) * (shutter_curve.size() - 1);
   const int index = (int)x;
   const float frac = x - index;
   if (index < shutter_curve.size() - 1) {
@@ -575,13 +575,30 @@ void Camera::device_update(Device * /*device*/, DeviceScene *dscene, Scene *scen
   scene->lookup_tables->remove_table(&shutter_table_offset);
   if (kernel_camera.shuttertime != -1.0f) {
     vector<float> shutter_table;
-    util_cdf_inverted(
-        SHUTTER_TABLE_SIZE,
-        0.0f,
-        1.0f,
-        [this](const float x) { return shutter_curve_eval(x, shutter_curve); },
-        false,
-        shutter_table);
+    const bool uniform_shutter = shutter_curve.size() == 0 ||
+                                 (shutter_curve[0] > 0.0f &&
+                                  std::all_of(shutter_curve.begin(),
+                                              shutter_curve.end(),
+                                              [this](const float value) {
+                                                return value == shutter_curve[0];
+                                              }));
+    if (uniform_shutter) {
+      /* The midpoint inverse CDF trims a constant exposure by half a table cell at each end,
+       * and the kernel interpolates between the end knots, so use the exact identity. */
+      shutter_table.resize(SHUTTER_TABLE_SIZE);
+      for (int i = 0; i < SHUTTER_TABLE_SIZE; i++) {
+        shutter_table[i] = float(i) / float(SHUTTER_TABLE_SIZE - 1);
+      }
+    }
+    else {
+      util_cdf_inverted(
+          SHUTTER_TABLE_SIZE,
+          0.0f,
+          1.0f,
+          [this](const float x) { return shutter_curve_eval(x, shutter_curve); },
+          false,
+          shutter_table);
+    }
     shutter_table_offset = scene->lookup_tables->add_table(dscene, shutter_table);
     kernel_camera.shutter_table_offset = (int)shutter_table_offset;
   }

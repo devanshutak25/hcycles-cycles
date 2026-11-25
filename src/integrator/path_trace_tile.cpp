@@ -71,9 +71,6 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
   pass_access_info.use_approximate_shadow_catcher_background =
       pass_access_info.use_approximate_shadow_catcher && !buffer_params.use_transparent_background;
 
-  const PassAccessorCPU pass_accessor(pass_access_info, exposure, num_samples);
-  const PassAccessor::Destination destination(pixels, num_channels);
-
   /* hdCycles: with the denoiser upscale (DLSS) the noisy passes are rendered at a lower
    * resolution, packed at the start of the buffers; only the denoised ones have the tile's.
    * Scale the noisy ones up to it (nearest pixel: IDs stay exact). Upstream Blender only shows
@@ -84,6 +81,19 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
   const int64_t low_height = low_params.window_height;
   const int64_t width = buffer_params.window_width;
   const int64_t height = buffer_params.window_height;
+
+  if (pass->mode == PassMode::DENOISED && !is_volume_guiding_pass(pass->type) &&
+      low_width > 0 && low_height > 0 && (low_width != width || low_height != height))
+  {
+    /* Like the display (PathTraceWork::get_display_pass_access_info): the upscaled denoised
+     * pixels are already normalized, and the sample count pass is at the lower resolution. */
+    pass_access_info.use_sample_count = false;
+    pass_access_info.use_approximate_shadow_catcher_background = false;
+  }
+
+  const PassAccessorCPU pass_accessor(pass_access_info, exposure, num_samples);
+  const PassAccessor::Destination destination(pixels, num_channels);
+
   if ((pass->mode == PassMode::DENOISED && !is_volume_guiding_pass(pass->type)) ||
       low_width <= 0 || low_height <= 0 ||
       (low_width == width && low_height == height))

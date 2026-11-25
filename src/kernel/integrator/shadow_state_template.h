@@ -40,13 +40,15 @@ KERNEL_STRUCT_MEMBER(shadow_path,
                      PackedSpectrum,
                      unshadowed_throughput,
                      KERNEL_FEATURE_AO_ADDITIVE)
-/* Ratio of throughput to distinguish diffuse / glossy / transmission render passes. */
+/* Ratio of throughput to distinguish diffuse / glossy / transmission render passes.
+ * Preserve float precision: independent half rounding leaks reflection energy into the
+ * implicit transmission remainder, which cannot reconstruct a zero-transmission material. */
 KERNEL_STRUCT_MEMBER(shadow_path,
-                     SpectrumCompressedOnGPU,
+                     PackedSpectrum,
                      pass_diffuse_weight,
                      KERNEL_FEATURE_LIGHT_PASSES)
 KERNEL_STRUCT_MEMBER(shadow_path,
-                     SpectrumCompressedOnGPU,
+                     PackedSpectrum,
                      pass_glossy_weight,
                      KERNEL_FEATURE_LIGHT_PASSES)
 /* Packed number of intersections found by ray-tracing, and on GPU also the resume hit index

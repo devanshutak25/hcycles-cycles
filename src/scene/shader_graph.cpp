@@ -775,14 +775,31 @@ void ShaderGraph::compute_displacement_hash()
     return;
   }
 
-  ShaderNodeSet nodes_displace;
-  find_dependencies(nodes_displace, displacement_in);
+  /* Number only displacement dependencies, in input socket order. Global node
+   * IDs depend on unrelated surface nodes and on graph construction order. A
+   * surface-only edit must not invalidate otherwise identical displacement. */
+  vector<ShaderNode *> nodes_displace = {displacement_in->link->parent};
+  map<ShaderNode *, int> displacement_ids = {{nodes_displace[0], 1}};
+  for (size_t index = 0; index < nodes_displace.size(); ++index) {
+    for (ShaderInput *input : nodes_displace[index]->inputs) {
+      if (input->link) {
+        ShaderNode *dependency = input->link->parent;
+        if (!displacement_ids.contains(dependency)) {
+          const int id = int(displacement_ids.size()) + 1;
+          displacement_ids.emplace(dependency, id);
+          nodes_displace.push_back(dependency);
+        }
+      }
+    }
+  }
 
   MD5Hash md5;
+  /* The same node can expose several outputs with different meanings. */
+  md5.append(displacement_in->link->name().c_str());
   for (ShaderNode *node : nodes_displace) {
     node->hash(md5);
     for (ShaderInput *input : node->inputs) {
-      int link_id = (input->link) ? input->link->parent->id : 0;
+      const int link_id = (input->link) ? displacement_ids.at(input->link->parent) : 0;
       md5.append((uint8_t *)&link_id, sizeof(link_id));
       md5.append((input->link) ? input->link->name().c_str() : "");
     }

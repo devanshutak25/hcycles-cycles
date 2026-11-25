@@ -182,13 +182,13 @@ Karma CPU renders:
   Diffuse and Specular as for gels: the tint colors the whole light. Calibrated on Karma CPU.
 - **Blocker**: the light of the surfaces and volumes inside its Shape (a sphere of Radius, a
   capsule along Y of Height and Radius, or a Width x Height x Depth box with a Rounded Corner
-  radius, centered in the space of the prim that Space names, else of the filter prim) is
+  radius, centered in the space of the prim that Space names, else in world space) is
   multiplied by its Tint, Intensity and Exposure; Invert blocks outside the shape instead.
-  Falloff softens the edge. As in Karma, the blocker works at the lit point, not along the light's
-  rays: a surface behind it stays lit. Unauthored Intensity and Falloff are 0 and 0.1, as the LOP
-  authors them. *Not yet matched against Karma*: the falloff (here a smoothstep inward from the
-  surface), the capsule length (here Height between the centers of its caps) and the rounded
-  corner. Moving a Space prim other than the filter does not update the light in the viewport.
+  Falloff softens the edge with a smoothstep of that width centered on the surface. As in Karma,
+  the blocker works at the lit point, not along the light's rays: a surface behind it stays lit.
+  Unauthored Intensity and Falloff are 0 and 0.1, as the LOP authors them, and a capsule's Height
+  is between the centers of its caps. *Not yet matched against Karma*: the rounded corner (here a
+  radius). Moving a Space prim other than the filter does not update the light in the viewport.
 - A connected Tint or Intensity (for example a noise or ramp of the **Light Projection** VOP,
   `kma_light_projection`) is translated as MaterialX nodes in the light's shader. The projection
   node gives `uv`, `z` (the distance from the light) and `valid`; Orthographic is not supported.

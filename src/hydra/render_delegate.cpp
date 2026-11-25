@@ -636,12 +636,13 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
        [=](const Settings &settings, const VtValue &) {
          int total = 0;
          bool any = false;
-         for (const TfToken &key : {diffuseLimit, reflectLimit, refractLimit, volumeLimit}) {
+         /* Karma's defaults (RenderPropertiesKA.json) stand in for the limits not authored. */
+         const std::pair<TfToken, int> limits[] = {
+             {diffuseLimit, 1}, {reflectLimit, 4}, {refractLimit, 4}, {volumeLimit, 0}};
+         for (const auto &[key, fallback] : limits) {
            const VtValue value = limit(find(settings, key));
-           if (!value.IsEmpty()) {
-             total += value.UncheckedGet<int>();
-             any = true;
-           }
+           total += value.IsEmpty() ? fallback : value.UncheckedGet<int>();
+           any = any || !value.IsEmpty();
          }
          return any ? VtValue(total) : VtValue();
        }},

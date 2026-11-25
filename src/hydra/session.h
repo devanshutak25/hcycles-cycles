@@ -151,6 +151,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // The shutter:open/close render settings (frames), if set
   std::optional<std::pair<float, float>> GetShutterSetting() const
   {
+    const CCL_NS::thread_scoped_lock lock(_shutterMutex);
     return _shutterFromSettings ? std::optional(std::pair(_shutterOpen, _shutterClose)) :
                                   std::nullopt;
   }
@@ -160,12 +161,14 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // since geometry is synced before the render pass knows its camera.
   void SetShutterSetting(const bool close, const float value)
   {
+    const CCL_NS::thread_scoped_lock lock(_shutterMutex);
     (close ? _shutterClose : _shutterOpen) = value;
     _shutterFromSettings = true;
   }
 
   void SetCameraShutter(const float open, const float close)
   {
+    const CCL_NS::thread_scoped_lock lock(_shutterMutex);
     if (!_shutterFromSettings && !(_shutterClose > _shutterOpen)) {
       _shutterOpen = open;
       _shutterClose = close;
@@ -204,14 +207,16 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // motion blur, the motion pass needs the previous and next frame.
   std::vector<float> GetMotionTimes() const
   {
-    return GetMotionTimes(_shutterOpen, _shutterClose);
+    const auto [open, close] = GetShutter();
+    return GetMotionTimes(open, close);
   }
   // With motion blur, objects can have their own motion steps (0 is the Motion Steps setting),
   // or a number of motion samples (Karma's time samples, 0 uses the steps; 1 is no motion blur),
   // rounded up to an odd number so that one sample is at mid-shutter
   std::vector<float> GetMotionTimes(const int steps, const int samples = 0) const
   {
-    return GetMotionTimes(_shutterOpen, _shutterClose, steps, samples);
+    const auto [open, close] = GetShutter();
+    return GetMotionTimes(open, close, steps, samples);
   }
   std::vector<float> GetMotionTimes(float shutterOpen,
                                     float shutterClose,
@@ -615,6 +620,12 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void CreateSession(const CCL_NS::SessionParams &params, const CCL_NS::SceneParams &scene_params);
   void UpdateLightLinking();
 
+  std::pair<float, float> GetShutter() const
+  {
+    const CCL_NS::thread_scoped_lock lock(_shutterMutex);
+    return {_shutterOpen, _shutterClose};
+  }
+
   std::unordered_map<std::string, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> _lightLinks;
   std::unordered_map<std::string, PXR_NS::VtArray<PXR_NS::TfToken>> _categories;
   bool _lightLinkingDirty = false;
@@ -652,10 +663,13 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   RenderCamera _renderCamera;
   mutable CCL_NS::thread_mutex _projectionMutex;
   bool _viewport = false;
+  /* The shutter is set from render settings (the application's thread, also while a sync runs)
+   * and from camera syncs, and read by syncs and the render pass. */
+  mutable CCL_NS::thread_mutex _shutterMutex;
   float _shutterOpen = 0.0f;
   float _shutterClose = 0.0f;
   bool _shutterFromSettings = false;
-  bool _motionBlurDisabled = false;
+  std::atomic<bool> _motionBlurDisabled = false;
   int _motionSteps = 1;
   DicingSettings _dicing;
   mutable std::mutex _bakeMutex;

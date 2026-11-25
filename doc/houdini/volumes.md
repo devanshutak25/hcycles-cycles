@@ -67,8 +67,9 @@ Volume rendering is controlled in two places.
 | Max Steps | `cycles:integrator:volume_max_steps` | 1024 | With Biased on: maximum number of steps through a volume |
 
 The Light Paths panel's **Max Bounces > Volume** sets how many times light can scatter inside
-volumes: 7 on the Cycles Render Settings LOP, 0 when not set (like Karma's Volume Limit and
-Blender). More bounces brighten dense, bright volumes like clouds.
+volumes: 7 on the Cycles Render Settings LOP. When neither it nor Karma's Volume Limit
+(`karma:object:volumelimit`) is authored, it is 0 (like Karma and Blender) for every volume, with or
+without a material. More bounces brighten dense, bright volumes like clouds.
 
 **Material settings, Volume panel** of the USD Cycles Material Builder's Settings tab (see
 [materials.md](materials.md#the-settings-tab)):

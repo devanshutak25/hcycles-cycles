@@ -82,11 +82,13 @@ ccl_device_inline bool iszero(ccl_private const FresnelCoeff &coeff)
  * This way we can cast pointers from these structs to `FresnelThinFilm`. */
 struct FresnelDielectricTint {
   FresnelThinFilm thin_film;
+
   FresnelCoeff tint;
 };
 
 struct FresnelConductor {
   FresnelThinFilm thin_film;
+
   complex<Spectrum> ior;
 };
 
@@ -475,6 +477,10 @@ ccl_device_forceinline Spectrum fresnel_f82_thinfilm(KernelGlobals kg,
 
 /** \} */
 
+/* Computes the Fresnel reflectance and transmittance given the Microfacet BSDF and the cosine of
+ * the incoming angle `cos_theta_i`.
+ * Also returns the cosine of the angle between the normal and the refracted ray as `r_cos_theta_t`
+ * if provided. */
 ccl_device_forceinline FresnelCoeff microfacet_fresnel(KernelGlobals kg,
                                                        const MicrofacetFresnel fresnel_type,
                                                        const ccl_private void *fresnel_,
@@ -563,7 +569,6 @@ ccl_device_forceinline FresnelCoeff microfacet_fresnel(KernelGlobals kg,
           }
         }
       }
-
       if (need_base_fresnel) {
         F = fresnel_generalized_schlick(fresnel, ior, cos_theta_i, r_cos_theta_t);
       }
@@ -695,11 +700,10 @@ ccl_device Spectrum bsdf_microfacet_estimate_albedo(KernelGlobals kg,
   }
   else if (bsdf->fresnel_type == MicrofacetFresnel::GENERALIZED_SCHLICK) {
     /* Use lookup tables for generalized Schlick reflection, otherwise assume smooth surface.
-     * Note that even if the reflectance or tranmissitance would evaluate to zero for
+     * Note that even if the reflectance or transmittance would evaluate to zero for
      * #microfacet_fresnel, we still compute it because this contributes to albedo passes. */
     ccl_private FresnelGeneralizedSchlick *fresnel = (ccl_private FresnelGeneralizedSchlick *)
                                                          bsdf->fresnel;
-
     const float rough = alpha_to_roughness_index(bsdf->alpha_x, bsdf->alpha_y);
     float s;
     if (fresnel->exponent < 0.0f) {
@@ -750,8 +754,8 @@ ccl_device Spectrum bsdf_microfacet_estimate_albedo(KernelGlobals kg,
             bsdf->fresnel_type == MicrofacetFresnel::DIELECTRIC_TINT) &&
            bsdf->ior > 1.0f)
   {
-    /* We can re-use the ggx_gen_schlick_ior_s table here, since it's already precomputed for
-     * our exponent<0 corner case where we use the real dielectric Fresnel. */
+    /* We can re-use the ggx_gen_schlick_ior_s table here, since it's already precomputed for our
+     * exponent<0 corner case where we use the real dielectric Fresnel. */
     const float rough = alpha_to_roughness_index(bsdf->alpha_x, bsdf->alpha_y);
     const float z = ior_to_z_index(bsdf->ior);
     const float y = mu_to_y_index(cos_NI);
@@ -765,8 +769,8 @@ ccl_device Spectrum bsdf_microfacet_estimate_albedo(KernelGlobals kg,
                                          GGX_GEN_SCHLICK_IOR_S_RES_IOR);
 
 #if defined(__KERNEL_HIP__)
-    /* Temporary workaround for a HIP compiler bug under Windows in combination with AMD 6800
-     * XT GPUs */
+    /* Temporary workaround for a HIP compiler bug under Windows in combination with AMD 6800 XT
+     * GPUs */
     const float F = mix(F0_from_ior(bsdf->ior), 1.0f, s);
     coeff.reflectance = make_spectrum(F) * float(eval_reflection);
     coeff.transmittance = make_spectrum(1.0f - F) * float(eval_transmission);

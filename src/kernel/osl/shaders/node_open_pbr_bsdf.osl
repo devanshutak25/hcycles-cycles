@@ -84,7 +84,7 @@ vector2 openpbr_anisotropic_roughness(float roughness, float anisotropy)
 float openpbr_specular_ior(float ior, float weight, float coat_weight, float coat_ior)
 {
   float specular_ior = ior;
-  if (coat_weight > CLOSURE_WEIGHT_CUTOFF) {
+  if (coat_weight > 0.0) {
     /* Fixing the ratio to compensate for total internal reflections (TIR),
      * OpenPBR Surface Specification v1.1, Eq. (74) */
     float tir_fixed_ratio = (coat_ior > specular_ior) ? (coat_ior / specular_ior) :
@@ -106,7 +106,7 @@ float openpbr_specular_ior(float ior, float weight, float coat_weight, float coa
 vector2 openpbr_specular_roughness(float roughness, float anisotropy, Coat coat)
 {
   float specular_roughness = roughness;
-  if ((coat.weight > CLOSURE_WEIGHT_CUTOFF) && (coat.roughness > 0.0)) {
+  if ((coat.weight > 0.0) && (coat.roughness > 0.0)) {
     /* Coat roughening, OpenPBR Surface specification v1.1, Eq. (73). */
     float min_coated_roughness = min(
         1.0, pow(sqr(sqr(specular_roughness)) + 2.0 * sqr(sqr(coat.roughness)), 0.25));
@@ -460,6 +460,7 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
   sss.weight = closure_weight_cutoff(sss.weight);
   base.weight = closure_weight_cutoff(base.weight);
   coat.weight = closure_weight_cutoff(coat.weight);
+  thin_film.weight = closure_weight_cutoff(thin_film.weight);
 
   /* Adjust parameters. */
   specular.ior = openpbr_specular_ior(specular.ior, specular.weight, coat.weight, coat.ior);

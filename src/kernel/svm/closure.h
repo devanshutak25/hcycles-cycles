@@ -101,7 +101,7 @@ principled_bsdf_emission(KernelGlobals kg,
                          ccl_private ShaderData *sd,
                          ccl_private float *ccl_restrict stack,
                          const ccl_global SVMNodePrincipledBsdfData &data,
-                         ccl_private float3 *N,
+                         const float3 N,
                          const PathRayVisibility ray_visibility,
                          const uint32_t path_flag,
                          const float mix_weight)
@@ -109,9 +109,6 @@ principled_bsdf_emission(KernelGlobals kg,
   /* We're ignoring closure_weight here since it's always 1 for the Principled BSDF, so there's no
    * point in setting it. */
   Spectrum weight = make_spectrum(mix_weight);
-
-  *N = stack_load_float3_default(stack, data.normal_offset, sd->N);
-  *N = safe_normalize_fallback(*N, sd->N);
 
   /* Before any actual shader components, apply transparency. */
   const float alpha = saturatef(stack_load(stack, data.alpha));
@@ -129,8 +126,8 @@ principled_bsdf_emission(KernelGlobals kg,
         max(stack_load(stack, data.sheen_tint), zero_float3()));
     const float sheen_roughness = saturatef(stack_load(stack, data.sheen_roughness));
     const float3 coat_normal = safe_normalize_fallback(
-        stack_load_float3_default(stack, data.coat_normal_offset, *N), sd->N);
-    const float3 sheen_N = safe_normalize(mix(*N, coat_normal, saturatef(coat_weight)));
+        stack_load_float3_default(stack, data.coat_normal_offset, N), sd->N);
+    const float3 sheen_N = safe_normalize(mix(N, coat_normal, saturatef(coat_weight)));
 
     const Spectrum closure_weight = sheen_weight * weight;
     const Spectrum albedo = bsdf_sheen_setup(
@@ -147,7 +144,7 @@ principled_bsdf_emission(KernelGlobals kg,
     /* Nested dielectrics: against the medium outside, like the other dielectric layers (the
      * same in OSL's coat closure). At most as dense: the coat reflects nothing then. */
     coat.ior = fmaxf(stack_load(stack, data.coat_ior) / sd->opposite_ior, 1.0f);
-    coat.N = safe_normalize_fallback(stack_load_float3_default(stack, data.coat_normal_offset, *N),
+    coat.N = safe_normalize_fallback(stack_load_float3_default(stack, data.coat_normal_offset, N),
                                      sd->N);
     coat.roughness = saturatef(stack_load(stack, data.coat_roughness));
     coat.weight = coat_weight;
@@ -279,8 +276,11 @@ ccl_device
           return offset;
         }
 
-        float3 N;
-        principled_bsdf_emission(kg, sd, stack, data, &N, ray_visibility, path_flag, mix_weight);
+        float3 N = stack_load_float3_default(stack, data.normal_offset, sd->N);
+        N = safe_normalize_fallback(N, sd->N);
+
+        principled_bsdf_emission(kg, sd, stack, data, N, ray_visibility, path_flag, mix_weight);
+
         break;
       }
       case CLOSURE_BSDF_OPEN_PBR_ID: {
@@ -323,9 +323,11 @@ ccl_device
       }
       const float ior = absolute_ior / sd->opposite_ior;
 
-      float3 N;
+      float3 N = stack_load_float3_default(stack, data.normal_offset, sd->N);
+      N = safe_normalize_fallback(N, sd->N);
+
       Spectrum weight = principled_bsdf_emission(
-          kg, sd, stack, data, &N, ray_visibility, path_flag, mix_weight);
+          kg, sd, stack, data, N, ray_visibility, path_flag, mix_weight);
 
       const Spectrum base_color = rgb_to_spectrum(
           max(stack_load(stack, data.base_color), zero_float3()));
@@ -337,10 +339,10 @@ ccl_device
       const ClosureType distribution = data.distribution;
       const Spectrum specular_tint = rgb_to_spectrum(
           max(stack_load(stack, data.specular_tint), zero_float3()));
-      const float thinfilm_thickness = stack_load(stack, data.thin_film_thickness);
-      const float thinfilm_ior = (thinfilm_thickness > THINFILM_THICKNESS_CUTOFF) ?
-                                     fmaxf(stack_load(stack, data.thin_film_ior), 1e-5f) :
-                                     0.0f;
+
+      const FresnelThinFilm thinfilm = {stack_load(stack, data.thin_film_thickness),
+                                        fmaxf(stack_load(stack, data.thin_film_ior), 1e-5f),
+                                        1.0f};
 
       float alpha_x = sqr(roughness);
       float alpha_y = sqr(roughness);
@@ -386,10 +388,7 @@ ccl_device
 
             fresnel->f0 = clamped_base_color;
             const Spectrum f82 = min(specular_tint, white);
-
-            fresnel->thin_film.thickness = thinfilm_thickness;
-            fresnel->thin_film.ior = thinfilm_ior;
-            fresnel->thin_film.weight = 1.0f;
+            fresnel->thin_film = thinfilm;
 
             /* setup bsdf */
             sd->runtime_flag |= bsdf_microfacet_ggx_setup(bsdf);
@@ -407,7 +406,6 @@ ccl_device
       const float transmission_weight = saturatef(stack_load(stack, data.transmission_weight));
       if (transmission_weight > CLOSURE_WEIGHT_CUTOFF) {
         if (reflective_caustics || refractive_caustics) {
-          FresnelThinFilm thinfilm = {thinfilm_thickness, thinfilm_ior, 1.0f};
           if (thin_wall) {
             bsdf_thin_glass_setup(kg,
                                   sd,
@@ -445,17 +443,16 @@ ccl_device
               const float inv_abbe = safe_divide(dispersion_scale, abbe_number);
               bsdf->ior = backfacing ? 1.0f / ior : ior;
               bsdf->ior = bsdf_glass_ior(sd, bsdf->ior, inv_abbe);
-
-              if (backfacing) {
-                adjust_thin_film_ior_at_backface(thinfilm.ior, bsdf->ior);
-              }
-
               *fresnel = generalized_schlick_setup(ior,
                                                    reflective_caustics,
                                                    refractive_caustics,
                                                    specular_tint,
                                                    sqrt(clamped_base_color),
                                                    thinfilm);
+
+              if (backfacing) {
+                adjust_thin_film_ior_at_backface(fresnel->thin_film.ior, bsdf->ior);
+              }
 
               /* setup bsdf */
               sd->runtime_flag |= bsdf_microfacet_ggx_glass_setup(bsdf);
@@ -483,7 +480,7 @@ ccl_device
       }
 
       /* Specular component */
-      if (reflective_caustics && (eta != 1.0f || thinfilm_thickness > 0.1f)) {
+      if (reflective_caustics && (eta != 1.0f || thinfilm.valid())) {
         ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
             sd, sizeof(MicrofacetBsdf), weight);
         ccl_private FresnelGeneralizedSchlick *fresnel =
@@ -502,7 +499,7 @@ ccl_device
           fresnel->f90 = white;
           fresnel->exponent = -eta;
           fresnel->tint = {white, black};
-          fresnel->thin_film = {thinfilm_thickness, thinfilm_ior, 1.0f};
+          fresnel->thin_film = thinfilm;
 
           /* setup bsdf */
           sd->runtime_flag |= bsdf_microfacet_ggx_setup(bsdf);

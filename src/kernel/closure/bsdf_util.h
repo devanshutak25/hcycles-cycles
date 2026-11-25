@@ -23,7 +23,7 @@ struct FresnelThinFilm {
   float weight;
   ccl_device_inline_method bool valid() const
   {
-    return thickness > THINFILM_THICKNESS_CUTOFF && weight > CLOSURE_WEIGHT_CUTOFF;
+    return thickness > THINFILM_THICKNESS_CUTOFF && weight > 0.0f;
   }
 };
 

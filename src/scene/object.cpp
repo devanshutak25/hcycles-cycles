@@ -1209,6 +1209,13 @@ void ObjectManager::device_update_geom_offsets(Device * /*unused*/,
         kobject.mesh_volume.normal_offset = normal_offset;
         update = true;
       }
+      /* Motion corner normals use it as stride. Transforms are updated before tessellation,
+       * so refresh it here for the tessellated mesh, like numverts below. */
+      const int num_prims = static_cast<Mesh *>(geom)->num_triangles();
+      if (kobject.mesh_volume.num_prims != num_prims) {
+        kobject.mesh_volume.num_prims = num_prims;
+        update = true;
+      }
     }
     else if (geom->is_hair()) {
       position_offset = find_attribute(dscene->attributes_map.data(),

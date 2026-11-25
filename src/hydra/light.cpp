@@ -27,6 +27,7 @@
 #include "util/ies.h"
 #include "util/path.h"
 #include "util/thread.h"
+#include "util/time.h"
 #include "util/transform.h"
 
 #include <pxr/base/tf/stringUtils.h>
@@ -502,11 +503,27 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     return;
   }
 
+  /* An existing light does not wait for the session thread's scene update in the viewport, like
+   * HdCyclesGeometry::Sync. The first sync creates the light and always waits. */
+  const bool tryLock = _light &&
+                       static_cast<HdCyclesSession *>(renderParam)->CanDeferSync(_deferredSince);
   Initialize(renderParam);
 
-  const SceneLock lock(renderParam);
+  const SceneLock lock(renderParam, tryLock);
 
   const SdfPath &id = GetId();
+  if (!lock.OwnsLock()) {
+    if (_deferredSince == 0.0) {
+      _deferredSince = time_dt();
+    }
+    _deferredBits |= *dirtyBits;
+    *dirtyBits = DirtyBits::Clean;
+    static_cast<HdCyclesSession *>(renderParam)->DeferSync(id, _lightType);
+    return;
+  }
+  _deferredSince = 0.0;
+  *dirtyBits |= std::exchange(_deferredBits, HdDirtyBits(0));
+
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, id);
   const HdContainerDataSourceHandle &primDs = prim.dataSource;
   const HdContainerDataSourceHandle lightDs = HdLightSchema::GetFromParent(primDs).GetContainer();

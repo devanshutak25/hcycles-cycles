@@ -94,6 +94,11 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   HdCyclesSession *_session = nullptr;
 
  private:
+  /* Dirty bits of syncs skipped while the scene was locked (HdCyclesSession::CanDeferSync), and
+   * the time_dt() of the first of them, 0 when none is. */
+  PXR_NS::HdDirtyBits _deferredBits = 0;
+  double _deferredSince = 0.0;
+
   void Initialize(PXR_NS::HdRenderParam *renderParam);
 
   void InitializeInstance(const int index);

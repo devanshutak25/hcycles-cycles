@@ -1791,8 +1791,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       const bool finalDenoiseSocket = node == scene->integrator && _renderParam->IsViewport() &&
                                       (socketName == "denoiser_prefilter" ||
                                        socketName == "denoiser_quality");
+      /* Unset, motion blur follows the shutter (below), set once. */
+      const bool unsetMotionBlur = node == scene->integrator && socketName == "motion_blur" &&
+                                   value.IsEmpty();
       if (socket && !nodeSocket && !(fastGiSocket && fastGiAuthored) &&
-          !approximateShadowCatcher && !finalDenoiseSocket)
+          !approximateShadowCatcher && !finalDenoiseSocket && !unsetMotionBlur)
       {
         /* Set on a scratch node, copied with the scene locked when it changes. */
         const std::unique_ptr<Node> scratch = node->type->create(node->type);

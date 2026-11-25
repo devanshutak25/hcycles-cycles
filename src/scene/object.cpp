@@ -572,6 +572,7 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
                                                    const Scene *scene)
 {
   KernelObject &kobject = state->objects[ob->index];
+  const uint previous_motion_offset = update_all ? 0 : kobject.motion_offset;
   Transform *object_motion_pass = state->object_motion_pass;
 
   Geometry *geom = ob->geometry;
@@ -704,7 +705,9 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
       kobject.motion_offset = state->motion_offset[ob->index];
 
       /* Decompose transforms for interpolation. */
-      if (ob->tfm_is_modified() || ob->motion_is_modified() || update_all) {
+      if (ob->tfm_is_modified() || ob->motion_is_modified() || update_all ||
+          previous_motion_offset != kobject.motion_offset)
+      {
         DecomposedTransform *decomp = state->object_motion + kobject.motion_offset;
         transform_motion_decompose(decomp, ob->motion.data(), ob->motion.size());
       }
@@ -826,6 +829,7 @@ void ObjectManager::device_update_prim_offsets(Device * /*device*/,
 
 void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, Progress &progress)
 {
+  const size_t previous_motion_size = dscene->object_motion.size();
   UpdateObjectTransformState state;
   state.need_motion = scene->need_motion();
   state.have_motion = false;
@@ -872,8 +876,12 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
     numparticles += psys->particles.size();
   }
 
-  /* as all the arrays are the same size, checking only dscene.objects is sufficient */
-  const bool update_all = dscene->objects.need_realloc();
+  /* Motion storage has a variable number of transforms per object. Changing
+   * one object's samples can reallocate it without changing the object count.
+   * Rebuild every decomposition when storage changes; unchanged-size layouts
+   * are handled by checking each object's previous motion offset above. */
+  const bool update_all = dscene->objects.need_realloc() || dscene->object_motion.need_realloc() ||
+                          previous_motion_size != dscene->object_motion.size();
 
   /* Parallel object update, with grain size to avoid too much threading overhead
    * for individual objects. */

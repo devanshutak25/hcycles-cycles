@@ -526,6 +526,17 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // The materials RequestMaterialResync() asked for since the last call, for SendResync()
   std::set<std::string> TakeMaterialResyncs();
 
+  /* Whether a viewport sync of an existing prim may skip it while the session thread holds the
+   * scene lock, and sync it again later (DeferSync), like Blender's viewport sync: not in batch
+   * renders, not with HD_CYCLES_DEFER_SYNC=0, and not once deferred for 0.5 s already (since
+   * `deferredSince`, the time_dt() of the first deferral or 0), so edits do not retry forever. */
+  bool CanDeferSync(double deferredSince) const;
+  // Sync a prim again that skipped its sync (CanDeferSync), by SendResync(): an rprim for an
+  // empty `sprimType`, else a light of that type. The prim keeps its own dirty bits.
+  void DeferSync(const PXR_NS::SdfPath &id, const PXR_NS::TfToken &sprimType);
+  // The prims DeferSync() asked for since the last call, for SendResync()
+  std::vector<std::pair<PXR_NS::SdfPath, PXR_NS::TfToken>> TakeDeferredSyncs();
+
   // Requests before the first render pass come from the first sync, which syncs the prims they
   // concern after them (render settings, cameras and materials before geometry)
   void EnableResync()
@@ -585,7 +596,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   bool IsResyncing() const
   {
     const std::lock_guard<CCL_NS::thread_mutex> lock(_resyncMaterialIdsMutex);
-    return resyncMaterials || resyncRprims || resyncPending || !_resyncMaterialIds.empty();
+    return resyncMaterials || resyncRprims || resyncPending || !_resyncMaterialIds.empty() ||
+           !_deferredSyncs.empty();
   }
 
  private:
@@ -619,6 +631,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   size_t _numDefaultShaders = 0;
   std::atomic<bool> _resyncEnabled = false;
   std::set<std::string> _resyncMaterialIds;
+  // DeferSync(): prim and sprim type (empty for rprims). Rprims sync in parallel on TBB workers.
+  std::vector<std::pair<PXR_NS::SdfPath, PXR_NS::TfToken>> _deferredSyncs;
+  // Guards _resyncMaterialIds and _deferredSyncs
   mutable CCL_NS::thread_mutex _resyncMaterialIdsMutex;
   const bool _ownCyclesSession;
   double _stageMetersPerUnit = 0.01;

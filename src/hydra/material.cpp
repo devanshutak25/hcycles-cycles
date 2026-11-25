@@ -1705,9 +1705,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
      * while the scene is locked, it asks for this material's sync again (SendResync, after this
      * sync) and leaves the dirty bits. Batch renders and the first sync (geometry binds _shader)
      * wait, and so does an edit deferred for 0.5 s already (no endless retries). */
-    const bool tryLock = !session->session->params.background && _shader &&
-                         session->IsResyncEnabled() &&
-                         (_deferredSince == 0.0 || time_dt() - _deferredSince < 0.5);
+    const bool tryLock = _shader && session->CanDeferSync(_deferredSince);
     const SceneLock lock(renderParam, tryLock);
     if (!lock.OwnsLock()) {
       if (_deferredSince == 0.0) {

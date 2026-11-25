@@ -1587,6 +1587,29 @@ std::set<std::string> HdCyclesSession::TakeMaterialResyncs()
   return std::exchange(_resyncMaterialIds, {});
 }
 
+bool HdCyclesSession::CanDeferSync(const double deferredSince) const
+{
+  /* HD_CYCLES_DEFER_SYNC=0: viewport syncs wait for the scene lock, like batch renders. */
+  static const bool deferSync = TfGetenvBool("HD_CYCLES_DEFER_SYNC", true);
+  return deferSync && !session->params.background && _resyncEnabled &&
+         (deferredSince == 0.0 || time_dt() - deferredSince < 0.5);
+}
+
+void HdCyclesSession::DeferSync(const SdfPath &id, const TfToken &sprimType)
+{
+  {
+    const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
+    _deferredSyncs.emplace_back(id, sprimType);
+  }
+  ResetConverged();
+}
+
+std::vector<std::pair<SdfPath, TfToken>> HdCyclesSession::TakeDeferredSyncs()
+{
+  const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
+  return std::exchange(_deferredSyncs, {});
+}
+
 void HdCyclesSession::RemoveAovBinding(HdRenderBuffer *renderBuffer)
 {
   // Waits for the output driver to stop writing to the buffer, which is deleted after this

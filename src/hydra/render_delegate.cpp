@@ -1154,7 +1154,8 @@ void HdCyclesDelegate::SendResync()
   const bool materials = _renderParam->resyncMaterials.exchange(false);
   const bool rprims = _renderParam->resyncRprims.exchange(false);
   const std::set<std::string> materialIds = _renderParam->TakeMaterialResyncs();
-  if (!(materials || rprims || !materialIds.empty()) || !_renderIndex) {
+  const std::vector<std::pair<SdfPath, TfToken>> deferred = _renderParam->TakeDeferredSyncs();
+  if (!(materials || rprims || !materialIds.empty() || !deferred.empty()) || !_renderIndex) {
     return;
   }
 
@@ -1201,6 +1202,16 @@ void HdCyclesDelegate::SendResync()
     /* The rebuilt materials request an rprim sync for the attributes they read now, which this
      * sync does already: another one would re-read every rprim and restart the render again. */
     _renderParam->rprimsResyncing = true;
+  }
+  /* Prims whose sync found the scene locked (DeferSync). They keep their dirty bits themselves:
+   * any locator syncs them again. Skips prims removed since. */
+  const HdDataSourceLocatorSet deferredLocators = {HdXformSchema::GetDefaultLocator()};
+  for (const auto &[id, sprimType] : deferred) {
+    if (sprimType.IsEmpty() ? _renderIndex->GetRprim(id) != nullptr :
+                              _renderIndex->GetSprim(sprimType, id) != nullptr)
+    {
+      entries.emplace_back(id, deferredLocators);
+    }
   }
   resyncSceneIndex->Resync(entries);
   _renderParam->resyncPending = true;

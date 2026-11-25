@@ -27,6 +27,7 @@ ustring u_colorspace_data("data");
 ustring u_colorspace_scene_linear("scene_linear");
 ustring u_colorspace_scene_linear_srgb("scene_linear_srgb");
 ustring u_colorspace_srgb("__builtin_srgb");
+ustring u_colorspace_srgb_float("__builtin_srgb_float");
 
 /* Cached data. */
 static thread_mutex cache_xyz_to_scene_linear_mutex;
@@ -198,7 +199,8 @@ bool ColorSpaceManager::colorspace_is_data(ustring colorspace)
     return true;
   }
   if (colorspace == u_colorspace_auto || colorspace == u_colorspace_scene_linear ||
-      colorspace == u_colorspace_scene_linear_srgb || colorspace == u_colorspace_srgb)
+      colorspace == u_colorspace_scene_linear_srgb || colorspace == u_colorspace_srgb ||
+      colorspace == u_colorspace_srgb_float)
   {
     return false;
   }
@@ -315,6 +317,10 @@ ustring ColorSpaceManager::detect_known_colorspace(ustring colorspace,
                                                    const char * /*file_format*/,
                                                    bool is_float)
 {
+  if (colorspace == u_colorspace_srgb_float) {
+    colorspace = is_float ? u_colorspace_srgb : u_colorspace_auto;
+  }
+
 #ifdef WITH_OCIO
   OCIO::ConstConfigRcPtr config = nullptr;
   try {

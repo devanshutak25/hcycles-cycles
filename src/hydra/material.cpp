@@ -1704,7 +1704,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
      * most of a second) to edit an existing material: like Blender's viewport sync, which skips
      * while the scene is locked, it asks for this material's sync again (SendResync, after this
      * sync) and leaves the dirty bits. Batch renders and the first sync (geometry binds _shader)
-     * wait, and so does an edit deferred for 0.5 s already (no endless retries). */
+     * wait, and so does an edit deferred for 2 s already (no endless retries). */
     const bool tryLock = _shader && session->CanDeferSync(_deferredSince);
     const SceneLock lock(renderParam, tryLock);
     if (!lock.OwnsLock()) {

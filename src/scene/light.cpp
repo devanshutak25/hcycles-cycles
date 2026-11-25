@@ -1297,8 +1297,10 @@ void LightManager::device_update_background(Device *device,
   kbackground->use_sun_guiding = (num_suns == 1);
   if (!kbackground->use_sun_guiding) {
     kbackground->sun_weight = 0.0f;
-    environment_res.x = max(environment_res.x, 4096);
-    environment_res.y = max(environment_res.y, 2048);
+    if (num_suns > 1) {
+      environment_res.x = max(environment_res.x, 4096);
+      environment_res.y = max(environment_res.y, 2048);
+    }
   }
 
   /* Enable MIS for background sampling if any strategy is active. */

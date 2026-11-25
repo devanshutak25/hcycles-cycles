@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 #include "util/hash.h"
 #include "util/math_float2.h"
 
@@ -169,10 +171,10 @@ class SubPatch {
   {
   }
 
-  int calc_num_inner_verts() const
+  int64_t calc_num_inner_verts() const
   {
     if (shape == TRIANGLE) {
-      const int M = max(max(edges[0].edge->T, edges[1].edge->T), edges[2].edge->T);
+      const int64_t M = max(max(edges[0].edge->T, edges[1].edge->T), edges[2].edge->T);
       if (M <= 2) {
         /* No inner grid. */
         return 0;
@@ -181,15 +183,15 @@ class SubPatch {
       return M * (M - 1) / 2;
     }
 
-    const int Mu = max(edges[0].edge->T, edges[2].edge->T);
-    const int Mv = max(edges[3].edge->T, edges[1].edge->T);
+    const int64_t Mu = max(edges[0].edge->T, edges[2].edge->T);
+    const int64_t Mv = max(edges[3].edge->T, edges[1].edge->T);
     return (Mu - 1) * (Mv - 1);
   }
 
-  int calc_num_triangles() const
+  int64_t calc_num_triangles() const
   {
     if (shape == TRIANGLE) {
-      const int M = max(max(edges[0].edge->T, edges[1].edge->T), edges[2].edge->T);
+      const int64_t M = max(max(edges[0].edge->T, edges[1].edge->T), edges[2].edge->T);
       if (M == 1) {
         return 1;
       }
@@ -197,15 +199,15 @@ class SubPatch {
         return edges[0].edge->T + edges[1].edge->T + edges[2].edge->T - 2;
       }
 
-      const int inner_M = M - 2;
-      const int inner_triangles = inner_M * inner_M;
-      const int edge_triangles = edges[0].edge->T + edges[1].edge->T + edges[2].edge->T +
-                                 inner_M * 3;
+      const int64_t inner_M = M - 2;
+      const int64_t inner_triangles = inner_M * inner_M;
+      const int64_t edge_triangles = edges[0].edge->T + edges[1].edge->T + edges[2].edge->T +
+                                     inner_M * 3;
       return inner_triangles + edge_triangles;
     }
 
-    const int Mu = max(edges[0].edge->T, edges[2].edge->T);
-    const int Mv = max(edges[3].edge->T, edges[1].edge->T);
+    const int64_t Mu = max(edges[0].edge->T, edges[2].edge->T);
+    const int64_t Mv = max(edges[3].edge->T, edges[1].edge->T);
 
     if (Mu == 1) {
       return edges[3].edge->T + edges[1].edge->T;
@@ -214,9 +216,9 @@ class SubPatch {
       return edges[0].edge->T + edges[2].edge->T;
     }
 
-    const int inner_triangles = (Mu - 2) * (Mv - 2) * 2;
-    const int edge_triangles = edges[0].edge->T + edges[2].edge->T + edges[3].edge->T +
-                               edges[1].edge->T + ((Mu - 2) * 2) + ((Mv - 2) * 2);
+    const int64_t inner_triangles = (Mu - 2) * (Mv - 2) * 2;
+    const int64_t edge_triangles = edges[0].edge->T + edges[2].edge->T + edges[3].edge->T +
+                                   edges[1].edge->T + ((Mu - 2) * 2) + ((Mv - 2) * 2);
 
     return inner_triangles + edge_triangles;
   }

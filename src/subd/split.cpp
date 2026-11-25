@@ -2,6 +2,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <limits>
+#include <stdexcept>
+
 #include "scene/camera.h"
 #include "scene/mesh.h"
 
@@ -23,6 +26,9 @@ DiagSplit::DiagSplit(const SubdParams &params_) : params(params_) {}
 
 int DiagSplit::alloc_verts(int num)
 {
+  if (num < 0 || num > std::numeric_limits<int>::max() - num_verts) {
+    throw std::overflow_error("Subdivision vertex indexing limit exceeded");
+  }
   const int index = num_verts;
   num_verts += num;
   return index;
@@ -67,6 +73,13 @@ void DiagSplit::alloc_edge(SubPatch::Edge *sub_edge,
 
 void DiagSplit::alloc_subpatch(SubPatch &&sub)
 {
+  const int64_t triangles = sub.calc_num_triangles();
+  const int64_t inner_verts = sub.calc_num_inner_verts();
+  if (triangles > std::numeric_limits<int>::max() - num_triangles ||
+      inner_verts > std::numeric_limits<int>::max() - num_verts)
+  {
+    throw std::overflow_error("Subdivision tessellation indexing limit exceeded");
+  }
   assert(sub.edges[0].edge->T >= 1);
   assert(sub.edges[1].edge->T >= 1);
   assert(sub.edges[2].edge->T >= 1);
@@ -74,9 +87,9 @@ void DiagSplit::alloc_subpatch(SubPatch &&sub)
     assert(sub.edges[3].edge->T >= 1);
   }
 
-  sub.inner_grid_vert_offset = alloc_verts(sub.calc_num_inner_verts());
+  sub.inner_grid_vert_offset = alloc_verts(int(inner_verts));
   sub.triangles_offset = num_triangles;
-  num_triangles += sub.calc_num_triangles();
+  num_triangles += int(triangles);
 
   subpatches.push_back(std::move(sub));
 }

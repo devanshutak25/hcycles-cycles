@@ -10,6 +10,7 @@
 #include "kernel/geom/motion_gsplat.h"
 #include "kernel/geom/object.h"
 #include "kernel/geom/point_intersect.h"
+#include "kernel/geom/point_lifetime.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -90,6 +91,9 @@ ccl_device_forceinline bool gsplat_intersect_test(KernelGlobals kg,
                                                   const int primitive_type,
                                                   ccl_private float &r_t)
 {
+  if (!point_is_alive(kg, object, prim, time)) {
+    return false;
+  }
   const int position_offset = kernel_data_fetch(objects, object).position_offset;
   const float4 point = (primitive_type & PRIMITIVE_MOTION) ?
                            motion_gsplat_point(kg, object, prim, time) :

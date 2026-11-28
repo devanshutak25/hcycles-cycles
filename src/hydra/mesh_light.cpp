@@ -16,13 +16,21 @@
 #include "scene/shader_nodes.h"
 #include "util/transform.h"
 
+#include <pxr/base/tf/getenv.h>
 #include <pxr/imaging/hd/collectionsSchema.h>
 #include <pxr/imaging/hd/light.h>
 #include <pxr/imaging/hd/lightSchema.h>
+#include <pxr/imaging/hd/materialNetworkSchema.h>
+#include <pxr/imaging/hd/materialNodeParameterSchema.h>
+#include <pxr/imaging/hd/materialNodeSchema.h>
+#include <pxr/imaging/hd/materialSchema.h>
+#include <pxr/imaging/hd/overlayContainerDataSource.h>
+#include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/tokens.h>
 
 #include <algorithm>
+#include <cstdio>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -33,6 +41,13 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((lightgroup, "inputs:cycles:light:lightgroup"))
     ((karmaLpeTag, "inputs:karma:light:lpetag"))
     ((useMis, "inputs:cycles:light:use_mis"))
+    (kma)
+    (KMAskyDomeLight)
+    (karmaSkyAtmosphere)
+    ((karmaSky, "cycles:karmaSky"))
+    (dome)
+    (atmosphere)
+    (isKMAskyDomeLight)
 );
 // clang-format on
 
@@ -45,6 +60,95 @@ HdContainerDataSourceHandle GetGeometryLight(const HdSceneIndexPrim &prim)
     return nullptr;
   }
   return HdLightSchema::GetFromParent(prim.dataSource).GetContainer();
+}
+
+/* The light container of Karma's Physical Sky as a dome light (HdCyclesLight::ReadSky), null for
+ * other prims. Its sky dome reaches Hydra as a generic light whose parameters, even the
+ * intensity, are only on the KMAskyDomeLight node of its kma network; its atmosphere as a prim of
+ * its own type with constant primvars. "cycles:karmaSky" says which. Houdini's own scene index
+ * may instead give a dome light with isKMAskyDomeLight, which needs nothing from here. */
+HdContainerDataSourceHandle KarmaSky(const HdSceneIndexPrim &prim)
+{
+  if (!prim.dataSource) {
+    return nullptr;
+  }
+  std::vector<TfToken> names;
+  std::vector<HdDataSourceBaseHandle> values;
+  if (prim.primType == HdPrimTypeTokens->light) {
+    const HdMaterialNodeContainerSchema nodes = HdMaterialSchema::GetFromParent(prim.dataSource)
+                                                    .GetMaterialNetwork(TfTokenVector{_tokens->kma})
+                                                    .GetNodes();
+    for (const TfToken &nodeName : nodes.GetNames()) {
+      const HdMaterialNodeSchema node = nodes.Get(nodeName);
+      const HdTokenDataSourceHandle id = node.GetNodeIdentifier();
+      if ((id ? id->GetTypedValue(0.0f) : TfToken()) != _tokens->KMAskyDomeLight &&
+          GetTypedValue<TfToken>(node.GetRenderContextNodeIdentifiers(), _tokens->kma) !=
+              _tokens->KMAskyDomeLight)
+      {
+        continue;
+      }
+      const HdMaterialNodeParameterContainerSchema params = node.GetParameters();
+      for (const TfToken &name : params.GetNames()) {
+        if (const HdSampledDataSourceHandle value = params.Get(name).GetValue()) {
+          /* Without the "inputs:" of USD, like the names of the light container. */
+          const std::string &text = name.GetString();
+          names.push_back(text.rfind("inputs:", 0) == 0 ? TfToken(text.substr(7)) : name);
+          values.push_back(value);
+        }
+      }
+      names.push_back(_tokens->karmaSky);
+      values.push_back(HdRetainedTypedSampledDataSource<TfToken>::New(_tokens->dome));
+      break;
+    }
+  }
+  else if (prim.primType == _tokens->karmaSkyAtmosphere) {
+    const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+    for (const char *name : {"enableatmosphere",
+                             "rayleighcoeff",
+                             "rayleighdist",
+                             "miescattercoeff",
+                             "mieabsorpcoeff",
+                             "miedist",
+                             "miephase",
+                             "extraabsorpcoeff",
+                             "extraaltitude",
+                             "extrawidth"})
+    {
+      const VtValue value = ReadPrimvar(primvars, TfToken(name));
+      if (!value.IsEmpty()) {
+        names.emplace_back(name);
+        values.push_back(HdRetainedSampledDataSource::New(value));
+      }
+    }
+    names.push_back(_tokens->karmaSky);
+    values.push_back(HdRetainedTypedSampledDataSource<TfToken>::New(_tokens->atmosphere));
+  }
+  if (names.empty()) {
+    return nullptr;
+  }
+  return HdRetainedContainerDataSource::New(names.size(), names.data(), values.data());
+}
+
+/* HD_CYCLES_DEBUG_SKY: how a light reaches Hydra, to tell the forms of Karma's sky apart. */
+void PrintSkyForm(const SdfPath &path, const HdSceneIndexPrim &prim, const bool sky)
+{
+  std::string light;
+  if (const HdContainerDataSourceHandle ds =
+          HdLightSchema::GetFromParent(prim.dataSource).GetContainer())
+  {
+    for (const TfToken &name : ds->GetNames()) {
+      light += " " + name.GetString();
+    }
+  }
+  printf("hdCycles sky: %s type %s: %s, isKMAskyDomeLight %d, light:%s\n",
+         path.GetText(),
+         prim.primType.GetText(),
+         sky ? "Karma sky, now a domeLight" : "not retyped",
+         int(GetTypedValue<bool>(HdLightSchema::GetFromParent(prim.dataSource).GetContainer(),
+                                 _tokens->isKMAskyDomeLight,
+                                 false)),
+         light.c_str());
+  fflush(stdout);
 }
 
 /* World space area of the triangles, or of the faces of a subdivision mesh. */
@@ -114,7 +218,18 @@ HdCyclesGeometryLightSceneIndex::HdCyclesGeometryLightSceneIndex(
 
 HdSceneIndexPrim HdCyclesGeometryLightSceneIndex::GetPrim(const SdfPath &primPath) const
 {
-  if (primPath.IsPrimPath() && primPath.GetNameToken() == _tokens->childName) {
+  if (primPath.IsPrimPath() && primPath.GetNameToken() != _tokens->childName) {
+    HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(primPath);
+    if (const HdContainerDataSourceHandle sky = KarmaSky(prim)) {
+      /* Over the prim's own light container, if any. */
+      return {HdPrimTypeTokens->domeLight,
+              HdOverlayContainerDataSource::New(
+                  HdRetainedContainerDataSource::New(HdLightSchema::GetSchemaToken(), sky),
+                  prim.dataSource)};
+    }
+    return prim;
+  }
+  if (primPath.IsPrimPath()) {
     const HdSceneIndexPrim parent = _GetInputSceneIndex()->GetPrim(primPath.GetParentPath());
     if (const HdContainerDataSourceHandle light = GetGeometryLight(parent)) {
       const HdContainerDataSourceHandle collections =
@@ -143,9 +258,28 @@ SdfPathVector HdCyclesGeometryLightSceneIndex::GetChildPrimPaths(const SdfPath &
 void HdCyclesGeometryLightSceneIndex::_PrimsAdded(
     const HdSceneIndexBase & /*sender*/, const HdSceneIndexObserver::AddedPrimEntries &entries)
 {
+  static const bool debugSky = TfGetenvBool("HD_CYCLES_DEBUG_SKY", false);
   HdSceneIndexObserver::AddedPrimEntries lights;
   HdSceneIndexObserver::RemovedPrimEntries removed;
-  for (const HdSceneIndexObserver::AddedPrimEntry &entry : entries) {
+  std::vector<size_t> skies;
+  for (size_t i = 0; i < entries.size(); ++i) {
+    const HdSceneIndexObserver::AddedPrimEntry &entry = entries[i];
+    if (entry.primType == HdPrimTypeTokens->light ||
+        entry.primType == _tokens->karmaSkyAtmosphere ||
+        (debugSky && entry.primType == HdPrimTypeTokens->domeLight))
+    {
+      const HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(entry.primPath);
+      const bool sky = KarmaSky(prim) != nullptr;
+      if (sky) {
+        skies.push_back(i);
+      }
+      if (debugSky) {
+        PrintSkyForm(entry.primPath, prim, sky);
+      }
+    }
+    if (skies.empty() || skies.back() != i) {
+      _skies.erase(entry.primPath);
+    }
     if (HdPrimTypeIsGprim(entry.primType) &&
         GetGeometryLight(_GetInputSceneIndex()->GetPrim(entry.primPath)))
     {
@@ -157,11 +291,15 @@ void HdCyclesGeometryLightSceneIndex::_PrimsAdded(
       removed.emplace_back(entry.primPath.AppendChild(_tokens->childName));
     }
   }
-  if (lights.empty()) {
+  if (lights.empty() && skies.empty()) {
     _SendPrimsAdded(entries);
   }
   else {
     HdSceneIndexObserver::AddedPrimEntries added = entries;
+    for (const size_t i : skies) {
+      added[i].primType = HdPrimTypeTokens->domeLight;
+      _skies.insert(added[i].primPath);
+    }
     added.insert(added.end(), lights.begin(), lights.end());
     _SendPrimsAdded(added);
   }
@@ -175,10 +313,12 @@ void HdCyclesGeometryLightSceneIndex::_PrimsRemoved(
 {
   /* Removing a prim removes its subtree, the child lights too. */
   for (const HdSceneIndexObserver::RemovedPrimEntry &entry : entries) {
-    for (auto it = _lights.lower_bound(entry.primPath);
-         it != _lights.end() && it->HasPrefix(entry.primPath);)
-    {
-      it = _lights.erase(it);
+    for (SdfPathSet *paths : {&_lights, &_skies}) {
+      for (auto it = paths->lower_bound(entry.primPath);
+           it != paths->end() && it->HasPrefix(entry.primPath);)
+      {
+        it = paths->erase(it);
+      }
     }
   }
   _SendPrimsRemoved(entries);
@@ -189,10 +329,17 @@ void HdCyclesGeometryLightSceneIndex::_PrimsDirtied(
 {
   static const HdDataSourceLocatorSet childLocators = {HdLightSchema::GetDefaultLocator(),
                                                        HdCollectionsSchema::GetDefaultLocator()};
+  /* The parameters of a Karma sky are in its light container here. */
+  static const HdDataSourceLocatorSet skyLocators = {HdMaterialSchema::GetDefaultLocator(),
+                                                     HdPrimvarsSchema::GetDefaultLocator()};
+  static const HdDataSourceLocatorSet lightLocator = {HdLightSchema::GetDefaultLocator()};
   HdSceneIndexObserver::DirtiedPrimEntries lights;
   for (const HdSceneIndexObserver::DirtiedPrimEntry &entry : entries) {
     if (entry.dirtyLocators.Intersects(childLocators) && _lights.count(entry.primPath)) {
       lights.emplace_back(entry.primPath.AppendChild(_tokens->childName), childLocators);
+    }
+    if (entry.dirtyLocators.Intersects(skyLocators) && _skies.count(entry.primPath)) {
+      lights.emplace_back(entry.primPath, lightLocator);
     }
   }
   if (lights.empty()) {

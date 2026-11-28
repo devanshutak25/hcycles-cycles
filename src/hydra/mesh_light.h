@@ -35,7 +35,10 @@ TF_DECLARE_REF_PTRS(HdCyclesGeometryLightSceneIndex);
  * Hydra as gprims with a "light" data source. HdsiLightLinkingSceneIndex computes light links
  * only for prims of a light type, so this adds a child prim of type "light" with the light and
  * collections of the gprim under each one; its light link and shadow link categories are read
- * by the gprim (HdCyclesGeometryLight). The render delegate has no Sprim of that type. */
+ * by the gprim (HdCyclesGeometryLight). The render delegate has no Sprim of that type.
+ * It also turns Karma's Physical Sky (a generic light with a KMAskyDomeLight shader, a
+ * karmaSkyAtmosphere prim) into a dome light with the sky's parameters in its light container
+ * (HdCyclesLight::ReadSky), so the sky is a dome to everything after it. */
 class HdCyclesGeometryLightSceneIndex final : public HdSingleInputFilteringSceneIndexBase {
  public:
   static HdCyclesGeometryLightSceneIndexRefPtr New(const HdSceneIndexBaseRefPtr &inputSceneIndex);
@@ -56,6 +59,8 @@ class HdCyclesGeometryLightSceneIndex final : public HdSingleInputFilteringScene
  private:
   /* Geometry lights with a child prim announced. */
   SdfPathSet _lights;
+  /* Karma skies announced as dome lights. */
+  SdfPathSet _skies;
 };
 
 /* The light of a geometry light: an emission shader replacing its materials, its light links

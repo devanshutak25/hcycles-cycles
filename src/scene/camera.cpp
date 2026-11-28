@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include <algorithm>
+#include <cstring>
 
 #include "scene/camera.h"
 #include "scene/mesh.h"
@@ -71,6 +72,7 @@ NODE_DEFINE(Camera)
   SOCKET_FLOAT(aperturesize, "Aperture Size", 0.0f);
   SOCKET_FLOAT(focaldistance, "Focal Distance", 10.0f);
   SOCKET_FLOAT_ARRAY(dof_motion, "Depth of Field Motion", array<float>());
+  SOCKET_FLOAT_ARRAY(intrinsic_motion, "Projection Intrinsic Motion", array<float>());
   SOCKET_UINT(blades, "Blades", 0);
   SOCKET_FLOAT(bladesrotation, "Blades Rotation", 0.0f);
 
@@ -544,6 +546,39 @@ void Camera::update(Scene *scene)
   kcam->nearclip = nearclip;
   kcam->cliplength = (farclip == FLT_MAX) ? FLT_MAX : farclip - nearclip;
 
+  /* Shutter-sampled projection: near, far, tan(half FOV), orthographic scale and panorama
+   * parameters. Without samples the kernel uses the static projection above. */
+  const float3 intrinsic_origin = transform_point(&rastertoscreen, zero_float3());
+  const float3 intrinsic_dx = transform_direction(&rastertoscreen, make_float3(1, 0, 0));
+  const float3 intrinsic_dy = transform_direction(&rastertoscreen, make_float3(0, 1, 0));
+  const float intrinsic_unit = camera_type == CAMERA_ORTHOGRAPHIC ?
+                                   viewplane.top - viewplane.bottom :
+                                   1.0f;
+  kcam->intrinsic_raster = make_float4(intrinsic_origin.x / intrinsic_unit,
+                                       intrinsic_origin.y / intrinsic_unit,
+                                       intrinsic_dx.x / intrinsic_unit,
+                                       intrinsic_dy.y / intrinsic_unit);
+  kcam->intrinsic.projection = make_float4(
+      nearclip, farclip, tanf(fov * 0.5f), viewplane.top - viewplane.bottom);
+  kcam->intrinsic.fisheye = make_float4(fisheye_fov, fisheye_lens, sensorwidth, sensorheight);
+  kcam->intrinsic.equirectangular_range = kcam->equirectangular_range;
+  kcam->intrinsic.cylindrical_range = kcam->central_cylindrical_range;
+  kcam->intrinsic.polynomial = kcam->fisheye_lens_polynomial_coefficients;
+  kcam->intrinsic.extra = make_float4(fisheye_polynomial_k0, 0.0f, 0.0f, 0.0f);
+  kcam->num_intrinsic_motion_steps = 0;
+  kernel_camera_intrinsic_motion.clear();
+  /* Interpolation needs at least two samples. */
+  if (need_motion != Scene::MOTION_NONE && intrinsic_motion.size() >= 48) {
+    static_assert(sizeof(KernelCameraIntrinsic) == sizeof(float) * 24);
+    assert(intrinsic_motion.size() % 24 == 0);
+    const size_t count = intrinsic_motion.size() / 24;
+    kernel_camera_intrinsic_motion.resize(count);
+    std::memcpy(kernel_camera_intrinsic_motion.data(),
+                intrinsic_motion.data(),
+                count * sizeof(KernelCameraIntrinsic));
+    kcam->num_intrinsic_motion_steps = int(count);
+  }
+
   /* Rolling shutter effect */
   kcam->rolling_shutter_type = rolling_shutter_type;
   kcam->rolling_shutter_duration = rolling_shutter_duration;
@@ -639,6 +674,16 @@ void Camera::device_update(Device * /*device*/, DeviceScene *dscene, Scene *scen
   else {
     dscene->camera_dof_motion.free();
   }
+  if (!kernel_camera_intrinsic_motion.empty()) {
+    KernelCameraIntrinsic *samples = dscene->camera_intrinsic_motion.alloc(
+        kernel_camera_intrinsic_motion.size());
+    std::copy_n(
+        kernel_camera_intrinsic_motion.data(), kernel_camera_intrinsic_motion.size(), samples);
+    dscene->camera_intrinsic_motion.copy_to_device();
+  }
+  else {
+    dscene->camera_intrinsic_motion.free();
+  }
 }
 
 void Camera::device_update_volume(Device * /*device*/, DeviceScene *dscene, Scene *scene)
@@ -652,11 +697,13 @@ void Camera::device_update_volume(Device * /*device*/, DeviceScene *dscene, Scen
   KernelIntegrator *kintegrator = &dscene->data.integrator;
   if (kintegrator->use_volumes) {
     if (camera_type == CAMERA_CUSTOM ||
-        (!kernel_camera_dof_motion.empty() && !kernel_camera_motion.empty())) {
+        (!kernel_camera_dof_motion.empty() && !kernel_camera_motion.empty()) ||
+        !kernel_camera_intrinsic_motion.empty())
+    {
       kernel_camera.is_inside_volume = 1;
-      /* Sampled pupil origins under a rotating camera need a swept bound.
-       * Conservatively initialize the volume stack rather than relying on the
-       * centre-pose near-plane bound in this combined case. */
+      /* Sampled pupil origins under a rotating camera, or a sampled near plane, need a swept
+       * bound. Conservatively initialize the volume stack rather than relying on the
+       * centre-pose near-plane bound in these cases. */
       LOG_INFO << "Conservatively initializing camera volume stack.";
     }
     else {
@@ -698,6 +745,7 @@ void Camera::device_free(Device * /*device*/, DeviceScene *dscene, Scene *scene)
   scene->lookup_tables->remove_table(&shutter_table_offset);
   dscene->camera_motion.free();
   dscene->camera_dof_motion.free();
+  dscene->camera_intrinsic_motion.free();
 }
 
 float3 Camera::transform_full_raster_to_world(const float raster_x, const float raster_y)
@@ -961,7 +1009,8 @@ float Camera::world_to_raster_size(const float3 P)
 #else
       camera_sample_panorama(&kernel_camera,
                              kernel_camera_motion.data(),
-                             nullptr, /* Dicing footprints use requested-frame optics. */
+                             nullptr, /* Dicing footprints use requested-frame DOF. */
+                             nullptr, /* Projection dicing uses the requested frame. */
                              0.5f * make_float2(full_width, full_height),
                              zero_float2(),
                              &ray);
@@ -972,7 +1021,17 @@ float Camera::world_to_raster_size(const float3 P)
     return differential_transfer_compact(ray.dP, ray.D, ray.dD, dist);
   }
 
-  return res;
+  /* Dice for the most zoomed-in projection over the shutter. */
+  float scale = 1.0f;
+  for (const KernelCameraIntrinsic &sample : kernel_camera_intrinsic_motion) {
+    if (camera_type == CAMERA_ORTHOGRAPHIC) {
+      scale = min(scale, sample.projection.w / (viewplane.top - viewplane.bottom));
+    }
+    else if (camera_type == CAMERA_PERSPECTIVE) {
+      scale = min(scale, sample.projection.z / tanf(fov * 0.5f));
+    }
+  }
+  return res * scale;
 }
 
 bool Camera::use_motion() const

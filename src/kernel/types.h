@@ -1226,6 +1226,16 @@ struct LocalIntersection {
  * must match exactly. Structs are padded to ensure 16 byte alignment, and we
  * do not use float3 because its size may not be the same on all devices. */
 
+struct ccl_align(16) KernelCameraIntrinsic {
+  float4 projection; /* Near, far, tan(half FOV), orthographic scale. */
+  float4 fisheye;    /* FOV, lens, fitted sensor width/height. */
+  float4 equirectangular_range;
+  float4 cylindrical_range;
+  float4 polynomial;
+  float4 extra; /* Polynomial bias; remaining components reserved/zero. */
+};
+static_assert_align(KernelCameraIntrinsic, 16);
+
 struct KernelCamera {
   /* type */
   int type;
@@ -1244,6 +1254,14 @@ struct KernelCamera {
 
   int num_dof_motion_steps;
   float aperture_ratio;
+
+  /* Shutter-sampled projection, see KernelCameraIntrinsic. */
+  int num_intrinsic_motion_steps;
+  int pad1;
+  int pad2;
+  int pad3;
+  KernelCameraIntrinsic intrinsic;
+  float4 intrinsic_raster; /* Unit projection-space raster offset and dx/dy. */
 
   /* panorama */
   int panorama_type;

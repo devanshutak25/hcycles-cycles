@@ -303,59 +303,73 @@ ccl_device float2 direction_to_equiangular_cubemap_face(const float3 dir)
 }
 
 ccl_device_inline float3 panorama_to_direction(ccl_constant KernelCamera *cam,
+                                               const KernelCameraIntrinsic intrinsic,
                                                const float u,
                                                float v)
 {
   switch (cam->panorama_type) {
     case PANORAMA_EQUIRECTANGULAR:
-      return equirectangular_range_to_direction(u, v, cam->equirectangular_range);
+      return equirectangular_range_to_direction(u, v, intrinsic.equirectangular_range);
     case PANORAMA_EQUIANGULAR_CUBEMAP_FACE:
       return equiangular_cubemap_face_to_direction(u, v);
     case PANORAMA_MIRRORBALL:
       return mirrorball_to_direction(u, v);
     case PANORAMA_FISHEYE_EQUIDISTANT:
-      return fisheye_equidistant_to_direction(u, v, cam->fisheye_fov);
+      return fisheye_equidistant_to_direction(u, v, intrinsic.fisheye.x);
     case PANORAMA_FISHEYE_LENS_POLYNOMIAL:
       return fisheye_lens_polynomial_to_direction(u,
                                                   v,
-                                                  cam->fisheye_lens_polynomial_bias,
-                                                  cam->fisheye_lens_polynomial_coefficients,
-                                                  cam->fisheye_fov,
-                                                  cam->sensorwidth,
-                                                  cam->sensorheight);
+                                                  intrinsic.extra.x,
+                                                  intrinsic.polynomial,
+                                                  intrinsic.fisheye.x,
+                                                  intrinsic.fisheye.z,
+                                                  intrinsic.fisheye.w);
     case PANORAMA_CENTRAL_CYLINDRICAL:
-      return central_cylindrical_to_direction(u, v, cam->central_cylindrical_range);
+      return central_cylindrical_to_direction(u, v, intrinsic.cylindrical_range);
     case PANORAMA_FISHEYE_EQUISOLID:
     default:
-      return fisheye_equisolid_to_direction(
-          u, v, cam->fisheye_lens, cam->fisheye_fov, cam->sensorwidth, cam->sensorheight);
+      return fisheye_equisolid_to_direction(u,
+                                            v,
+                                            intrinsic.fisheye.y,
+                                            intrinsic.fisheye.x,
+                                            intrinsic.fisheye.z,
+                                            intrinsic.fisheye.w);
   }
 }
 
-ccl_device_inline float2 direction_to_panorama(ccl_constant KernelCamera *cam, const float3 dir)
+
+ccl_device_inline float2 direction_to_panorama(ccl_constant KernelCamera *cam,
+                                               const KernelCameraIntrinsic intrinsic,
+                                               const float3 dir)
 {
   switch (cam->panorama_type) {
     case PANORAMA_EQUIRECTANGULAR:
-      return direction_to_equirectangular_range(dir, cam->equirectangular_range);
+      return direction_to_equirectangular_range(dir, intrinsic.equirectangular_range);
     case PANORAMA_EQUIANGULAR_CUBEMAP_FACE:
       return direction_to_equiangular_cubemap_face(dir);
     case PANORAMA_MIRRORBALL:
       return direction_to_mirrorball(dir);
     case PANORAMA_FISHEYE_EQUIDISTANT:
-      return direction_to_fisheye_equidistant(dir, cam->fisheye_fov);
+      return direction_to_fisheye_equidistant(dir, intrinsic.fisheye.x);
     case PANORAMA_FISHEYE_LENS_POLYNOMIAL:
       return direction_to_fisheye_lens_polynomial(dir,
-                                                  cam->fisheye_lens_polynomial_bias,
-                                                  cam->fisheye_lens_polynomial_coefficients,
-                                                  cam->sensorwidth,
-                                                  cam->sensorheight);
+                                                  intrinsic.extra.x,
+                                                  intrinsic.polynomial,
+                                                  intrinsic.fisheye.z,
+                                                  intrinsic.fisheye.w);
     case PANORAMA_CENTRAL_CYLINDRICAL:
-      return direction_to_central_cylindrical(dir, cam->central_cylindrical_range);
+      return direction_to_central_cylindrical(dir, intrinsic.cylindrical_range);
     case PANORAMA_FISHEYE_EQUISOLID:
     default:
       return direction_to_fisheye_equisolid(
-          dir, cam->fisheye_lens, cam->sensorwidth, cam->sensorheight);
+          dir, intrinsic.fisheye.y, intrinsic.fisheye.z, intrinsic.fisheye.w);
   }
+}
+
+/* Panorama parameters of the requested frame. */
+ccl_device_inline float2 direction_to_panorama(ccl_constant KernelCamera *cam, const float3 dir)
+{
+  return direction_to_panorama(cam, cam->intrinsic, dir);
 }
 
 ccl_device_inline void spherical_stereo_transform(ccl_constant KernelCamera *cam,

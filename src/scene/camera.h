@@ -80,6 +80,9 @@ class Camera : public Node {
   NODE_SOCKET_API(float, aperturesize)
   /* Complete chronological samples: aperture, focus, rotation, ratio. */
   NODE_SOCKET_API_ARRAY(array<float>, dof_motion)
+  /* Complete chronological samples of KernelCameraIntrinsic (24 floats each), evenly spaced
+   * over the shutter (motion blur) or the previous to the next frame (motion pass). */
+  NODE_SOCKET_API_ARRAY(array<float>, intrinsic_motion)
   NODE_SOCKET_API(uint, blades)
   NODE_SOCKET_API(float, bladesrotation)
 
@@ -210,6 +213,7 @@ class Camera : public Node {
   KernelCamera kernel_camera;
   array<DecomposedTransform> kernel_camera_motion;
   array<float4> kernel_camera_dof_motion;
+  array<KernelCameraIntrinsic> kernel_camera_intrinsic_motion;
 
   /* Custom camera script. */
   std::string script_name;

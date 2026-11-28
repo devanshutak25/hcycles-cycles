@@ -17,6 +17,62 @@
 
 CCL_NAMESPACE_BEGIN
 
+/* Projection at a shutter time, interpolated from the shutter samples. A negative time, or no
+ * samples, gives the projection of the requested frame. */
+ccl_device_inline KernelCameraIntrinsic camera_intrinsic_at(ccl_constant KernelCamera *cam,
+                                                           const ccl_global KernelCameraIntrinsic *motion,
+                                                           const float time)
+{
+  if (time < 0.0f || !cam->num_intrinsic_motion_steps || motion == nullptr) {
+    return cam->intrinsic;
+  }
+  const float position = saturatef(time) * float(cam->num_intrinsic_motion_steps - 1);
+  const int index = min(int(position), cam->num_intrinsic_motion_steps - 2);
+  const float t = position - float(index);
+  const ccl_global KernelCameraIntrinsic *a = &motion[index];
+  const ccl_global KernelCameraIntrinsic *b = &motion[index + 1];
+  KernelCameraIntrinsic result;
+  result.projection = a->projection * (1.0f - t) + b->projection * t;
+  result.fisheye = a->fisheye * (1.0f - t) + b->fisheye * t;
+  result.equirectangular_range = a->equirectangular_range * (1.0f - t) +
+                                 b->equirectangular_range * t;
+  result.cylindrical_range = a->cylindrical_range * (1.0f - t) + b->cylindrical_range * t;
+  result.polynomial = a->polynomial * (1.0f - t) + b->polynomial * t;
+  result.extra = a->extra * (1.0f - t) + b->extra * t;
+  return result;
+}
+
+/* Raster to camera space for a sampled perspective or orthographic projection. */
+ccl_device_inline float3 camera_intrinsic_raster(ccl_constant KernelCamera *cam,
+                                                 const KernelCameraIntrinsic intrinsic,
+                                                 const float2 raster)
+{
+  const bool perspective = cam->type == CAMERA_PERSPECTIVE;
+  const float scale = perspective ? intrinsic.projection.z : intrinsic.projection.w;
+  return make_float3((cam->intrinsic_raster.x + raster.x * cam->intrinsic_raster.z) * scale,
+                     (cam->intrinsic_raster.y + raster.y * cam->intrinsic_raster.w) * scale,
+                     perspective ? 1.0f : 0.0f);
+}
+
+/* Camera space to NDC for a sampled perspective or orthographic projection. */
+ccl_device_inline float3 camera_intrinsic_project(ccl_constant KernelCamera *cam,
+                                                  const KernelCameraIntrinsic intrinsic,
+                                                  const float3 point)
+{
+  const bool perspective = cam->type == CAMERA_PERSPECTIVE;
+  /* Match transform_perspective at a shutter endpoint on the lens plane. */
+  if (perspective && point.z == 0.0f) {
+    return zero_float3();
+  }
+  const float scale = perspective ? intrinsic.projection.z : intrinsic.projection.w;
+  const float inverse_z = perspective ? 1.0f / point.z : 1.0f;
+  return make_float3(((point.x * inverse_z / scale) - cam->intrinsic_raster.x) /
+                         (cam->intrinsic_raster.z * cam->width),
+                     ((point.y * inverse_z / scale) - cam->intrinsic_raster.y) /
+                         (cam->intrinsic_raster.w * cam->height),
+                     0.0f);
+}
+
 /* Perspective Camera */
 
 ccl_device_inline float4 camera_sample_dof(ccl_constant KernelCamera *cam,
@@ -73,7 +129,17 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
   const float3 raster = make_float3(raster_xy);
   float3 Pcamera = transform_perspective(&rastertocamera, raster);
 
-  if (kernel_data.cam.have_perspective_motion) {
+  /* Shutter-sampled projection (zoom), only with motion blur. */
+  const bool sampled_intrinsic = kernel_data.cam.num_intrinsic_motion_steps &&
+                                 kernel_data.cam.shuttertime != -1.0f;
+  const KernelCameraIntrinsic intrinsic = camera_intrinsic_at(
+      &kernel_data.cam,
+      kernel_data_array(camera_intrinsic_motion),
+      sampled_intrinsic ? ray->time : -1.0f);
+  if (sampled_intrinsic) {
+    Pcamera = camera_intrinsic_raster(&kernel_data.cam, intrinsic, raster_xy);
+  }
+  if (!sampled_intrinsic && kernel_data.cam.have_perspective_motion) {
     /* TODO(sergey): Currently we interpolate projected coordinate which
      * gives nice looking result and which is simple, but is in fact a bit
      * different comparing to constructing projective matrix from an
@@ -138,8 +204,18 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
     /* TODO: can this be optimized to give compact differentials directly? */
     ray->dP = differential_zero_compact();
     differential3 dD;
-    dD.dx = normalize(Dcenter + make_float3(kernel_data.cam.dx)) - Dcenter_normalized;
-    dD.dy = normalize(Dcenter + make_float3(kernel_data.cam.dy)) - Dcenter_normalized;
+    if (sampled_intrinsic) {
+      const float3 Dx = camera_intrinsic_raster(
+          &kernel_data.cam, intrinsic, raster_xy + make_float2(1.0f, 0.0f));
+      const float3 Dy = camera_intrinsic_raster(
+          &kernel_data.cam, intrinsic, raster_xy + make_float2(0.0f, 1.0f));
+      dD.dx = normalize(transform_direction(&cameratoworld, Dx)) - Dcenter_normalized;
+      dD.dy = normalize(transform_direction(&cameratoworld, Dy)) - Dcenter_normalized;
+    }
+    else {
+      dD.dx = normalize(Dcenter + make_float3(kernel_data.cam.dx)) - Dcenter_normalized;
+      dD.dy = normalize(Dcenter + make_float3(kernel_data.cam.dy)) - Dcenter_normalized;
+    }
     ray->dD = differential_make_compact(dD) * kernel_data.cam.differential_scale;
 #endif
   }
@@ -188,11 +264,11 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
 
   /* clipping */
   const float z_inv = 1.0f / normalize(Pcamera).z;
-  const float nearclip = kernel_data.cam.nearclip * z_inv;
+  const float nearclip = intrinsic.projection.x * z_inv;
   ray->P += nearclip * ray->D;
   ray->dP += nearclip * ray->dD;
   ray->tmin = 0.0f;
-  ray->tmax = kernel_data.cam.cliplength * z_inv;
+  ray->tmax = (intrinsic.projection.y - intrinsic.projection.x) * z_inv;
 
   return one_spectrum();
 }
@@ -205,7 +281,16 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
 {
   /* create ray form raster position */
   const ProjectionTransform rastertocamera = kernel_data.cam.rastertocamera;
-  const float3 Pcamera = transform_perspective(&rastertocamera, make_float3(raster_xy));
+  /* Shutter-sampled projection (orthographic scale), only with motion blur. */
+  const bool sampled_intrinsic = kernel_data.cam.num_intrinsic_motion_steps &&
+                                 kernel_data.cam.shuttertime != -1.0f;
+  const KernelCameraIntrinsic intrinsic = camera_intrinsic_at(
+      &kernel_data.cam,
+      kernel_data_array(camera_intrinsic_motion),
+      sampled_intrinsic ? ray->time : -1.0f);
+  const float3 Pcamera = sampled_intrinsic ?
+                             camera_intrinsic_raster(&kernel_data.cam, intrinsic, raster_xy) :
+                             transform_perspective(&rastertocamera, make_float3(raster_xy));
 
   float3 P;
   float3 D = make_float3(0.0f, 0.0f, 1.0f);
@@ -227,10 +312,10 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
     D = camera_dof_normalize(focus_direction);
     /* Compute position the ray will be if it traveled until it intersected the near clip plane.
      * This allows for correct DOF while allowing near clipping. */
-    P = Pcamera + lens_uvw + focus_direction * kernel_data.cam.nearclip;
+    P = Pcamera + lens_uvw + focus_direction * intrinsic.projection.x;
   }
   else {
-    P = Pcamera + make_float3(0.0f, 0.0f, kernel_data.cam.nearclip);
+    P = Pcamera + make_float3(0.0f, 0.0f, intrinsic.projection.x);
   }
   /* transform ray from camera to world */
   Transform cameratoworld = kernel_data.cam.cameratoworld;
@@ -248,8 +333,12 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
 #ifdef __RAY_DIFFERENTIALS__
   /* ray differential */
   differential3 dP;
-  dP.dx = make_float3(kernel_data.cam.dx);
-  dP.dy = make_float3(kernel_data.cam.dy);
+  const float intrinsic_scale = sampled_intrinsic ?
+                                    intrinsic.projection.w /
+                                        kernel_data.cam.intrinsic.projection.w :
+                                    1.0f;
+  dP.dx = make_float3(kernel_data.cam.dx) * intrinsic_scale;
+  dP.dy = make_float3(kernel_data.cam.dy) * intrinsic_scale;
 
   ray->dP = differential_make_compact(dP) * kernel_data.cam.differential_scale;
   ray->dD = differential_zero_compact();
@@ -257,7 +346,7 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
 
   /* clipping */
   ray->tmin = 0.0f;
-  ray->tmax = kernel_data.cam.cliplength;
+  ray->tmax = intrinsic.projection.y - intrinsic.projection.x;
 
   return one_spectrum();
 }
@@ -410,23 +499,31 @@ ccl_device_inline Spectrum camera_sample_custom(KernelGlobals kg,
 
 ccl_device_inline float3 camera_panorama_direction(ccl_constant KernelCamera *cam,
                                                    const float x,
-                                                   const float y)
+                                                   const float y,
+                                                   const KernelCameraIntrinsic intrinsic)
 {
   const ProjectionTransform rastertocamera = cam->rastertocamera;
   const float3 Pcamera = transform_perspective(&rastertocamera, make_float3(x, y, 0.0f));
-  return panorama_to_direction(cam, Pcamera.x, Pcamera.y);
+  return panorama_to_direction(cam, intrinsic, Pcamera.x, Pcamera.y);
 }
 
 ccl_device_inline Spectrum camera_sample_panorama(ccl_constant KernelCamera *cam,
                                                   const ccl_global DecomposedTransform *cam_motion,
                                                   const ccl_global float4 *dof_motion,
+                                                  const ccl_global KernelCameraIntrinsic
+                                                      *intrinsic_motion,
                                                   const float2 raster,
                                                   const float2 rand_lens,
                                                   ccl_private Ray *ray)
 {
   /* Create ray from raster position. */
   float3 P = zero_float3();
-  float3 D = camera_panorama_direction(cam, raster.x, raster.y);
+  /* Shutter-sampled panorama parameters, only with motion blur. */
+  const bool sampled_intrinsic = cam->num_intrinsic_motion_steps && intrinsic_motion != nullptr &&
+                                 cam->shuttertime != -1.0f;
+  const KernelCameraIntrinsic intrinsic = camera_intrinsic_at(
+      cam, intrinsic_motion, sampled_intrinsic ? ray->time : -1.0f);
+  float3 D = camera_panorama_direction(cam, raster.x, raster.y, intrinsic);
 
 #ifdef __RAY_DIFFERENTIALS__
   /* Ray differentials, computed from scratch using the raster coordinates
@@ -434,8 +531,8 @@ ccl_device_inline Spectrum camera_sample_panorama(ccl_constant KernelCamera *cam
    * ray origin and direction for the center and two neighboring pixels
    * and simply take their differences. */
   float3 Dcenter = D;
-  float3 Dx = camera_panorama_direction(cam, raster.x + 1.0f, raster.y);
-  float3 Dy = camera_panorama_direction(cam, raster.x, raster.y + 1.0f);
+  float3 Dx = camera_panorama_direction(cam, raster.x + 1.0f, raster.y, intrinsic);
+  float3 Dy = camera_panorama_direction(cam, raster.x, raster.y + 1.0f, intrinsic);
 #endif
 
   /* Here, zero indicates failed sampling, e.g. when the raster position is outside
@@ -484,6 +581,13 @@ ccl_device_inline Spectrum camera_sample_panorama(ccl_constant KernelCamera *cam
 #endif
                        ray);
 
+  if (sampled_intrinsic) {
+    /* camera_sample_to_ray clipped with the requested-frame planes. */
+    const float clip_delta = intrinsic.projection.x - cam->nearclip;
+    ray->P += clip_delta * ray->D;
+    ray->dP += clip_delta * ray->dD;
+    ray->tmax = intrinsic.projection.y - intrinsic.projection.x;
+  }
   return one_spectrum();
 }
 
@@ -561,7 +665,11 @@ ccl_device_inline Spectrum camera_sample(KernelGlobals kg,
   if (kernel_data.cam.type == CAMERA_PANORAMA) {
     const ccl_global DecomposedTransform *cam_motion = kernel_data_array(camera_motion);
     return camera_sample_panorama(&kernel_data.cam, cam_motion,
-                                   kernel_data_array(camera_dof_motion), raster, lens_uv, ray);
+                                  kernel_data_array(camera_dof_motion),
+                                  kernel_data_array(camera_intrinsic_motion),
+                                  raster,
+                                  lens_uv,
+                                  ray);
   }
   if (kernel_data.cam.type == CAMERA_CUSTOM) {
     const ccl_global DecomposedTransform *cam_motion = kernel_data_array(camera_motion);
@@ -619,6 +727,22 @@ ccl_device_inline float3 camera_world_to_ndc(KernelGlobals kg,
                                              ccl_private ShaderData *sd,
                                              float3 P)
 {
+  /* Shutter-sampled projection at the shading time, only with motion blur. */
+  const bool sampled_intrinsic = kernel_data.cam.num_intrinsic_motion_steps &&
+                                 kernel_data.cam.shuttertime != -1.0f;
+  const KernelCameraIntrinsic intrinsic = camera_intrinsic_at(
+      &kernel_data.cam,
+      kernel_data_array(camera_intrinsic_motion),
+      sampled_intrinsic ? sd->time : -1.0f);
+  if (sampled_intrinsic &&
+      (kernel_data.cam.type == CAMERA_PERSPECTIVE || kernel_data.cam.type == CAMERA_ORTHOGRAPHIC))
+  {
+    if (sd->object == PRIM_NONE && kernel_data.cam.type == CAMERA_PERSPECTIVE) {
+      P += camera_position(kg);
+    }
+    const Transform tfm = kernel_data.cam.worldtocamera;
+    return camera_intrinsic_project(&kernel_data.cam, intrinsic, transform_point(&tfm, P));
+  }
   if (kernel_data.cam.type == CAMERA_PERSPECTIVE || kernel_data.cam.type == CAMERA_ORTHOGRAPHIC) {
     /* perspective / ortho */
     if (sd->object == PRIM_NONE && kernel_data.cam.type == CAMERA_PERSPECTIVE) {
@@ -639,7 +763,7 @@ ccl_device_inline float3 camera_world_to_ndc(KernelGlobals kg,
   }
 
   if (kernel_data.cam.type == CAMERA_PANORAMA) {
-    return make_float3(direction_to_panorama(&kernel_data.cam, P));
+    return make_float3(direction_to_panorama(&kernel_data.cam, intrinsic, P));
   }
   /* TODO: Fall back to camera coordinates until we have inverse mappings for custom cameras. */
   return P;
@@ -648,20 +772,33 @@ ccl_device_inline float3 camera_world_to_ndc(KernelGlobals kg,
 /* Panoramic longitude repeats every full turn, including partial or offset
  * longitude windows. Motion follows the shortest angular displacement across
  * the seam, rather than a jump by the complete image period. */
-ccl_device_inline float panorama_motion_wrap(ccl_constant KernelCamera *cam, const float delta)
+ccl_device_inline float panorama_motion_wrap(ccl_constant KernelCamera *cam,
+                                             const KernelCameraIntrinsic intrinsic,
+                                             const float delta)
 {
   float span;
   if (cam->panorama_type == PANORAMA_EQUIRECTANGULAR) {
-    span = fabsf(cam->equirectangular_range.x);
+    span = fabsf(intrinsic.equirectangular_range.x);
   }
   else if (cam->panorama_type == PANORAMA_CENTRAL_CYLINDRICAL) {
-    span = fabsf(cam->central_cylindrical_range.y - cam->central_cylindrical_range.x);
+    span = fabsf(intrinsic.cylindrical_range.y - intrinsic.cylindrical_range.x);
   }
   else {
     return delta;
   }
   const float period = cam->width * (M_2PI_F / span);
   return isfinite_safe(period) && period > 0.0f ? delta - roundf(delta / period) * period : delta;
+}
+
+/* Camera space to raster for sampled projections, used by the motion pass. */
+ccl_device_inline float3 camera_intrinsic_to_raster(ccl_constant KernelCamera *cam,
+                                                    const KernelCameraIntrinsic intrinsic,
+                                                    const float3 Pcamera)
+{
+  const float3 P = (cam->type == CAMERA_PANORAMA) ?
+                       make_float3(direction_to_panorama(cam, intrinsic, normalize(Pcamera))) :
+                       camera_intrinsic_project(cam, intrinsic, Pcamera);
+  return make_float3(P.x * cam->width, P.y * cam->height, 0.0f);
 }
 
 /* Motion vector for motion pass */
@@ -673,10 +810,25 @@ ccl_device_forceinline float4 camera_motion_vector(KernelGlobals kg,
 {
   Transform tfm;
 
-  /* camera motion, for perspective/orthographic motion.pre/post will be a
-   * world-to-raster matrix, for panorama it's world-to-camera, for custom
-   * we fall back to the world position until we have inverse mapping for it */
-  if (kernel_data.cam.type == CAMERA_CUSTOM) {
+  /* Full intrinsic samples use world-to-camera endpoint transforms followed
+   * by their own projection. The static/legacy perspective path below retains
+   * precomputed world-to-raster matrices; custom inverse mapping is unchanged. */
+  const KernelCameraIntrinsic pre_intrinsic = camera_intrinsic_at(
+      &kernel_data.cam, kernel_data_array(camera_intrinsic_motion), 0.0f);
+  const KernelCameraIntrinsic post_intrinsic = camera_intrinsic_at(
+      &kernel_data.cam, kernel_data_array(camera_intrinsic_motion), 1.0f);
+  if (kernel_data.cam.num_intrinsic_motion_steps && kernel_data.cam.type != CAMERA_CUSTOM) {
+    tfm = kernel_data.cam.worldtocamera;
+    motion_center = camera_intrinsic_to_raster(
+        &kernel_data.cam, kernel_data.cam.intrinsic, transform_point(&tfm, motion_center));
+    tfm = kernel_data.cam.motion_pass_pre;
+    motion_pre = camera_intrinsic_to_raster(
+        &kernel_data.cam, pre_intrinsic, transform_point(&tfm, motion_pre));
+    tfm = kernel_data.cam.motion_pass_post;
+    motion_post = camera_intrinsic_to_raster(
+        &kernel_data.cam, post_intrinsic, transform_point(&tfm, motion_post));
+  }
+  else if (kernel_data.cam.type == CAMERA_CUSTOM) {
     /* TODO: Custom cameras don't have inverse mappings yet, so we fall back to
      * camera-space vectors here for now. */
     tfm = kernel_data.cam.worldtocamera;
@@ -723,8 +875,8 @@ ccl_device_forceinline float4 camera_motion_vector(KernelGlobals kg,
   motion_pre = motion_pre - motion_center;
   motion_post = motion_center - motion_post;
   if (kernel_data.cam.type == CAMERA_PANORAMA) {
-    motion_pre.x = panorama_motion_wrap(&kernel_data.cam, motion_pre.x);
-    motion_post.x = panorama_motion_wrap(&kernel_data.cam, motion_post.x);
+    motion_pre.x = panorama_motion_wrap(&kernel_data.cam, pre_intrinsic, motion_pre.x);
+    motion_post.x = panorama_motion_wrap(&kernel_data.cam, post_intrinsic, motion_post.x);
   }
 
   return make_float4(motion_pre.x, motion_pre.y, motion_post.x, motion_post.y);
@@ -742,7 +894,22 @@ ccl_device_forceinline float4 camera_motion_vector_direction(KernelGlobals kg,
   /* Camera motion, for perspective/orthographic motion.pre/post will be a
    * world-to-raster matrix, for panorama it's world-to-camera, for custom
    * we fall back to the world position until we have inverse mapping for it */
-  if (kernel_data.cam.type == CAMERA_CUSTOM) {
+  const KernelCameraIntrinsic pre_intrinsic = camera_intrinsic_at(
+      &kernel_data.cam, kernel_data_array(camera_intrinsic_motion), 0.0f);
+  const KernelCameraIntrinsic post_intrinsic = camera_intrinsic_at(
+      &kernel_data.cam, kernel_data_array(camera_intrinsic_motion), 1.0f);
+  if (kernel_data.cam.num_intrinsic_motion_steps && kernel_data.cam.type != CAMERA_CUSTOM) {
+    tfm = kernel_data.cam.worldtocamera;
+    motion_center = camera_intrinsic_to_raster(
+        &kernel_data.cam, kernel_data.cam.intrinsic, transform_direction(&tfm, D));
+    tfm = kernel_data.cam.motion_pass_pre;
+    motion_pre = camera_intrinsic_to_raster(
+        &kernel_data.cam, pre_intrinsic, transform_direction(&tfm, D));
+    tfm = kernel_data.cam.motion_pass_post;
+    motion_post = camera_intrinsic_to_raster(
+        &kernel_data.cam, post_intrinsic, transform_direction(&tfm, D));
+  }
+  else if (kernel_data.cam.type == CAMERA_CUSTOM) {
     /* TODO: Custom cameras don't have inverse mappings yet, so we fall back to
      * camera-space vectors here for now. */
     tfm = kernel_data.cam.worldtocamera;
@@ -807,8 +974,8 @@ ccl_device_forceinline float4 camera_motion_vector_direction(KernelGlobals kg,
   motion_pre = motion_pre - motion_center;
   motion_post = motion_center - motion_post;
   if (kernel_data.cam.type == CAMERA_PANORAMA) {
-    motion_pre.x = panorama_motion_wrap(&kernel_data.cam, motion_pre.x);
-    motion_post.x = panorama_motion_wrap(&kernel_data.cam, motion_post.x);
+    motion_pre.x = panorama_motion_wrap(&kernel_data.cam, pre_intrinsic, motion_pre.x);
+    motion_post.x = panorama_motion_wrap(&kernel_data.cam, post_intrinsic, motion_post.x);
   }
 
   return make_float4(motion_pre.x, motion_pre.y, motion_post.x, motion_post.y);

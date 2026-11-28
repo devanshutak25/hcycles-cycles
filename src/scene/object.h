@@ -188,7 +188,9 @@ class ObjectManager {
 
   void device_free(Device *device, DeviceScene *dscene, bool force_free);
 
-  void tag_update(Scene *scene, const uint32_t flag);
+  /* notify_geometry false: the change concerns light objects only, which are not in any
+   * acceleration structure, so the geometry manager is not tagged. */
+  void tag_update(Scene *scene, const uint32_t flag, const bool notify_geometry = true);
 
   bool need_update() const;
 

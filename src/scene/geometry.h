@@ -279,6 +279,12 @@ class GeometryManager {
   /* Updates */
   void tag_update(Scene *scene, const uint32_t flag);
 
+  /* Whether the attribute tables and map of the last completed attribute update are current. */
+  bool attribute_tables_valid() const
+  {
+    return attribute_layout_valid;
+  }
+
   bool need_update() const;
 
   /* Statistics */

@@ -31,6 +31,8 @@
 
 #include "kernel/geom/attribute.h"
 
+#include <cstdlib>
+
 CCL_NAMESPACE_BEGIN
 
 /* Global state of object transform update. */
@@ -264,7 +266,14 @@ void Object::tag_update(Scene *scene)
   }
 
   scene->camera->need_flags_update = true;
-  scene->object_manager->tag_update(scene, flag);
+  /* Light objects are not traceable (see is_traceable) and their geometry has no bounds, so a
+   * change of a light object needs no acceleration structure, bounds or attribute update: only
+   * the object table and the light manager. CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE tags the
+   * geometry manager as before, as a reference. */
+  static const bool light_geometry_update = getenv("CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE") !=
+                                            nullptr;
+  const bool light_only = geometry && geometry->is_light() && !light_geometry_update;
+  scene->object_manager->tag_update(scene, flag, !light_only);
 }
 
 bool Object::use_motion() const
@@ -1006,6 +1015,18 @@ void ObjectManager::device_update(Device *device,
   for (Object *object : scene->objects) {
     object->clear_modified();
   }
+
+  /* The object table was written again above, which resets the attribute offsets of the objects.
+   * They are restored by the geometry manager's attribute update; when only light objects
+   * changed it does not run, so restore them here from the current attribute map. */
+  if (!scene->geometry_manager->need_update()) {
+    if (scene->geometry_manager->attribute_tables_valid()) {
+      device_update_geom_offsets(device, dscene, scene);
+    }
+    else {
+      scene->geometry_manager->tag_update(scene, GeometryManager::OBJECT_MANAGER);
+    }
+  }
 }
 
 void ObjectManager::device_update_flags(Device * /*unused*/,
@@ -1361,12 +1382,12 @@ void ObjectManager::apply_static_transforms(DeviceScene *dscene, Scene *scene, P
   }
 }
 
-void ObjectManager::tag_update(Scene *scene, const uint32_t flag)
+void ObjectManager::tag_update(Scene *scene, const uint32_t flag, const bool notify_geometry)
 {
   update_flags |= flag;
 
   /* avoid infinite loops if the geometry manager tagged us for an update */
-  if ((flag & GEOMETRY_MANAGER) == 0) {
+  if ((flag & GEOMETRY_MANAGER) == 0 && notify_geometry) {
     uint32_t geometry_flag = GeometryManager::OBJECT_MANAGER;
 
     /* Also notify in case added or removed objects were instances, as no Geometry might have been

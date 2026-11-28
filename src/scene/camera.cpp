@@ -70,6 +70,7 @@ NODE_DEFINE(Camera)
 
   SOCKET_FLOAT(aperturesize, "Aperture Size", 0.0f);
   SOCKET_FLOAT(focaldistance, "Focal Distance", 10.0f);
+  SOCKET_FLOAT_ARRAY(dof_motion, "Depth of Field Motion", array<float>());
   SOCKET_UINT(blades, "Blades", 0);
   SOCKET_FLOAT(bladesrotation, "Blades Rotation", 0.0f);
 
@@ -456,6 +457,21 @@ void Camera::update(Scene *scene)
   kcam->focaldistance = max(focaldistance, 1e-5f);
   kcam->blades = (blades < 3) ? 0.0f : blades;
   kcam->bladesrotation = bladesrotation;
+  kcam->num_dof_motion_steps = 0;
+  kernel_camera_dof_motion.clear();
+  /* Interpolation needs at least two samples. */
+  if (need_motion == Scene::MOTION_BLUR && dof_motion.size() >= 8) {
+    assert(dof_motion.size() % 4 == 0);
+    const size_t count = dof_motion.size() / 4;
+    kernel_camera_dof_motion.resize(count);
+    for (size_t i = 0; i < count; ++i) {
+      kernel_camera_dof_motion[i] = make_float4(dof_motion[i * 4],
+                                               max(dof_motion[i * 4 + 1], 1e-5f),
+                                               dof_motion[i * 4 + 2],
+                                               dof_motion[i * 4 + 3]);
+    }
+    kcam->num_dof_motion_steps = int(count);
+  }
 
   /* motion blur */
   kcam->shuttertime = (need_motion == Scene::MOTION_BLUR) ? shuttertime : -1.0f;
@@ -467,6 +483,7 @@ void Camera::update(Scene *scene)
 
   /* anamorphic lens bokeh */
   kcam->inv_aperture_ratio = 1.0f / aperture_ratio;
+  kcam->aperture_ratio = aperture_ratio;
 
   /* panorama */
   kcam->panorama_type = panorama_type;
@@ -614,6 +631,14 @@ void Camera::device_update(Device * /*device*/, DeviceScene *dscene, Scene *scen
   else {
     dscene->camera_motion.free();
   }
+  if (!kernel_camera_dof_motion.empty()) {
+    float4 *samples = dscene->camera_dof_motion.alloc(kernel_camera_dof_motion.size());
+    std::copy_n(kernel_camera_dof_motion.data(), kernel_camera_dof_motion.size(), samples);
+    dscene->camera_dof_motion.copy_to_device();
+  }
+  else {
+    dscene->camera_dof_motion.free();
+  }
 }
 
 void Camera::device_update_volume(Device * /*device*/, DeviceScene *dscene, Scene *scene)
@@ -626,9 +651,13 @@ void Camera::device_update_volume(Device * /*device*/, DeviceScene *dscene, Scen
 
   KernelIntegrator *kintegrator = &dscene->data.integrator;
   if (kintegrator->use_volumes) {
-    if (camera_type == CAMERA_CUSTOM) {
+    if (camera_type == CAMERA_CUSTOM ||
+        (!kernel_camera_dof_motion.empty() && !kernel_camera_motion.empty())) {
       kernel_camera.is_inside_volume = 1;
-      LOG_INFO << "Considering custom camera to be inside volume.";
+      /* Sampled pupil origins under a rotating camera need a swept bound.
+       * Conservatively initialize the volume stack rather than relying on the
+       * centre-pose near-plane bound in this combined case. */
+      LOG_INFO << "Conservatively initializing camera volume stack.";
     }
     else {
       BoundBox viewplane_boundbox = viewplane_bounds_get();
@@ -668,6 +697,7 @@ void Camera::device_free(Device * /*device*/, DeviceScene *dscene, Scene *scene)
 {
   scene->lookup_tables->remove_table(&shutter_table_offset);
   dscene->camera_motion.free();
+  dscene->camera_dof_motion.free();
 }
 
 float3 Camera::transform_full_raster_to_world(const float raster_x, const float raster_y)
@@ -706,11 +736,20 @@ BoundBox Camera::viewplane_bounds_get()
    * checks we need in a more clear and smart fashion? */
   BoundBox bounds = BoundBox::empty;
 
-  const float max_aperture_size = aperture_ratio < 1.0f ? aperturesize / aperture_ratio :
-                                                          aperturesize;
+  double max_aperture = aperturesize, min_ratio = aperture_ratio;
+  double min_focus = max(focaldistance, 1e-5f);
+  for (const float4 sample : kernel_camera_dof_motion) {
+    max_aperture = std::max(max_aperture, double(sample.x));
+    min_ratio = std::min(min_ratio, double(sample.w));
+    min_focus = std::min(min_focus, double(sample.y));
+  }
+  /* Extrema bound all interpolated pupil samples, including an aperture that
+   * is larger only away from the requested frame. Compute intermediates in
+   * double precision; the host validates the resulting float range. */
+  const double max_aperture_size = max_aperture * std::max(1.0, 1.0 / min_ratio);
 
   if (camera_type == CAMERA_PANORAMA || camera_type == CAMERA_CUSTOM) {
-    const float extend = max_aperture_size + nearclip;
+    const float extend = float(max_aperture_size + nearclip);
     if (use_spherical_stereo == false) {
       bounds.grow(make_float3(cameratoworld.x.w, cameratoworld.y.w, cameratoworld.z.w), extend);
     }
@@ -756,10 +795,8 @@ BoundBox Camera::viewplane_bounds_get()
      *  0, 0
      */
 
-    const float scaled_horz_dof_ray = (max_aperture_size > 0.0f) ?
-                                          max_aperture_size * (nearclip / focaldistance) :
-                                          0.0f;
-    const float extend = max_aperture_size + max(nearclip, scaled_horz_dof_ray);
+    const double scaled_horz_dof_ray = max_aperture_size * (double(nearclip) / min_focus);
+    const float extend = float(max_aperture_size + std::max(double(nearclip), scaled_horz_dof_ray));
 
     bounds.grow(transform_full_raster_to_world(0.0f, 0.0f), extend);
     bounds.grow(transform_full_raster_to_world(0.0f, (float)full_height), extend);
@@ -924,6 +961,7 @@ float Camera::world_to_raster_size(const float3 P)
 #else
       camera_sample_panorama(&kernel_camera,
                              kernel_camera_motion.data(),
+                             nullptr, /* Dicing footprints use requested-frame optics. */
                              0.5f * make_float2(full_width, full_height),
                              zero_float2(),
                              &ray);

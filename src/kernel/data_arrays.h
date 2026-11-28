@@ -30,6 +30,7 @@ KERNEL_DATA_ARRAY(uint, object_prim_offset)
 
 /* cameras */
 KERNEL_DATA_ARRAY(DecomposedTransform, camera_motion)
+KERNEL_DATA_ARRAY(float4, camera_dof_motion)
 
 /* triangles */
 KERNEL_DATA_ARRAY(uint, tri_shader)

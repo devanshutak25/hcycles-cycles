@@ -1242,8 +1242,8 @@ struct KernelCamera {
   int num_motion_steps, have_perspective_motion;
   float motion_time_offset;
 
-  int pad2;
-  int pad3;
+  int num_dof_motion_steps;
+  float aperture_ratio;
 
   /* panorama */
   int panorama_type;

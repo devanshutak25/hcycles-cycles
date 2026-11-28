@@ -98,7 +98,7 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
    * the time_dt() of the first of them, 0 when none is. */
   PXR_NS::HdDirtyBits _deferredBits = 0;
   double _deferredSince = 0.0;
-  // Syncs in a row that tagged the geometry for a BVH refit instead of a rebuild
+  // Refits for new points since the last BVH rebuild (dynamic BVH only)
   int _refitStreak = 0;
 
   void Initialize(PXR_NS::HdRenderParam *renderParam);

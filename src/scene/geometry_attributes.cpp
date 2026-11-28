@@ -613,6 +613,9 @@ void GeometryManager::device_update_attributes(Device *device,
         case ATTR_STD_VERTEX_NORMAL:
         case ATTR_STD_CORNER_NORMAL:
         case ATTR_STD_SHADOW_TRANSPARENCY:
+        /* Point existence is a traversal property (shadows and motion-disabled rays too), it cannot
+         * depend on shader requests. Only geometry with it gets the attribute map row. */
+        case ATTR_STD_POINT_LIFETIME:
           geom_attributes[i].add(attr.std);
           break;
         default:

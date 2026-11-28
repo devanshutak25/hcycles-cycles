@@ -676,6 +676,34 @@ void GeometryManager::device_update_attributes(Device *device,
    * take 2x of overall attribute memory usage.
    */
   AttributeTableBuilder builder(dscene);
+  vector<AttributeLayoutSpan> next_layout[int(AttrKernelDataType::NUM) + 3];
+  const auto layout_index = [](const Geometry *geom, const Attribute *attr) -> int {
+    if (attr->element & ATTR_ELEMENT_VOXEL) {
+      return -1;
+    }
+    if (attr->std == ATTR_STD_POSITION) {
+      return int(AttrKernelDataType::NUM) + (geom->is_hair() ? 1 : geom->is_pointcloud() ? 2 : 0);
+    }
+    return int(Attribute::kernel_type(*attr));
+  };
+  const auto record_layout = [&](const Node *owner, Geometry *geom, const Attribute *attr) {
+    if (!attr) {
+      return;
+    }
+    const int index = layout_index(geom, attr);
+    if (index < 0) {
+      return;
+    }
+    const bool combined = attr->std == ATTR_STD_POSITION &&
+                          (geom->is_hair() || geom->is_pointcloud());
+    const size_t count = combined ?
+                             attr->size :
+                             Attribute::element_size(geom, attr->element, ATTR_PRIM_GEOMETRY);
+    const int steps = combined ? (attr->has_motion() ? geom->get_motion_steps() : 1) :
+                                attr->num_motion_steps();
+    next_layout[index].push_back(
+        {owner, attr->std, attr->name, attr->type, attr->element, count, steps});
+  };
 
   for (size_t i = 0; i < scene->geometry.size(); i++) {
     Geometry *geom = scene->geometry[i];
@@ -691,6 +719,7 @@ void GeometryManager::device_update_attributes(Device *device,
         /* Special cases for packed position + radius. */
         if (attr->std == ATTR_STD_POSITION) {
           builder.reserve_position_radius(geom, attr);
+          record_layout(geom, geom, attr);
           continue;
         }
         if (attr->std == ATTR_STD_RADIUS) {
@@ -698,6 +727,7 @@ void GeometryManager::device_update_attributes(Device *device,
         }
       }
       builder.reserve(geom, attr, ATTR_PRIM_GEOMETRY);
+      record_layout(geom, geom, attr);
     }
   }
 
@@ -706,9 +736,17 @@ void GeometryManager::device_update_attributes(Device *device,
 
     for (Attribute &attr : object_attribute_values[i].attributes) {
       builder.reserve(object->geometry, &attr, ATTR_PRIM_GEOMETRY);
+      record_layout(object, object->geometry, &attr);
     }
   }
 
+  bool layout_changed[int(AttrKernelDataType::NUM) + 3];
+  for (int index = 0; index < int(AttrKernelDataType::NUM) + 3; ++index) {
+    layout_changed[index] = !attribute_layout_valid ||
+                            next_layout[index] != attribute_layout[index];
+  }
+  /* A cancelled upload cannot leave a partially rewritten table certified. */
+  attribute_layout_valid = false;
   builder.alloc();
 
   /* The order of those flags needs to match that of AttrKernelDataType. */
@@ -727,6 +765,10 @@ void GeometryManager::device_update_attributes(Device *device,
    * socket types share an ordinary attribute pool. Reallocating that pool must
    * not mark unrelated primitive data for copying. */
   const auto attribute_needs_realloc = [&](const Geometry *geom, const Attribute *attr) {
+    const int index = layout_index(geom, attr);
+    if (index >= 0 && layout_changed[index]) {
+      return true;
+    }
     if (attr->std == ATTR_STD_POSITION ||
         (attr->std == ATTR_STD_RADIUS && (geom->is_hair() || geom->is_pointcloud())))
     {
@@ -827,6 +869,13 @@ void GeometryManager::device_update_attributes(Device *device,
   /* After mesh attributes and patch tables have been copied to device memory,
    * we need to update offsets in the objects. */
   scene->object_manager->device_update_geom_offsets(device, dscene, scene);
+  if (progress.get_cancel()) {
+    return;
+  }
+  for (int index = 0; index < int(AttrKernelDataType::NUM) + 3; ++index) {
+    attribute_layout[index] = std::move(next_layout[index]);
+  }
+  attribute_layout_valid = true;
 }
 
 CCL_NAMESPACE_END

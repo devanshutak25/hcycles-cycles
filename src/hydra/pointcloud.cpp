@@ -16,6 +16,7 @@
 #include <pxr/base/gf/quath.h>
 #include <pxr/imaging/hd/sceneGlobalsSchema.h>
 
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 
@@ -205,10 +206,12 @@ void HdCyclesPoints::PopulatePointRandom(HdSceneDelegate *sceneDelegate)
  * is no attribute and nothing changes. A shutter or frame rate change resyncs the points. */
 void HdCyclesPoints::PopulateLifetime(HdSceneDelegate *sceneDelegate)
 {
-  _geom->attributes.remove(ATTR_STD_POINT_LIFETIME);
+  /* Removing or adding the attribute reallocates every float2 attribute of the scene: keep it when
+   * it stays (remove does nothing without it). */
   /* The Cycles shutter times 0 to 1 are the first and last motion time (frames). */
   const std::vector<float> times = GetObjectMotionTimes(nullptr, true);
   if (times.size() < 2 || !_session->session->scene->integrator->get_motion_blur()) {
+    _geom->attributes.remove(ATTR_STD_POINT_LIFETIME);
     return;
   }
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
@@ -222,6 +225,7 @@ void HdCyclesPoints::PopulateLifetime(HdSceneDelegate *sceneDelegate)
            (value.GetArraySize() == n || value.GetArraySize() == 1);
   };
   if (n == 0 || !valid(ageValue) || !valid(lifeValue)) {
+    _geom->attributes.remove(ATTR_STD_POINT_LIFETIME);
     return;
   }
   const VtFloatArray &age = ageValue.UncheckedGet<VtFloatArray>();
@@ -242,7 +246,7 @@ void HdCyclesPoints::PopulateLifetime(HdSceneDelegate *sceneDelegate)
 
   const double open = times.front();
   const double duration = times.back() - times.front();
-  float2 *lifetime = _geom->attributes.add(ATTR_STD_POINT_LIFETIME)->data_for_write<float2>();
+  std::vector<float2> lifetime(n);
   bool clipped = false;
   for (size_t i = 0; i < n; ++i) {
     const double a = age[age.size() == 1 ? 0 : i];
@@ -257,6 +261,12 @@ void HdCyclesPoints::PopulateLifetime(HdSceneDelegate *sceneDelegate)
   }
   if (!clipped) {
     _geom->attributes.remove(ATTR_STD_POINT_LIFETIME);
+    return;
+  }
+  /* add() returns the attribute it has; an unchanged one is not even copied again. */
+  Attribute *attr = _geom->attributes.add(ATTR_STD_POINT_LIFETIME);
+  if (!std::equal(lifetime.begin(), lifetime.end(), attr->data<float2>())) {
+    std::copy(lifetime.begin(), lifetime.end(), attr->data_for_write<float2>());
   }
 }
 

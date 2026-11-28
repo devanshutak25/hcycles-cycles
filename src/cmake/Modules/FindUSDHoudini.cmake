@@ -32,6 +32,7 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
   file(STRINGS "${_include_dir}/HAPI/HAPI_Version.h" _houdini_version_minor
     REGEX "^#define HAPI_VERSION_HOUDINI_MINOR[ \t].*$")
   string(REGEX MATCHALL "[0-9]+" HOUDINI_VERSION_MINOR ${_houdini_version_minor})
+  math(EXPR HOUDINI_VERSION_MINOR_NEXT "${HOUDINI_VERSION_MINOR} + 1")
 
   # USD
   set(USD_LIBRARIES geomUtil hd hdGp hdsi hdMtlx hgi hgiGL gf ar arch garch plug tf trace vt work sdf cameraUtil hf js pxOsd usd usdImaging usdGeom usdLux python)

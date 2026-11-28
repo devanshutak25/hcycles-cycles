@@ -120,6 +120,8 @@ class HdCyclesLight final : public PXR_NS::HdLight {
     float air = 1.0f;
     float aerosol = 1.0f;
     float ozone = 1.0f;
+    // The dome's poleAxis and the stage's upAxis (HdLightTokens->domeOffset), as texture domes
+    CCL_NS::Transform offset = CCL_NS::transform_identity();
   };
   void ReadSky(const PXR_NS::HdContainerDataSourceHandle &lightDs,
                PXR_NS::HdRenderParam *renderParam);

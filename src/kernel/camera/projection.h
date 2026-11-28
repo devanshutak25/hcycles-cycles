@@ -14,6 +14,13 @@
 
 CCL_NAMESPACE_BEGIN
 
+/* Select the angular branch nearest the centre of the configured image.
+ * atan2 alone loses the branch for longitude windows such as 0..360 degrees. */
+ccl_device_inline float panorama_unwrap_angle(const float angle, const float centre)
+{
+  return angle + roundf((centre - angle) / M_2PI_F) * M_2PI_F;
+}
+
 /* Equirectangular coordinates <-> Cartesian direction */
 
 ccl_device float2 direction_to_equirectangular_range(const float3 dir, const float4 range)
@@ -22,7 +29,8 @@ ccl_device float2 direction_to_equirectangular_range(const float3 dir, const flo
     return zero_float2();
   }
 
-  const float u = (atan2f(dir.y, dir.x) - range.y) / range.x;
+  const float phi = panorama_unwrap_angle(atan2f(dir.y, dir.x), range.y + 0.5f * range.x);
+  const float u = (phi - range.y) / range.x;
   const float v = (acosf(dir.z / len(dir)) - range.w) / range.z;
 
   return make_float2(u, v);
@@ -34,7 +42,10 @@ ccl_device dual2 direction_to_equirectangular_range(const dual3 dir, const float
     return make_zero<dual2>();
   }
 
-  const dual1 u = (atan2(dir.y(), dir.x()) - range.y) / range.x;
+  dual1 phi = atan2(dir.y(), dir.x());
+  /* Unwrapping adds a constant; retain the direction derivatives. */
+  phi.val = panorama_unwrap_angle(phi.val, range.y + 0.5f * range.x);
+  const dual1 u = (phi - range.y) / range.x;
   const dual1 v = (acos(dir.z() / len(dir)) - range.w) / range.z;
 
   return make_float2(u, v);
@@ -67,7 +78,8 @@ ccl_device float3 equirectangular_to_direction(const float u, const float v)
 ccl_device float2 direction_to_central_cylindrical(const float3 dir, const float4 range)
 {
   const float z = dir.z / len(make_float2(dir.x, dir.y));
-  const float theta = atan2f(dir.y, dir.x);
+  const float theta = panorama_unwrap_angle(atan2f(dir.y, dir.x),
+                                           range.x + 0.5f * (range.y - range.x));
   const float u = inverse_lerp(range.x, range.y, theta);
   const float v = inverse_lerp(range.z, range.w, z);
   return make_float2(u, v);
@@ -125,7 +137,7 @@ ccl_device float2 direction_to_fisheye_equisolid(const float3 dir,
                                                  const float width,
                                                  const float height)
 {
-  const float theta = safe_acosf(dir.x);
+  const float theta = atan2f(len(make_float2(dir.y, dir.z)), dir.x);
   const float r = 2.0f * lens * sinf(theta * 0.5f);
 
   const float2 uv = r * safe_normalize(make_float2(dir.y, dir.z));
@@ -176,37 +188,45 @@ ccl_device_inline float3 fisheye_lens_polynomial_to_direction(float u,
 ccl_device float2 direction_to_fisheye_lens_polynomial(
     float3 dir, const float coeff0, const float4 coeffs, const float width, const float height)
 {
-  const float theta = -safe_acosf(dir.x);
+  const float theta = -atan2f(len(make_float2(dir.y, dir.z)), dir.x);
 
-  /* Initialize r with the closed-form solution for the special case
-   * coeffs.y = coeffs.z = coeffs.w = 0 */
-  float r = (theta - coeff0) / coeffs.x;
-
-  const float4 diff_coeffs = make_float4(1.0f, 2.0f, 3.0f, 4.0f) * coeffs;
-
-  for (int i = 0; i < 20; i++) {
-    /** \name Newton's Method for Finding Roots
-     *
-     * Given is the result theta = distortion_model(r),
-     * we need to find r.
-     * Let F(r) := theta - distortion_model(r).
-     * Then F(r) = 0 <=> distortion_model(r) = theta
-     * Therefore we apply Newton's method for finding a root of F(r).
-     * Newton step for the function F:
-     * r_n+1 = r_n - F(r_n) / F'(r_n)
-     * The addition in the implementation is due to canceling of signs.
-     * \{ */
-    const float old_r = r;
-    const float r2 = r * r;
-    const float F_r = theta - (coeff0 + dot(coeffs, make_float4(r, r2, r2 * r, r2 * r2)));
-    const float dF_r = dot(diff_coeffs, make_float4(1.0f, r, r2, r2 * r));
-    r += F_r / dF_r;
-
-    /* Early termination if the change is below the threshold */
-    if (fabsf(r - old_r) < 1e-6f) {
-      break;
+  /* Safeguarded Newton iteration on the positive radial branch. A valid
+   * calibration may have no linear term, so dividing by coeffs.x is unsafe.
+   * Bracket in sensor units and expand for directions just outside the image. */
+  float lo = 0.0f;
+  float hi = max(0.5f * len(make_float2(width, height)), 1e-6f);
+  const float flo = coeff0 - theta;
+  float fhi = coeff0 + hi * (coeffs.x + hi * (coeffs.y + hi * (coeffs.z + hi * coeffs.w))) - theta;
+  for (int i = 0; i < 8 && (flo < 0.0f) == (fhi < 0.0f); i++) {
+    hi *= 2.0f;
+    fhi = coeff0 + hi * (coeffs.x + hi * (coeffs.y + hi * (coeffs.z + hi * coeffs.w))) - theta;
+  }
+  float r = coeffs.x != 0.0f ? (theta - coeff0) / coeffs.x : 0.5f * hi;
+  if (!isfinite_safe(r) || r < lo || r > hi) {
+    r = 0.5f * hi;
+  }
+  if (flo == 0.0f || (flo < 0.0f) == (fhi < 0.0f)) {
+    /* Some directions lie outside the calibrated radial branch (including
+     * its nonzero axial bias). Use the nearest endpoint, never a negative
+     * radius or an unbounded Newton step. */
+    r = fabsf(flo) <= fabsf(fhi) ? 0.0f : hi;
+  }
+  else {
+    for (int i = 0; i < 48; i++) {
+      const float f = coeff0 + r * (coeffs.x + r * (coeffs.y + r * (coeffs.z + r * coeffs.w))) - theta;
+      if (f == 0.0f || hi - lo < 1e-7f * max(width, height)) {
+        break;
+      }
+      if ((f < 0.0f) == (flo < 0.0f)) {
+        lo = r;
+      }
+      else {
+        hi = r;
+      }
+      const float derivative = coeffs.x + r * (2.0f * coeffs.y + r * (3.0f * coeffs.z + 4.0f * r * coeffs.w));
+      const float candidate = r - f / derivative;
+      r = isfinite_safe(candidate) && candidate > lo && candidate < hi ? candidate : 0.5f * (lo + hi);
     }
-    /** \} */
   }
 
   const float2 uv = r * safe_normalize(make_float2(dir.y, dir.z));

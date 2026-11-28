@@ -698,7 +698,7 @@ void Camera::device_update_volume(Device * /*device*/, DeviceScene *dscene, Scen
   if (kintegrator->use_volumes) {
     if (camera_type == CAMERA_CUSTOM ||
         (!kernel_camera_dof_motion.empty() && !kernel_camera_motion.empty()) ||
-        !kernel_camera_intrinsic_motion.empty())
+        (!kernel_camera_intrinsic_motion.empty() && kernel_camera.shuttertime != -1.0f))
     {
       kernel_camera.is_inside_volume = 1;
       /* Sampled pupil origins under a rotating camera, or a sampled near plane, need a swept

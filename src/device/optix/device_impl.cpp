@@ -112,6 +112,7 @@ OptiXDevice::~OptiXDevice()
   /* Make CUDA context current. */
   const CUDAContextScope scope(this);
 
+  bvh_build_temp_mem.reset();
   free_bvh_memory_delayed();
 
   sbt_data.free();
@@ -1386,11 +1387,32 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
   optix_assert(optixAccelComputeMemoryUsage(context, &options, &build_input, 1, &sizes));
 
-  /* Allocate required output buffers. */
-  device_only_memory<char> temp_mem(this, "optix temp as build mem", true);
-  temp_mem.alloc_to_device(align_up(sizes.tempSizeInBytes, 8) + 8);
+  /* Allocate required output buffers. The temporary memory is reused by the following builds
+   * of this update unless CYCLES_OPTIX_BVH_TEMP_PER_BUILD asks for one allocation per build as
+   * a reference. Every build below synchronizes before returning, so a later build never
+   * overwrites temporary memory that a previous build still uses. */
+  static const bool temp_per_build = getenv("CYCLES_OPTIX_BVH_TEMP_PER_BUILD") != nullptr;
+  const size_t temp_size = align_up(sizes.tempSizeInBytes, 8) + 8;
+  device_only_memory<char> local_temp_mem(this, "optix temp as build mem", true);
+  device_only_memory<char> *temp_mem_ptr = &local_temp_mem;
+  if (temp_per_build) {
+    local_temp_mem.alloc_to_device(temp_size);
+  }
+  else {
+    if (!bvh_build_temp_mem) {
+      bvh_build_temp_mem = make_unique<device_only_memory<char>>(
+          this, "optix temp as build mem", true);
+    }
+    /* Grow only. */
+    bvh_build_temp_mem->alloc_to_device(temp_size, false);
+    temp_mem_ptr = bvh_build_temp_mem.get();
+  }
+  device_only_memory<char> &temp_mem = *temp_mem_ptr;
   if (!temp_mem.device_pointer) {
     /* Make sure temporary memory allocation succeeded. */
+    if (!temp_per_build) {
+      bvh_build_temp_mem.reset();
+    }
     return false;
   }
 
@@ -1440,6 +1462,9 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
     /* Temporary memory is no longer needed, so free it now to make space. */
     temp_mem.free();
+    if (!temp_per_build) {
+      bvh_build_temp_mem.reset();
+    }
 
     /* There is no point compacting if the size does not change. */
     if (compacted_size < sizes.outputSizeInBytes) {
@@ -2076,6 +2101,12 @@ void OptiXDevice::release_bvh(BVH *bvh)
   delayed_free_bvh_memory.emplace_back(std::move(bvh_optix->as_data));
   delayed_free_bvh_memory.emplace_back(std::move(bvh_optix->motion_transform_data));
   bvh_optix->traversable_handle = 0;
+}
+
+void OptiXDevice::release_bvh_build_memory()
+{
+  thread_scoped_lock lock(bvh_build_mutex);
+  bvh_build_temp_mem.reset();
 }
 
 void OptiXDevice::free_bvh_memory_delayed()

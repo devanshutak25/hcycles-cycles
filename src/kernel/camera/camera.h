@@ -429,7 +429,11 @@ ccl_device_inline Spectrum camera_sample_panorama(ccl_constant KernelCamera *cam
     const float3 Pfocus = Dfocus * cam->focaldistance;
 
     /* Calculate orthonormal coordinate system perpendicular to Dfocus. */
-    const float3 U = normalize(make_float3(1.0f, 0.0f, 0.0f) - Dfocus.x * Dfocus);
+    float3 U = make_float3(1.0f, 0.0f, 0.0f) - Dfocus.x * Dfocus;
+    if (len_squared(U) < 1e-12f) {
+      U = make_float3(0.0f, 1.0f, 0.0f) - Dfocus.y * Dfocus;
+    }
+    U = normalize(U);
     const float3 V = normalize(cross(Dfocus, U));
 
     /* Compute new ray by shifting its origin (to account for aperture position) and

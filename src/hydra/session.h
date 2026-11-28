@@ -31,6 +31,7 @@
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
+class HdCyclesLight;
 class HdCyclesSession;
 
 /* The OS id of the calling thread (Windows' GetCurrentThreadId, Python's
@@ -518,6 +519,15 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // The dome light's Multiple Importance setting. Only the first dome light samples the world,
   // UpdateScene() applies it.
   void SetDomeUseMis(CCL_NS::Light *light, bool useMis);
+  /* The sun of a Karma sky atmosphere: the direction towards a distant light and its strength,
+   * set as it syncs; a change rebuilds the skies of the atmospheres. Scene locked.
+   * shortcut: one sun, the distant light synced last, and a removed one stays; track every
+   * distant light if a scene with several needs Karma's choice. */
+  void SetSun(const CCL_NS::float3 &direction, const CCL_NS::float3 &strength);
+  // False, the arguments unchanged, before a distant light synced
+  bool GetSun(CCL_NS::float3 *direction, CCL_NS::float3 *strength) const;
+  // The dome lights rendering a Karma sky atmosphere (HdCyclesLight::SetSun)
+  std::set<HdCyclesLight *> atmospheres;
 
   void RemoveAovBinding(PXR_NS::HdRenderBuffer *renderBuffer);
 
@@ -646,6 +656,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::set<std::string> _domeTextureMaterials;
   uint64_t _worldSourceVersion = 0;
   std::map<const CCL_NS::Light *, bool> _domeUseMis;
+  bool _hasSun = false;
+  CCL_NS::float3 _sunDirection = CCL_NS::zero_float3();
+  CCL_NS::float3 _sunStrength = CCL_NS::zero_float3();
   // Background shader adding the shaders of several dome lights, and what it was built from
   CCL_NS::Shader *_combinedWorld = nullptr;
   std::vector<uint64_t> _combinedWorldKey;

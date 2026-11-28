@@ -237,6 +237,10 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
   const bool viewport = it != settings.end() &&
                         VtValue::Cast<bool>(it->second).GetWithDefault(false);
   params.use_auto_tile = !viewport;
+  /* The viewport keeps the device's normal number of GPU integrator states instead of growing
+   * them into spare memory, which leaves VRAM to Houdini and starts faster. husk and other final
+   * renders keep the growth. The CYCLES_CONCURRENT_STATES_* overrides still apply. */
+  params.use_gpu_concurrent_states_growth = !viewport;
   /* husk renders (renderMode "batch") run as a background session, like Blender's F12 render:
    * no lower resolution start, rarer progressive updates, denoising only at the end. */
   it = settings.find(HdCyclesRenderSettingsTokens->renderMode);

@@ -32,6 +32,12 @@ static void env_override(const char *name, int &value)
 int DeviceQueue::num_concurrent_states(const size_t state_size) const
 {
   ConcurrentStatesParams params = concurrent_states_params();
+  /* Hosted interactive sessions keep their device's normal concurrency baseline. Keep this
+   * before environment overrides so explicit user tuning retains precedence. The memory
+   * budget below still shrinks concurrency when even the baseline cannot fit. */
+  if (!device->use_gpu_concurrent_states_growth) {
+    params.grow_percent = 0;
+  }
   env_override("CYCLES_CONCURRENT_STATES_BASELINE", params.baseline);
   env_override("CYCLES_CONCURRENT_STATES_MIN", params.min);
   env_override("CYCLES_CONCURRENT_STATES_MAX", params.max);

@@ -41,6 +41,10 @@ Session::Session(const SessionParams &params_, const SceneParams &scene_params)
   new_work_added_ = false;
 
   device = Device::create(params.device, stats, profiler, params_.headless);
+  device->use_gpu_concurrent_states_growth = params.use_gpu_concurrent_states_growth;
+  device->foreach_device([&](Device *render_device) {
+    render_device->use_gpu_concurrent_states_growth = params.use_gpu_concurrent_states_growth;
+  });
 
   if (device->have_error()) {
     progress.set_error(device->error_message());

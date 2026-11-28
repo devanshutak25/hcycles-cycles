@@ -271,10 +271,12 @@ void Object::tag_update(Scene *scene)
    * the object table and the light manager. A static BVH needs the geometry manager anyway:
    * only it sets SD_OBJECT_TRANSFORM_APPLIED again (apply_static_transforms) after the object
    * table rewrote the flags. A new geometry may replace a traceable one, whose BVH instance
-   * must go. CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE tags the geometry manager as before, as a
+   * must go. CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE=1 tags the geometry manager as before, as a
    * reference. */
-  static const bool light_geometry_update = getenv("CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE") !=
-                                            nullptr;
+  static const bool light_geometry_update = [] {
+    const char *str = getenv("CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE");
+    return str && atoi(str) != 0;
+  }();
   const bool light_only = geometry && geometry->is_light() && !geometry_is_modified() &&
                           scene->params.bvh_type == BVH_TYPE_DYNAMIC && !light_geometry_update;
   scene->object_manager->tag_update(scene, flag, !light_only);

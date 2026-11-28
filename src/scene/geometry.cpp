@@ -1229,6 +1229,10 @@ void GeometryManager::device_update(Device *device,
     }
   }
 
+  /* Release memory kept between the builds above before the attribute buffers are allocated
+   * below, so the two never overlap. */
+  device->release_bvh_build_memory();
+
   /* Always set BVH layout again after displacement where it was set to none,
    * to avoid ray-tracing at that stage. */
   dscene->data.bvh.bvh_layout = BVHParams::best_bvh_layout(

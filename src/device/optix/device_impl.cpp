@@ -1393,9 +1393,13 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
    * overwrites temporary memory that a previous build still uses. */
   static const bool temp_per_build = getenv("CYCLES_OPTIX_BVH_TEMP_PER_BUILD") != nullptr;
   const size_t temp_size = align_up(sizes.tempSizeInBytes, 8) + 8;
+  /* Only small temporary buffers are kept for reuse: reuse pays off for many small builds, and a
+   * large buffer kept until the end of the stage would raise the device memory peak. */
+  constexpr size_t max_reused_temp_size = size_t(64) << 20;
+  const bool reuse_temp = !temp_per_build && temp_size <= max_reused_temp_size;
   device_only_memory<char> local_temp_mem(this, "optix temp as build mem", true);
   device_only_memory<char> *temp_mem_ptr = &local_temp_mem;
-  if (temp_per_build) {
+  if (!reuse_temp) {
     local_temp_mem.alloc_to_device(temp_size);
   }
   else {
@@ -1410,7 +1414,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
   device_only_memory<char> &temp_mem = *temp_mem_ptr;
   if (!temp_mem.device_pointer) {
     /* Make sure temporary memory allocation succeeded. */
-    if (!temp_per_build) {
+    if (reuse_temp) {
       bvh_build_temp_mem.reset();
     }
     return false;
@@ -1462,7 +1466,7 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
     /* Temporary memory is no longer needed, so free it now to make space. */
     temp_mem.free();
-    if (!temp_per_build) {
+    if (reuse_temp) {
       bvh_build_temp_mem.reset();
     }
 

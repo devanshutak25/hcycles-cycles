@@ -15,6 +15,7 @@
 #include <pxr/imaging/hd/timeSampleArray.h>
 
 #include <string>
+#include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -31,14 +32,21 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
                            PXR_NS::CameraUtilConformWindowPolicy windowPolicy,
                            float aspectRatio = 0.0f) const;
 
+  /* Lens attributes at the motion steps (the shutter, or the previous and next frame), each
+   * empty when it does not change over them. */
+  struct LensSamples {
+    std::vector<float> focalLength;
+    std::vector<float> fStop;
+    std::vector<float> focusDistance;
+  };
+
   static void ApplyCameraSettings(PXR_NS::HdRenderParam *renderParam,
                                   const PXR_NS::GfCamera &dataUnconformedWindow,
                                   PXR_NS::CameraUtilConformWindowPolicy windowPolicy,
                                   CCL_NS::Camera *cam,
                                   float aspectRatio = 0.0f,
                                   bool panorama = false,
-                                  float zoomPre = 1.0f,
-                                  float zoomPost = 1.0f);
+                                  const LensSamples *lensSamples = nullptr);
   static void ApplyCameraSettings(PXR_NS::HdRenderParam *renderParam,
                                   const PXR_NS::GfMatrix4d &worldToViewMatrix,
                                   const PXR_NS::GfMatrix4d &projectionMatrix,
@@ -114,10 +122,8 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
   float _exposureScale = 1.0f;
   PXR_NS::GfCamera _data;
   PXR_NS::HdTimeSampleArray<PXR_NS::GfMatrix4d, 2> _transformSamples;
-  /* Zoom over the motion steps: the focal length at the center step over the one at the first
-   * and last step. */
-  float _zoomPre = 1.0f;
-  float _zoomPost = 1.0f;
+  /* Zoom blur, focus pulls and iris changes over the motion steps. */
+  LensSamples _lensSamples;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

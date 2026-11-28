@@ -78,6 +78,8 @@ class Camera : public Node {
   /* depth of field */
   NODE_SOCKET_API(float, focaldistance)
   NODE_SOCKET_API(float, aperturesize)
+  /* Complete chronological samples: aperture, focus, rotation, ratio. */
+  NODE_SOCKET_API_ARRAY(array<float>, dof_motion)
   NODE_SOCKET_API(uint, blades)
   NODE_SOCKET_API(float, bladesrotation)
 
@@ -207,6 +209,7 @@ class Camera : public Node {
   /* Kernel camera data, copied here for dicing. */
   KernelCamera kernel_camera;
   array<DecomposedTransform> kernel_camera_motion;
+  array<float4> kernel_camera_dof_motion;
 
   /* Custom camera script. */
   std::string script_name;

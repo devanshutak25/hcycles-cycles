@@ -19,9 +19,33 @@ CCL_NAMESPACE_BEGIN
 
 /* Perspective Camera */
 
-ccl_device float2 camera_sample_aperture(ccl_constant KernelCamera *cam, const float2 rand)
+ccl_device_inline float4 camera_sample_dof(ccl_constant KernelCamera *cam,
+                                          const ccl_global float4 *motion,
+                                          const float time)
 {
-  const float blades = cam->blades;
+  if (cam->num_dof_motion_steps && motion != nullptr) {
+    const float position = saturatef(time) * float(cam->num_dof_motion_steps - 1);
+    const int index = min(int(position), cam->num_dof_motion_steps - 2);
+    const float fraction = position - float(index);
+    /* Preserve unwrapped authored rotation, including multiple turns. The
+     * weighted form also avoids overflowing b-a for opposite large values. */
+    return motion[index] * (1.0f - fraction) + motion[index + 1] * fraction;
+  }
+  return make_float4(cam->aperturesize, cam->focaldistance, cam->bladesrotation,
+                     cam->aperture_ratio);
+}
+
+ccl_device_inline float3 camera_dof_normalize(const float3 value)
+{
+  const float scale = max(1.0f, max(fabsf(value.x), max(fabsf(value.y), fabsf(value.z))));
+  return normalize(value / scale);
+}
+
+ccl_device float2 camera_sample_aperture(const float blades,
+                                       const float rotation,
+                                       const float inverse_ratio,
+                                       const float2 rand)
+{
   float2 bokeh;
 
   if (blades == 0.0f) {
@@ -30,12 +54,11 @@ ccl_device float2 camera_sample_aperture(ccl_constant KernelCamera *cam, const f
   }
   else {
     /* sample polygon */
-    const float rotation = cam->bladesrotation;
     bokeh = regular_polygon_sample(blades, rotation, rand);
   }
 
   /* anamorphic lens bokeh */
-  bokeh.x *= cam->inv_aperture_ratio;
+  bokeh.x *= inverse_ratio;
 
   return bokeh;
 }
@@ -72,19 +95,21 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
   float3 D = Pcamera;
 
   /* modify ray for depth of field */
-  const float aperturesize = kernel_data.cam.aperturesize;
+  const float4 optics = camera_sample_dof(&kernel_data.cam,
+                                         kernel_data_array(camera_dof_motion), ray->time);
+  const float aperturesize = optics.x;
 
   if (aperturesize > 0.0f) {
     /* sample point on aperture */
-    const float2 lens_uv = camera_sample_aperture(&kernel_data.cam, rand_lens) * aperturesize;
+    const float2 lens_uv = camera_sample_aperture(kernel_data.cam.blades, optics.z,
+                                                 1.0f / optics.w, rand_lens) * aperturesize;
 
     /* compute point on plane of focus */
-    const float ft = kernel_data.cam.focaldistance / D.z;
-    const float3 Pfocus = D * ft;
-
-    /* update ray for effect of lens */
+    /* Divide by focus before normalizing: a valid large focus distance must
+     * not overflow an intermediate focus-plane point. */
     P = make_float3(lens_uv);
-    D = normalize(Pfocus - P);
+    D = camera_dof_normalize(make_float3(D.x / D.z - P.x / optics.y,
+                                        D.y / D.z - P.y / optics.y, 1.0f));
   }
 
   /* transform ray from camera to world */
@@ -186,22 +211,23 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
   float3 D = make_float3(0.0f, 0.0f, 1.0f);
 
   /* modify ray for depth of field */
-  const float aperturesize = kernel_data.cam.aperturesize;
+  const float4 optics = camera_sample_dof(&kernel_data.cam,
+                                         kernel_data_array(camera_dof_motion), ray->time);
+  const float aperturesize = optics.x;
 
   if (aperturesize > 0.0f) {
     /* sample point on aperture */
-    const float2 lens_uv = camera_sample_aperture(&kernel_data.cam, rand_lens) * aperturesize;
+    const float2 lens_uv = camera_sample_aperture(kernel_data.cam.blades, optics.z,
+                                                 1.0f / optics.w, rand_lens) * aperturesize;
 
     /* compute point on plane of focus */
-    const float3 Pfocus = D * kernel_data.cam.focaldistance;
-
-    /* Update ray for effect of lens */
     const float3 lens_uvw = make_float3(lens_uv);
-
-    D = normalize(Pfocus - lens_uvw);
+    const float3 focus_direction = make_float3(-lens_uvw.x / optics.y,
+                                               -lens_uvw.y / optics.y, 1.0f);
+    D = camera_dof_normalize(focus_direction);
     /* Compute position the ray will be if it traveled until it intersected the near clip plane.
      * This allows for correct DOF while allowing near clipping. */
-    P = Pcamera + lens_uvw + (D * (kernel_data.cam.nearclip / D.z));
+    P = Pcamera + lens_uvw + focus_direction * kernel_data.cam.nearclip;
   }
   else {
     P = Pcamera + make_float3(0.0f, 0.0f, kernel_data.cam.nearclip);
@@ -393,6 +419,7 @@ ccl_device_inline float3 camera_panorama_direction(ccl_constant KernelCamera *ca
 
 ccl_device_inline Spectrum camera_sample_panorama(ccl_constant KernelCamera *cam,
                                                   const ccl_global DecomposedTransform *cam_motion,
+                                                  const ccl_global float4 *dof_motion,
                                                   const float2 raster,
                                                   const float2 rand_lens,
                                                   ccl_private Ray *ray)
@@ -418,15 +445,16 @@ ccl_device_inline Spectrum camera_sample_panorama(ccl_constant KernelCamera *cam
   }
 
   /* Perform depth-of-field sampling. */
-  const float aperturesize = cam->aperturesize;
+  const float4 optics = camera_sample_dof(cam, dof_motion, ray->time);
+  const float aperturesize = optics.x;
 
   if (aperturesize > 0.0f) {
     /* Sample a point on the aperture. */
-    const float2 lens_uv = camera_sample_aperture(cam, rand_lens) * aperturesize;
+    const float2 lens_uv = camera_sample_aperture(cam->blades, optics.z,
+                                                 1.0f / optics.w, rand_lens) * aperturesize;
 
     /* Compute the intersection of the original ray with the focal plane. */
     const float3 Dfocus = normalize(D);
-    const float3 Pfocus = Dfocus * cam->focaldistance;
 
     /* Calculate orthonormal coordinate system perpendicular to Dfocus. */
     float3 U = make_float3(1.0f, 0.0f, 0.0f) - Dfocus.x * Dfocus;
@@ -439,7 +467,7 @@ ccl_device_inline Spectrum camera_sample_panorama(ccl_constant KernelCamera *cam
     /* Compute new ray by shifting its origin (to account for aperture position) and
      * setting its direction to meet the original ray at the focal plane. */
     P = U * lens_uv.x + V * lens_uv.y;
-    D = normalize(Pfocus - P);
+    D = camera_dof_normalize(Dfocus - P / optics.y);
   }
 
   camera_sample_to_ray(cam,
@@ -532,7 +560,8 @@ ccl_device_inline Spectrum camera_sample(KernelGlobals kg,
   }
   if (kernel_data.cam.type == CAMERA_PANORAMA) {
     const ccl_global DecomposedTransform *cam_motion = kernel_data_array(camera_motion);
-    return camera_sample_panorama(&kernel_data.cam, cam_motion, raster, lens_uv, ray);
+    return camera_sample_panorama(&kernel_data.cam, cam_motion,
+                                   kernel_data_array(camera_dof_motion), raster, lens_uv, ray);
   }
   if (kernel_data.cam.type == CAMERA_CUSTOM) {
     const ccl_global DecomposedTransform *cam_motion = kernel_data_array(camera_motion);

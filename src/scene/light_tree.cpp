@@ -604,18 +604,23 @@ bool LightTree::should_split(LightTreeEmitter *emitters,
       }
     }
 
-    /* Precompute the right bucket measure cumulatively. */
-    std::array<LightTreeBucket, LightTreeBucket::num_buckets - 1> right_buckets;
-    right_buckets.back() = buckets.back();
+    /* Precompute the right bucket measure cumulatively. Only the measure is needed for the
+     * split cost, so the light links and counts are not merged. */
+    std::array<LightTreeMeasure, LightTreeBucket::num_buckets - 1> right_measures;
+    right_measures.back() = buckets.back().measure;
     for (int i = LightTreeBucket::num_buckets - 3; i >= 0; i--) {
-      right_buckets[i] = right_buckets[i + 1] + buckets[i + 1];
+      right_measures[i] = right_measures[i + 1] + buckets[i + 1].measure;
     }
 
     /* Calculate the cost of splitting at each point between partitions. */
     const float regularization = max_extent * inv_extent;
     for (int split = 0; split < LightTreeBucket::num_buckets - 1; split++) {
+      if (split > 0 && buckets[split].count == 0) {
+        /* Same partition as the previous split, which already had the same cost. */
+        continue;
+      }
       const float left_cost = left_buckets[split].measure.calculate();
-      const float right_cost = right_buckets[split].measure.calculate();
+      const float right_cost = right_measures[split].calculate();
       const float cost = regularization * (left_cost + right_cost);
 
       if (cost < total_cost && cost < min_cost) {

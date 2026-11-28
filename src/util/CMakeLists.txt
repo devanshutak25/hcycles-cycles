@@ -55,6 +55,7 @@ set(SRC_HEADERS
   array.h
   atomic.h
   boundbox.h
+  boundbox_overlap.h
   cache_limiter.h
   color.h
   colorspace.h

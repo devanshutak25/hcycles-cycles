@@ -519,12 +519,15 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // The dome light's Multiple Importance setting. Only the first dome light samples the world,
   // UpdateScene() applies it.
   void SetDomeUseMis(CCL_NS::Light *light, bool useMis);
-  /* The sun of a Karma sky atmosphere: the direction towards a distant light and its strength,
-   * set as it syncs; a change rebuilds the skies of the atmospheres. Scene locked.
-   * shortcut: one sun, the distant light synced last, and a removed one stays; track every
-   * distant light if a scene with several needs Karma's choice. */
-  void SetSun(const CCL_NS::float3 &direction, const CCL_NS::float3 &strength);
-  // False, the arguments unchanged, before a distant light synced
+  /* The sun of a Karma sky atmosphere: each distant light sets the direction towards it and its
+   * strength (zero when hidden) as it syncs, and is removed when deleted. The sun is the
+   * brightest visible one, the first by path on a tie; a change of it rebuilds the skies of the
+   * atmospheres. Scene locked. */
+  void SetSun(const PXR_NS::SdfPath &id,
+              const CCL_NS::float3 &direction,
+              const CCL_NS::float3 &strength);
+  void RemoveSun(const PXR_NS::SdfPath &id);
+  // False, a zero strength, without a visible distant light: like Karma, the atmosphere is dark
   bool GetSun(CCL_NS::float3 *direction, CCL_NS::float3 *strength) const;
   // The dome lights rendering a Karma sky atmosphere (HdCyclesLight::SetSun)
   std::set<HdCyclesLight *> atmospheres;
@@ -658,7 +661,12 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::set<std::string> _domeTextureMaterials;
   uint64_t _worldSourceVersion = 0;
   std::map<const CCL_NS::Light *, bool> _domeUseMis;
-  bool _hasSun = false;
+  void UpdateSun();
+  struct Sun {
+    CCL_NS::float3 direction;
+    CCL_NS::float3 strength;
+  };
+  std::map<PXR_NS::SdfPath, Sun> _suns;
   CCL_NS::float3 _sunDirection = CCL_NS::zero_float3();
   CCL_NS::float3 _sunStrength = CCL_NS::zero_float3();
   // Background shader adding the shaders of several dome lights, and what it was built from

@@ -1814,6 +1814,7 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
 
     /* Calculate total motion transform size and allocate memory for them. */
     size_t motion_transform_offset = 0;
+    array<uint8_t> motion_transform_host;
     if (pipeline_options.usesMotionBlur) {
       size_t total_motion_transform_size = 0;
       for (Object *const ob : bvh->objects) {
@@ -1829,7 +1830,12 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
 
       assert(bvh_optix->motion_transform_data->device == this);
       bvh_optix->motion_transform_data->alloc_to_device(total_motion_transform_size);
+      /* Fill all motion transforms on the host and upload them with a single copy, instead of
+       * one small synchronous copy per object. */
+      motion_transform_host.resize(total_motion_transform_size);
     }
+
+    const CUDAContextScope scope(this);
 
     for (Object *ob : bvh->objects) {
       /* Skip non-traceable objects. */
@@ -1910,18 +1916,16 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
         size_t motion_transform_size = sizeof(OptixSRTMotionTransform) +
                                        motion_keys * sizeof(OptixSRTData);
 
-        const CUDAContextScope scope(this);
-
         motion_transform_offset = align_up(motion_transform_offset,
                                            OPTIX_TRANSFORM_BYTE_ALIGNMENT);
+        assert(motion_transform_offset + motion_transform_size <= motion_transform_host.size());
         CUdeviceptr motion_transform_gpu = bvh_optix->motion_transform_data->device_pointer +
                                            motion_transform_offset;
-        motion_transform_offset += motion_transform_size;
 
-        /* Allocate host side memory for motion transform and fill it with transform data. */
-        array<uint8_t> motion_transform_storage(motion_transform_size);
+        /* Fill host side memory for motion transform with transform data. */
         OptixSRTMotionTransform *motion_transform = reinterpret_cast<OptixSRTMotionTransform *>(
-            motion_transform_storage.data());
+            motion_transform_host.data() + motion_transform_offset);
+        motion_transform_offset += motion_transform_size;
         motion_transform->child = handle;
         motion_transform->motionOptions.numKeys = ob->get_motion().size();
         motion_transform->motionOptions.flags = OPTIX_MOTION_FLAG_NONE;
@@ -1964,12 +1968,8 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
           srt_data[i].tz = decomp[i].y.z;
         }
 
-        /* Upload motion transform to GPU. */
-        cuMemcpyHtoD(motion_transform_gpu, motion_transform, motion_transform_size);
-        motion_transform = nullptr;
-        motion_transform_storage.clear();
-
-        /* Get traversable handle to motion transform. */
+        /* Get traversable handle to motion transform. The data is uploaded below, before the
+         * acceleration structure build reads it. */
         optixConvertPointerToTraversableHandle(context,
                                                motion_transform_gpu,
                                                OPTIX_TRAVERSABLE_TYPE_SRT_MOTION_TRANSFORM,
@@ -1984,6 +1984,14 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
         }
       }
     }
+
+    /* Upload motion transforms. */
+    if (motion_transform_offset > 0) {
+      cuda_assert(cuMemcpyHtoD(bvh_optix->motion_transform_data->device_pointer,
+                               motion_transform_host.data(),
+                               motion_transform_offset));
+    }
+    motion_transform_host.clear();
 
     /* Upload instance descriptions. */
     instances.resize(num_instances);

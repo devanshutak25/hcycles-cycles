@@ -504,6 +504,8 @@ const char *Attribute::standard_name(AttributeStandard std)
       return "curve_random";
     case ATTR_STD_POINT_RANDOM:
       return "point_random";
+    case ATTR_STD_POINT_LIFETIME:
+      return "point_lifetime";
     case ATTR_STD_PTEX_FACE_ID:
       return "ptex_face_id";
     case ATTR_STD_PTEX_UV:
@@ -831,6 +833,7 @@ static bool standard_type_element(const Geometry *geometry,
         element = ATTR_ELEMENT_VERTEX;
         return true;
       case ATTR_STD_UV:
+      case ATTR_STD_POINT_LIFETIME:
         type = TypeFloat2;
         element = ATTR_ELEMENT_VERTEX;
         return true;

@@ -371,11 +371,10 @@ extern "C" __global__ void __intersection__point()
   const float3 ray_D = optixGetObjectRayDirection();
   const float ray_tmin = optixGetRayTmin();
 
-#  ifdef __OBJECT_MOTION__
-  const float time = optixGetRayTime();
-#  else
-  const float time = 0.0f;
-#  endif
+  /* Existence can vary even for a static point BVH. OptiX's motion-disabled
+   * pipeline does not retain ray time, but every traversal already carries
+   * the original Cycles Ray in payload registers 6/7. */
+  const float time = get_payload_ptr_6<Ray>()->time;
 
   Intersection isect;
   isect.t = optixGetRayTmax();

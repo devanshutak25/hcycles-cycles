@@ -441,6 +441,10 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         scene->dicing_camera->set_value(socket, *scene->camera, socket);
       }
     }
+    // Dice for the most zoomed-in focal sample; a copy, because the setter takes the array. This
+    // also clears samples a Dicing Camera prim left when it is no longer set.
+    array<float> intrinsicMotion = scene->camera->get_intrinsic_motion();
+    scene->dicing_camera->set_intrinsic_motion(intrinsicMotion);
     const std::string &dicingCameraPath = _renderParam->GetDicing().camera;
     if (!dicingCameraPath.empty() && SdfPath::IsValidPathString(dicingCameraPath)) {
       if (const auto *const dicingCamera = static_cast<const HdCyclesCamera *>(

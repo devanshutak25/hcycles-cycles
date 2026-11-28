@@ -125,10 +125,13 @@ and Use CPU Too were checked in husk renders; changing them in a running viewpor
 
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
-| Noise Threshold | `cycles:integrator:use_adaptive_sampling` | On | Automatically reduce the number of samples per pixel based on estimated noise level. Also in the viewport display options. |
-| Threshold | `cycles:integrator:adaptive_threshold` | 0.01 | Noise level step to stop sampling at, lower values reduce noise at the cost of render time. 0 for automatic setting based on the number of samples. Also in the viewport display options. |
+| Noise Threshold | `cycles:integrator:use_adaptive_sampling` | On | Automatically reduce the number of samples per pixel based on estimated noise level. Final renders only: like in Blender, the viewport uses Viewport Noise Threshold. |
+| Threshold | `cycles:integrator:adaptive_threshold` | 0.01 | Noise level step to stop sampling at, lower values reduce noise at the cost of render time. 0 for automatic setting based on the number of samples. Final renders only. |
 | Max Samples | `cycles:samples` | 1024 | Number of samples to render for each pixel. Also in the viewport display options. |
-| Min Samples | `cycles:integrator:adaptive_min_samples` | 0 | Minimum number of samples before adaptive sampling stops a pixel. 0 for automatic setting based on the noise threshold. Also in the viewport display options. |
+| Min Samples | `cycles:integrator:adaptive_min_samples` | 0 | Minimum number of samples before adaptive sampling stops a pixel. 0 for automatic setting based on the noise threshold. Final renders only. |
+| Viewport Noise Threshold | `cycles:use_preview_adaptive_sampling` | On | Adaptive sampling in the viewport (Blender's viewport Noise Threshold toggle). Also in the viewport display options. |
+| Viewport Threshold | `cycles:preview_adaptive_threshold` | 0.1 | The noise threshold in the viewport, Blender's viewport default: the viewport settles in fewer samples than a final render, with some more noise. 0 for automatic setting based on the number of samples. Before hdCycles 2026-11 the viewport used Threshold (0.01). Also in the viewport display options. |
+| Viewport Min Samples | `cycles:preview_adaptive_min_samples` | 0 | The min samples in the viewport (0: automatic from Viewport Threshold, 32 samples at 0.1). Also in the viewport display options. |
 | Time Limit | `cycles:time_limit` | 0 | Limit the render time in seconds, excluding synchronization time. 0 disables the limit. |
 
 ### Sampling > Render > Denoise

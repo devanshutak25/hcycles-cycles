@@ -1660,6 +1660,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
            key == HdCyclesRenderSettingsTokens->seed ||
            key == HdCyclesRenderSettingsTokens->autoScramblingDistance ||
            key == HdCyclesRenderSettingsTokens->previewScramblingDistance ||
+           key == HdCyclesRenderSettingsTokens->usePreviewAdaptiveSampling ||
+           key == HdCyclesRenderSettingsTokens->previewAdaptiveThreshold ||
+           key == HdCyclesRenderSettingsTokens->previewAdaptiveMinSamples ||
            key == HdCyclesRenderSettingsTokens->useAnimatedSeed ||
            key == HdCyclesRenderSettingsTokens->houdiniFrame)
   {
@@ -1804,11 +1807,17 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       const bool finalDenoiseSocket = node == scene->integrator && _renderParam->IsViewport() &&
                                       (socketName == "denoiser_prefilter" ||
                                        socketName == "denoiser_quality");
+      /* The viewport has its own adaptive sampling settings too (UpdateSampling below). */
+      const bool finalAdaptiveSocket = node == scene->integrator && _renderParam->IsViewport() &&
+                                       (socketName == "use_adaptive_sampling" ||
+                                        socketName == "adaptive_threshold" ||
+                                        socketName == "adaptive_min_samples");
       /* Unset, motion blur follows the shutter (below), set once. */
       const bool unsetMotionBlur = node == scene->integrator && socketName == "motion_blur" &&
                                    value.IsEmpty();
       if (socket && !nodeSocket && !(fastGiSocket && fastGiAuthored) &&
-          !approximateShadowCatcher && !finalDenoiseSocket && !unsetMotionBlur)
+          !approximateShadowCatcher && !finalDenoiseSocket && !finalAdaptiveSocket &&
+          !unsetMotionBlur)
       {
         /* Set on a scratch node, copied with the scene locked when it changes. */
         const std::unique_ptr<Node> scratch = node->type->create(node->type);
@@ -1909,6 +1918,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       key == HdCyclesRenderSettingsTokens->samples ||
       key == HdCyclesRenderSettingsTokens->autoScramblingDistance ||
       key == HdCyclesRenderSettingsTokens->previewScramblingDistance ||
+      key == HdCyclesRenderSettingsTokens->usePreviewAdaptiveSampling ||
+      key == HdCyclesRenderSettingsTokens->previewAdaptiveThreshold ||
+      key == HdCyclesRenderSettingsTokens->previewAdaptiveMinSamples ||
       key == HdCyclesRenderSettingsTokens->useAnimatedSeed ||
       key == HdCyclesRenderSettingsTokens->denoisingInputPasses ||
       key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses ||
@@ -2136,6 +2148,31 @@ bool HdCyclesDelegate::UpdateSampling()
     return VtValue::Cast<bool>(find(key)).GetWithDefault(false);
   };
 
+  /* Like Blender's sync_integrator, the viewport has its own adaptive sampling toggle (on),
+   * threshold (0.1) and min samples (0, automatic), final renders the integrator's sockets. */
+  const char *const adaptiveNames[] = {
+      "use_adaptive_sampling", "adaptive_threshold", "adaptive_min_samples"};
+  const TfToken previewAdaptive[] = {HdCyclesRenderSettingsTokens->usePreviewAdaptiveSampling,
+                                     HdCyclesRenderSettingsTokens->previewAdaptiveThreshold,
+                                     HdCyclesRenderSettingsTokens->previewAdaptiveMinSamples};
+  const std::unique_ptr<Node> adaptive = integrator->type->create(integrator->type);
+  if (viewport) {
+    static_cast<Integrator *>(adaptive.get())->set_adaptive_threshold(0.1f);
+  }
+  std::vector<const SocketType *> adaptiveSockets;
+  for (int i = 0; i < 3; i++) {
+    const SocketType *socket = integrator->type->find_input(ustring(adaptiveNames[i]));
+    adaptiveSockets.push_back(socket);
+    const VtValue value = find(viewport ? previewAdaptive[i] :
+                                          TfToken(std::string("cycles:integrator:") +
+                                                  adaptiveNames[i]));
+    if (!value.IsEmpty()) {
+      SetNodeValue(adaptive.get(), *socket, value);
+    }
+  }
+  const bool adaptiveChanged = CopyChangedSockets(
+      _renderParam.get(), integrator, *adaptive, adaptiveSockets);
+
   /* Blender's Automatic pattern, the default (sync.cpp sync_integrator). */
   SamplingPattern pattern = viewport ? SAMPLING_PATTERN_BLUE_NOISE_FIRST :
                                        SAMPLING_PATTERN_BLUE_NOISE_PURE;
@@ -2212,7 +2249,7 @@ bool HdCyclesDelegate::UpdateSampling()
     LOG_INFO << "Sampling pattern " << (*patterns)[int(pattern)] << ", scrambling distance "
              << scrambling << ", seed " << seed;
   }
-  return changed;
+  return changed || adaptiveChanged;
 }
 
 VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const

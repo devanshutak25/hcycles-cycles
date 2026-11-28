@@ -158,6 +158,8 @@ overlay is *untested* in the GUI.
 - The viewport image updates about every 0.2 seconds. Passes that are not displayed refresh about
   0.25 seconds after a change and then once per second.
 - Use the OptiX denoiser for a clean viewport image early, with a low **Start Sample**.
+- Like Blender, the viewport has its own noise threshold (**Viewport Threshold**, 0.1), so it stops
+  sampling sooner than a final render; lower it for a cleaner settled viewport image.
 - Lower **Max Samples** and the bounce limits in the viewport's display options for lookdev, or use
   **Fast GI Approximation**.
 - With a dome light, the viewport image takes a slower path and the low resolution start is not

@@ -70,6 +70,9 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((seed, "cycles:integrator:seed")) \
     ((autoScramblingDistance, "cycles:auto_scrambling_distance")) \
     ((previewScramblingDistance, "cycles:preview_scrambling_distance")) \
+    ((usePreviewAdaptiveSampling, "cycles:use_preview_adaptive_sampling")) \
+    ((previewAdaptiveThreshold, "cycles:preview_adaptive_threshold")) \
+    ((previewAdaptiveMinSamples, "cycles:preview_adaptive_min_samples")) \
     ((useAnimatedSeed, "cycles:use_animated_seed")) \
     ((denoisingInputPasses, "cycles:denoising_input_passes")) \
     ((previewDenoisingInputPasses, "cycles:preview_denoising_input_passes")) \
@@ -201,9 +204,10 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   void SetDenoiserSockets(CCL_NS::Integrator *integrator);
   bool _dlssWarned = false;
 
-  /* Set the integrator's sampling pattern, scrambling distance and seed from the settings, like
-   * Blender's sync (Automatic pattern, automatic scrambling distance, animated seed). Returns
-   * whether they changed. Call after UpdateDenoiser (DLSS turns scrambling off). */
+  /* Set the integrator's adaptive sampling, sampling pattern, scrambling distance and seed from
+   * the settings, like Blender's sync (viewport adaptive sampling, Automatic pattern, automatic
+   * scrambling distance, animated seed). Returns whether they changed. Call after
+   * UpdateDenoiser (DLSS turns scrambling off). */
   bool UpdateSampling();
 
   /* Set the session's dicing settings (Blender's Subdivision panel and Simplify Max Subdivision)

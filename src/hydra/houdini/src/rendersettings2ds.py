@@ -89,6 +89,10 @@ SESSION_SETTINGS = {
     },
     "cycles:auto_scrambling_distance": {"type": "boolean", "default": False},
     "cycles:preview_scrambling_distance": {"type": "boolean", "default": False},
+    # Blender's viewport adaptive sampling, final renders use the integrator's
+    "cycles:use_preview_adaptive_sampling": {"type": "boolean", "default": True},
+    "cycles:preview_adaptive_threshold": {"type": "float", "default": 0.1},
+    "cycles:preview_adaptive_min_samples": {"type": "int", "default": 0},
     "cycles:use_animated_seed": {"type": "boolean", "default": False},
     # Blender's Fast GI toggle, method, bounces and world AO factor, which the delegate maps to
     # the integrator's ao_factor, ao_additive_factor and ao_bounces.
@@ -309,21 +313,36 @@ LAYOUT = [
         P("Render", [
             S("cycles:integrator:use_adaptive_sampling", "Noise Threshold",
               "Automatically reduce the number of samples per pixel based on estimated noise "
-              "level.",
-              viewport=True),
+              "level. Final renders only: the viewport uses Viewport Noise Threshold."),
             S("cycles:integrator:adaptive_threshold", "Threshold",
               "Noise level step to stop sampling at, lower values reduce noise at the cost of "
-              "render time. 0 for automatic setting based on the number of samples.",
-              range=(0, 1, True, True), viewport=True,
+              "render time. 0 for automatic setting based on the number of samples. Final "
+              "renders only.",
+              range=(0, 1, True, True),
               disablewhen="{ cycles:integrator:use_adaptive_sampling == 0 }"),
             S("cycles:samples", "Max Samples",
               "Number of samples to render for each pixel.",
               range=(1, 4096, True, False), viewport=True),
             S("cycles:integrator:adaptive_min_samples", "Min Samples",
               "Minimum number of samples before adaptive sampling stops a pixel. 0 for automatic "
-              "setting based on the noise threshold.",
-              range=(0, 4096, True, False), viewport=True,
+              "setting based on the noise threshold. Final renders only.",
+              range=(0, 4096, True, False),
               disablewhen="{ cycles:integrator:use_adaptive_sampling == 0 }"),
+            S("cycles:use_preview_adaptive_sampling", "Viewport Noise Threshold",
+              "Automatically reduce the number of samples per pixel based on estimated noise "
+              "level, for viewport renders (Blender's viewport default On).",
+              viewport=True),
+            S("cycles:preview_adaptive_threshold", "Viewport Threshold",
+              "Noise level step to stop sampling at in the viewport, lower values reduce noise "
+              "at the cost of render time. 0 for automatic setting based on the number of "
+              "samples. Blender's viewport default 0.1.",
+              range=(0, 1, True, True), viewport=True,
+              disablewhen="{ cycles:use_preview_adaptive_sampling == 0 }"),
+            S("cycles:preview_adaptive_min_samples", "Viewport Min Samples",
+              "Minimum number of samples before adaptive sampling stops a pixel in the "
+              "viewport. 0 for automatic setting based on the noise threshold.",
+              range=(0, 4096, True, False), viewport=True,
+              disablewhen="{ cycles:use_preview_adaptive_sampling == 0 }"),
             S("cycles:time_limit", "Time Limit",
               "Limit the render time in seconds, excluding synchronization time. 0 disables the "
               "limit.",

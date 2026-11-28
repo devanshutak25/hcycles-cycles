@@ -339,11 +339,18 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   }
 
   if (_geom->is_modified() || rebuild) {
-    /* A refit keeps the node layout of the last build, which gets worse as a mesh deforms
-     * further from it: rebuild after max_refit_streak refits in a row. */
+    /* A refit keeps the node layout of the last build, which gets worse as the points move
+     * further from it: rebuild after max_refit_streak refits for new points. Only a dynamic BVH
+     * refits. The rebuild also reallocates the device arrays of all geometry of this type. */
     constexpr int max_refit_streak = 16;
-    rebuild |= _refitStreak >= max_refit_streak;
-    _refitStreak = rebuild ? 0 : _refitStreak + 1;
+    if (!rebuild && lock.scene->params.bvh_type == BVH_TYPE_DYNAMIC &&
+        (*dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)))
+    {
+      rebuild = ++_refitStreak > max_refit_streak;
+    }
+    if (rebuild) {
+      _refitStreak = 0;
+    }
     _geom->tag_update(lock.scene, rebuild);
   }
 

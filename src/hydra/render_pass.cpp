@@ -429,6 +429,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       array<Transform> motion(2);
       motion[0] = motion[1] = scene->camera->get_matrix();
       scene->camera->set_motion(motion);
+      scene->camera->set_fov_pre(scene->camera->get_fov());
     }
     _lastInteractiveMotion = interactiveMotion;
 

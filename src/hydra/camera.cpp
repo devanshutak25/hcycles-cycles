@@ -888,6 +888,13 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
   }
 
   const float metersPerUnit = static_cast<HdCyclesSession *>(renderParam)->GetStageMetersPerUnit();
+  /* The interactive motion pass (DLSS guides) moves the render camera from the previous render,
+   * so its zoom is too: Camera::update_interactive_motion owns fov_pre, like Blender's viewport.
+   * No focal samples there, so the static motion pass path also gives viewplane and border
+   * changes. */
+  const Scene *const scene = static_cast<HdCyclesSession *>(renderParam)->session->scene.get();
+  const bool interactiveMotion = cam == scene->camera &&
+                                 scene->need_motion() == Scene::MOTION_PASS_INTERACTIVE;
 
   auto viewplane = data.GetFrustum().GetWindow();
   auto focalLength = 1.0f;
@@ -898,7 +905,9 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
     const float fov = GfDegreesToRadians(data.GetFieldOfView(GfCamera::FOVVertical));
     cam->set_fov(fov);
     /* Zoom is in the intrinsic motion below, not in Cycles' fov_pre/fov_post blend. */
-    cam->set_fov_pre(fov);
+    if (!interactiveMotion) {
+      cam->set_fov_pre(fov);
+    }
     cam->set_fov_post(fov);
   }
   cam->set_use_perspective_motion(false);
@@ -945,8 +954,8 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
    * projections. Samples of KernelCameraIntrinsic, of which perspective cameras read the
    * projection (near, far, tan(fov / 2), orthographic scale). */
   array<float> intrinsicMotion;
-  if (!lens.focalLength.empty() && !panorama && data.GetProjection() == GfCamera::Perspective &&
-      focalLength > 0.0f &&
+  if (!interactiveMotion && !lens.focalLength.empty() && !panorama &&
+      data.GetProjection() == GfCamera::Perspective && focalLength > 0.0f &&
       std::all_of(lens.focalLength.begin(), lens.focalLength.end(), [](const float f) {
         return f > 0.0f;
       }))

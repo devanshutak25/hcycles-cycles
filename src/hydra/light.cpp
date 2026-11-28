@@ -40,6 +40,7 @@
 #include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/visibilitySchema.h>
 #include <pxr/imaging/hd/xformSchema.h>
@@ -1905,7 +1906,9 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
 void HdCyclesLight::SetSun(HdRenderParam *renderParam)
 {
   if (_light && _sky.atmosphere) {
-    PopulateShaderGraph(_skyDs, renderParam);
+    /* Not the light container: its data sources may already hold unsynced edits. _sky and
+     * _domeStrength hold all a sky reads, an empty container keeps the light filters. */
+    PopulateShaderGraph(HdRetainedContainerDataSource::New(), renderParam);
   }
 }
 
@@ -1928,7 +1931,6 @@ void HdCyclesLight::ReadSky(const HdContainerDataSourceHandle &lightDs, HdRender
   else {
     session->atmospheres.erase(this);
   }
-  _skyDs = _sky.atmosphere ? lightDs : HdContainerDataSourceHandle();
   if (!_sky.dome && !_sky.atmosphere) {
     return;
   }

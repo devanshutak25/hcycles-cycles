@@ -45,6 +45,10 @@ class SessionParams {
   bool headless;
   bool background;
 
+  /* Opt out of integrator-state growth above normal device concurrency in an embedding IPR.
+   * Standalone/upstream sessions retain their existing memory/performance policy by default. */
+  bool use_gpu_concurrent_states_growth = true;
+
   int samples;
   bool use_sample_subset;
   int sample_subset_offset;
@@ -101,6 +105,7 @@ class SessionParams {
     /* Modified means we have to recreate the session, any parameter changes
      * that can be handled by an existing Session are omitted. */
     return !(device == params.device && headless == params.headless &&
+             use_gpu_concurrent_states_growth == params.use_gpu_concurrent_states_growth &&
              background == params.background && pixel_size == params.pixel_size &&
              threads == params.threads && use_profiling == params.use_profiling &&
              use_auto_tile == params.use_auto_tile && tile_size == params.tile_size &&

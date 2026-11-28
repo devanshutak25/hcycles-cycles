@@ -193,6 +193,10 @@ class Device {
   Profiler &profiler;
   bool headless = true;
 
+  /* Embedding sessions may prefer baseline integrator concurrency over using spare memory.
+   * Read only by integrator queues; denoising-only queues are unaffected. */
+  bool use_gpu_concurrent_states_growth = true;
+
   /* constant memory */
   virtual void const_copy_to(const char *name, void *host, const size_t size) = 0;
 

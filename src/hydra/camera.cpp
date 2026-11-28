@@ -967,7 +967,10 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
       float *sample = intrinsicMotion.data() + i * 24;
       sample[0] = cam->get_nearclip();
       sample[1] = cam->get_farclip();
-      sample[2] = tanHalfFov * focalLength / lens.focalLength[i];
+      /* The frame focal went through the GfCamera unit round trip: snap its ratio to 1, so the
+       * frame sample equals the static projection. */
+      const float zoom = focalLength / lens.focalLength[i];
+      sample[2] = (fabsf(zoom - 1.0f) <= 4.0f * FLT_EPSILON) ? tanHalfFov : tanHalfFov * zoom;
       sample[3] = cam->get_viewplane_top() - cam->get_viewplane_bottom();
     }
   }

@@ -505,15 +505,17 @@ static std::string BoundWorldMaterial(HdSceneDelegate *sceneDelegate,
 }
 
 /* The rotation of a dome light's world: its transform without scale and translation, then the
- * Cycles tab's Rotation around its +Y. */
-static Transform DomeRotation(const Object *object, const float worldRotation)
+ * offset (a Karma sky's domeOffset), then the Cycles tab's Rotation around its +Y. */
+static Transform DomeRotation(const Object *object,
+                              const float worldRotation,
+                              const Transform &offset = transform_identity())
 {
   Transform rotation = object->get_tfm();
   for (int i = 0; i < 3; i++) {
     transform_set_column(&rotation, i, normalize(transform_get_column(&rotation, i)));
   }
   transform_set_column(&rotation, 3, zero_float3());
-  return rotation * transform_rotate(worldRotation, make_float3(0.0f, 1.0f, 0.0f));
+  return rotation * offset * transform_rotate(worldRotation, make_float3(0.0f, 1.0f, 0.0f));
 }
 
 /* Cycles' multiple scattering sky against Karma's sky atmosphere, measured by the starforge
@@ -1930,6 +1932,13 @@ void HdCyclesLight::ReadSky(const HdContainerDataSourceHandle &lightDs, HdRender
   if (!_sky.dome && !_sky.atmosphere) {
     return;
   }
+  /* Like a texture dome: UsdImaging resolves poleAxis and the stage's upAxis into domeOffset (+90
+   * degrees around X when Z-up), so the horizon stays level on a Z-up stage. */
+  if (lightDs) {
+    if (auto offsetDs = HdMatrixDataSource::Cast(lightDs->Get(HdLightTokens->domeOffset))) {
+      _sky.offset = convert_transform(offsetDs->GetTypedValue(0.0f));
+    }
+  }
 
   const SdfPath &id = GetId();
   const auto warn = [&](const char *key, const std::string &message) {
@@ -2018,7 +2027,7 @@ void HdCyclesLight::ReadSky(const HdContainerDataSourceHandle &lightDs, HdRender
  * is the sky's (x, -z, y). Based on the starforge Houdini fork (Apache-2.0). */
 ShaderOutput *HdCyclesLight::SkyColor(ShaderGraph *graph, const HdCyclesSession *session) const
 {
-  const Transform rotation = DomeRotation(_object, _worldRotation);
+  const Transform rotation = DomeRotation(_object, _worldRotation, _sky.offset);
   /* The coordinate node applies the inverse of ob_tfm: the dome's rotation undone, then the axes
    * turned. */
   TextureCoordinateNode *coord = graph->create_node<TextureCoordinateNode>();

@@ -5,6 +5,7 @@
 
 #include "hydra/session.h"
 #include "hydra/bake.h"
+#include "hydra/light.h"
 #include "hydra/material.h"
 #include "hydra/render_buffer.h"
 #include "hydra/util.h"
@@ -985,6 +986,28 @@ void HdCyclesSession::SetDomeUseMis(Light *light, const bool useMis)
     _domeUseMis[light] = useMis;
     lightsChanged = true;
   }
+}
+
+void HdCyclesSession::SetSun(const float3 &direction, const float3 &strength)
+{
+  if (_hasSun && _sunDirection == direction && _sunStrength == strength) {
+    return;
+  }
+  _hasSun = true;
+  _sunDirection = direction;
+  _sunStrength = strength;
+  for (HdCyclesLight *light : atmospheres) {
+    light->SetSun(this);
+  }
+}
+
+bool HdCyclesSession::GetSun(float3 *direction, float3 *strength) const
+{
+  if (_hasSun) {
+    *direction = _sunDirection;
+    *strength = _sunStrength;
+  }
+  return _hasSun;
 }
 
 Shader *HdCyclesSession::GetWorldShader(Light *light) const

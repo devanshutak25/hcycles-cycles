@@ -1585,6 +1585,15 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
      * samples at each redraw, instead of every 2 s after a few seconds. */
     session->params.max_display_update_interval = _renderParam->IsViewport() ? 0.2 : 0.0;
     session->params.use_auto_tile = !_renderParam->IsViewport();
+    /* The session was created before this setting arrived: the devices read the growth flag
+     * when they first allocate integrator states, so set it there too (see GetSessionParams). */
+    session->params.use_gpu_concurrent_states_growth = !_renderParam->IsViewport();
+    session->device->use_gpu_concurrent_states_growth =
+        session->params.use_gpu_concurrent_states_growth;
+    session->device->foreach_device([&](Device *renderDevice) {
+      renderDevice->use_gpu_concurrent_states_growth =
+          session->params.use_gpu_concurrent_states_growth;
+    });
     /* Pixel Size and Simplify's Texture Resolution differ in the viewport: set one again when
      * it came before this setting, which sets all session settings (may recreate the session,
      * so nothing after this uses it). */

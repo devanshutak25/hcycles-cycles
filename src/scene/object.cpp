@@ -268,11 +268,14 @@ void Object::tag_update(Scene *scene)
   scene->camera->need_flags_update = true;
   /* Light objects are not traceable (see is_traceable) and their geometry has no bounds, so a
    * change of a light object needs no acceleration structure, bounds or attribute update: only
-   * the object table and the light manager. CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE tags the
-   * geometry manager as before, as a reference. */
+   * the object table and the light manager. A static BVH needs the geometry manager anyway:
+   * only it sets SD_OBJECT_TRANSFORM_APPLIED again (apply_static_transforms) after the object
+   * table rewrote the flags. CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE tags the geometry manager as
+   * before, as a reference. */
   static const bool light_geometry_update = getenv("CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE") !=
                                             nullptr;
-  const bool light_only = geometry && geometry->is_light() && !light_geometry_update;
+  const bool light_only = geometry && geometry->is_light() &&
+                          scene->params.bvh_type == BVH_TYPE_DYNAMIC && !light_geometry_update;
   scene->object_manager->tag_update(scene, flag, !light_only);
 }
 

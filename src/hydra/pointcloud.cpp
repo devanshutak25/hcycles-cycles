@@ -251,7 +251,9 @@ void HdCyclesPoints::PopulateLifetime(HdSceneDelegate *sceneDelegate)
   for (size_t i = 0; i < n; ++i) {
     const double a = age[age.size() == 1 ? 0 : i];
     const double l = life[life.size() == 1 ? 0 : i];
-    if (!std::isfinite(a) || !std::isfinite(l)) {
+    /* No life (Houdini fills a missing life with 0 when it merges points, Karma shows them):
+     * always there, as for values that are not finite. */
+    if (!std::isfinite(a) || !std::isfinite(l) || !(l > 0.0)) {
       lifetime[i] = make_float2(-FLT_MAX, FLT_MAX); /* Always there. */
       continue;
     }

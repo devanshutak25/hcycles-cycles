@@ -796,7 +796,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
         /* The sun of a Karma sky atmosphere: towards the light, which shines along its -Z. */
         const Transform &tfm = _object->get_tfm();
         static_cast<HdCyclesSession *>(renderParam)
-            ->SetSun(safe_normalize(transform_direction(&tfm, make_float3(0.0f, 0.0f, 1.0f))),
+            ->SetSun(GetId(),
+                     safe_normalize(transform_direction(&tfm, make_float3(0.0f, 0.0f, 1.0f))),
                      strength);
       }
     }
@@ -1884,6 +1885,7 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldMaterial(_light);
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldSource(_shader);
   static_cast<HdCyclesSession *>(renderParam)->atmospheres.erase(this);
+  static_cast<HdCyclesSession *>(renderParam)->RemoveSun(GetId());
   static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
   _instances.Finalize(static_cast<HdCyclesSession *>(renderParam), GetId());
 
@@ -2024,13 +2026,14 @@ ShaderOutput *HdCyclesLight::SkyColor(ShaderGraph *graph, const HdCyclesSession 
   coord->set_use_transform(true);
 
   /* Towards the sun in light space: the sky dome's altitude and azimuth (0 at -Z, growing towards
-   * +X), or the scene's distant light for the atmosphere, 45 degrees up towards -Z without one. */
+   * +X), or the scene's sun for the atmosphere, dark without one (45 degrees up towards -Z). */
   float3 sun = make_float3(0.0f, 0.70710678f, -0.70710678f);
   float3 sunStrength = one_float3();
   if (_sky.atmosphere) {
-    float3 world = sun;
-    session->GetSun(&world, &sunStrength);
-    sun = safe_normalize(transform_direction_transposed(&rotation, world));
+    float3 world;
+    if (session->GetSun(&world, &sunStrength)) {
+      sun = safe_normalize(transform_direction_transposed(&rotation, world));
+    }
   }
   else {
     const float altitude = float(GfDegreesToRadians(_sky.altitude));

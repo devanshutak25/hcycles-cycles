@@ -988,12 +988,34 @@ void HdCyclesSession::SetDomeUseMis(Light *light, const bool useMis)
   }
 }
 
-void HdCyclesSession::SetSun(const float3 &direction, const float3 &strength)
+void HdCyclesSession::SetSun(const SdfPath &id, const float3 &direction, const float3 &strength)
 {
-  if (_hasSun && _sunDirection == direction && _sunStrength == strength) {
+  _suns[id] = {direction, strength};
+  UpdateSun();
+}
+
+void HdCyclesSession::RemoveSun(const SdfPath &id)
+{
+  if (_suns.erase(id)) {
+    UpdateSun();
+  }
+}
+
+void HdCyclesSession::UpdateSun()
+{
+  float3 direction = zero_float3();
+  float3 strength = zero_float3();
+  float brightest = 0.0f;
+  for (const auto &[id, sun] : _suns) {
+    if (average(sun.strength) > brightest) {
+      brightest = average(sun.strength);
+      direction = sun.direction;
+      strength = sun.strength;
+    }
+  }
+  if (_sunDirection == direction && _sunStrength == strength) {
     return;
   }
-  _hasSun = true;
   _sunDirection = direction;
   _sunStrength = strength;
   for (HdCyclesLight *light : atmospheres) {
@@ -1003,11 +1025,9 @@ void HdCyclesSession::SetSun(const float3 &direction, const float3 &strength)
 
 bool HdCyclesSession::GetSun(float3 *direction, float3 *strength) const
 {
-  if (_hasSun) {
-    *direction = _sunDirection;
-    *strength = _sunStrength;
-  }
-  return _hasSun;
+  *direction = _sunDirection;
+  *strength = _sunStrength;
+  return _sunStrength != zero_float3();
 }
 
 Shader *HdCyclesSession::GetWorldShader(Light *light) const

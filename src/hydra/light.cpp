@@ -110,6 +110,28 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (gamma)
     (brightness)
     (contrast)
+    ((karmaSky, "cycles:karmaSky"))
+    (dome)
+    (atmosphere)
+    (isKMAskyDomeLight)
+    (solar_altitude)
+    (solar_azimuth)
+    (turbidity)
+    (horizon_blur)
+    (computegroundcolor)
+    (ground_albedo)
+    (ground_color)
+    (portals)
+    (enableatmosphere)
+    (rayleighcoeff)
+    (rayleighdist)
+    (miescattercoeff)
+    (mieabsorpcoeff)
+    (miedist)
+    (miephase)
+    (extraabsorpcoeff)
+    (extraaltitude)
+    (extrawidth)
 );
 // clang-format on
 
@@ -482,6 +504,26 @@ static std::string BoundWorldMaterial(HdSceneDelegate *sceneDelegate,
   return path.GetString();
 }
 
+/* The rotation of a dome light's world: its transform without scale and translation, then the
+ * Cycles tab's Rotation around its +Y. */
+static Transform DomeRotation(const Object *object, const float worldRotation)
+{
+  Transform rotation = object->get_tfm();
+  for (int i = 0; i < 3; i++) {
+    transform_set_column(&rotation, i, normalize(transform_get_column(&rotation, i)));
+  }
+  transform_set_column(&rotation, 3, zero_float3());
+  return rotation * transform_rotate(worldRotation, make_float3(0.0f, 1.0f, 0.0f));
+}
+
+/* Cycles' multiple scattering sky against Karma's sky atmosphere, measured by the starforge
+ * Houdini fork (Apache-2.0) on its own rig: the two are not in the same units. Hosek-Wilkie needs
+ * no factor for Karma's sky dome. */
+static constexpr float kKarmaAtmosphereScale = 0.0041f;
+/* shortcut: Karma's computed ground color (computegroundcolor 1) is not documented: this times the
+ * ground albedo times the sky at the horizon away from the sun. Calibrate by test/sky_s41 D4. */
+static constexpr float kKarmaGroundScale = 1.0f;
+
 HdCyclesLight::HdCyclesLight(const SdfPath &sprimId, const TfToken &lightType)
     : HdLight(sprimId), _lightType(lightType)
 {
@@ -543,6 +585,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
   /* Normalization depends on the light size in world space. */
   if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyTransform)) {
     _filters = ReadLightFilters(sceneDelegate, lightDs, id, _lightType);
+    if (_lightType == HdPrimTypeTokens->domeLight) {
+      ReadSky(lightDs, renderParam);
+    }
 
     float3 strength = make_float3(1.0f, 1.0f, 1.0f);
 
@@ -732,7 +777,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     if (auto ds = HdVisibilitySchema::GetFromParent(primDs).GetVisibility()) {
       visible = ds->GetTypedValue(0.0f);
     }
-    visible &= !_instances.IsEmpty();
+    visible &= !_instances.IsEmpty() && !_sky.off;
     /* Disable invisible lights by zeroing the strength
     So 'LightManager::test_enabled_lights' updates the enabled flag correctly */
     if (!visible) {
@@ -747,6 +792,13 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     }
     else {
       _light->set_strength(strength);
+      if (_lightType == HdPrimTypeTokens->distantLight) {
+        /* The sun of a Karma sky atmosphere: towards the light, which shines along its -Z. */
+        const Transform &tfm = _object->get_tfm();
+        static_cast<HdCyclesSession *>(renderParam)
+            ->SetSun(safe_normalize(transform_direction(&tfm, make_float3(0.0f, 0.0f, 1.0f))),
+                     strength);
+      }
     }
     _light->set_is_enabled(visible);
 
@@ -770,16 +822,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     if (material.empty()) {
       material = BoundWorldMaterial(sceneDelegate, primDs);
     }
-    Transform rotation = _object->get_tfm();
-    for (int i = 0; i < 3; i++) {
-      transform_set_column(&rotation, i, normalize(transform_get_column(&rotation, i)));
-    }
-    transform_set_column(&rotation, 3, zero_float3());
-    rotation = rotation * transform_rotate(_worldRotation, make_float3(0.0f, 1.0f, 0.0f));
     static_cast<HdCyclesSession *>(renderParam)
         ->SetWorldMaterial(_light,
                            {SdfPath::IsValidPathString(material) ? material : "",
-                            rotation,
+                            DomeRotation(_object, _worldRotation),
                             _shader,
                             _worldExposure,
                             _worldSaturation});
@@ -1481,7 +1527,13 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
   if (_lightType == HdPrimTypeTokens->domeLight) {
     BackgroundNode *bgNode = graph->create_node<BackgroundNode>();
     // Bake strength into shader graph, since only the shader is used for background lights
-    bgNode->set_color(_domeStrength);
+    if (_sky.dome || _sky.atmosphere) {
+      graph->connect(SkyColor(graph.get(), static_cast<HdCyclesSession *>(renderParam)),
+                     bgNode->input("Color"));
+    }
+    else {
+      bgNode->set_color(_domeStrength);
+    }
 
     graph->connect(bgNode->output("Background"), graph->output()->input("Surface"));
 
@@ -1508,12 +1560,15 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
     outputNode = emissionNode;
   }
 
-  bool hasSpatialVarying = false;
+  bool hasSpatialVarying = _sky.dome || _sky.atmosphere;
   bool hasColorTemperature = false;
 
   if (lightContainer) {
-    const bool enableColorTemperature = GetTypedValue<bool>(
-        lightContainer, HdLightTokens->enableColorTemperature, false);
+    /* Not on a Karma sky (ReadSky warns). */
+    const bool enableColorTemperature = !_sky.dome && !_sky.atmosphere &&
+                                        GetTypedValue<bool>(lightContainer,
+                                                            HdLightTokens->enableColorTemperature,
+                                                            false);
 
     if (enableColorTemperature) {
       if (auto ds = HdFloatDataSource::Cast(lightContainer->Get(HdLightTokens->colorTemperature)))
@@ -1828,6 +1883,7 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
   static_cast<HdCyclesSession *>(renderParam)->RemoveLinking(_object->name.string());
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldMaterial(_light);
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldSource(_shader);
+  static_cast<HdCyclesSession *>(renderParam)->atmospheres.erase(this);
   static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
   _instances.Finalize(static_cast<HdCyclesSession *>(renderParam), GetId());
 
@@ -1840,6 +1896,218 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
   _light = nullptr;
   _object = nullptr;
   _shader = nullptr;
+}
+
+void HdCyclesLight::SetSun(HdRenderParam *renderParam)
+{
+  if (_light && _sky.atmosphere) {
+    PopulateShaderGraph(_skyDs, renderParam);
+  }
+}
+
+/* Karma's Physical Sky reaches a dome light with "cycles:karmaSky" (dome or atmosphere, from
+ * HdCyclesGeometryLightSceneIndex) or, for a sky dome, with Houdini's isKMAskyDomeLight; its
+ * parameters are in the light container. Unauthored ones take the schema defaults of
+ * KarmaSkyDomeLight and the Physical Sky LOP's values for the atmosphere. */
+void HdCyclesLight::ReadSky(const HdContainerDataSourceHandle &lightDs, HdRenderParam *renderParam)
+{
+  _sky = Sky();
+  const TfToken kind = GetTypedValue<TfToken>(lightDs, _tokens->karmaSky, TfToken());
+  _sky.atmosphere = kind == _tokens->atmosphere;
+  _sky.dome = kind == _tokens->dome ||
+              GetTypedValue<bool>(lightDs, _tokens->isKMAskyDomeLight, false) ||
+              GetTypedValue<int>(lightDs, _tokens->isKMAskyDomeLight, 0) != 0;
+  HdCyclesSession *const session = static_cast<HdCyclesSession *>(renderParam);
+  if (_sky.atmosphere) {
+    session->atmospheres.insert(this);
+  }
+  else {
+    session->atmospheres.erase(this);
+  }
+  _skyDs = _sky.atmosphere ? lightDs : HdContainerDataSourceHandle();
+  if (!_sky.dome && !_sky.atmosphere) {
+    return;
+  }
+
+  const SdfPath &id = GetId();
+  const auto warn = [&](const char *key, const std::string &message) {
+    if (FirstLightWarning(id.GetString() + "\nsky " + key)) {
+      TF_WARN("Karma sky %s: %s", id.GetText(), message.c_str());
+    }
+  };
+  /* A color, or a grey float. */
+  const auto color = [&](const TfToken &name, const GfVec3f &fallback) {
+    const float grey = GetTypedValue<float>(lightDs, name, -1.0f);
+    const GfVec3f c = GetTypedValue<GfVec3f>(
+        lightDs, name, grey >= 0.0f ? GfVec3f(grey) : fallback);
+    return make_float3(c[0], c[1], c[2]);
+  };
+  const auto differs = [&](const TfToken &name, const float karma) {
+    return fabsf(GetTypedValue<float>(lightDs, name, karma) - karma) > 1e-3f * karma;
+  };
+  if (GetTypedValue<bool>(lightDs, HdLightTokens->enableColorTemperature, false)) {
+    warn("temperature", "color temperature is not supported on the sky, ignored");
+  }
+
+  if (_sky.atmosphere) {
+    _sky.off = GetTypedValue<int>(lightDs,
+                                  _tokens->enableatmosphere,
+                                  GetTypedValue<bool>(lightDs, _tokens->enableatmosphere, true)) ==
+               0;
+    /* Karma's coefficients are per metre at sea level, the densities of Cycles' model 1 for
+     * Earth's: ratios on the green channel (560 nm), where the model's spectral data is. Molecular
+     * scattering 1.067e-5 /m; aerosol scattering plus absorption (1.7711e-22 + 4.6168e-24) cm2
+     * times 1.3681e20 /m3; ozone absorption 1.982e-6 /m at its peak
+     * (third_party/sky/source/sky_multiple_scattering.cpp). Karma's defaults give 1.125, 0.342
+     * and 0.95. */
+    const float3 rayleigh = color(_tokens->rayleighcoeff, GfVec3f(6e-6f, 1.2e-5f, 2.7e-5f));
+    const float3 mie = color(_tokens->miescattercoeff, GfVec3f(4e-6f)) +
+                       color(_tokens->mieabsorpcoeff, GfVec3f(4.5e-6f));
+    const float3 ozone = color(_tokens->extraabsorpcoeff, GfVec3f(6.5e-7f, 1.88e-6f, 8.6e-8f));
+    _sky.air = rayleigh.y / 1.067e-5f;
+    _sky.aerosol = mie.y / ((1.7711e-22f + 4.6168e-24f) * 1.3681e20f * 1e-3f);
+    _sky.ozone = ozone.y / 1.982e-6f;
+    const auto tinted = [](const float3 c, const float3 karma) {
+      return len(c) > 0.0f && len(c / len(c) - karma / len(karma)) > 0.02f;
+    };
+    if (tinted(rayleigh, make_float3(6e-6f, 1.2e-5f, 2.7e-5f)) || tinted(mie, one_float3()) ||
+        tinted(ozone, make_float3(6.5e-7f, 1.88e-6f, 8.6e-8f)))
+    {
+      warn("tint",
+           "the colors of the scattering and absorption coefficients are not supported, their "
+           "green channel sets the densities of Cycles' sky");
+    }
+    if (differs(_tokens->rayleighdist, 8000.0f) || differs(_tokens->miedist, 1200.0f) ||
+        differs(_tokens->extraaltitude, 25000.0f) || differs(_tokens->extrawidth, 30000.0f))
+    {
+      warn("heights",
+           "Cycles' sky keeps Earth's scale heights (8000 m air, 1200 m aerosols) and ozone layer "
+           "(25 km, 30 km wide), the authored ones are ignored");
+    }
+    if (differs(_tokens->miephase, 0.8f)) {
+      warn("phase", "Cycles' sky keeps the aerosol anisotropy 0.8, miephase is ignored");
+    }
+    return;
+  }
+
+  _sky.altitude = GetTypedValue<float>(lightDs, _tokens->solar_altitude, 45.0f);
+  _sky.azimuth = GetTypedValue<float>(lightDs, _tokens->solar_azimuth, 0.0f);
+  _sky.turbidity = GetTypedValue<float>(lightDs, _tokens->turbidity, 3.0f);
+  if (_sky.turbidity < 1.0f || _sky.turbidity > 10.0f) {
+    warn("turbidity", "turbidity is clamped to Cycles' range 1 to 10");
+  }
+  _sky.horizonBlur = GetTypedValue<float>(lightDs, _tokens->horizon_blur, 0.5f);
+  _sky.computeGroundColor = GetTypedValue<int>(lightDs,
+                                               _tokens->computegroundcolor,
+                                               GetTypedValue<bool>(
+                                                   lightDs, _tokens->computegroundcolor, true)) !=
+                            0;
+  _sky.groundAlbedo = color(_tokens->ground_albedo, GfVec3f(0.5f));
+  _sky.groundColor = color(_tokens->ground_color, GfVec3f(0.0f));
+  if (!GetTypedValue<VtArray<SdfPath>>(lightDs, _tokens->portals, VtArray<SdfPath>()).empty()) {
+    warn("portals", "portals are not supported on the sky, ignored");
+  }
+}
+
+/* The color of a Karma sky for the dome's Background: Cycles' sky texture along the dome's
+ * directions times the dome's strength. Hosek-Wilkie for the sky dome, the model of Karma's, with
+ * the ground below the horizon; the multiple scattering model for the atmosphere, lit by the
+ * scene's sun (HdCyclesSession::SetSun). Houdini's up is +Y, the sky's +Z: light space (x, y, z)
+ * is the sky's (x, -z, y). Based on the starforge Houdini fork (Apache-2.0). */
+ShaderOutput *HdCyclesLight::SkyColor(ShaderGraph *graph, const HdCyclesSession *session) const
+{
+  const Transform rotation = DomeRotation(_object, _worldRotation);
+  /* The coordinate node applies the inverse of ob_tfm: the dome's rotation undone, then the axes
+   * turned. */
+  TextureCoordinateNode *coord = graph->create_node<TextureCoordinateNode>();
+  coord->set_ob_tfm(rotation * make_transform(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0));
+  coord->set_use_transform(true);
+
+  /* Towards the sun in light space: the sky dome's altitude and azimuth (0 at -Z, growing towards
+   * +X), or the scene's distant light for the atmosphere, 45 degrees up towards -Z without one. */
+  float3 sun = make_float3(0.0f, 0.70710678f, -0.70710678f);
+  float3 sunStrength = one_float3();
+  if (_sky.atmosphere) {
+    float3 world = sun;
+    session->GetSun(&world, &sunStrength);
+    sun = safe_normalize(transform_direction_transposed(&rotation, world));
+  }
+  else {
+    const float altitude = float(GfDegreesToRadians(_sky.altitude));
+    const float azimuth = float(GfDegreesToRadians(_sky.azimuth));
+    sun = make_float3(
+        cosf(altitude) * sinf(azimuth), sinf(altitude), -cosf(altitude) * cosf(azimuth));
+  }
+  const float3 sunSky = make_float3(sun.x, -sun.z, sun.y);
+
+  SkyTextureNode *sky = graph->create_node<SkyTextureNode>();
+  graph->connect(coord->output("Object"), sky->input("Vector"));
+  VectorMathNode *scale = graph->create_node<VectorMathNode>();
+  scale->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+  graph->connect(sky->output("Color"), scale->input("Vector1"));
+
+  if (_sky.atmosphere) {
+    sky->set_sky_type(NODE_SKY_MULTIPLE_SCATTERING);
+    /* The sun is the scene's distant light. Without its disc the sky texture leaves out the sun
+     * intensity, so the sun's strength scales the sky here. */
+    sky->set_sun_disc(false);
+    sky->set_sun_elevation(asinf(clamp(sunSky.z, -1.0f, 1.0f)));
+    sky->set_sun_rotation(atan2f(-sunSky.x, sunSky.y));
+    sky->set_air_density(_sky.air);
+    sky->set_aerosol_density(_sky.aerosol);
+    sky->set_ozone_density(_sky.ozone);
+    /* At sea level: the camera's height over Karma's ground sphere is not known here. */
+    sky->set_altitude(0.0f);
+    scale->set_vector2(_domeStrength * (kKarmaAtmosphereScale * average(sunStrength)));
+    return scale->output("Vector");
+  }
+
+  const auto hosek = [&](SkyTextureNode *node) {
+    node->set_sky_type(NODE_SKY_HOSEK);
+    node->set_sun_direction(sunSky);
+    node->set_turbidity(clamp(_sky.turbidity, 1.0f, 10.0f));
+    node->set_ground_albedo(clamp(average(_sky.groundAlbedo), 0.0f, 1.0f));
+  };
+  hosek(sky);
+  scale->set_vector2(_domeStrength);
+
+  /* Hosek-Wilkie stops at the horizon: below it the ground, blended in over the horizon blur. */
+  SeparateXYZNode *up = graph->create_node<SeparateXYZNode>();
+  graph->connect(coord->output("Object"), up->input("Vector"));
+  MapRangeNode *blend = graph->create_node<MapRangeNode>();
+  blend->set_range_type(NODE_MAP_RANGE_SMOOTHSTEP);
+  blend->set_from_min(-sinf(float(GfDegreesToRadians(max(_sky.horizonBlur, 0.01f)))));
+  blend->set_from_max(0.0f);
+  blend->set_to_min(0.0f);
+  blend->set_to_max(1.0f);
+  graph->connect(up->output("Z"), blend->input("Value"));
+  MixColorNode *mix = graph->create_node<MixColorNode>();
+  mix->set_blend_type(NODE_MIX_BLEND);
+  graph->connect(blend->output("Result"), mix->input("Factor"));
+  graph->connect(scale->output("Vector"), mix->input("B"));
+  if (_sky.computeGroundColor) {
+    /* The sky at the horizon away from the sun (kKarmaGroundScale). A Vector Transform is not
+     * constant folded, so the sky reads this direction, not its default coordinates. */
+    float3 away = make_float3(-sunSky.x, -sunSky.y, 0.0f);
+    away = len(away) > 1e-6f ? normalize(away) : make_float3(1.0f, 0.0f, 0.0f);
+    VectorTransformNode *direction = graph->create_node<VectorTransformNode>();
+    direction->set_transform_type(NODE_VECTOR_TRANSFORM_TYPE_VECTOR);
+    direction->set_convert_from(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
+    direction->set_convert_to(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
+    direction->set_vector(away);
+    SkyTextureNode *horizon = graph->create_node<SkyTextureNode>();
+    hosek(horizon);
+    graph->connect(direction->output("Vector"), horizon->input("Vector"));
+    VectorMathNode *ground = graph->create_node<VectorMathNode>();
+    ground->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+    ground->set_vector2(_sky.groundAlbedo * _domeStrength * kKarmaGroundScale);
+    graph->connect(horizon->output("Color"), ground->input("Vector1"));
+    graph->connect(ground->output("Vector"), mix->input("A"));
+  }
+  else {
+    mix->set_a(_sky.groundColor * _domeStrength);
+  }
+  return mix->output("Result");
 }
 
 void HdCyclesLight::Initialize(HdRenderParam *renderParam)

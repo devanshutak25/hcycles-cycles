@@ -1131,6 +1131,13 @@ void HdCyclesSession::UpdateLightLinking()
     return;
   }
   _lightLinkingDirty = false;
+  /* Without links every object keeps its socket defaults (set 0, member of all sets): skip the
+   * pass over all objects, unless an earlier pass set other values. */
+  const bool linked = !_lightLinks.empty() || !_categories.empty();
+  if (!linked && !_lightLinkingApplied) {
+    return;
+  }
+  _lightLinkingApplied = linked;
   Scene *const scene = session->scene.get();
 
   /* Like Blender's light linking. The link category of a light is the set of objects it lights

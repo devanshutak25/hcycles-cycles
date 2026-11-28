@@ -94,8 +94,36 @@ class HdCyclesLight final : public PXR_NS::HdLight {
 
   void Finalize(PXR_NS::HdRenderParam *renderParam) override;
 
+  /* The scene's sun changed: the sky of a Karma atmosphere follows it (HdCyclesSession::SetSun).
+   * Scene locked. */
+  void SetSun(PXR_NS::HdRenderParam *renderParam);
+
  private:
   void Initialize(PXR_NS::HdRenderParam *renderParam);
+
+  /* Karma's Physical Sky on a dome light (HdCyclesGeometryLightSceneIndex): its sky dome or its
+   * atmosphere, read from the light container with the Karma defaults, warning once about what
+   * Cycles' sky texture cannot do. */
+  struct Sky {
+    bool dome = false;
+    bool atmosphere = false;
+    // Atmosphere with enableatmosphere 0: lights nothing
+    bool off = false;
+    float altitude = 45.0f;  // degrees above the horizon
+    float azimuth = 0.0f;    // degrees from -Z towards +X
+    float turbidity = 3.0f;
+    float horizonBlur = 0.5f;  // degrees below the horizon
+    bool computeGroundColor = true;
+    CCL_NS::float3 groundAlbedo = CCL_NS::make_float3(0.5f, 0.5f, 0.5f);
+    CCL_NS::float3 groundColor = CCL_NS::zero_float3();
+    // Densities of the multiple scattering model, 1 being Earth's
+    float air = 1.0f;
+    float aerosol = 1.0f;
+    float ozone = 1.0f;
+  };
+  void ReadSky(const PXR_NS::HdContainerDataSourceHandle &lightDs,
+               PXR_NS::HdRenderParam *renderParam);
+  CCL_NS::ShaderOutput *SkyColor(CCL_NS::ShaderGraph *graph, const HdCyclesSession *session) const;
 
   void PopulateShaderGraph(const PXR_NS::HdContainerDataSourceHandle &lightContainer,
                            PXR_NS::HdRenderParam *renderParam);
@@ -116,6 +144,9 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   // Color space of the texture:file image (its colorSpace metadata), empty for automatic
   std::string _textureColorSpace;
   std::vector<HdCyclesLightFilter> _filters;
+  Sky _sky;
+  // The light container of an atmosphere, to rebuild its sky when the sun moves
+  PXR_NS::HdContainerDataSourceHandle _skyDs;
   /* Dirty bits of syncs skipped while the scene was locked (HdCyclesSession::CanDeferSync), and
    * the time_dt() of the first of them, 0 when none is. */
   PXR_NS::HdDirtyBits _deferredBits = 0;

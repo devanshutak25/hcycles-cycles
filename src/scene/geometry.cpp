@@ -634,8 +634,11 @@ void GeometryManager::device_update_preprocess(Device *device, Scene *scene, Pro
   /* tag the device arrays for reallocation or modification */
   DeviceScene *dscene = &scene->dscene;
 
-  if (device_update_flags & (DEVICE_MESH_DATA_NEEDS_REALLOC | DEVICE_CURVE_DATA_NEEDS_REALLOC |
-                             DEVICE_POINT_DATA_NEEDS_REALLOC))
+  /* Attribute tables have independent storage. A new shader attribute must not
+   * discard unchanged primitive arrays or the acceleration structure. Composite
+   * flags above still request both domains for real topology changes. */
+  if (device_update_flags & (MESH_DATA_NEED_REALLOC | CURVE_DATA_NEED_REALLOC |
+                             POINT_DATA_NEED_REALLOC))
   {
     scene->bvh.reset();
 
@@ -648,17 +651,20 @@ void GeometryManager::device_update_preprocess(Device *device, Scene *scene, Pro
     dscene->prim_object.tag_realloc();
     dscene->prim_time.tag_realloc();
 
-    if (device_update_flags & DEVICE_MESH_DATA_NEEDS_REALLOC) {
+    if (device_update_flags & MESH_DATA_NEED_REALLOC) {
+      dscene->tri_verts.tag_realloc();
       dscene->tri_vindex.tag_realloc();
       dscene->tri_shader.tag_realloc();
     }
 
-    if (device_update_flags & DEVICE_CURVE_DATA_NEEDS_REALLOC) {
+    if (device_update_flags & CURVE_DATA_NEED_REALLOC) {
+      dscene->curve_keys.tag_realloc();
       dscene->curves.tag_realloc();
       dscene->curve_segments.tag_realloc();
     }
 
-    if (device_update_flags & DEVICE_POINT_DATA_NEEDS_REALLOC) {
+    if (device_update_flags & POINT_DATA_NEED_REALLOC) {
+      dscene->points.tag_realloc();
       dscene->points_shader.tag_realloc();
     }
   }
@@ -686,9 +692,6 @@ void GeometryManager::device_update_preprocess(Device *device, Scene *scene, Pro
   if (device_update_flags & ATTR_FLOAT3_NEEDS_REALLOC) {
     dscene->attributes_map.tag_realloc();
     dscene->attributes_float3.tag_realloc();
-    dscene->tri_verts.tag_realloc();
-    dscene->curve_keys.tag_realloc();
-    dscene->points.tag_realloc();
   }
   else if (device_update_flags & ATTR_FLOAT3_MODIFIED) {
     dscene->attributes_float3.tag_modified();

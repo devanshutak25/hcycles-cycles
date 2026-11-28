@@ -720,6 +720,24 @@ void GeometryManager::device_update_attributes(Device *device,
       dscene->attributes_spherical_harmonics_rest.need_realloc(),
   };
 
+  /* Position and radius use dedicated primitive buffers, even though their
+   * socket types share an ordinary attribute pool. Reallocating that pool must
+   * not mark unrelated primitive data for copying. */
+  const auto attribute_needs_realloc = [&](const Geometry *geom, const Attribute *attr) {
+    if (attr->std == ATTR_STD_POSITION ||
+        (attr->std == ATTR_STD_RADIUS && (geom->is_hair() || geom->is_pointcloud())))
+    {
+      if (geom->is_hair()) {
+        return dscene->curve_keys.need_realloc();
+      }
+      if (geom->is_pointcloud()) {
+        return dscene->points.need_realloc();
+      }
+      return dscene->tri_verts.need_realloc();
+    }
+    return attributes_need_realloc[int(Attribute::kernel_type(*attr))];
+  };
+
   /* Fill in attributes. */
   for (size_t i = 0; i < scene->geometry.size(); i++) {
     Geometry *geom = scene->geometry[i];
@@ -740,8 +758,8 @@ void GeometryManager::device_update_attributes(Device *device,
         }
         added[attr] = &req;
 
-        /* force a copy if we need to reallocate all the data */
-        attr->modified |= attributes_need_realloc[int(Attribute::kernel_type(*attr))];
+        /* Force a copy only when this attribute's actual backing buffer moved. */
+        attr->modified |= attribute_needs_realloc(geom, attr);
       }
 
       builder.add(geom, attr, ATTR_PRIM_GEOMETRY, req.type, req.desc);
@@ -772,7 +790,7 @@ void GeometryManager::device_update_attributes(Device *device,
         }
         added[attr] = &req;
 
-        attr->modified |= attributes_need_realloc[int(Attribute::kernel_type(*attr))];
+        attr->modified |= attribute_needs_realloc(object->geometry, attr);
       }
 
       builder.add(object->geometry, attr, ATTR_PRIM_GEOMETRY, req.type, req.desc);

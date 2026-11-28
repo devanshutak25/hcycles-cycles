@@ -14,7 +14,9 @@
 
 #include <pxr/base/gf/quatf.h>
 #include <pxr/base/gf/quath.h>
+#include <pxr/imaging/hd/sceneGlobalsSchema.h>
 
+#include <cfloat>
 #include <cmath>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -22,6 +24,8 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 // clang-format off
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (ids)
+    (age)
+    (life)
     (positions)
     (orientations)
     (scales)
@@ -130,6 +134,7 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
       const size_t numPoints = _geom->num_points();
       PopulateGaussianSplats(sceneDelegate);
       PopulatePrimvars(sceneDelegate);
+      PopulateLifetime(sceneDelegate);
       rebuild = _geom->num_points() != numPoints;
     }
     return;
@@ -158,6 +163,7 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
 
   if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyPrimvar)) {
     PopulatePointRandom(sceneDelegate);
+    PopulateLifetime(sceneDelegate);
   }
 }
 
@@ -180,6 +186,68 @@ void HdCyclesPoints::PopulatePointRandom(HdSceneDelegate *sceneDelegate)
   float *random = _geom->attributes.add(ATTR_STD_POINT_RANDOM)->data_for_write<float>();
   for (size_t i = 0; i < _geom->num_points(); ++i) {
     random[i] = hash_uint2_to_float(ids ? uint((*ids)[i]) : uint(i), 0);
+  }
+}
+
+/* Particle lifetime from Houdini's age and life primvars (seconds, at the current frame): a
+ * particle exists from its birth, age seconds ago, to its death, life - age seconds on. With motion
+ * blur, particles born or dying inside the shutter are only intersected while they exist, so they
+ * blur in or out. Without motion blur, or when every particle lives over the whole shutter, there
+ * is no attribute and nothing changes. A shutter or frame rate change resyncs the points. */
+void HdCyclesPoints::PopulateLifetime(HdSceneDelegate *sceneDelegate)
+{
+  _geom->attributes.remove(ATTR_STD_POINT_LIFETIME);
+  /* The Cycles shutter times 0 to 1 are the first and last motion time (frames). */
+  const std::vector<float> times = GetObjectMotionTimes(nullptr, true);
+  if (times.size() < 2 || !_session->session->scene->integrator->get_motion_blur()) {
+    return;
+  }
+  const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
+  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+  const VtValue ageValue = PrimvarAsFloats(ReadPrimvar(primvars, _tokens->age));
+  const VtValue lifeValue = PrimvarAsFloats(ReadPrimvar(primvars, _tokens->life));
+  const size_t n = _geom->num_points();
+  /* Per point, or constant (one value). */
+  const auto valid = [n](const VtValue &value) {
+    return value.IsHolding<VtFloatArray>() &&
+           (value.GetArraySize() == n || value.GetArraySize() == 1);
+  };
+  if (n == 0 || !valid(ageValue) || !valid(lifeValue)) {
+    return;
+  }
+  const VtFloatArray &age = ageValue.UncheckedGet<VtFloatArray>();
+  const VtFloatArray &life = lifeValue.UncheckedGet<VtFloatArray>();
+
+  /* Seconds to frames: Houdini's frame rate (houdini:fps) or the stage's, as for velocities. */
+  double fps = 0.0;
+  if (const HdDoubleDataSourceHandle fpsDs =
+          HdSceneGlobalsSchema::GetFromSceneIndex(
+              sceneDelegate->GetRenderIndex().GetTerminalSceneIndex())
+              .GetTimeCodesPerSecond())
+  {
+    fps = fpsDs->GetTypedValue(0.0f);
+  }
+  if (!(fps > 0.0)) {
+    fps = 24.0;
+  }
+
+  const double open = times.front();
+  const double duration = times.back() - times.front();
+  float2 *lifetime = _geom->attributes.add(ATTR_STD_POINT_LIFETIME)->data_for_write<float2>();
+  bool clipped = false;
+  for (size_t i = 0; i < n; ++i) {
+    const double a = age[age.size() == 1 ? 0 : i];
+    const double l = life[life.size() == 1 ? 0 : i];
+    if (!std::isfinite(a) || !std::isfinite(l)) {
+      lifetime[i] = make_float2(-FLT_MAX, FLT_MAX); /* Always there. */
+      continue;
+    }
+    lifetime[i] = make_float2(float((-a * fps - open) / duration),
+                              float(((l - a) * fps - open) / duration));
+    clipped |= lifetime[i].x > 0.0f || lifetime[i].y < 1.0f;
+  }
+  if (!clipped) {
+    _geom->attributes.remove(ATTR_STD_POINT_LIFETIME);
   }
 }
 

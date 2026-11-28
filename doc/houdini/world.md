@@ -11,7 +11,9 @@ disc), procedural backgrounds, mixed HDRIs, gradients by direction, light-path t
 background for the camera than for lighting), and world volumes.
 
 For a Blender-like world with nodes you edit, use the **Cycles World** LOP; for a ready-made
-physical sun and sky, the **Cycles Sun & Sky** LOP (both below).
+physical sun and sky, the **Cycles Sun & Sky** LOP (both below). Karma's **Physical Sky** LOP also
+renders, approximately: its Dome Light mode as Cycles' Hosek-Wilkie sky, its Atmospheric mode as the
+multiple scattering sky lit by its sun (no haze on objects, no ground sphere); unsupported inputs warn.
 
 ## Using a material as the world
 

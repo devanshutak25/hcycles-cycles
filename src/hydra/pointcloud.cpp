@@ -126,6 +126,13 @@ HdDirtyBits HdCyclesPoints::_PropagateDirtyBits(HdDirtyBits bits) const
 
 void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
 {
+  /* An attribute-only edit (age and life, the lifetime) changes no socket, so Sync would not tag
+   * the geometry. It needs no BVH update, like a mesh's. */
+  const auto tagAttributeEdit = [&]() {
+    if ((dirtyBits & HdChangeTracker::DirtyPrimvar) && !_geom->is_modified()) {
+      _geom->tag_update((Scene *)_geom->get_owner(), false);
+    }
+  };
   if (_gaussianSplats) {
     /* The splat data are primvars ("positions" is not Hydra's points). */
     if (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyPoints |
@@ -137,6 +144,7 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
       PopulateLifetime(sceneDelegate);
       rebuild = _geom->num_points() != numPoints;
     }
+    tagAttributeEdit();
     return;
   }
 
@@ -165,6 +173,7 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     PopulatePointRandom(sceneDelegate);
     PopulateLifetime(sceneDelegate);
   }
+  tagAttributeEdit();
 }
 
 /* Point Info Random, like Blender: a hash of the point id (the ids of USD points, which stay

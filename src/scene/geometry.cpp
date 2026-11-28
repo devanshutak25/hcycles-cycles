@@ -1313,6 +1313,12 @@ void GeometryManager::device_update(Device *device,
 
 void GeometryManager::device_free(Device *device, DeviceScene *dscene, bool force_free)
 {
+  if (force_free) {
+    attribute_layout_valid = false;
+    for (auto &layout : attribute_layout) {
+      layout.clear();
+    }
+  }
   dscene->bvh_nodes.free_if_need_realloc(force_free);
   dscene->bvh_leaf_nodes.free_if_need_realloc(force_free);
   dscene->object_node.free_if_need_realloc(force_free);

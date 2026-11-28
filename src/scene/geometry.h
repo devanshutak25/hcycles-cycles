@@ -285,6 +285,25 @@ class GeometryManager {
   void collect_statistics(const Scene *scene, RenderStats *stats);
 
  protected:
+  /* Ordered spans describe packed table ownership, independently of whether
+   * source values changed. Shader demand can relocate unchanged attributes. */
+  struct AttributeLayoutSpan {
+    const Node *owner;
+    AttributeStandard standard;
+    ustring name;
+    TypeDesc type;
+    AttributeElement element;
+    size_t count;
+    int steps;
+    bool operator==(const AttributeLayoutSpan &b) const
+    {
+      return owner == b.owner && standard == b.standard && name == b.name && type == b.type &&
+             element == b.element && count == b.count && steps == b.steps;
+    }
+  };
+  vector<AttributeLayoutSpan> attribute_layout[int(AttrKernelDataType::NUM) + 3];
+  bool attribute_layout_valid = false;
+
   bool displace(Device *device, Scene *scene, Mesh *mesh, Progress &progress);
 
   void create_volume_mesh(const Scene *scene, Volume *volume, Progress &progress);

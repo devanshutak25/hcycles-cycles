@@ -208,14 +208,18 @@ void HdCyclesPoints::PopulateLifetime(HdSceneDelegate *sceneDelegate)
 {
   /* Removing or adding the attribute reallocates every float2 attribute of the scene: keep it when
    * it stays (remove does nothing without it). */
-  /* The Cycles shutter times 0 to 1 are the first and last motion time (frames). */
-  const std::vector<float> times = GetObjectMotionTimes(nullptr, true);
+  const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
+  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+  /* The Cycles shutter times 0 to 1 are the first and last motion time (frames). With the motion
+   * condition of the positions (SetPositions), which samples from the stage need. */
+  const std::vector<float> times = GetObjectMotionTimes(
+      primvars.GetPrimvar(_gaussianSplats ? _tokens->positions : HdTokens->points)
+          .GetPrimvarValue(),
+      true);
   if (times.size() < 2 || !_session->session->scene->integrator->get_motion_blur()) {
     _geom->attributes.remove(ATTR_STD_POINT_LIFETIME);
     return;
   }
-  const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
-  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   const VtValue ageValue = PrimvarAsFloats(ReadPrimvar(primvars, _tokens->age));
   const VtValue lifeValue = PrimvarAsFloats(ReadPrimvar(primvars, _tokens->life));
   const size_t n = _geom->num_points();

@@ -227,6 +227,21 @@ void Object::apply_transform(bool apply_to_motion)
    * transform_applied boolean */
 }
 
+/* Light objects are not traceable (see is_traceable) and their geometry has no bounds, so a
+ * change of a light object needs no acceleration structure, bounds or attribute update: only
+ * the object table and the light manager. A static BVH needs the geometry manager anyway: only
+ * it sets SD_OBJECT_TRANSFORM_APPLIED again (apply_static_transforms) after the object table
+ * rewrote the flags. CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE=1 tags the geometry manager as before,
+ * as a reference. */
+static bool light_objects_need_geometry_update(const Scene *scene)
+{
+  static const bool light_geometry_update = [] {
+    const char *str = getenv("CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE");
+    return str && atoi(str) != 0;
+  }();
+  return scene->params.bvh_type != BVH_TYPE_DYNAMIC || light_geometry_update;
+}
+
 void Object::tag_update(Scene *scene)
 {
   uint32_t flag = ObjectManager::UPDATE_NONE;
@@ -266,19 +281,9 @@ void Object::tag_update(Scene *scene)
   }
 
   scene->camera->need_flags_update = true;
-  /* Light objects are not traceable (see is_traceable) and their geometry has no bounds, so a
-   * change of a light object needs no acceleration structure, bounds or attribute update: only
-   * the object table and the light manager. A static BVH needs the geometry manager anyway:
-   * only it sets SD_OBJECT_TRANSFORM_APPLIED again (apply_static_transforms) after the object
-   * table rewrote the flags. A new geometry may replace a traceable one, whose BVH instance
-   * must go. CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE=1 tags the geometry manager as before, as a
-   * reference. */
-  static const bool light_geometry_update = [] {
-    const char *str = getenv("CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE");
-    return str && atoi(str) != 0;
-  }();
+  /* A new geometry may replace a traceable one, whose BVH instance must go. */
   const bool light_only = geometry && geometry->is_light() && !geometry_is_modified() &&
-                          scene->params.bvh_type == BVH_TYPE_DYNAMIC && !light_geometry_update;
+                          !light_objects_need_geometry_update(scene);
   scene->object_manager->tag_update(scene, flag, !light_only);
 }
 
@@ -530,6 +535,8 @@ ObjectManager::~ObjectManager() = default;
 void ObjectManager::update_interactive_motion(Scene *scene)
 {
   bool update = false;
+  /* Motion of light objects only needs no geometry update, see Object::tag_update. */
+  bool update_geometry = false;
 
   parallel_for(blocked_range<size_t>(0, scene->objects.size(), 32),
                [&](const blocked_range<size_t> &r) {
@@ -552,12 +559,17 @@ void ObjectManager::update_interactive_motion(Scene *scene)
 
                    if (use_motion && ob->motion_is_modified()) {
                      update = true;
+                     if (!(ob->get_geometry() && ob->get_geometry()->is_light())) {
+                       update_geometry = true;
+                     }
                    }
                  }
                });
 
   if (update) {
-    tag_update(scene, TRANSFORM_MODIFIED);
+    tag_update(scene,
+               TRANSFORM_MODIFIED,
+               update_geometry || light_objects_need_geometry_update(scene));
   }
 }
 

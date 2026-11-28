@@ -26,6 +26,8 @@
 #  include "util/tbb.h"
 #  include "util/time.h"
 
+#  include <cstdlib>
+
 #  define __KERNEL_OPTIX__
 #  include "kernel/device/optix/globals.h"
 
@@ -1343,12 +1345,15 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
                                   const OptixBuildInput &build_input,
                                   const uint16_t num_motion_steps)
 {
-  /* Allocate and build acceleration structures only one at a time, to prevent parallel builds
-   * from running out of memory (since both original and compacted acceleration structure memory
-   * may be allocated at the same time for the duration of this function). The builds would
-   * otherwise happen on the same CUDA stream anyway. */
-  static thread_mutex mutex;
-  thread_scoped_lock lock(mutex);
+  /* Allocate and build acceleration structures only one at a time per device, to prevent
+   * parallel builds from running out of memory (since both original and compacted acceleration
+   * structure memory may be allocated at the same time for the duration of this function). The
+   * builds would otherwise happen on the same CUDA stream anyway. Each device has its own memory
+   * and stream, so devices build at the same time. CYCLES_OPTIX_GLOBAL_BVH_LOCK restores one
+   * lock shared by all devices, as a reference. */
+  static thread_mutex global_mutex;
+  static const bool global_lock = getenv("CYCLES_OPTIX_GLOBAL_BVH_LOCK") != nullptr;
+  thread_scoped_lock lock(global_lock ? global_mutex : bvh_build_mutex);
 
   const CUDAContextScope scope(this);
 

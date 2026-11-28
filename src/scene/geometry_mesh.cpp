@@ -58,11 +58,15 @@ void GeometryManager::device_update_mesh(Device * /*unused*/,
   if (tri_size != 0) {
     progress.set_status("Updating Mesh", "Computing normals");
 
+    /* A new size allocates new, uninitialized host memory, also without a realloc tag (a
+     * tessellation or an attribute only change): pack every mesh into it. */
+    const bool copy_all_data = dscene->tri_shader.need_realloc() ||
+                               dscene->tri_vindex.need_realloc() ||
+                               dscene->tri_shader.size() != tri_size ||
+                               dscene->tri_vindex.size() != tri_size;
+
     uint *tri_shader = dscene->tri_shader.alloc(tri_size);
     packed_uint3 *tri_vindex = dscene->tri_vindex.alloc(tri_size);
-
-    const bool copy_all_data = dscene->tri_shader.need_realloc() ||
-                               dscene->tri_vindex.need_realloc();
 
     for (Geometry *geom : scene->geometry) {
       if (geom->is_mesh() || geom->is_volume()) {
@@ -94,11 +98,14 @@ void GeometryManager::device_update_mesh(Device * /*unused*/,
   if (curve_segment_size != 0) {
     progress.set_status("Updating Mesh", "Copying Curves to device");
 
+    /* See tri_vindex above. */
+    const bool copy_all_data = dscene->curves.need_realloc() ||
+                               dscene->curve_segments.need_realloc() ||
+                               dscene->curves.size() != curve_size ||
+                               dscene->curve_segments.size() != curve_segment_size;
+
     KernelCurve *curves = dscene->curves.alloc(curve_size);
     KernelCurveSegment *curve_segments = dscene->curve_segments.alloc(curve_segment_size);
-
-    const bool copy_all_data = dscene->curves.need_realloc() ||
-                               dscene->curve_segments.need_realloc();
 
     for (Geometry *geom : scene->geometry) {
       if (geom->is_hair()) {

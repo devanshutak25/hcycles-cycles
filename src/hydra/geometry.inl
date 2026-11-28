@@ -339,6 +339,11 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   }
 
   if (_geom->is_modified() || rebuild) {
+    /* A refit keeps the node layout of the last build, which gets worse as a mesh deforms
+     * further from it: rebuild after max_refit_streak refits in a row. */
+    constexpr int max_refit_streak = 16;
+    rebuild |= _refitStreak >= max_refit_streak;
+    _refitStreak = rebuild ? 0 : _refitStreak + 1;
     _geom->tag_update(lock.scene, rebuild);
   }
 

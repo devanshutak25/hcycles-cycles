@@ -616,6 +616,25 @@ ccl_device_inline float3 camera_world_to_ndc(KernelGlobals kg,
   return P;
 }
 
+/* Panoramic longitude repeats every full turn, including partial or offset
+ * longitude windows. Motion follows the shortest angular displacement across
+ * the seam, rather than a jump by the complete image period. */
+ccl_device_inline float panorama_motion_wrap(ccl_constant KernelCamera *cam, const float delta)
+{
+  float span;
+  if (cam->panorama_type == PANORAMA_EQUIRECTANGULAR) {
+    span = fabsf(cam->equirectangular_range.x);
+  }
+  else if (cam->panorama_type == PANORAMA_CENTRAL_CYLINDRICAL) {
+    span = fabsf(cam->central_cylindrical_range.y - cam->central_cylindrical_range.x);
+  }
+  else {
+    return delta;
+  }
+  const float period = cam->width * (M_2PI_F / span);
+  return isfinite_safe(period) && period > 0.0f ? delta - roundf(delta / period) * period : delta;
+}
+
 /* Motion vector for motion pass */
 
 ccl_device_forceinline float4 camera_motion_vector(KernelGlobals kg,
@@ -674,6 +693,10 @@ ccl_device_forceinline float4 camera_motion_vector(KernelGlobals kg,
 
   motion_pre = motion_pre - motion_center;
   motion_post = motion_center - motion_post;
+  if (kernel_data.cam.type == CAMERA_PANORAMA) {
+    motion_pre.x = panorama_motion_wrap(&kernel_data.cam, motion_pre.x);
+    motion_post.x = panorama_motion_wrap(&kernel_data.cam, motion_post.x);
+  }
 
   return make_float4(motion_pre.x, motion_pre.y, motion_post.x, motion_post.y);
 }
@@ -754,6 +777,10 @@ ccl_device_forceinline float4 camera_motion_vector_direction(KernelGlobals kg,
 
   motion_pre = motion_pre - motion_center;
   motion_post = motion_center - motion_post;
+  if (kernel_data.cam.type == CAMERA_PANORAMA) {
+    motion_pre.x = panorama_motion_wrap(&kernel_data.cam, motion_pre.x);
+    motion_post.x = panorama_motion_wrap(&kernel_data.cam, motion_post.x);
+  }
 
   return make_float4(motion_pre.x, motion_pre.y, motion_post.x, motion_post.y);
 }

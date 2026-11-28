@@ -227,6 +227,13 @@ class MultiDevice : public Device {
     return true;
   }
 
+  void release_bvh_build_memory() override
+  {
+    for (SubDevice &sub : devices) {
+      sub.device->release_bvh_build_memory();
+    }
+  }
+
   void build_bvh(BVH *bvh, Progress &progress, bool refit) override
   {
     /* Try to build and share a single acceleration structure, if possible */

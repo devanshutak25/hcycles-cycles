@@ -1146,6 +1146,15 @@ void GeometryManager::device_update(Device *device,
    * change. */
   bool need_update_scene_bvh = (scene->bvh == nullptr ||
                                 (update_flags & (TRANSFORM_MODIFIED | VISIBILITY_MODIFIED)) != 0);
+  /* Memory the device keeps between the builds below is released once the object and scene
+   * structures are built, also when this update is cancelled or fails on the way. */
+  struct BVHBuildMemoryRelease {
+    Device *device;
+    ~BVHBuildMemoryRelease()
+    {
+      device->release_bvh_build_memory();
+    }
+  } bvh_build_memory_release{device};
   {
     const scoped_callback_timer timer([scene](double time) {
       if (scene->update_stats) {

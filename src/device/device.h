@@ -252,6 +252,9 @@ class Device {
   virtual void build_bvh(BVH *bvh, Progress &progress, bool refit);
   /* Used by Metal and OptiX. */
   virtual void release_bvh(BVH * /*bvh*/) {}
+  /* Free memory kept between acceleration structure builds of one update, such as a reused
+   * temporary build buffer. Called when the geometry update no longer builds structures. */
+  virtual void release_bvh_build_memory() {}
 
   /* Inform of BVH limits, return true to force-rebuild all BVHs and kernels. */
   virtual bool set_bvh_limits(size_t /*instance_count*/, size_t /*max_prim_count*/)

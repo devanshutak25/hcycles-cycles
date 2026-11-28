@@ -125,6 +125,9 @@ class OptiXDevice : public CUDADevice {
   thread_mutex delayed_free_bvh_mutex;
   /* Serialises acceleration structure builds on this device, see build_optix_bvh. */
   thread_mutex bvh_build_mutex;
+  /* Temporary build memory reused by the builds of one update, grown when a build needs more
+   * and freed by release_bvh_build_memory(). Only used under bvh_build_mutex. */
+  unique_ptr<device_only_memory<char>> bvh_build_temp_mem;
 
  public:
   OptiXDevice(const DeviceInfo &info, Stats &stats, Profiler &profiler, bool headless);
@@ -152,6 +155,7 @@ class OptiXDevice : public CUDADevice {
   void build_bvh(BVH *bvh, Progress &progress, bool refit) override;
 
   void release_bvh(BVH *bvh) override;
+  void release_bvh_build_memory() override;
   void free_bvh_memory_delayed();
 
   void const_copy_to(const char *name, void *host, const size_t size) override;

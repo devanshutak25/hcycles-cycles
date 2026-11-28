@@ -650,6 +650,9 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
     if (attr_P->has_motion()) {
       flag |= SD_OBJECT_HAS_VERTEX_MOTION;
     }
+    if (geom->attributes.find(ATTR_STD_POINT_LIFETIME)) {
+      flag |= SD_OBJECT_HAS_POINT_LIFETIME;
+    }
   }
   else if (geom->is_volume()) {
     Volume *volume = static_cast<Volume *>(geom);

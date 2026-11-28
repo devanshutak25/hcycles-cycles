@@ -456,6 +456,11 @@ float Scene::motion_shutter_time()
 
 bool Scene::need_global_attribute(AttributeStandard std) const
 {
+  /* Existence is a traversal property, including shadows and motion-disabled
+   * rays at time 0.5. It cannot depend on shader attribute requests. */
+  if (std == ATTR_STD_POINT_LIFETIME) {
+    return true;
+  }
   if (std == ATTR_STD_UV) {
     return Pass::contains(passes, PASS_UV);
   }

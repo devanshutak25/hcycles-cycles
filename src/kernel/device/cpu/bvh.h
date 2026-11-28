@@ -23,6 +23,7 @@
 #include "kernel/bvh/util.h"
 #include "kernel/geom/gsplat_intersect.h"
 #include "kernel/geom/object.h"
+#include "kernel/geom/point_lifetime.h"
 #include "kernel/integrator/state.h"
 #include "kernel/integrator/state_util.h"
 #include "kernel/sample/lcg.h"
@@ -236,6 +237,19 @@ ccl_device_forceinline void kernel_embree_filter_intersection_func_impl(
   const ThreadKernelGlobalsCPU *kg = ctx->kg;
 #endif
   const Ray *cray = ctx->ray;
+
+#ifdef __POINTCLOUD__
+  const int object = kernel_embree_get_hit_object(hit);
+  if ((kernel_data_fetch(objects, object).primitive_type & PRIMITIVE_POINT) &&
+      !point_is_alive(kg,
+                      object,
+                      hit->primID + kernel_data_fetch(object_prim_offset, object),
+                      cray->time))
+  {
+    *args->valid = 0;
+    return;
+  }
+#endif
 
   if (kernel_embree_is_self_intersection(kg, hit, cray) ||
       kernel_embree_is_backface(kg, (const RTCRay *)args->ray, hit))
@@ -454,6 +468,14 @@ ccl_device_forceinline void kernel_embree_filter_occluded_shadow_all_func_impl(
   Intersection isect;
   kernel_embree_convert_hit(kg, ray, hit, &isect);
 
+#ifdef __POINTCLOUD__
+  if ((isect.type & PRIMITIVE_POINT) && !point_is_alive(kg, isect.object, isect.prim, ray->time))
+  {
+    *args->valid = 0;
+    return;
+  }
+#endif
+
   if (!bvh_shadow_all_anyhit_filter<ISECT_TEST_ALL & ~ISECT_TEST_VISIBILITY_FLAG>(
           kg, payload.state, payload, payload.base.ray_self, 0, isect))
   {
@@ -492,6 +514,14 @@ ccl_device_forceinline void kernel_embree_filter_occluded_local_func_impl(
       return;
     }
   }
+#ifdef __POINTCLOUD__
+  if ((current_isect.type & PRIMITIVE_POINT) &&
+      !point_is_alive(kg, current_isect.object, current_isect.prim, ray->time))
+  {
+    *args->valid = 0;
+    return;
+  }
+#endif
   if (intersection_skip_self_local(cray->self, current_isect.prim)) {
     *args->valid = 0;
     return;
@@ -578,6 +608,15 @@ ccl_device_forceinline void kernel_embree_filter_occluded_volume_all_func_impl(
 #endif
     Intersection current_isect;
     kernel_embree_convert_hit(kg, ray, hit, &current_isect);
+
+#ifdef __POINTCLOUD__
+    if ((current_isect.type & PRIMITIVE_POINT) &&
+        !point_is_alive(kg, current_isect.object, current_isect.prim, ray->time))
+    {
+      *args->valid = 0;
+      return;
+    }
+#endif
 
     if (bvh_volume_anyhit_triangle_filter<false>(
             kg, current_isect.object, current_isect.prim, cray->self, 0))

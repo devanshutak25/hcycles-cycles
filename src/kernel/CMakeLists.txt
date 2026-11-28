@@ -144,6 +144,7 @@ set(SRC_KERNEL_GEOM_HEADERS
   geom/object.h
   geom/point.h
   geom/point_intersect.h
+  geom/point_lifetime.h
   geom/primitive.h
   geom/shader_data.h
   geom/triangle.h

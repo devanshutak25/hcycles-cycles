@@ -844,6 +844,9 @@ enum AttributeStandard : int {
   ATTR_STD_GSPLAT_ROTATION,
   ATTR_STD_GSPLAT_SCALE,
 
+  /* Normalized shutter interval for particle existence, independent of radius. */
+  ATTR_STD_POINT_LIFETIME,
+
   ATTR_STD_NUM,
 
   ATTR_STD_NOT_FOUND = -0x7fffffff
@@ -1060,6 +1063,8 @@ enum ShaderDataObjectFlag : uint {
   SD_OBJECT_HAS_CORNER_NORMALS = (1u << 12),
   /* Emission of the object is a light's (USD geometry light), for the visible lights pass. */
   SD_OBJECT_GEOMETRY_LIGHT = (1u << 13),
+  /* Point intersections are clipped to a per-point shutter interval. */
+  SD_OBJECT_HAS_POINT_LIFETIME = (1u << 14),
 
   /* object is using caustics */
   SD_OBJECT_CAUSTICS = (SD_OBJECT_CAUSTICS_CASTER | SD_OBJECT_CAUSTICS_RECEIVER),
@@ -1069,7 +1074,7 @@ enum ShaderDataObjectFlag : uint {
                      SD_OBJECT_INTERSECTS_VOLUME | SD_OBJECT_SHADOW_CATCHER |
                      SD_OBJECT_HAS_VOLUME_ATTRIBUTES | SD_OBJECT_CAUSTICS |
                      SD_OBJECT_HAS_VOLUME_MOTION | SD_OBJECT_HAS_CORNER_NORMALS |
-                     SD_OBJECT_GEOMETRY_LIGHT)
+                     SD_OBJECT_GEOMETRY_LIGHT | SD_OBJECT_HAS_POINT_LIFETIME)
 };
 
 struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {

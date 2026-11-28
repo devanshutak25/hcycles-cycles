@@ -268,8 +268,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       instance->set_tfm(convert_transform(_geomTransform * transforms[i]));
 
       // The first object attribute is the instanceId, see InitializeInstance()
-      instance->attributes.front() = ParamValue(HdAovTokens->instanceId.GetString(),
-                                                instancer ? static_cast<float>(i) : -1.0f);
+      static const ustring instanceIdName(HdAovTokens->instanceId.GetString());
+      const float instanceId = instancer ? static_cast<float>(i) : -1.0f;
+      instance->attributes.front() = ParamValue(instanceIdName, TypeFloat, 1, &instanceId);
 
       array<Transform> motion(numSteps);
       for (size_t step = 0; step < numSteps; ++step) {
@@ -571,11 +572,19 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   _distanceCull = VtValue::Cast<bool>(GetObjectSetting(primvars, "use_distance_cull"))
                       .GetWithDefault(false);
   _instanceVisibility.assign(instanceRays ? _instances.size() : 0, visibility);
+  // Looked up once, not for each of maybe millions of instances
+  static const std::vector<const SocketType *> objectSettingSockets = [] {
+    std::vector<const SocketType *> sockets;
+    for (const ustring &socketName : objectSettings) {
+      sockets.push_back(Object::get_node_type()->find_input(socketName));
+    }
+    return sockets;
+  }();
   for (size_t i = 0; i < _instances.size(); ++i) {
     Object *const instance = _instances[i];
     // Settings without a primvar go back to their default
-    for (const ustring &socketName : objectSettings) {
-      instance->set_default_value(*Object::get_node_type()->find_input(socketName));
+    for (const SocketType *socket : objectSettingSockets) {
+      instance->set_default_value(*socket);
     }
     for (const auto &[socket, value] : values) {
       SetNodeValue(instance, *socket, value);
@@ -824,8 +833,9 @@ void HdCyclesGeometry<Base, CyclesBase>::SetPrimIdAttribute(Object *instance) co
   /* The primId AOV (Houdini's viewport picking) is written by every shader from this attribute,
    * like the instanceId, because the object's pass index is the Blender Pass Index. Plus one, so
    * the background is -1 after the conversion of ID AOVs. */
-  instance->attributes[1] = ParamValue(HdAovTokens->primId.GetString(),
-                                       static_cast<float>(Base::GetPrimId() + 1));
+  static const ustring primIdName(HdAovTokens->primId.GetString());
+  const float primId = static_cast<float>(Base::GetPrimId() + 1);
+  instance->attributes[1] = ParamValue(primIdName, TypeFloat, 1, &primId);
 }
 
 template<typename Base, typename CyclesBase>
@@ -880,8 +890,11 @@ void HdCyclesGeometry<Base, CyclesBase>::InitializeInstance(int index)
   instance->set_geometry(_geom);
 
   // Value is set in Sync()
-  instance->attributes.emplace_back(HdAovTokens->instanceId.GetString(), -1.0f);
-  instance->attributes.emplace_back(HdAovTokens->primId.GetString(), 0.0f);
+  static const ustring instanceIdName(HdAovTokens->instanceId.GetString());
+  const float instanceId = -1.0f;
+  instance->attributes.reserve(2);
+  instance->attributes.emplace_back(instanceIdName, TypeFloat, 1, &instanceId);
+  instance->attributes.emplace_back();
   SetPrimIdAttribute(instance);
 
   instance->set_color(index > 0 ? _instances[0]->get_color() : make_float3(0.8f, 0.8f, 0.8f));
@@ -894,7 +907,8 @@ void HdCyclesGeometry<Base, CyclesBase>::InitializeInstance(int index)
 
   // Cryptomatte object and asset names: the prim and its parent
   instance->name = _geom->name;
-  instance->set_asset_name(ustring(Base::GetId().GetParentPath().GetString()));
+  instance->set_asset_name(index > 0 ? _instances[0]->get_asset_name() :
+                                       ustring(Base::GetId().GetParentPath().GetString()));
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

@@ -147,8 +147,6 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   std::string _textureColorSpace;
   std::vector<HdCyclesLightFilter> _filters;
   Sky _sky;
-  // The light container of an atmosphere, to rebuild its sky when the sun moves
-  PXR_NS::HdContainerDataSourceHandle _skyDs;
   /* Dirty bits of syncs skipped while the scene was locked (HdCyclesSession::CanDeferSync), and
    * the time_dt() of the first of them, 0 when none is. */
   PXR_NS::HdDirtyBits _deferredBits = 0;

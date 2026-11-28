@@ -601,21 +601,29 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     session->RequestResync(false, true);
   }
 
-  /* Zoom blur, and zoom in the motion pass: the focal length at the first and last motion step
-   * (the shutter ends, or the previous and next frame). shortcut: an animated aperture is not
-   * blurred, sample it too when that is needed. */
-  _zoomPre = _zoomPost = 1.0f;
-  if (auto ds = cameraSchema.GetFocalLength()) {
+  /* Zoom blur, focus pulls and iris changes (and zoom in the motion pass): the lens attributes at
+   * the motion steps (the shutter, or the previous and next frame), kept only when one differs
+   * from the frame, so a lens that does not change renders as without samples. */
+  {
     const std::vector<float> times = session->GetMotionTimes(shutterOpen, shutterClose);
-    const float focalLength = ds->GetTypedValue(0.0f);
-    if (times.size() > 1 && focalLength > 0.0f) {
-      const float pre = ds->GetTypedValue(times.front());
-      const float post = ds->GetTypedValue(times.back());
-      if (pre > 0.0f && post > 0.0f) {
-        _zoomPre = focalLength / pre;
-        _zoomPost = focalLength / post;
+    const auto sample = [&](const HdFloatDataSourceHandle &ds, std::vector<float> &values) {
+      values.clear();
+      if (!ds || times.size() < 2) {
+        return;
       }
-    }
+      const float frameValue = ds->GetTypedValue(0.0f);
+      bool changes = false;
+      for (const float time : times) {
+        values.push_back(ds->GetTypedValue(time));
+        changes = changes || values.back() != frameValue;
+      }
+      if (!changes) {
+        values.clear();
+      }
+    };
+    sample(cameraSchema.GetFocalLength(), _lensSamples.focalLength);
+    sample(cameraSchema.GetFStop(), _lensSamples.fStop);
+    sample(cameraSchema.GetFocusDistance(), _lensSamples.focusDistance);
   }
 
   if (*dirtyBits & DirtyBits::DirtyTransform) {
@@ -827,7 +835,7 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
   Scene *const scene = static_cast<HdCyclesSession *>(renderParam)->session->scene.get();
   const bool panorama = ApplyCyclesSettings(_settings, cam, scene);
   ApplyCameraSettings(
-      renderParam, _data, windowPolicy, cam, aspectRatio, panorama, _zoomPre, _zoomPost);
+      renderParam, _data, windowPolicy, cam, aspectRatio, panorama, &_lensSamples);
 
   if (!SetInteractiveCameraMotion(scene, cam)) {
     array<Transform> motion(_transformSamples.count);
@@ -836,8 +844,6 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
     }
     cam->set_motion(motion);
   }
-  cam->set_use_perspective_motion(cam->get_fov_pre() != cam->get_fov() ||
-                                  cam->get_fov_post() != cam->get_fov());
 
   // Motion steps are evenly spaced over the camera shutter (in frames)
   if (_shutterClose > _shutterOpen) {
@@ -861,8 +867,7 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
                                          Camera *cam,
                                          float aspectRatio,
                                          const bool panorama,
-                                         const float zoomPre,
-                                         const float zoomPost)
+                                         const LensSamples *lensSamples)
 {
   const float width = cam->get_full_width();
   const float height = cam->get_full_height();
@@ -892,16 +897,11 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
 
     const float fov = GfDegreesToRadians(data.GetFieldOfView(GfCamera::FOVVertical));
     cam->set_fov(fov);
-    /* The motion pass projects with these at the previous and next frame, motion blur at the
-     * shutter ends. The Cycles field of view is the vertical one, its tangent scales with the
-     * inverse focal length. Exactly the field of view without zoom: 2 atan(tan(fov / 2)) can be
-     * 1 ulp off, and a value that differs from the last pass restarts the render. */
-    const auto zoomedFov = [&](const float zoom) {
-      return (panorama || zoom == 1.0f) ? fov : 2.0f * atanf(tanf(fov * 0.5f) * zoom);
-    };
-    cam->set_fov_pre(zoomedFov(zoomPre));
-    cam->set_fov_post(zoomedFov(zoomPost));
+    /* Zoom is in the intrinsic motion below, not in Cycles' fov_pre/fov_post blend. */
+    cam->set_fov_pre(fov);
+    cam->set_fov_post(fov);
   }
+  cam->set_use_perspective_motion(false);
 
   /* Lens properties are in tenths of a scene unit, convert sensor size to meters. Panoramic
    * fisheye lenses use the sensor (the aperture conformed to the image) in the unit of the
@@ -928,6 +928,71 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
   else {
     cam->set_aperturesize(0.0f);  // No depth of field, also after a camera with it
   }
+
+  /* Lens attributes over the motion steps. Empty arrays (no samples) when they do not change, so
+   * those cameras render exactly as without them, and a camera without a prim clears the ones of
+   * the camera rendered before. */
+  const LensSamples noSamples;
+  const LensSamples &lens = lensSamples ? *lensSamples : noSamples;
+  const size_t numSteps = std::max(
+      {lens.focalLength.size(), lens.fStop.size(), lens.focusDistance.size()});
+  const auto valueAt = [&](const std::vector<float> &values, const size_t i, const float frame) {
+    return values.empty() ? frame : values[i];
+  };
+
+  /* Zoom: the Cycles field of view is the vertical one, its tangent scales with the inverse focal
+   * length. Perspective only, a focal length does not change panoramic and orthographic
+   * projections. Samples of KernelCameraIntrinsic, of which perspective cameras read the
+   * projection (near, far, tan(fov / 2), orthographic scale). */
+  array<float> intrinsicMotion;
+  if (!lens.focalLength.empty() && !panorama && data.GetProjection() == GfCamera::Perspective &&
+      focalLength > 0.0f &&
+      std::all_of(lens.focalLength.begin(), lens.focalLength.end(), [](const float f) {
+        return f > 0.0f;
+      }))
+  {
+    const float tanHalfFov = tanf(cam->get_fov() * 0.5f);
+    intrinsicMotion.resize(lens.focalLength.size() * 24);
+    std::fill(intrinsicMotion.begin(), intrinsicMotion.end(), 0.0f);
+    for (size_t i = 0; i < lens.focalLength.size(); ++i) {
+      float *sample = intrinsicMotion.data() + i * 24;
+      sample[0] = cam->get_nearclip();
+      sample[1] = cam->get_farclip();
+      sample[2] = tanHalfFov * focalLength / lens.focalLength[i];
+      sample[3] = cam->get_viewplane_top() - cam->get_viewplane_bottom();
+    }
+  }
+  cam->set_intrinsic_motion(intrinsicMotion);
+
+  /* Focus pull and iris: aperture size (from the focal length and f-stop, as above), focus
+   * distance, blade rotation and aperture ratio at each motion step. */
+  array<float> dofMotion;
+  if (numSteps > 1 && !static_cast<HdCyclesSession *>(renderParam)->depthOfFieldDisabled &&
+      (!lens.fStop.empty() || !lens.focusDistance.empty() ||
+       (!lens.focalLength.empty() && data.GetProjection() == GfCamera::Perspective)))
+  {
+    const float frameFocal = focalLength;
+    const bool perspective = data.GetProjection() == GfCamera::Perspective;
+    dofMotion.resize(numSteps * 4);
+    bool changes = false;
+    for (size_t i = 0; i < numSteps; ++i) {
+      const float focal = perspective ? valueAt(lens.focalLength, i, frameFocal) : frameFocal;
+      const float fStop = valueAt(lens.fStop, i, data.GetFStop());
+      const float aperture = (fStop != 0.0f) ? focal / (2.0f * fStop) : 0.0f;
+      const float focus = valueAt(lens.focusDistance, i, data.GetFocusDistance());
+      dofMotion[i * 4 + 0] = aperture;
+      dofMotion[i * 4 + 1] = focus;
+      dofMotion[i * 4 + 2] = cam->get_bladesrotation();
+      dofMotion[i * 4 + 3] = cam->get_aperture_ratio();
+      /* The focus distance only matters with an aperture (it is not set without one). */
+      changes = changes || aperture != cam->get_aperturesize() ||
+                (aperture > 0.0f && focus != cam->get_focaldistance());
+    }
+    if (!changes) {
+      dofMotion.clear();
+    }
+  }
+  cam->set_dof_motion(dofMotion);
 
   cam->set_matrix(convert_camera_transform(data.GetTransform(), cam));
 }

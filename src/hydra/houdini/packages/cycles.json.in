@@ -1,4 +1,5 @@
 {
+  "enable": "houdini_version == '@HOUDINI_VERSION_MAJOR@.@HOUDINI_VERSION_MINOR@'",
   "env": [
     {
       "CYCLES_ROOT": {

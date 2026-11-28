@@ -19,6 +19,7 @@
 #include "scene/stats.h"
 #include "scene/volume.h"
 
+#include "util/boundbox_overlap.h"
 #include "util/hash.h"
 #include "util/log.h"
 #include "util/map.h"
@@ -1041,7 +1042,7 @@ void ObjectManager::device_update_flags(Device * /*unused*/,
   uint *object_flag = dscene->object_flag.data();
 
   /* Object volume intersection. */
-  vector<Object *> volume_objects;
+  vector<BoundBoxOverlapIndex::Entry> volume_bounds;
   bool has_volume_objects = false;
   for (Object *object : scene->objects) {
     if (object->geometry->has_volume) {
@@ -1049,11 +1050,13 @@ void ObjectManager::device_update_flags(Device * /*unused*/,
        * the step size is not needed for the displacement. So, delay calculation of the volume
        * step size until the final bounds are known. */
       if (bounds_valid) {
-        volume_objects.push_back(object);
+        volume_bounds.push_back({&object->bounds, object});
       }
       has_volume_objects = true;
     }
   }
+
+  const BoundBoxOverlapIndex volume_objects(std::move(volume_bounds));
 
   for (Object *object : scene->objects) {
     if (object->geometry->has_volume) {
@@ -1087,15 +1090,9 @@ void ObjectManager::device_update_flags(Device * /*unused*/,
 
     if (bounds_valid) {
       object->intersects_volume = false;
-      for (Object *volume_object : volume_objects) {
-        if (object == volume_object) {
-          continue;
-        }
-        if (object->bounds.intersects(volume_object->bounds)) {
-          object_flag[object->index] |= SD_OBJECT_INTERSECTS_VOLUME;
-          object->intersects_volume = true;
-          break;
-        }
+      if (volume_objects.intersects(object->bounds, object)) {
+        object_flag[object->index] |= SD_OBJECT_INTERSECTS_VOLUME;
+        object->intersects_volume = true;
       }
     }
     else if (has_volume_objects) {

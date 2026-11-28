@@ -133,20 +133,21 @@ HdContainerDataSourceHandle KarmaSky(const HdSceneIndexPrim &prim)
 void PrintSkyForm(const SdfPath &path, const HdSceneIndexPrim &prim, const bool sky)
 {
   std::string light;
-  if (const HdContainerDataSourceHandle ds =
-          HdLightSchema::GetFromParent(prim.dataSource).GetContainer())
-  {
-    for (const TfToken &name : ds->GetNames()) {
+  const HdContainerDataSourceHandle lightDs =
+      HdLightSchema::GetFromParent(prim.dataSource).GetContainer();
+  if (lightDs) {
+    for (const TfToken &name : lightDs->GetNames()) {
       light += " " + name.GetString();
     }
   }
+  // A bool or an int, as HdCyclesLight::ReadSky reads it
+  const bool skyDome = GetTypedValue<bool>(lightDs, _tokens->isKMAskyDomeLight, false) ||
+                       GetTypedValue<int>(lightDs, _tokens->isKMAskyDomeLight, 0) != 0;
   printf("hdCycles sky: %s type %s: %s, isKMAskyDomeLight %d, light:%s\n",
          path.GetText(),
          prim.primType.GetText(),
          sky ? "Karma sky, now a domeLight" : "not retyped",
-         int(GetTypedValue<bool>(HdLightSchema::GetFromParent(prim.dataSource).GetContainer(),
-                                 _tokens->isKMAskyDomeLight,
-                                 false)),
+         int(skyDome),
          light.c_str());
   fflush(stdout);
 }

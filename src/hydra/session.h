@@ -639,6 +639,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::unordered_map<std::string, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> _lightLinks;
   std::unordered_map<std::string, PXR_NS::VtArray<PXR_NS::TfToken>> _categories;
   bool _lightLinkingDirty = false;
+  // The last UpdateLightLinking pass had links, so objects may have non-default link sockets
+  bool _lightLinkingApplied = false;
   void UpdateDielectricDefault();
   std::set<PXR_NS::SdfPath> _karmaPriorityPrims;
   bool _dielectricDefaultAuthored = false;

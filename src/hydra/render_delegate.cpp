@@ -1055,6 +1055,25 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
         _renderParam->lockWaitMaxThread.exchange(0),
         NativeThreadId());
   }
+  if (timeLock) {
+    /* Geometry::Type order. */
+    static const char *const geometryTypes[] = {"mesh", "curves", "volume", "points"};
+    for (int type = 0; type < 4; ++type) {
+      HdCyclesSession::SyncHold &hold = _renderParam->syncHolds[type];
+      const int syncs = hold.syncs.exchange(0);
+      if (syncs > 0) {
+        printf(
+            "hdCycles timing: %s sync held the scene lock %.3f ms (%d syncs, max %.3f ms; "
+            "%d staged %.3f ms before the lock)\n",
+            geometryTypes[type],
+            double(hold.heldUs.exchange(0)) / 1000.0,
+            syncs,
+            double(hold.heldMaxUs.exchange(0)) / 1000.0,
+            hold.staged.exchange(0),
+            double(hold.stagedUs.exchange(0)) / 1000.0);
+      }
+    }
+  }
 
   /* The locked work below only applies what prims and settings changed under a SceneLock (they
    * all lock: deleted nodes, lights, light linking, the world) and the COP images. Without such

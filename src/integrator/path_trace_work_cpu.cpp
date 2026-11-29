@@ -81,7 +81,10 @@ void PathTraceWorkCPU::render_samples(RenderStatistics &statistics,
     }
   }
 
-  tbb::task_arena local_arena = local_tbb_arena_create(device_);
+  /* hdCycles: the viewport can raise cpu_threads while a render runs (SetViewportCpuThreads in
+   * hydra/render_delegate.cpp); never index past the thread globals acquired for this render. */
+  tbb::task_arena local_arena(
+      std::min(device_->info.cpu_threads, int(kernel_thread_globals_->size())));
   local_arena.execute([&]() {
     parallel_for(int64_t(0), total_pixels_num, [&](int64_t work_index) {
       if (is_cancel_requested()) {

@@ -4,6 +4,7 @@
 
 #include "hydra/cylinder_light.h"
 #include "hydra/light.h"
+#include "hydra/material.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
 #include "kernel/types.h"
@@ -64,6 +65,12 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
 
   auto *const session = static_cast<HdCyclesSession *>(renderParam);
   const SceneLock lock(renderParam);
+
+  /* Light filter warnings in the render stats (ReadLightFilters). */
+  if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyTransform)) {
+    session->ClearMaterialWarnings(GetId().GetString());
+  }
+  const MaterialWarningScope warningScope(session, GetId());
 
   if (!_object) {
     _mesh = lock.scene->create_node<Mesh>();
@@ -242,6 +249,7 @@ void HdCyclesCylinderLight::Finalize(HdRenderParam *renderParam)
   const SceneLock lock(renderParam);
   auto *const session = static_cast<HdCyclesSession *>(renderParam);
   session->RemoveLinking(_object->name.string());
+  session->ClearMaterialWarnings(GetId().GetString());
   --session->meshLights;
   session->lightsChanged = true;
   _instances.Finalize(session, GetId());

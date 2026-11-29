@@ -149,14 +149,17 @@ the device names joined by ` + ` with Use CPU Too). With Sample Subset on, the t
 subset's sample count. The husk stats (`cyclesSamples`, `cyclesDevice`) were checked; the viewport
 overlay is *untested* in the GUI.
 
-**Warnings** (`cyclesWarningCount`) counts the different material translation warnings of the
-render: MaterialX, Karma (`kma_*`, Karma Material Properties) and UsdPreviewSurface inputs that
-are not supported, approximated or ignored. `cyclesWarnings` (only when there are any, not in the
-overlay) has the count and the first three (each cut to 120 characters in the middle); the
-console and the husk output print each warning once. husk writes both into the EXR metadata with
-the other stats. The list is of the materials as they are now: a material's warnings are replaced
-when it is synced again (edited) and removed when it is deleted. At most 64 messages are kept, the
-others are only counted.
+**Warnings** (`cyclesWarningCount`) counts the different material and light translation warnings
+of the render: MaterialX, Karma (`kma_*`, Karma Material Properties) and UsdPreviewSurface inputs
+that are not supported, approximated or ignored, light filter and Karma sky inputs that are
+approximated or ignored, and values that could not be converted to a Cycles node input (the
+warning names the value type, the input and the node type). `cyclesWarnings` (only when there are
+any, not in the overlay) has the count and the first three (each cut to 120 characters in the
+middle); the console and the husk output print each warning once. husk writes both into the EXR
+metadata with the other stats. The list is of the materials and lights as they are now: their
+warnings are replaced when they are synced again (edited) and removed when they are deleted. At
+most 64 messages are kept, the others are only counted. Conversion warnings of render settings
+are only printed to the console.
 
 ## Performance and responsiveness
 

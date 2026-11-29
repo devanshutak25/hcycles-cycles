@@ -16,14 +16,30 @@
 
 #include <functional>
 #include <string>
+#include <utility>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
-/* A material translation warning (MaterialX, Karma, UsdPreviewSurface): TF_WARN and the Cycles
- * log (which husk prints), once per key (the message by default). In a material sync also listed
- * in the session's render stats (HdCyclesSession::AddMaterialWarning) until the material is
- * synced again or deleted. */
+class HdCyclesSession;
+
+/* A material translation warning (MaterialX, Karma, UsdPreviewSurface, light filters, value
+ * conversions): TF_WARN and the Cycles log (which husk prints), once per key (the message by
+ * default). In a MaterialWarningScope (a material or light sync) also listed in the session's
+ * render stats (HdCyclesSession::AddMaterialWarning) until the prim is synced again or deleted. */
 void MaterialWarning(const std::string &message, const std::string &key = std::string());
+
+/* While it lives, MaterialWarning() on this thread lists its warnings under the prim `id`. Made
+ * with the scene locked; the prim clears its old warnings first (ClearMaterialWarnings). */
+class MaterialWarningScope {
+ public:
+  MaterialWarningScope(HdCyclesSession *session, const PXR_NS::SdfPath &id);
+  ~MaterialWarningScope();
+  MaterialWarningScope(const MaterialWarningScope &) = delete;
+  MaterialWarningScope &operator=(const MaterialWarningScope &) = delete;
+
+ private:
+  std::pair<HdCyclesSession *, const PXR_NS::SdfPath *> _previous;
+};
 
 class HdCyclesMaterial final : public PXR_NS::HdMaterial {
  public:

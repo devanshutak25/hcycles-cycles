@@ -68,7 +68,8 @@ The delegate converts the USD light attributes so that lights match Karma, both 
 
 - **Diffuse and specular multipliers:** `diffuse` and `specular` (times those of the light
   filters) scale the light's diffuse and glossy reflection. 0 turns the contribution off (like
-  the ray visibility settings below). Refraction and volumes are not scaled. On a material with
+  the ray visibility settings below), and so does a negative value (it is clamped to 0).
+  Refraction and volumes are not scaled. On a material with
   both diffuse and glossy lobes, light reached by a bounce (not by light sampling) takes the
   multiplier of the sampled lobe, a small approximation. Dome lights only take 0 or 1.
 

@@ -757,9 +757,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     _object->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     /* UpdateScene() gives the world the light group of the first dome light. */
 
-    if (auto ds = GetTypedDataSource<bool>(lightDs, HdLightTokens->shadowEnable)) {
-      _light->set_cast_shadow(ds->GetTypedValue(0.0f));
-    }
+    /* Shadow Enable, also when no longer authored. Shadow Color in the kernel on the light's
+     * object (the world's for a dome), instances copy it. */
+    _light->set_cast_shadow(GetTypedValue<bool>(lightDs, HdLightTokens->shadowEnable, true));
+    _object->set_shadow_color(LightShadowColor(lightDs, id, false));
 
     if (_lightType == HdPrimTypeTokens->domeLight) {
       /* Blender's world Map Resolution, 0 is Auto (from the environment texture). */

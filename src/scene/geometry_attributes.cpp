@@ -278,6 +278,12 @@ template<typename T> struct AttributeTableEntry {
   size_t offset;
   size_t size;
 
+  /* alloc() replaces the host buffer when the size changes, which drops retained data. */
+  bool resized() const
+  {
+    return data.size() != size;
+  }
+
   void reserve(const size_t attr_size)
   {
     size += attr_size;
@@ -739,13 +745,28 @@ void GeometryManager::device_update_attributes(Device *device,
 
     for (Attribute &attr : object_attribute_values[i].attributes) {
       builder.reserve(object->geometry, &attr, ATTR_PRIM_GEOMETRY);
-      record_layout(object, object->geometry, &attr);
     }
   }
 
+  /* Object attributes are not recorded as spans, one per instance would cost far more than the
+   * table itself. They follow all geometry spans and are freshly created (modified) every update,
+   * so they are always written; only a table resize, which drops the host buffer, matters. */
+  const bool table_resized[int(AttrKernelDataType::NUM) + 3] = {
+      builder.attr_float.resized(),
+      builder.attr_float2.resized(),
+      builder.attr_float3.resized(),
+      builder.attr_float4.resized(),
+      builder.attr_uchar4.resized(),
+      builder.attr_normal.resized(),
+      builder.attr_quaternion.resized(),
+      builder.attr_spherical_harmonics_rest.resized(),
+      builder.tri_verts.resized(),
+      builder.curve_keys.resized(),
+      builder.points.resized(),
+  };
   bool layout_changed[int(AttrKernelDataType::NUM) + 3];
   for (int index = 0; index < int(AttrKernelDataType::NUM) + 3; ++index) {
-    layout_changed[index] = !attribute_layout_valid ||
+    layout_changed[index] = !attribute_layout_valid || table_resized[index] ||
                             next_layout[index] != attribute_layout[index];
   }
   /* A cancelled upload cannot leave a partially rewritten table certified. */

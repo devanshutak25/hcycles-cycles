@@ -7,9 +7,12 @@
 
 #include "hydra/config.h"
 #include "hydra/geometry.h"
+#include "util/types_normal.h"
 
 #include <pxr/imaging/hd/mesh.h>
 #include <pxr/imaging/hd/meshUtil.h>
+
+#include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -28,6 +31,7 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   void Populate(PXR_NS::HdSceneDelegate *sceneDelegate,
                 PXR_NS::HdDirtyBits dirtyBits,
                 bool &rebuild) override;
+  bool Stage(PXR_NS::HdSceneDelegate *sceneDelegate, PXR_NS::HdDirtyBits dirtyBits) override;
 
   void PopulatePoints(PXR_NS::HdSceneDelegate *sceneDelegate);
   void PopulateNormals(PXR_NS::HdSceneDelegate *sceneDelegate);
@@ -45,6 +49,20 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   bool _flatShading = false;
   PXR_NS::HdMeshTopology _topology;
   PXR_NS::VtIntArray _primitiveParams;
+  // The triangles of the topology (not subdivided), kept for Stage: the mesh's own copy belongs
+  // to the scene. Empty with HD_CYCLES_NARROW_SYNC_LOCK=0.
+  PXR_NS::VtVec3iArray _triangles;
+  // Points and normals of a points edit, staged without the scene lock (Stage)
+  struct Staged {
+    bool valid = false;
+    PXR_NS::VtVec3fArray points;
+    std::vector<PXR_NS::VtVec3fArray> motionPoints;
+    bool smooth = true;
+    // Normals turned towards the winding, per vertex or per corner, empty for none
+    bool cornerNormals = false;
+    std::vector<CCL_NS::packed_normal> normals;
+  };
+  Staged _staged;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

@@ -40,6 +40,7 @@ yet. They are expected to work as described; report what you find.
 | [quickstart.md](quickstart.md) | Your first render in the viewport and with `husk`; choosing the device |
 | [render-settings.md](render-settings.md) | Where render settings live, and a reference of every Cycles render setting |
 | [materials.md](materials.md) | USD Cycles Material Builder, the shader nodes, material settings, UsdPreviewSurface and MaterialX/Karma translation |
+| [nodes.md](nodes.md) | Shader node reference: every Cycles shader node with its inputs, defaults, ranges and choices (generated) |
 | [osl.md](osl.md) | Open Shading Language: the render setting, the Cycles Script node, Houdini's OSL nodes |
 | [lights.md](lights.md) | USD lights, intensities, per-light settings, light and shadow linking, dome lights |
 | [world.md](world.md) | World and environment shaders |
@@ -48,9 +49,18 @@ yet. They are expected to work as described; report what you find.
 | [volumes.md](volumes.md) | VDB and Houdini volumes, volume shaders and volume settings |
 | [aovs.md](aovs.md) | Render passes, light path expressions, Cryptomatte, light groups, shader and primvar AOVs |
 | [motion-blur.md](motion-blur.md) | Motion blur, shutter, motion steps, velocity blur and the Vector pass |
-| [rendering.md](rendering.md) | `husk`, TOPs, crop windows, denoisers, texture cache, performance tips |
-| [troubleshooting.md](troubleshooting.md) | Known issues and fixes for common problems |
+| [rendering.md](rendering.md) | `husk`, TOPs, devices (OptiX, CUDA, CPU), crop windows, denoisers (OpenImageDenoise, OptiX, DLSS), texture cache, performance tips |
+| [troubleshooting.md](troubleshooting.md) | Fixes for common problems and the known limitations of this version |
 | [developers.md](developers.md) | Building from source, source layout, generated UI, adding settings and nodes, tests |
+
+## Help in Houdini
+
+Press **F1** on a Cycles node (a Cycles shader node, the Cycles Script node, or the Cycles Render
+Settings, World and Sun & Sky LOPs), or click the **?** in its parameter pane, to open its help
+page in Houdini's help browser. The pages are written into the nodes' HDAs when the plugin is
+installed and list every parameter with its default, limits and choices. The Cycles tabs of
+Houdini's own nodes (Render Settings, Camera, Light and Render Geometry Settings LOPs) are
+described in this manual only: F1 there opens SideFX's page for that node.
 
 ## Tested versions
 

@@ -405,9 +405,7 @@ unsigned int LightMultiplierVisibility(const HdContainerDataSourceHandle &light)
   return visibility;
 }
 
-float3 LightShadowColor(const HdContainerDataSourceHandle &light,
-                        const SdfPath &id,
-                        const bool enableAsColor)
+float3 LightShadowColor(const HdContainerDataSourceHandle &light, const SdfPath &id)
 {
   /* -1 is no limit (distance) and no falloff. */
   if (GetTypedValue<float>(light, HdLightTokens->shadowDistance, -1.0f) >= 0.0f ||
@@ -418,7 +416,7 @@ float3 LightShadowColor(const HdContainerDataSourceHandle &light,
                     id.GetString() + "\nshadow distance");
   }
   if (!GetTypedValue<bool>(light, HdLightTokens->shadowEnable, true)) {
-    return enableAsColor ? one_float3() : zero_float3();
+    return one_float3();
   }
   const GfVec3f color = GetTypedValue<GfVec3f>(light, HdLightTokens->shadowColor, GfVec3f(0.0f));
   return max(make_float3(color[0], color[1], color[2]), zero_float3());

@@ -70,6 +70,9 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((seed, "cycles:integrator:seed")) \
     ((autoScramblingDistance, "cycles:auto_scrambling_distance")) \
     ((previewScramblingDistance, "cycles:preview_scrambling_distance")) \
+    ((useAdaptiveSampling, "cycles:integrator:use_adaptive_sampling")) \
+    ((adaptiveThreshold, "cycles:integrator:adaptive_threshold")) \
+    ((adaptiveMinSamples, "cycles:integrator:adaptive_min_samples")) \
     ((usePreviewAdaptiveSampling, "cycles:use_preview_adaptive_sampling")) \
     ((previewAdaptiveThreshold, "cycles:preview_adaptive_threshold")) \
     ((previewAdaptiveMinSamples, "cycles:preview_adaptive_min_samples")) \

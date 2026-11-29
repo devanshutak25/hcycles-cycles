@@ -2170,6 +2170,9 @@ bool HdCyclesDelegate::UpdateSampling()
   const TfToken previewAdaptive[] = {HdCyclesRenderSettingsTokens->usePreviewAdaptiveSampling,
                                      HdCyclesRenderSettingsTokens->previewAdaptiveThreshold,
                                      HdCyclesRenderSettingsTokens->previewAdaptiveMinSamples};
+  const TfToken finalAdaptive[] = {HdCyclesRenderSettingsTokens->useAdaptiveSampling,
+                                   HdCyclesRenderSettingsTokens->adaptiveThreshold,
+                                   HdCyclesRenderSettingsTokens->adaptiveMinSamples};
   const std::unique_ptr<Node> adaptive = integrator->type->create(integrator->type);
   /* Blender's viewport default, no socket: keep it equal to cycles:preview_adaptive_threshold in
    * SESSION_SETTINGS (rendersettings2ds.py), the UI default. */
@@ -2181,9 +2184,7 @@ bool HdCyclesDelegate::UpdateSampling()
   for (int i = 0; i < 3; i++) {
     const SocketType *socket = integrator->type->find_input(ustring(adaptiveNames[i]));
     adaptiveSockets.push_back(socket);
-    const VtValue value = find(viewport ? previewAdaptive[i] :
-                                          TfToken(std::string("cycles:integrator:") +
-                                                  adaptiveNames[i]));
+    const VtValue value = find(viewport ? previewAdaptive[i] : finalAdaptive[i]);
     if (!value.IsEmpty()) {
       SetNodeValue(adaptive.get(), *socket, value);
     }

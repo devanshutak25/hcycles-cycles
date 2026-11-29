@@ -166,6 +166,10 @@ class DenoiserGPU : public Denoiser {
      * the fake values and denoising of passes which do need albedo can no longer happen. */
     bool albedo_replaced_with_fake = false;
 
+    /* The guiding passes have been prefiltered in place (OIDN GPU Accurate prefilter). Mutable
+     * because the denoiser run gets a const context. */
+    mutable bool guides_prefiltered = false;
+
     /* Sub-pixel jitter offset of the current frame. This can be used for upscaling. */
     float2 pixel_jitter;
   };

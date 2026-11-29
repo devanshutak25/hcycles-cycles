@@ -23,6 +23,7 @@
 #include "util/log.h"
 #include "util/path.h"
 #include "util/progress.h"
+#include "util/time.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -493,12 +494,31 @@ void Light::copy_to_kernel(KernelLight *klight,
 
 /* Light Manager */
 
-LightManager::LightManager()
+struct LightTreeState {
+  /* Frees old light trees off the update path. */
+  TaskPool free_pool;
+};
+
+/* Add the time since `start` to the light update statistics. */
+static void light_update_time(Scene *scene, const char *name, const double start)
+{
+  if (scene->update_stats) {
+    scene->update_stats->light.times.add_entry({name, time_dt() - start});
+  }
+}
+
+LightManager::LightManager() : light_tree_state(make_unique<LightTreeState>())
 {
   update_flags = UPDATE_ALL;
   need_update_background = true;
   last_background_enabled = false;
   last_background_resolution = 0;
+}
+
+LightManager::~LightManager()
+{
+  /* The pool would cancel the pending frees. */
+  light_tree_state->free_pool.wait_work();
 }
 
 bool LightManager::has_background_light(Scene *scene)
@@ -1073,15 +1093,22 @@ void LightManager::device_update_tree(Device * /*unused*/,
   /* Update light tree. */
   progress.set_status("Updating Lights", "Computing tree");
 
+  /* At most one old tree waits to be freed. */
+  light_tree_state->free_pool.wait_work();
+
   /* TODO: For now, we'll start with a smaller number of max lights in a node.
    * More benchmarking is needed to determine what number works best. */
-  LightTree light_tree(scene, dscene, progress, 8);
+  double start = time_dt();
+  unique_ptr<LightTree> light_tree_ptr = make_unique<LightTree>(scene, dscene, progress, 8);
+  LightTree &light_tree = *light_tree_ptr;
   LightTreeNode *root = light_tree.build(scene, dscene);
+  light_update_time(scene, "device_update_tree (build)", start);
   if (progress.get_cancel()) {
     return;
   }
 
   /* Create arguments for recursive tree flatten. */
+  start = time_dt();
   LightTreeFlatten flatten;
   flatten.scene = scene;
   flatten.emitters = light_tree.get_emitters();
@@ -1154,13 +1181,25 @@ void LightManager::device_update_tree(Device * /*unused*/,
     LOG_INFO << "Specialized light tree for light linking, with "
              << light_link_nodes.size() - light_tree.num_nodes << " additional nodes.";
   }
+  light_update_time(scene, "device_update_tree (flatten)", start);
 
   /* Copy arrays to device. */
+  start = time_dt();
   dscene->light_tree_nodes.copy_to_device();
   dscene->light_tree_emitters.copy_to_device();
   dscene->light_to_tree.copy_to_device();
   dscene->object_lookup_offset.copy_to_device();
   dscene->triangle_to_tree.copy_to_device();
+  light_update_time(scene, "device_update_tree (copy to device)", start);
+
+  /* Freeing the millions of nodes of a large tree takes about 0.1 s: do it off the update path,
+   * the device arrays above no longer refer to the tree. */
+  LightTree *old_tree = light_tree_ptr.release();
+  light_tree_state->free_pool.push([old_tree] {
+    const double free_start = time_dt();
+    delete old_tree;
+    LOG_DEBUG << "Light tree freed in " << time_dt() - free_start << " s, off the update path.";
+  });
 }
 
 static void background_cdf(int start,

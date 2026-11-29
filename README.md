@@ -59,6 +59,34 @@ Linux and macOS builds have not been tested on Houdini 22.
 | OSL | **Open Shading Language** render setting (CPU and OptiX). **Cycles Script** node for `.osl`/`.oso` files like Blender's Script node, and Houdini's own OSL shader nodes (OSL Generic Shader Builder) in Cycles materials |
 | Tab menu | Cycles nodes grouped like Blender's Add menu (Input, Output, Shader, Displacement, Color, Texture, Utilities/Math, Utilities/Vector) |
 
+## Look changes
+
+A scene can render differently from older builds of this fork, from cjhosken/hdCycles, or from Blender. Only the
+changes visible in renders are listed; the full changelog comes with the release.
+
+**Compared with older builds and cjhosken/hdCycles:**
+- Blender's defaults: Automatic sampling pattern (blue noise), the approximate shadow catcher in the beauty (the
+  viewport, and final renders without a Shadow Catcher pass), viewport denoising with Albedo only, Object Info
+  Alpha from `displayOpacity` (else 1).
+- Viewport adaptive sampling uses Blender's viewport settings (threshold 0.1, automatic min samples): the viewport
+  stops sooner and stays a bit noisier. Final renders are unchanged.
+- Lights: `shadow:enable` off gives a white shadow color on every light, so with Multiple Importance on, areas
+  behind blockers get the full unshadowed light (before: Cast Shadow off, darker). `shadow:color`, Karma's
+  `shadow:distance`, Diffuse/Specular multipliers other than 0 and 1, and Karma's attenuation light filter now
+  apply (before: ignored).
+- Karma's Physical Sky renders a sky (before: nothing).
+- UsdUVTexture `r`, `g`, `b` outputs read their channel (before: the luminance), which changes packed ORM textures.
+- MaterialX `retroreflective` on dielectric, conductor and generalized Schlick BSDFs is used (before: ignored).
+- OpenPBR follows Blender's merged version: anisotropic thin-walled glass roughness, scatter anisotropy in the
+  interior volume, OSL emission under the coat.
+- Light passes and light group passes asking for denoising are denoised (before: noisy).
+- Motion blur: focal length, f-stop and focus distance are sampled over the shutter (off-centre shutters and
+  animated depth of field change); particles with `age` and `life` blur only over their lifetime.
+
+**Compared with Blender:** lights are hidden from camera rays by default (like Karma). Light shadow color and
+shadow distance, Diffuse/Specular multipliers on lights, shutter-sampled camera optics and point lifetimes are
+additions to the Cycles core that Blender does not have; they change nothing unless a scene uses them.
+
 ## Known issues
 
 ### Cycles 5.3 update

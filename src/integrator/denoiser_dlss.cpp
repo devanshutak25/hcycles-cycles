@@ -12,6 +12,7 @@
 
 #  include "util/path.h"
 #  include "util/thread.h"
+#  include "util/version.h"
 
 #  define NVSDK_NGX_HEADER_ONLY
 #  include <nvsdk_ngx.h>
@@ -20,8 +21,17 @@
 
 CCL_NAMESPACE_BEGIN
 
-/* Application ID for Blender from NVIDIA. */
-static const int NGX_APPLICATION_ID = 100334311;
+/* hdCycles' own NGX project id: a random GUID generated once for hdCycles, never change it. Used
+ * with NVSDK_NGX_ENGINE_TYPE_CUSTOM instead of an NVIDIA-issued application id (Blender's id
+ * belongs to Blender; DLSS Programming Guide section 5.2.1). */
+static constexpr char NGX_PROJECT_ID[] = "0b669f5b-ba99-4e6c-bd2d-f2172e5e9cb9";
+static constexpr char NGX_ENGINE_VERSION[] = CYCLES_VERSION_STRING;
+
+/* NGX initialized with a project id is process-wide on the current CUDA context (no NGX device),
+ * so DLSS denoisers share it on one context and the last one shuts it down. */
+static thread_mutex ngx_mutex;
+static int ngx_users = 0;
+static CUcontext ngx_context = nullptr;
 
 static PassType get_actual_display_pass_type(const BufferParams &buffer_params)
 {
@@ -106,22 +116,37 @@ DLSSDenoiser::DLSSDenoiser(Device *denoiser_device, const DenoiseParams &params)
       };
   feature_info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
 
-  /* Create a fixed handle for this particular CUDA context and queue combination, since NGX uses
-   * it for lookup internally. */
-  ngx_device_ = new NVSDK_NGX_CUDADevice{
-      cuda_device->cuContext, static_cast<CUDADeviceQueue *>(denoiser_queue_.get())->stream()};
-
-  const NVSDK_NGX_Result result = NVSDK_NGX_CUDA_Init1(
-      NGX_APPLICATION_ID, app_data_path.c_str(), ngx_device_, &feature_info);
-
-  if (result == NVSDK_NGX_Result_FAIL_FeatureNotSupported) {
-    delete ngx_device_;
-    ngx_device_ = nullptr;
-    set_error("Failed to load NGX driver");
+  const thread_scoped_lock lock(ngx_mutex);
+  if (ngx_users > 0) {
+    if (ngx_context != cuda_device->cuContext) {
+      LOG_WARNING << "DLSS is not available on " << cuda_device->info.description
+                  << ": NGX is already initialized on another CUDA context";
+      set_error("Failed to initialize NGX driver");
+      return;
+    }
+    LOG_DEBUG << "NGX already initialized with the hdCycles project id, sharing it";
   }
-  else if (NVSDK_NGX_FAILED(result)) {
-    set_error("Failed to initialize NGX driver");
+  else {
+    const NVSDK_NGX_Result result = NVSDK_NGX_CUDA_Init_with_ProjectID(NGX_PROJECT_ID,
+                                                                       NVSDK_NGX_ENGINE_TYPE_CUSTOM,
+                                                                       NGX_ENGINE_VERSION,
+                                                                       app_data_path.c_str(),
+                                                                       &feature_info);
+    if (NVSDK_NGX_FAILED(result)) {
+      LOG_WARNING << "DLSS is not available on " << cuda_device->info.description
+                  << ": NGX init with the hdCycles project id failed (result 0x" << std::hex
+                  << unsigned(result) << ")";
+      set_error(result == NVSDK_NGX_Result_FAIL_FeatureNotSupported ?
+                    "Failed to load NGX driver" :
+                    "Failed to initialize NGX driver");
+      return;
+    }
+    LOG_INFO << "NGX initialized with the hdCycles project id " << NGX_PROJECT_ID
+             << " (engine version " << NGX_ENGINE_VERSION << ")";
+    ngx_context = cuda_device->cuContext;
   }
+  ++ngx_users;
+  ngx_initialized_ = true;
 }
 
 DLSSDenoiser::~DLSSDenoiser()
@@ -139,7 +164,7 @@ DLSSDenoiser::~DLSSDenoiser()
   tex_specular_hit_distance_.destroy();
   tex_output_.destroy();
 
-  if (ngx_device_ == nullptr) {
+  if (!ngx_initialized_) {
     return;
   }
 
@@ -147,13 +172,16 @@ DLSSDenoiser::~DLSSDenoiser()
     NVSDK_NGX_CUDA_ReleaseFeature(handle_);
   }
 
-  const NVSDK_NGX_Result result = NVSDK_NGX_CUDA_Shutdown1(ngx_device_);
+  const thread_scoped_lock lock(ngx_mutex);
+  if (--ngx_users == 0) {
+    ngx_context = nullptr;
 
-  if (NVSDK_NGX_FAILED(result)) {
-    set_error("Failed to shutdown NGX driver");
+    const NVSDK_NGX_Result result = NVSDK_NGX_CUDA_Shutdown();
+
+    if (NVSDK_NGX_FAILED(result)) {
+      set_error("Failed to shutdown NGX driver");
+    }
   }
-
-  delete ngx_device_;
 }
 
 bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
@@ -185,8 +213,9 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
   NVSDK_NGX_FeatureDiscoveryInfo discovery_info = {};
   discovery_info.SDKVersion = NVSDK_NGX_Version_API;
   discovery_info.FeatureID = NVSDK_NGX_Feature_RayReconstruction;
-  discovery_info.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Application_Id;
-  discovery_info.Identifier.v.ApplicationId = NGX_APPLICATION_ID;
+  discovery_info.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id;
+  discovery_info.Identifier.v.ProjectDesc = {
+      NGX_PROJECT_ID, NVSDK_NGX_ENGINE_TYPE_CUSTOM, NGX_ENGINE_VERSION};
   discovery_info.ApplicationDataPath = app_data_path.c_str();
 
   NVSDK_NGX_FeatureRequirement requirement = {NVSDK_NGX_FeatureSupportResult_Supported};
@@ -223,6 +252,9 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
 
 bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
 {
+  if (!ngx_initialized_) {
+    return false;
+  }
   const bool recreate_denoiser = last_width_ != context.denoised_buffer_params.width ||
                                  last_height_ != context.denoised_buffer_params.height ||
                                  last_upscale_factor_ != context.denoise_params.upscale_factor;
@@ -307,8 +339,8 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
    * safe to do since the denoiser queue is synchronized before release above. */
   params->Set(NVSDK_NGX_Parameter_FreeMemOnReleaseFeature, 1);
 
-  const NVSDK_NGX_Result result = NVSDK_NGX_CUDA_CreateFeature1(
-      ngx_device_, NVSDK_NGX_Feature_RayReconstruction, params, &handle_);
+  const NVSDK_NGX_Result result = NVSDK_NGX_CUDA_CreateFeature(
+      NVSDK_NGX_Feature_RayReconstruction, params, &handle_);
 
   NVSDK_NGX_CUDA_DestroyParameters(params);
 
@@ -484,6 +516,12 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
     return true;
   }
 
+  /* NGX picks its own stream without an NGX device, so finish the inputs written on the
+   * (non-blocking) denoiser queue first, and the evaluation before the queue reads the output. */
+  if (!denoiser_queue_->synchronize()) {
+    return false;
+  }
+
   NVSDK_NGX_Parameter *params = nullptr;
   if (NVSDK_NGX_FAILED(NVSDK_NGX_CUDA_AllocateParameters(&params))) {
     return false;
@@ -546,7 +584,10 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
 
   params->Set(NVSDK_NGX_Parameter_DLSS_Indicator_Invert_Y_Axis, 1);
 
-  const NVSDK_NGX_Result result = NVSDK_NGX_CUDA_EvaluateFeature(handle_, params, nullptr);
+  NVSDK_NGX_Result result = NVSDK_NGX_CUDA_EvaluateFeature(handle_, params, nullptr);
+  if (NVSDK_NGX_SUCCEED(result) && cuCtxSynchronize() != CUDA_SUCCESS) {
+    result = NVSDK_NGX_Result_Fail;
+  }
 
   NVSDK_NGX_CUDA_DestroyParameters(params);
 

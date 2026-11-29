@@ -823,11 +823,19 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
       }
 
       /* If both passes have a name and the names are different, don't merge.
-       * If either pass has a name, we'll use that name. */
+       * If either pass has a name, we'll use that name.
+       * hdCycles: except noisy light group passes. The kernel writes one slot per light group, by
+       * its index in Film::update_lightgroups(): a second noisy pass of a group (a denoised one
+       * made noisy above) would shift the slots of the later groups. */
       if (!pass->get_name().empty() && !new_pass->get_name().empty() &&
           pass->get_name() != new_pass->get_name())
       {
-        continue;
+        if (pass->get_lightgroup().empty() || pass->get_mode() != PassMode::NOISY) {
+          continue;
+        }
+        LOG_WARNING << "Light group pass " << pass->get_name() << " is written as "
+                    << new_pass->get_name() << ", the noisy pass of light group "
+                    << pass->get_lightgroup();
       }
 
       if (!pass->get_name().empty() && new_pass->get_name().empty()) {

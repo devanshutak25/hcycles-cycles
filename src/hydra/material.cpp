@@ -61,12 +61,20 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 static thread_local std::pair<HdCyclesSession *, const SdfPath *> t_warningScope = {nullptr,
                                                                                     nullptr};
 
-void MaterialWarning(const std::string &message, const std::string &key)
+void MaterialWarning(const std::string &text, const std::string &key)
 {
-  const std::string &id = key.empty() ? message : key;
+  std::string message = text;
+  std::string id = key.empty() ? text : key;
   bool first;
   if (HdCyclesSession *const session = t_warningScope.first) {
-    first = session->AddMaterialWarning(t_warningScope.second->GetString(), id, message);
+    /* Named by the prim being synced (node paths are relative to the material), and kept per
+     * prim: the same node name in two materials gives two warnings. */
+    const std::string &prim = t_warningScope.second->GetString();
+    if (message.find(prim) == std::string::npos) {
+      message = prim + ": " + message;
+    }
+    id = prim + "\n" + id;
+    first = session->AddMaterialWarning(prim, id, message);
   }
   else {
     /* Outside a material or light sync (geometry, settings): once per process. */

@@ -1,7 +1,7 @@
 # Rendering
 
-This page covers final renders with `husk`, ROPs and TOPs, image framing, the denoisers, the
-texture cache, and tips for speed and viewport responsiveness.
+This page covers final renders with `husk`, ROPs and TOPs, the render devices, image framing,
+the denoisers, the texture cache, and tips for speed and viewport responsiveness.
 
 ## husk
 
@@ -89,6 +89,23 @@ Avoid running two GPU renders at the same time on one GPU (for example two `husk
 `husk` render next to the viewport): one of them can stall for minutes. Limit the TOP scheduler to
 one GPU render at a time per GPU.
 
+## Devices
+
+| Device | Needs | Notes |
+|---|---|---|
+| GPU - OptiX | NVIDIA RTX 20 series or newer, driver R535 or newer | The default (Automatic picks it first). The only GPU device with OSL. The first render after an install or driver update loads the OptiX kernels and starts slower |
+| GPU - CUDA | NVIDIA GPU | Picked by Automatic when OptiX is not available. No OSL |
+| CPU | Any 64-bit CPU | Used when no supported GPU is found. Supports everything, including OSL and path guiding |
+| GPU - HIP, GPU - oneAPI | | Listed in the menu but not enabled in this build: they render on the CPU |
+
+Set the device with **Device** in the Device panel of the render settings, or with the
+`CYCLES_DEVICE` environment variable when no device setting is authored (see
+[quickstart.md](quickstart.md#5-choose-the-device)). **GPU Devices** chooses among several GPUs,
+**Use CPU Too** adds the CPU to husk renders, and **Abort Without GPU** (Performance > Farm) makes a
+husk job fail instead of silently falling back to the CPU. The device that rendered is in the render
+stats (`cyclesDevice`). The settings are described in
+[render-settings.md](render-settings.md#device).
+
 ## Framing: resolution, crop and pixel aspect
 
 The resolution, pixel aspect ratio and camera come from the render settings (Camera, Resolution and
@@ -123,8 +140,13 @@ The other denoise settings:
 
 **DLSS** only denoises viewport renders. Final renders, and viewports on GPUs or drivers without
 DLSS, use OpenImageDenoise (final) or the fastest available denoiser (viewport) instead, and a
-warning says which one. DLSS denoises every sample at full resolution; upscaling modes are not
-available. The shareable zip build is made without the DLSS SDK, so there DLSS always falls back.
+warning says which one. When NVIDIA's NGX runtime fails to initialize (old driver, missing
+runtime), the render falls back the same way and DLSS stays off until Houdini restarts.
+**Viewport Upscale Mode** (Quality, Balanced, Performance, Ultra Performance) renders the viewport
+at a lower resolution and lets DLSS upscale the denoised color; None, the default, denoises at full
+resolution (*untested* in the GUI). Final renders always use full resolution. DLSS needs a build
+made with the DLSS SDK: the shareable zip is currently built without it, so there DLSS always
+falls back.
 
 ## Texture cache
 

@@ -34,6 +34,7 @@
 #endif
 
 #include <pxr/base/tf/getenv.h>
+#include <pxr/base/tf/hash.h>
 #include <pxr/imaging/hd/renderBuffer.h>
 
 #include <algorithm>
@@ -467,7 +468,6 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
 void HdCyclesSession::DeleteNode(Object *node)
 {
   _cullObjects.erase(node);
-  _lightLinkingDirty |= _instanceCategories.erase(node) != 0;
   _deletedObjects.insert(node);
 }
 
@@ -1126,16 +1126,56 @@ void HdCyclesSession::SetCategories(const std::string &object, const VtArray<TfT
   }
 }
 
-void HdCyclesSession::SetInstanceCategories(Object *instance,
-                                            const VtArray<TfToken> &categories)
+void HdCyclesSession::SetInstanceCategories(const std::string &prototype,
+                                            const std::vector<Object *> &instances,
+                                            const std::vector<VtValue> *categories)
 {
-  if (categories.empty()) {
-    _lightLinkingDirty |= _instanceCategories.erase(instance) != 0;
+  /* Each distinct list once: the instances of a point instancer share one buffer (no hashing),
+   * native instances often have equal lists. */
+  InstanceCategories linking;
+  linking.instances = &instances;
+  if (categories) {
+    static const VtArray<TfToken> none;
+    std::unordered_map<VtArray<TfToken>, uint32_t, TfHash> unique;
+    bool linked = false;
+    linking.count = std::min(categories->size(), instances.size());
+    linking.index.resize(linking.count);
+    for (size_t i = 0; i < linking.count; ++i) {
+      const VtValue &value = (*categories)[i];
+      const VtArray<TfToken> &list = value.IsHolding<VtArray<TfToken>>() ?
+                                         value.UncheckedGet<VtArray<TfToken>>() :
+                                         none;
+      if (i > 0) {
+        const VtArray<TfToken> &last = linking.categories[linking.index[i - 1]];
+        if (list.cdata() == last.cdata() && list.size() == last.size()) {
+          linking.index[i] = linking.index[i - 1];
+          continue;
+        }
+      }
+      const auto [it, added] = unique.try_emplace(list, uint32_t(linking.categories.size()));
+      if (added) {
+        linking.categories.push_back(list);
+        linked |= !list.empty();
+      }
+      linking.index[i] = it->second;
+    }
+    if (!linked) {
+      linking.categories.clear();
+    }
+    if (linking.categories.size() == 1) {
+      linking.index.clear();
+    }
+  }
+
+  if (linking.categories.empty()) {
+    _lightLinkingDirty |= _instanceCategories.erase(prototype) != 0;
     return;
   }
-  VtArray<TfToken> &own = _instanceCategories[instance];
-  if (own != categories) {
-    own = categories;
+  InstanceCategories &own = _instanceCategories[prototype];
+  if (own.instances != linking.instances || own.count != linking.count ||
+      own.categories != linking.categories || own.index != linking.index)
+  {
+    own = std::move(linking);
     _lightLinkingDirty = true;
   }
 }
@@ -1166,7 +1206,9 @@ void HdCyclesSession::UpdateDielectricDefault()
 
 void HdCyclesSession::RemoveLinking(const std::string &name)
 {
-  _lightLinkingDirty |= _lightLinks.erase(name) + _categories.erase(name) != 0;
+  const size_t erased = _lightLinks.erase(name) + _categories.erase(name) +
+                        _instanceCategories.erase(name);
+  _lightLinkingDirty |= erased != 0;
 }
 
 void HdCyclesSession::UpdateLightLinking()
@@ -1221,14 +1263,29 @@ void HdCyclesSession::UpdateLightLinking()
   for (const auto &[object, categories] : _categories) {
     objectSets[object] = setsOf(categories, {});
   }
-  /* Instances also belong to the categories of their instancers.
-   * shortcut: one entry and set lookup per instance, slow for millions of linked point instances;
-   * key them by instancer if that shows in profiles. */
-  std::unordered_map<const Object *, std::array<uint, 2>> instanceSets;
-  for (const auto &[instance, categories] : _instanceCategories) {
-    const auto it = _categories.find(instance->name.string());
-    instanceSets[instance] = setsOf(categories,
-                                    it != _categories.end() ? it->second : VtArray<TfToken>());
+  /* Instances also belong to the categories of their instancers: one set lookup per distinct
+   * list of a prototype, not per instance. The objects named like the prototype are its
+   * instances, the pass over all objects below leaves their sets. */
+  for (const auto &[prototype, linking] : _instanceCategories) {
+    const auto it = _categories.find(prototype);
+    const VtArray<TfToken> own = it != _categories.end() ? it->second : VtArray<TfToken>();
+    std::vector<std::array<uint, 2>> listSets;
+    for (const VtArray<TfToken> &categories : linking.categories) {
+      listSets.push_back(setsOf(categories, own));
+    }
+    /* Instances the instancer gave no categories (yet) have the prototype's. */
+    const std::array<uint, 2> ownSets = setsOf({}, own);
+    for (size_t i = 0; i < linking.instances->size(); ++i) {
+      Object *const instance = (*linking.instances)[i];
+      if (instance->get_geometry()->is_light()) {
+        continue;
+      }
+      const std::array<uint, 2> &objectSet = i >= linking.count ? ownSets :
+                                             linking.index.empty() ? listSets[0] :
+                                                                     listSets[linking.index[i]];
+      instance->set_receiver_light_set(objectSet[0]);
+      instance->set_blocker_shadow_set(objectSet[1]);
+    }
   }
   if (sets[0].size() > LIGHT_LINK_SET_MAX || sets[1].size() > LIGHT_LINK_SET_MAX) {
     TF_WARN("Cycles supports %d light and %d shadow linking sets, the scene needs %d and %d",
@@ -1261,17 +1318,20 @@ void HdCyclesSession::UpdateLightLinking()
     if (const auto it = _lightLinks.find(object->name.string()); it != _lightLinks.end()) {
       links = it->second;
     }
-    if (!object->get_geometry()->is_light()) {
-      if (const auto it = instanceSets.find(object); it != instanceSets.end()) {
-        objectSet = it->second;
-      }
-      else if (const auto it = objectSets.find(object->name.string()); it != objectSets.end()) {
+    const bool isLight = object->get_geometry()->is_light();
+    if (!isLight) {
+      if (const auto it = objectSets.find(object->name.string()); it != objectSets.end()) {
         objectSet = it->second;
       }
     }
 
-    object->set_receiver_light_set(objectSet[0]);
-    object->set_blocker_shadow_set(objectSet[1]);
+    /* Instances with categories from their instancers got their sets above. */
+    if (isLight || _instanceCategories.empty() ||
+        _instanceCategories.find(object->name.string()) == _instanceCategories.end())
+    {
+      object->set_receiver_light_set(objectSet[0]);
+      object->set_blocker_shadow_set(objectSet[1]);
+    }
     object->set_light_set_membership(membership(0, links.first));
     object->set_shadow_set_membership(membership(1, links.second));
     if (object->is_modified()) {

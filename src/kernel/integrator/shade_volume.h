@@ -2712,6 +2712,12 @@ ccl_device_forceinline bool integrate_volume_phase_scatter(
     }
   }
 
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) {
+    /* Volume scattering is not scaled by the light multipliers, as in NEE. */
+    INTEGRATOR_STATE_WRITE(state, path, light_mult_diffuse_weight) = zero_spectrum();
+    INTEGRATOR_STATE_WRITE(state, path, light_mult_glossy_weight) = zero_spectrum();
+  }
+
   /* Update path state */
   INTEGRATOR_STATE_WRITE(state, path, mis_ray_pdf) = phase_pdf;
   const float3 previous_P = ray->P + ray->D * ray->tmin;

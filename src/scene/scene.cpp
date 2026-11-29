@@ -607,6 +607,9 @@ void Scene::update_kernel_features()
       if (light->get_use_caustics()) {
         has_caustics_light = true;
       }
+      if (light->get_diffuse_factor() != 1.0f || light->get_specular_factor() != 1.0f) {
+        kernel_features |= KERNEL_FEATURE_LIGHT_MULTIPLIERS;
+      }
     }
     if (object->get_dielectric_priority() > 0) {
       kernel_features |= KERNEL_FEATURE_DIELECTRIC_PRIORITY;
@@ -721,6 +724,8 @@ static void log_kernel_features(const uint64_t features)
   LOG_INFO << "Use Light Linking " << string_from_bool(features & KERNEL_FEATURE_LIGHT_LINKING);
   LOG_INFO << "Use Shadow Linking " << string_from_bool(features & KERNEL_FEATURE_SHADOW_LINKING);
   LOG_INFO << "Use Gaussian Splats " << string_from_bool(features & KERNEL_FEATURE_GSPLATS);
+  LOG_INFO << "Use Light Multipliers "
+           << string_from_bool(features & KERNEL_FEATURE_LIGHT_MULTIPLIERS);
 }
 
 bool Scene::load_kernels(Progress &progress)

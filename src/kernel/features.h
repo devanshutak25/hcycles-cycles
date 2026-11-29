@@ -88,6 +88,9 @@ CCL_NAMESPACE_BEGIN
 /* Nested dielectrics (shaders with a volume stack priority). */
 #define KERNEL_FEATURE_DIELECTRIC_PRIORITY (1ULL << 33ULL)
 
+/* Lights with a diffuse or glossy multiplier other than 1. */
+#define KERNEL_FEATURE_LIGHT_MULTIPLIERS (1ULL << 34ULL)
+
 /* Shader node feature mask, to specialize shader evaluation for kernels. */
 
 #define KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT \

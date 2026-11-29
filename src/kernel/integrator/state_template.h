@@ -77,6 +77,16 @@ KERNEL_STRUCT_MEMBER(path,
                      PackedSpectrum,
                      pass_glossy_weight,
                      KERNEL_FEATURE_LIGHT_PASSES)
+/* Ratio of the last bounce's BSDF evaluation that is diffuse / glossy, to scale a light hit by
+ * its diffuse and glossy multipliers as next event estimation does. */
+KERNEL_STRUCT_MEMBER(path,
+                     PackedSpectrum,
+                     light_mult_diffuse_weight,
+                     KERNEL_FEATURE_LIGHT_MULTIPLIERS)
+KERNEL_STRUCT_MEMBER(path,
+                     PackedSpectrum,
+                     light_mult_glossy_weight,
+                     KERNEL_FEATURE_LIGHT_MULTIPLIERS)
 /* Denoising. */
 KERNEL_STRUCT_MEMBER(path,
                      SpectrumCompressedOnGPU,

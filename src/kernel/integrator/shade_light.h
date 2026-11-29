@@ -59,8 +59,8 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
     return SHADER_EVAL_CACHE_MISS;
   }
   const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
-  const float3 eval = shader_eval * light_eval.eval_fac *
-                      light_path_multiplier(klight, path_visibility, path_flag);
+  const Spectrum eval = shader_eval * light_eval.eval_fac *
+                        light_path_multiplier(kg, state, klight);
   if (is_zero(eval)) {
     return SHADER_EVAL_EMPTY;
   }

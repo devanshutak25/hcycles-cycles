@@ -228,8 +228,8 @@ ccl_device_inline ShaderEvalResult integrate_sun_lights(
       return SHADER_EVAL_CACHE_MISS;
     }
 
-    const float3 eval = shader_eval * light_eval.eval_fac *
-                        light_path_multiplier(klight, path_visibility, path_flag);
+    const Spectrum eval = shader_eval * light_eval.eval_fac *
+                          light_path_multiplier(kg, state, klight);
     if (is_zero(eval)) {
       continue;
     }

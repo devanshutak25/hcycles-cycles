@@ -89,10 +89,10 @@ Cycles ray visibility settings below for per-ray-type control.
 The Light LOP's **Shadow** tab (UsdLux `ShadowAPI`), on every light type, geometry and cylinder
 lights included:
 
-- **Enable** (`shadow:enable`, on by default) off: nothing blocks the light. Lamps and dome
-  lights skip their shadow rays (Cycles' Cast Shadow); geometry and cylinder lights, which are
-  emissive meshes, use a white shadow color instead (same image, the shadow rays are still
-  traced).
+- **Enable** (`shadow:enable`, on by default) off: nothing blocks the light. Every light type
+  uses a white shadow color for it, which gives exactly the unshadowed light; the shadow rays are
+  still traced. Cycles' Cast Shadow off is not used: with Multiple Importance it also loses the
+  light that bounce rays bring and is darker.
 - **Color** (`shadow:color`, black by default) tints the shadows of the light, a non-physical
   tweak like in Karma: a light that a shadow ray finds blocked with transmission T contributes
   L x (T + (1 - T) x color) instead of L x T. Black is a regular shadow, white no shadow; values
@@ -134,7 +134,8 @@ settings use Blender's defaults, except that lights are invisible to camera rays
 
 Blender's other light settings are the standard USD ones on the Light LOP's other tabs: power is
 Intensity/Exposure, Radius/Size are Radius/Width/Height, Spot Size and Blend are Shaping > Cone
-Angle and Cone Softness, Cast Shadow is Shadow > Enable.
+Angle and Cone Softness, Cast Shadow is Shadow > Enable (as a white shadow color, see
+[Shadows](#shadows)).
 
 ### Visibility > Ray Visibility
 

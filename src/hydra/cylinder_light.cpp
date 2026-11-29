@@ -238,7 +238,7 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     }
     _object->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     /* The tube has no Cast Shadow: Shadow Enable off is a white shadow color. */
-    _object->set_shadow_color(LightShadowColor(lightDs, GetId(), true));
+    _object->set_shadow_color(LightShadowColor(lightDs, GetId()));
   }
 
   if (_mesh->is_modified()) {

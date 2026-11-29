@@ -174,12 +174,10 @@ void ApplyPrimvars(CCL_NS::AttributeSet &attributes,
 unsigned int LightMultiplierVisibility(const PXR_NS::HdContainerDataSourceHandle &light);
 
 /* Shadow color of a light for the kernel (Object Shadow Color) from UsdLux shadow:color, black
- * being a regular shadow. With shadow:enable off: white (no shadow) when `enableAsColor`, for the
- * emissive meshes of geometry and cylinder lights, which have no Cast Shadow; else black (the
- * caller turns off Cast Shadow). Warns once about shadow:distance and shadow:falloff. */
+ * being a regular shadow. With shadow:enable off: white, which is exactly no shadow (also with
+ * MIS, unlike Cast Shadow off). Warns once about shadow:distance and shadow:falloff. */
 CCL_NS::float3 LightShadowColor(const PXR_NS::HdContainerDataSourceHandle &light,
-                                const PXR_NS::SdfPath &id,
-                                bool enableAsColor);
+                                const PXR_NS::SdfPath &id);
 
 /* Paths of the light filters of a light ("light:filters", HdTokens->filters), in order. */
 PXR_NS::SdfPathVector LightFilterPaths(const PXR_NS::HdContainerDataSourceHandle &light);

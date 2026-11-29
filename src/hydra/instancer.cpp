@@ -244,14 +244,36 @@ static std::vector<HdCyclesInstancer::Primvar> ComposeNested(
     if (match != inner.begin() + numOwn) {
       /* Instances belong to the light linking categories of all their instancers. */
       if (pv.name == HdCyclesInstancer::CategoriesPrimvar()) {
+        static const VtArray<TfToken> none;
+        const auto tokens = [](const VtValue &value) -> const VtArray<TfToken> & {
+          return value.IsHolding<VtArray<TfToken>>() ? value.UncheckedGet<VtArray<TfToken>>() :
+                                                       none;
+        };
+        /* Merged once per outer instance and inner list, which all instances of an inner point
+         * instancer share, so they keep sharing one buffer. The keys are buffers of inner
+         * elements not replaced yet, all alive since the loop started. */
+        VtValue merged;
+        size_t mergedOuter = pv.elements.size(); /* None yet. */
+        const TfToken *mergedData = nullptr;
+        size_t mergedSize = 0;
         for (size_t i = 0; i < match->elements.size() && i / numInner < pv.elements.size(); ++i) {
-          VtArray<TfToken> categories = match->elements[i].GetWithDefault<VtArray<TfToken>>();
-          for (const TfToken &category :
-               pv.elements[i / numInner].GetWithDefault<VtArray<TfToken>>())
-          {
-            categories.push_back(category);
+          const VtArray<TfToken> &more = tokens(pv.elements[i / numInner]);
+          if (more.empty()) {
+            continue;
           }
-          match->elements[i] = VtValue(categories);
+          const VtArray<TfToken> &own = tokens(match->elements[i]);
+          if (i / numInner != mergedOuter || own.cdata() != mergedData || own.size() != mergedSize)
+          {
+            mergedOuter = i / numInner;
+            mergedData = own.cdata();
+            mergedSize = own.size();
+            VtArray<TfToken> categories = own;
+            for (const TfToken &category : more) {
+              categories.push_back(category);
+            }
+            merged = VtValue(std::move(categories));
+          }
+          match->elements[i] = merged;
         }
       }
       continue;

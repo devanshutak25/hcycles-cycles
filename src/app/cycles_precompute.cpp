@@ -26,8 +26,10 @@ static float precompute_ggx_E(const float rough, const float mu, const float3 ra
   bsdf.alpha_x = bsdf.alpha_y = sqr(rough);
   bsdf.ior = 1.0f;
   bsdf.T = make_float3(1.0f, 0.0f, 0.0f);
+  bsdf.retroreflectivity = 0.0f;
 
-  bsdf_microfacet_ggx_setup(&bsdf);
+  /* No ShaderData: it is only read when retroreflectivity is above 0. */
+  bsdf_microfacet_ggx_setup(&bsdf, nullptr);
 
   float3 omega_in;
   Spectrum eval;
@@ -62,8 +64,10 @@ static float precompute_ggx_glass_E(const float rough,
   bsdf.alpha_x = bsdf.alpha_y = sqr(rough);
   bsdf.ior = eta;
   bsdf.T = make_float3(1.0f, 0.0f, 0.0f);
+  bsdf.retroreflectivity = 0.0f;
 
-  bsdf_microfacet_ggx_glass_setup(&bsdf);
+  /* No ShaderData: it is only read when retroreflectivity is above 0. */
+  bsdf_microfacet_ggx_glass_setup(&bsdf, nullptr);
 
   float3 omega_in;
   Spectrum eval;
@@ -96,8 +100,10 @@ static float precompute_ggx_gen_schlick_s(
   bsdf.alpha_x = bsdf.alpha_y = sqr(rough);
   bsdf.ior = eta;
   bsdf.T = make_float3(1.0f, 0.0f, 0.0f);
+  bsdf.retroreflectivity = 0.0f;
 
-  bsdf_microfacet_ggx_setup(&bsdf);
+  /* No ShaderData: it is only read when retroreflectivity is above 0. */
+  bsdf_microfacet_ggx_setup(&bsdf, nullptr);
 
   FresnelGeneralizedSchlick fresnel;
   fresnel.tint = {one_float3(), one_float3()};

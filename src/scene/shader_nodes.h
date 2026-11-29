@@ -654,6 +654,7 @@ class PrincipledBsdfNode : public BsdfBaseNode {
   NODE_SOCKET_API(float3, specular_tint)
   NODE_SOCKET_API(float, anisotropic)
   NODE_SOCKET_API(float, anisotropic_rotation)
+  NODE_SOCKET_API(float, retroreflectivity)
   NODE_SOCKET_API(float3, tangent)
   NODE_SOCKET_API(float, transmission_weight)
   NODE_SOCKET_API(float, transmission_dispersion_scale)
@@ -752,6 +753,7 @@ class MetallicBsdfNode : public BsdfNode {
   NODE_SOCKET_API(float, rotation)
   NODE_SOCKET_API(float, thin_film_thickness)
   NODE_SOCKET_API(float, thin_film_ior)
+  NODE_SOCKET_API(float, retroreflectivity)
   NODE_SOCKET_API(ClosureType, distribution)
   NODE_SOCKET_API(ClosureType, fresnel_type)
 
@@ -778,6 +780,7 @@ class GlossyBsdfNode : public BsdfNode {
   NODE_SOCKET_API(float, roughness)
   NODE_SOCKET_API(float, anisotropy)
   NODE_SOCKET_API(float, rotation)
+  NODE_SOCKET_API(float, retroreflectivity)
   NODE_SOCKET_API(ClosureType, distribution)
 
   void attributes(Shader *shader, AttributeRequestSet *attributes) override;
@@ -806,6 +809,7 @@ class GlassBsdfNode : public BsdfNode {
   NODE_SOCKET_API(float, IOR)
   NODE_SOCKET_API(float, dispersion_scale)
   NODE_SOCKET_API(float, dispersion_abbe_number)
+  NODE_SOCKET_API(float, retroreflectivity)
   NODE_SOCKET_API(float, thin_film_thickness)
   NODE_SOCKET_API(float, thin_film_ior)
   NODE_SOCKET_API(ClosureType, distribution)

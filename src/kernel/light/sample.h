@@ -352,6 +352,33 @@ ccl_device_inline float light_sample_mis_weight_nee(KernelGlobals kg,
   return power_heuristic(nee_pdf, forward_pdf);
 }
 
+/* Shadow color of the light of a next event estimation shadow path, whose throughput is already
+ * written: the light contributes L * (T + (1 - T) * c), T the transmission of the shadow ray
+ * (integrator_shade_shadow). The occluded part has no MIS weight, a path cannot hit a light
+ * behind a blocker, so the state keeps c * L unweighted and c over the MIS weight. The color is
+ * on the light's object, for lamps, the world and emissive meshes alike. */
+ccl_device_inline void light_sample_shadow_color_init(KernelGlobals kg,
+                                                      IntegratorShadowState shadow_state,
+                                                      const int object,
+                                                      const float mis_weight)
+{
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_COLOR) || object == OBJECT_NONE ||
+      mis_weight <= 0.0f)
+  {
+    return;
+  }
+  const ccl_global KernelObject *kobject = &kernel_data_fetch(objects, object);
+  const Spectrum color = rgb_to_spectrum(
+      make_float3(kobject->shadow_color[0], kobject->shadow_color[1], kobject->shadow_color[2]));
+  if (is_zero(color)) {
+    return;
+  }
+  const Spectrum weight = color / mis_weight;
+  const Spectrum throughput = INTEGRATOR_STATE(shadow_state, shadow_path, throughput);
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, shadow_color_weight) = weight;
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, shadow_color_throughput) = weight * throughput;
+}
+
 /* Next event estimation sampling.
  *
  * Sample a position on a light in the scene, from a position on a surface or

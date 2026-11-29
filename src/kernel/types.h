@@ -1572,6 +1572,10 @@ struct KernelObject {
   uint receiver_light_set;
   uint64_t shadow_set_membership;
   uint blocker_shadow_set;
+
+  /* Shadow color of a light or geometry light object, black is a regular shadow (fills the tail
+   * padding, the struct does not grow). */
+  float shadow_color[3];
 };
 static_assert_align(KernelObject, 16);
 

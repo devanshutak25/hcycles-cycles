@@ -171,6 +171,19 @@ ccl_device void integrator_intersect_shadow(KernelGlobals kg, IntegratorShadowSt
 #endif
 
   if (opaque_hit) {
+    const Spectrum shadow_color_throughput =
+        (kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_COLOR) ?
+            Spectrum(INTEGRATOR_STATE(state, shadow_path, shadow_color_throughput)) :
+            zero_spectrum();
+    if (!is_zero(shadow_color_throughput)) {
+      /* A light with a shadow color still writes the tint: zero throughput tells the shadow
+       * kernel the hit was opaque (integrator_shade_shadow). */
+      INTEGRATOR_STATE_WRITE(state, shadow_path, throughput) = zero_spectrum();
+      INTEGRATOR_STATE_WRITE(state, shadow_path, packed_num_hits) = 0;
+      integrator_shadow_path_next(
+          state, DEVICE_KERNEL_INTEGRATOR_INTERSECT_SHADOW, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
+      return;
+    }
     /* Hit an opaque surface, shadow path ends here. */
     integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_INTERSECT_SHADOW);
     return;

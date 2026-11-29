@@ -51,6 +51,16 @@ KERNEL_STRUCT_MEMBER(shadow_path,
                      PackedSpectrum,
                      pass_glossy_weight,
                      KERNEL_FEATURE_LIGHT_PASSES)
+/* Shadow color of the light: the unweighted light contribution times the shadow color, zero
+ * without one, and the shadow color over the MIS weight (light_sample_shadow_color_init). */
+KERNEL_STRUCT_MEMBER(shadow_path,
+                     PackedSpectrum,
+                     shadow_color_throughput,
+                     KERNEL_FEATURE_SHADOW_COLOR)
+KERNEL_STRUCT_MEMBER(shadow_path,
+                     PackedSpectrum,
+                     shadow_color_weight,
+                     KERNEL_FEATURE_SHADOW_COLOR)
 /* Packed number of intersections found by ray-tracing, and on GPU also the resume hit index
  * and skip_volume flag for cache miss handling.
  * Note that this is the total number of intersections for the shadow ray.

@@ -258,6 +258,9 @@ ccl_device ShaderEvalResult integrate_light_nee(KernelGlobals kg, IntegratorShad
 
   /* Update throughput. */
   INTEGRATOR_STATE(state, shadow_path, throughput) *= eval;
+  if (kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_COLOR) {
+    INTEGRATOR_STATE(state, shadow_path, shadow_color_throughput) *= eval;
+  }
 
   return SHADER_EVAL_OK;
 }

@@ -260,11 +260,55 @@ ccl_device_inline TransparentShadowEvalResult integrate_transparent_shadow(
 }
 #endif /* __TRANSPARENT_SHADOWS__ */
 
+/* Shadow color (light_sample_shadow_color_init): turns the throughput L * T into
+ * L * (T + (1 - T) * c), with T = 0 for an `opaque` hit. False without a shadow color. */
+ccl_device_inline bool integrate_shadow_color(KernelGlobals kg,
+                                              IntegratorShadowState state,
+                                              const bool opaque)
+{
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_COLOR)) {
+    return false;
+  }
+  const Spectrum tint = INTEGRATOR_STATE(state, shadow_path, shadow_color_throughput);
+  if (is_zero(tint)) {
+    return false;
+  }
+  Spectrum throughput = zero_spectrum();
+  if (!opaque) {
+    throughput = INTEGRATOR_STATE(state, shadow_path, throughput);
+  }
+  const Spectrum weight = INTEGRATOR_STATE(state, shadow_path, shadow_color_weight);
+  INTEGRATOR_STATE_WRITE(state, shadow_path, throughput) = throughput + tint - weight * throughput;
+  return true;
+}
+
+/* The shadow color of a blocked light: its only contribution. */
+ccl_device_inline void integrate_shadow_color_occluded(KernelGlobals kg,
+                                                       IntegratorShadowState state,
+                                                       ccl_global float *ccl_restrict
+                                                           render_buffer)
+{
+  if (integrate_shadow_color(kg, state, true)) {
+    film_write_direct_light(kg, state, render_buffer);
+  }
+  integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
+}
+
 ccl_device void integrator_shade_shadow(KernelGlobals kg,
                                         IntegratorShadowState state,
                                         ccl_global float *ccl_restrict render_buffer)
 {
   PROFILING_INIT(kg, PROFILING_SHADE_SHADOW_SETUP);
+
+  /* An opaque hit with a shadow color (integrator_intersect_shadow), skip the transparency. */
+  if (kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_COLOR) {
+    const Spectrum throughput = INTEGRATOR_STATE(state, shadow_path, throughput);
+    if (is_zero(throughput)) {
+      integrate_shadow_color_occluded(kg, state, render_buffer);
+      return;
+    }
+  }
+
   const uint packed_num_hits = INTEGRATOR_STATE(state, shadow_path, packed_num_hits);
 
 #ifdef __TRANSPARENT_SHADOWS__
@@ -276,7 +320,7 @@ ccl_device void integrator_shade_shadow(KernelGlobals kg,
     return;
   }
   if (result == TRANSPARENT_SHADOW_EVAL_OPAQUE) {
-    integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
+    integrate_shadow_color_occluded(kg, state, render_buffer);
     return;
   }
 
@@ -290,7 +334,9 @@ ccl_device void integrator_shade_shadow(KernelGlobals kg,
     return;
   }
 
+  /* Path guiding learns the light without its shadow color. */
   guiding_record_direct_light(kg, state);
+  integrate_shadow_color(kg, state, false);
   film_write_direct_light(kg, state, render_buffer);
   integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
 }

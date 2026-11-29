@@ -616,6 +616,9 @@ void Scene::update_kernel_features()
     if (object->get_dielectric_priority() > 0) {
       kernel_features |= KERNEL_FEATURE_DIELECTRIC_PRIORITY;
     }
+    if (reduce_max(object->get_shadow_color()) > 0.0f) {
+      kernel_features |= KERNEL_FEATURE_SHADOW_COLOR;
+    }
     if (object->has_light_linking()) {
       kernel_features |= KERNEL_FEATURE_LIGHT_LINKING;
     }
@@ -728,6 +731,7 @@ static void log_kernel_features(const uint64_t features)
   LOG_INFO << "Use Gaussian Splats " << string_from_bool(features & KERNEL_FEATURE_GSPLATS);
   LOG_INFO << "Use Light Multipliers "
            << string_from_bool(features & KERNEL_FEATURE_LIGHT_MULTIPLIERS);
+  LOG_INFO << "Use Shadow Color " << string_from_bool(features & KERNEL_FEATURE_SHADOW_COLOR);
 }
 
 bool Scene::load_kernels(Progress &progress)

@@ -91,6 +91,9 @@ CCL_NAMESPACE_BEGIN
 /* Lights with a diffuse or glossy multiplier other than 1. */
 #define KERNEL_FEATURE_LIGHT_MULTIPLIERS (1ULL << 34ULL)
 
+/* Lights with a shadow color other than black. */
+#define KERNEL_FEATURE_SHADOW_COLOR (1ULL << 35ULL)
+
 /* Shader node feature mask, to specialize shader evaluation for kernels. */
 
 #define KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT \

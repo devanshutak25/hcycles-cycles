@@ -1447,6 +1447,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   _syncedLightgroupWantsDenoise = false;
 
   std::unordered_map<int, const Pass *> passOfType;
+  std::unordered_map<int, const Pass *> denoisedPassOfType;
   /* Film gives each light group name one slot: AOVs of the same group read its first pass, a
    * noisy and a denoised one. */
   std::unordered_map<string, const Pass *> passOfLightgroup;
@@ -1510,27 +1511,34 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       lightgroup = LpeLightgroup(GetLpe(aovBinding));
     }
 
-    /* Per render var denoising: Cycles denoises the beauty (always) and the light groups. */
+    /* Per render var denoising: Cycles denoises the beauty (always), and the light groups and
+     * light passes (diffuse, glossy, transmission and volume, emission, environment, visible
+     * lights) that ask for it. Data passes stay noisy. */
     const bool denoise = useDenoise && AovWantsDenoise(aovBinding, denoiseAovs);
-    if (denoise && lightgroup.empty() && !Pass::get_info(type).support_denoise) {
+    const bool onRequest = Pass::is_denoised_on_request(type, !lightgroup.empty());
+    if (denoise && !Pass::get_info(type).support_denoise) {
       aovWarning(string("AOV ") + aovBinding.aovName.GetText() +
-                 " is written noisy: Cycles denoises only the beauty and light groups");
+                 " is written noisy: Cycles denoises only the beauty, light groups and light "
+                 "passes");
     }
-    else if (denoise && !lightgroup.empty() && !lightgroupDenoise) {
+    else if (denoise && onRequest && !lightgroupDenoise) {
       aovWarning(string("AOV ") + aovBinding.aovName.GetText() +
-                 " is written noisy: light groups are not denoised with DLSS or the denoiser "
-                 "upscale");
+                 " is written noisy: light groups and light passes are not denoised with DLSS "
+                 "or the denoiser upscale");
     }
-    _syncedLightgroupWantsDenoise |= denoise && !lightgroup.empty();
-    const bool denoiseLightgroup = denoise && !lightgroup.empty() && lightgroupDenoise;
-    const string lightgroupKey = denoiseLightgroup ? lightgroup + "\n(denoised)" : lightgroup;
+    _syncedLightgroupWantsDenoise |= denoise && onRequest;
+    const bool denoiseOnRequest = denoise && onRequest && lightgroupDenoise;
+    /* A noisy and a denoised render var of one light pass type get a pass each. */
+    std::unordered_map<int, const Pass *> &passesOfType = denoiseOnRequest ? denoisedPassOfType :
+                                                                              passOfType;
+    const string lightgroupKey = denoiseOnRequest ? lightgroup + "\n(denoised)" : lightgroup;
 
     // The kernel writes one buffer per pass type, so AOVs of the same type (the beauty and a
     // "C.*[LO]" LPE, for example) read the first pass of that type. Shader AOVs and light groups
     // have a pass each.
     if (type != PASS_AOV_COLOR && type != PASS_AOV_VALUE && lightgroup.empty()) {
-      const auto existing = passOfType.find(type);
-      if (existing != passOfType.end()) {
+      const auto existing = passesOfType.find(type);
+      if (existing != passesOfType.end()) {
         // Color passes are the albedo, with or without the include albedo setting, and the
         // shadow catcher has no albedo
         const bool sameWithAlbedo = type == PASS_DIFFUSE_COLOR || type == PASS_GLOSSY_COLOR ||
@@ -1555,9 +1563,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       }
     }
 
-    // Light group passes are not denoised (like in Blender), unless the render var asks for it
-    const PassMode mode = lightgroup.empty() || denoiseLightgroup ? PassMode::DENOISED :
-                                                                    PassMode::NOISY;
+    // Light group and light passes are not denoised (like in Blender), unless the render var
+    // asks for it
+    const PassMode mode = !onRequest || denoiseOnRequest ? PassMode::DENOISED : PassMode::NOISY;
 
     Pass *pass = scene->create_node<Pass>();
     pass->set_type(type);
@@ -1585,7 +1593,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       }
     }
     if (lightgroup.empty()) {
-      passOfType[type] = pass;
+      passesOfType[type] = pass;
     }
     else {
       passOfLightgroup[lightgroupKey] = pass;

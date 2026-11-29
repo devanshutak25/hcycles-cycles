@@ -1315,6 +1315,18 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
                               {"totalMemory", VtValue(stats.mem_used)},
                               {"renderProgressAnnotation", VtValue(status)}};
 
+  /* Material translation warnings (MaterialWarning) for the viewport overlay and the image
+   * metadata, which artists see rather than the console: the count and the first messages. */
+  std::vector<std::string> warnings;
+  if (const size_t count = _renderParam->GetMaterialWarnings(warnings)) {
+    std::string text = std::to_string(count) + (count == 1 ? " warning: " : " warnings: ");
+    for (size_t i = 0; i < warnings.size(); i++) {
+      const std::string &warning = warnings[i];
+      text += (i ? " | " : "") + (warning.size() > 120 ? warning.substr(0, 117) + "..." : warning);
+    }
+    renderStats["cyclesWarnings"] = VtValue(count > warnings.size() ? text + " | ..." : text);
+  }
+
   // Cryptomatte metadata of the specification, which husk writes into the image with the stats
   Scene *const scene = _renderParam->session->scene.get();
   const int cryptomatte = scene->film->get_cryptomatte_passes();

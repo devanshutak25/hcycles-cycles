@@ -69,12 +69,21 @@ void MaterialWarning(const std::string &text, const std::string &key)
   if (HdCyclesSession *const session = t_warningScope.first) {
     /* Named by the prim being synced (node paths are relative to the material), and kept per
      * prim: the same node name in two materials gives two warnings. */
-    const std::string &prim = t_warningScope.second->GetString();
+    const SdfPath &path = *t_warningScope.second;
+    const std::string &prim = path.GetString();
+    /* The console line starts with the full path. The render stats keep the kind of warning
+     * first and the path (its last 2 elements) after, so a deep path is not what gets cut. */
+    std::string suffix;
     if (message.find(prim) == std::string::npos) {
       message = prim + ": " + message;
+      suffix = " (" +
+               (path.GetPathElementCount() > 2 ?
+                    ".../" + path.GetParentPath().GetName() + "/" + path.GetName() :
+                    prim) +
+               ")";
     }
     id = prim + "\n" + id;
-    first = session->AddMaterialWarning(prim, id, message);
+    first = session->AddMaterialWarning(prim, id, suffix.empty() ? message : text, suffix);
   }
   else {
     /* Outside a material or light sync (geometry, settings): once per process. */

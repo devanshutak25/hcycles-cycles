@@ -113,7 +113,6 @@ class HdCyclesLight final : public PXR_NS::HdLight {
     float azimuth = 0.0f;    // degrees from -Z towards +X
     float turbidity = 3.0f;
     float horizonBlur = 0.5f;  // degrees below the horizon
-    bool computeGroundColor = true;
     CCL_NS::float3 groundAlbedo = CCL_NS::make_float3(0.5f, 0.5f, 0.5f);
     CCL_NS::float3 groundColor = CCL_NS::zero_float3();
     // Densities of the multiple scattering model, 1 being Earth's

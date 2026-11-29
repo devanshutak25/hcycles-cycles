@@ -152,7 +152,7 @@ overlay is *untested* in the GUI.
 **Warnings** (`cyclesWarningCount`) counts the different material translation warnings of the
 render: MaterialX, Karma (`kma_*`, Karma Material Properties) and UsdPreviewSurface inputs that
 are not supported, approximated or ignored. `cyclesWarnings` (only when there are any, not in the
-overlay) has the count and the first three (each cut at 120 characters); the console and the
+overlay) has the count and the first three (each cut to 120 characters in the middle); the console and the
 husk output print each warning once. husk writes both into the EXR metadata with the other stats.
 The list is of the materials as they are now: a material's warnings are replaced when it is synced
 again (edited) and removed when it is deleted. At most 64 messages are kept, the others are only

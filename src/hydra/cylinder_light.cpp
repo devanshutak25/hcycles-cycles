@@ -183,6 +183,18 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     _shader->tag_update(lock.scene);
     _shader->tag_used(lock.scene);
 
+    /* A mesh light has no kernel multipliers: only 0 (ray visibility) or 1. */
+    for (const TfToken &name : {HdLightTokens->diffuse, HdLightTokens->specular}) {
+      const float value = GetTypedValue<float>(lightDs, name, 1.0f);
+      if (value != 0.0f && value != 1.0f) {
+        MaterialWarning("Light " + GetId().GetString() +
+                            ": diffuse and specular multipliers other than 0 or 1 are not "
+                            "supported on a cylinder light: they are 1",
+                        GetId().GetString() + "\nmultiplier");
+        break;
+      }
+    }
+
     /* Like the other lights: invisible to the camera unless asked to, and it casts no shadows
      * of other lights. */
     uint visibility = 0;

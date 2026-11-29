@@ -16,6 +16,7 @@ shader node_glass_bsdf(color Color = 0.8,
                        float ThinFilmIOR = 1.33,
                        float DispersionScale = 0.0,
                        float DispersionAbbeNumber = 20.0,
+                       float Retroreflectivity = 0.0,
                        normal Normal = N,
                        normal Tangent = 0.0,
                        output closure color BSDF = 0)
@@ -69,5 +70,7 @@ shader node_glass_bsdf(color Color = 0.8,
                                   "thinfilm_ior",
                                   ThinFilmIOR,
                                   "inv_abbe",
-                                  inv_abbe);
+                                  inv_abbe,
+                                  "retroreflectivity",
+                                  Retroreflectivity);
 }

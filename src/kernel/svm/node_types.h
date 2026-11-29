@@ -1087,6 +1087,7 @@ struct SVMNodeGlossyBsdfData {
   SVMInputFloat roughness;
   SVMInputFloat anisotropy;
   SVMInputFloat rotation;
+  SVMInputFloat retroreflectivity;
   SVMStackOffset normal_offset;
   SVMStackOffset tangent_offset;
   uint8_t _pad[2];
@@ -1113,6 +1114,7 @@ struct SVMNodeGlassBsdfData {
   SVMInputFloat ior;
   SVMInputFloat dispersion_scale;
   SVMInputFloat dispersion_abbe_number;
+  SVMInputFloat retroreflectivity;
   SVMInputFloat thin_film_thickness;
   SVMInputFloat thin_film_ior;
   SVMStackOffset normal_offset;
@@ -1130,6 +1132,7 @@ struct SVMNodeMetallicBsdfData {
   SVMInputFloat roughness;
   SVMInputFloat anisotropy;
   SVMInputFloat rotation;
+  SVMInputFloat retroreflectivity;
   SVMInputFloat thin_film_thickness;
   SVMInputFloat thin_film_ior;
   SVMStackOffset normal_offset;
@@ -1188,6 +1191,7 @@ struct SVMNodePrincipledBsdfData {
   SVMInputFloat specular_ior_level;
   SVMInputFloat anisotropic;
   SVMInputFloat anisotropic_rotation;
+  SVMInputFloat retroreflectivity;
   /* Transmission. */
   SVMInputFloat transmission_dispersion_scale;
   SVMInputFloat transmission_dispersion_abbe_number;

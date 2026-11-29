@@ -14,7 +14,7 @@ light source too.
 | Disk light | Round area light | `radius` |
 | Distant light | Sun light | `angle` (angular diameter in degrees) |
 | Dome light | World background light | `texture:file` as a latitude-longitude environment map |
-| Cylinder light | Mesh light | Cycles has no cylinder light: the side of the cylinder (along X, `radius`, `length`) is an emissive tube with the light's radiance, like USD's cylinder light (no light from the caps). Supports color, intensity, exposure, normalize, light linking, the Cycles tab's ray visibility, light group and Multiple Importance; no shadow, spread, IES or texture settings |
+| Cylinder light | Mesh light | Cycles has no cylinder light: the side of the cylinder (along X, `radius`, `length`) is an emissive tube with the light's radiance, like USD's cylinder light (no light from the caps). Supports color, intensity, exposure, normalize, light linking, the Cycles tab's ray visibility, light group, Multiple Importance and shadow enable and color; no shadow distance, spread, IES or texture settings |
 
 USD portal lights (`PortalLight`) are not supported; use a rect light with the Cycles **Portal**
 setting (below) as a portal. Geometry lights (mesh lights) are described
@@ -50,8 +50,9 @@ mesh light (*untested*):
 
 Limits: emission is two-sided; curves and points emit but are not normalized, and Cycles only
 finds their light when rays hit them (no light sampling); volumes with `VolumeLightAPI` keep their
-own shader. Diffuse and specular multipliers, Karma's light contributions and shadow color do not
-apply to geometry lights. Normalized instances all use the area of the first instance.
+own shader. Diffuse and specular multipliers and Karma's light contributions do not apply to
+geometry lights; shadow enable and color do (see [Shadows](#shadows)). Normalized instances all
+use the area of the first instance.
 
 ## Intensity
 
@@ -63,7 +64,7 @@ The delegate converts the USD light attributes so that lights match Karma, both 
 - **Color temperature** (`enableColorTemperature`, `colorTemperature`) multiplies the color with a
   blackbody color.
 - **IES profiles** (`shaping:ies:file`) shape the light's emission.
-- **Shadows** can be turned off with `shadow:enable`.
+- **Shadows:** `shadow:enable` and `shadow:color`, see [Shadows](#shadows).
 - **Visibility:** an invisible light (USD visibility `invisible`) is switched off.
 
 - **Diffuse and specular multipliers:** `diffuse` and `specular` (times those of the light
@@ -79,9 +80,37 @@ The delegate converts the USD light attributes so that lights match Karma, both 
   multipliers (other values are 1, with a warning) and only 1 for those of their light
   filters.
 
-Not read: shadow color, IES angle scale and normalization, and most Karma-specific light
-attributes (see [Karma light settings](#karma-light-settings)). Use the Cycles ray visibility
-settings below for per-ray-type control.
+Not read: shadow distance and falloff, IES angle scale and normalization, and most
+Karma-specific light attributes (see [Karma light settings](#karma-light-settings)). Use the
+Cycles ray visibility settings below for per-ray-type control.
+
+## Shadows
+
+The Light LOP's **Shadow** tab (UsdLux `ShadowAPI`), on every light type, geometry and cylinder
+lights included:
+
+- **Enable** (`shadow:enable`, on by default) off: nothing blocks the light. Lamps and dome
+  lights skip their shadow rays (Cycles' Cast Shadow); geometry and cylinder lights, which are
+  emissive meshes, use a white shadow color instead (same image, the shadow rays are still
+  traced).
+- **Color** (`shadow:color`, black by default) tints the shadows of the light, a non-physical
+  tweak like in Karma: a light that a shadow ray finds blocked with transmission T contributes
+  L x (T + (1 - T) x color) instead of L x T. Black is a regular shadow, white no shadow; values
+  above 1 brighten the shadow, negative values are 0. Transparent shadows and volumes give T, so
+  a half transparent blocker gives a half tinted shadow. The dome light tints the shadows of the
+  world. The tint follows the light's light linking, shadow linking, light group and light
+  passes. A shadow catcher catches the tinted shadow (*untested*).
+- Only light sampling (next event estimation) sees the shadow color: a bounce ray that hits the
+  light directly is unchanged, and it cannot be "shadowed" because a blocked ray never reaches
+  the light. The tinted part therefore has no multiple importance sampling and can be noisier on
+  sharp glossy reflections. With direct light sampling set to Forward Path Tracing, or for
+  caustics from Shadow Caustics (MNEE), there is no shadow color. Ambient occlusion, bevel and
+  the rays that shadow linking sends to a light a bounce ray hit through an excluded blocker are
+  not affected.
+- A scene without a non-black shadow color renders exactly as before (the kernel feature is off).
+- **Distance**, **Falloff** and **Falloff Gamma** (`shadow:distance`, `shadow:falloff`,
+  `shadow:falloffGamma`) are not supported: shadows are not limited, with a warning in the
+  render stats.
 
 ## Cycles light settings
 

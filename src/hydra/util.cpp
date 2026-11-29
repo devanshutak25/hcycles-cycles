@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/util.h"
+#include "hydra/material.h"
 #include "kernel/types.h"
 #include "scene/attribute.h"
 #include "scene/geometry.h"
@@ -402,6 +403,25 @@ unsigned int LightMultiplierVisibility(const HdContainerDataSourceHandle &light)
     visibility &= ~PATH_RAY_VISIBILITY_GLOSSY;
   }
   return visibility;
+}
+
+float3 LightShadowColor(const HdContainerDataSourceHandle &light,
+                        const SdfPath &id,
+                        const bool enableAsColor)
+{
+  /* -1 is no limit (distance) and no falloff. */
+  if (GetTypedValue<float>(light, HdLightTokens->shadowDistance, -1.0f) >= 0.0f ||
+      GetTypedValue<float>(light, HdLightTokens->shadowFalloff, -1.0f) > 0.0f)
+  {
+    MaterialWarning("Light " + id.GetString() +
+                        ": shadow distance and falloff are not supported, shadows are unlimited",
+                    id.GetString() + "\nshadow distance");
+  }
+  if (!GetTypedValue<bool>(light, HdLightTokens->shadowEnable, true)) {
+    return enableAsColor ? one_float3() : zero_float3();
+  }
+  const GfVec3f color = GetTypedValue<GfVec3f>(light, HdLightTokens->shadowColor, GfVec3f(0.0f));
+  return max(make_float3(color[0], color[1], color[2]), zero_float3());
 }
 
 SdfPathVector LightFilterPaths(const HdContainerDataSourceHandle &light)

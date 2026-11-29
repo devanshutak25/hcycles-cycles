@@ -102,7 +102,10 @@ ccl_device_inline void bsdf_eval_mul_diffuse_glossy(ccl_private BsdfEval *eval,
                                                     const float diffuse_fac,
                                                     const float glossy_fac)
 {
-  eval->sum += eval->diffuse * (diffuse_fac - 1.0f) + eval->glossy * (glossy_fac - 1.0f);
+  /* Rebuild from the rest (transmission), clamped: sum and its parts round differently, and a
+   * factor of 0 must not leave a negative residual. */
+  const Spectrum rest = max(eval->sum - eval->diffuse - eval->glossy, zero_spectrum());
+  eval->sum = rest + eval->diffuse * diffuse_fac + eval->glossy * glossy_fac;
   eval->diffuse *= diffuse_fac;
   eval->glossy *= glossy_fac;
 }

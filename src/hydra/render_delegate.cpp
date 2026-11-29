@@ -124,6 +124,17 @@ std::string GetStringSetting(const VtValue &value, const std::string &defaultVal
   return VtValue::Cast<std::string>(value).GetWithDefault(defaultValue);
 }
 
+/* An image of a true displacement shader read again (Reload Textures, a changed COP): sync its
+ * material again, whose displacement hash includes the image files
+ * (ShaderGraph::compute_displacement_hash), so a changed image displaces the meshes again from
+ * their authored points (HdCyclesMaterial::Sync). Only shading would update otherwise. */
+void RequestDisplacementResync(HdCyclesSession *session, const Shader *shader)
+{
+  if (shader->has_displacement && shader->get_displacement_method() != DISPLACE_BUMP) {
+    session->RequestMaterialResync(shader->name.string());
+  }
+}
+
 // Scene nodes whose sockets are exposed as "cycles:<node>:<socket>" render settings
 std::array<std::pair<std::string, Node *>, 3> GetSettingNodes(Scene *scene)
 {
@@ -1148,6 +1159,7 @@ void HdCyclesDelegate::CommitLocked(const SceneLock &lock)
       }
       if (shaderChanged) {
         shader->tag_update(lock.scene);
+        RequestDisplacementResync(_renderParam.get(), shader);
         changed = true;
       }
     }
@@ -2394,6 +2406,7 @@ bool HdCyclesDelegate::InvokeCommand(const TfToken &command, const HdCommandArgs
       }
     }
     shader->tag_update(lock.scene);
+    RequestDisplacementResync(_renderParam.get(), shader);
   }
   /* Restart the render, see Update(). */
   ++_settingsVersion;

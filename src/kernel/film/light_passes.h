@@ -129,6 +129,22 @@ ccl_device_inline Spectrum bsdf_eval_pass_glossy_weight(const ccl_private BsdfEv
   return safe_divide(eval->glossy, eval->sum);
 }
 
+/* Pass weights of a light hit scaled by the light's diffuse and glossy multipliers
+ * (light_path_multiplier), from the unscaled split: the scaled lobes over their scaled sum, so
+ * the direct passes split it like next event estimation. */
+ccl_device_inline void light_pass_weights_mul_diffuse_glossy(ccl_private Spectrum *diffuse_weight,
+                                                             ccl_private Spectrum *glossy_weight,
+                                                             const float diffuse_fac,
+                                                             const float glossy_fac)
+{
+  const Spectrum diffuse = *diffuse_weight * diffuse_fac;
+  const Spectrum glossy = *glossy_weight * glossy_fac;
+  const Spectrum sum = max(one_spectrum() - *diffuse_weight - *glossy_weight, zero_spectrum()) +
+                       diffuse + glossy;
+  *diffuse_weight = safe_divide(diffuse, sum);
+  *glossy_weight = safe_divide(glossy, sum);
+}
+
 /* --------------------------------------------------------------------
  * Clamping
  *
@@ -419,7 +435,8 @@ ccl_device_inline void film_write_emission_or_background_pass(
     ccl_global float *ccl_restrict buffer,
     const int pass,
     const int lightgroup = LIGHTGROUP_NONE,
-    const FilmVisibleLight visible_light = FILM_VISIBLE_LIGHT_NONE)
+    const FilmVisibleLight visible_light = FILM_VISIBLE_LIGHT_NONE,
+    const ccl_global KernelLight *klight = nullptr)
 {
   if (!(kernel_data.film.light_pass_flag & PASS_ANY)) {
     return;
@@ -476,8 +493,16 @@ ccl_device_inline void film_write_emission_or_background_pass(
   else if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_PASSES) {
     if (path_flag & PATH_RAY_SURFACE_PASS) {
       /* Indirectly visible through reflection. */
-      const Spectrum diffuse_weight = INTEGRATOR_STATE(state, path, pass_diffuse_weight);
-      const Spectrum glossy_weight = INTEGRATOR_STATE(state, path, pass_glossy_weight);
+      Spectrum diffuse_weight = INTEGRATOR_STATE(state, path, pass_diffuse_weight);
+      Spectrum glossy_weight = INTEGRATOR_STATE(state, path, pass_glossy_weight);
+      /* A light hit after one bounce is scaled by that bounce's lobes, the split of these
+       * weights. Deeper bounces keep the first bounce's split. */
+      if (klight && (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) &&
+          INTEGRATOR_STATE(state, path, bounce) == 1)
+      {
+        light_pass_weights_mul_diffuse_glossy(
+            &diffuse_weight, &glossy_weight, klight->diffuse_fac, klight->glossy_fac);
+      }
 
       /* Glossy */
       const int glossy_pass_offset = ((INTEGRATOR_STATE(state, path, bounce) == 1) ?
@@ -725,7 +750,8 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
                                                    const float mis_weight,
                                                    ccl_global float *ccl_restrict render_buffer,
                                                    const int lightgroup = LIGHTGROUP_NONE,
-                                                   const bool is_light = false)
+                                                   const bool is_light = false,
+                                                   const ccl_global KernelLight *klight = nullptr)
 {
   Spectrum contribution = INTEGRATOR_STATE(state, path, throughput) * L * mis_weight;
   film_clamp_light(kg, &contribution, INTEGRATOR_STATE(state, path, bounce) - 1);
@@ -743,7 +769,8 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
                                          kernel_data.film.pass_emission,
                                          lightgroup,
                                          is_light ? FILM_VISIBLE_LIGHT_INSTEAD :
-                                                    FILM_VISIBLE_LIGHT_NONE);
+                                                    FILM_VISIBLE_LIGHT_NONE,
+                                         klight);
 }
 
 CCL_NAMESPACE_END

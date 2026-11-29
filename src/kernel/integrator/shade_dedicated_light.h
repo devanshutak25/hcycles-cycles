@@ -212,6 +212,19 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
         state, path, pass_diffuse_weight);
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, pass_glossy_weight) = INTEGRATOR_STATE(
         state, path, pass_glossy_weight);
+    /* A lamp hit after one bounce is scaled by that bounce's lobes, split as in
+     * film_write_surface_emission. */
+    if ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) &&
+        isect.type == PRIMITIVE_LAMP && INTEGRATOR_STATE(state, path, bounce) == 1)
+    {
+      const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
+      Spectrum diffuse_weight = INTEGRATOR_STATE(state, path, pass_diffuse_weight);
+      Spectrum glossy_weight = INTEGRATOR_STATE(state, path, pass_glossy_weight);
+      light_pass_weights_mul_diffuse_glossy(
+          &diffuse_weight, &glossy_weight, klight->diffuse_fac, klight->glossy_fac);
+      INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, pass_diffuse_weight) = diffuse_weight;
+      INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, pass_glossy_weight) = glossy_weight;
+    }
   }
 
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(

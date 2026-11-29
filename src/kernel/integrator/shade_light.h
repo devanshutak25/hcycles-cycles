@@ -77,7 +77,8 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
                               mis_weight,
                               render_buffer,
                               object_lightgroup(kg, klight->object_id),
-                              true);
+                              true,
+                              klight);
   return SHADER_EVAL_OK;
 }
 

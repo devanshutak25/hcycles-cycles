@@ -15,8 +15,14 @@
 #include <pxr/imaging/hd/materialNodeSchema.h>
 
 #include <functional>
+#include <string>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+/* A material translation warning (MaterialX, Karma, UsdPreviewSurface): TF_WARN and the Cycles
+ * log (which husk prints), once per key (the message by default). In a material sync also listed
+ * in the session's render stats (HdCyclesSession::AddMaterialWarning), once per session. */
+void MaterialWarning(const std::string &message, const std::string &key = std::string());
 
 class HdCyclesMaterial final : public PXR_NS::HdMaterial {
  public:

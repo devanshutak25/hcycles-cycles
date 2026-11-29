@@ -306,6 +306,27 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     const std::lock_guard<std::mutex> lock(_bakeMutex);
     return _bakeShifts;
   }
+  /* Material translation warnings (MaterialWarning) for the render stats, until the scene is
+   * recreated: false when the key was reported already. Material syncs and the render stats
+   * poll call these from different threads. */
+  bool AddMaterialWarning(const std::string &key, const std::string &message)
+  {
+    const std::lock_guard<std::mutex> lock(_materialWarningsMutex);
+    if (!_materialWarningKeys.insert(key).second) {
+      return false;
+    }
+    if (_firstMaterialWarnings.size() < 3) {
+      _firstMaterialWarnings.push_back(message);
+    }
+    return true;
+  }
+  /* The number of warnings, and the first few of them. */
+  size_t GetMaterialWarnings(std::vector<std::string> &first) const
+  {
+    const std::lock_guard<std::mutex> lock(_materialWarningsMutex);
+    first = _firstMaterialWarnings;
+    return _materialWarningKeys.size();
+  }
   std::atomic<bool> bakeChanged = false;
   /* Whether the bake target is made a shadow catcher: the Shadow Catcher pass is baked. */
   bool BakesShadowCatcher() const
@@ -703,6 +724,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<bool> _bakeShadowCatcher = false;
   mutable std::mutex _materialOverrideMutex;
   std::string _materialOverride;
+  mutable std::mutex _materialWarningsMutex;
+  std::set<std::string> _materialWarningKeys;
+  std::vector<std::string> _firstMaterialWarnings;
   float _filmExposure = 1.0f;
   double _framesPerSecond = 0.0;
   std::optional<bool> _transparentBackground;

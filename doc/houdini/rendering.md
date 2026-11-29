@@ -149,6 +149,13 @@ the device names joined by ` + ` with Use CPU Too). With Sample Subset on, the t
 subset's sample count. The husk stats (`cyclesSamples`, `cyclesDevice`) were checked; the viewport
 overlay is *untested* in the GUI.
 
+**Warnings** (`cyclesWarnings`, only when there are any) lists the material translation warnings
+of the render: MaterialX, Karma (`kma_*`, Karma Material Properties) and UsdPreviewSurface inputs
+that are not supported, approximated or ignored. It shows the number of different warnings and
+the first three (each cut at 120 characters); the console and the husk output print each warning
+once. husk writes it into the EXR metadata with the other stats. The list is kept for the life of
+the render (the viewport renderer until it is restarted), also after the material is fixed.
+
 ## Performance and responsiveness
 
 **Viewport:**

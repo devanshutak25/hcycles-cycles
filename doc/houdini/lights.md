@@ -69,9 +69,13 @@ The delegate converts the USD light attributes so that lights match Karma, both 
 - **Diffuse and specular multipliers:** `diffuse` and `specular` (times those of the light
   filters) scale the light's diffuse and glossy reflection. 0 turns the contribution off (like
   the ray visibility settings below), and so does a negative value (it is clamped to 0).
-  Refraction and volumes are not scaled. On a material with
-  both diffuse and glossy lobes, light reached by a bounce (not by light sampling) takes the
-  multiplier of the sampled lobe, a small approximation. Dome lights only take 0 or 1.
+  Refraction and volumes are not scaled. Light sampling and bounces both scale each lobe of the
+  material, so mixed diffuse and glossy materials converge to the scaled sum (the `mix` case
+  of `lightmult_s41` checks it). Diffuse includes translucency, sheen and subsurface scattering;
+  glossy includes coat, velvet, the reflection side of glass and all of the Chiang and Huang
+  hair lobes. Dome lights only take 0 or 1. Cylinder lights only take 0 or 1 for their own
+  multipliers (other values are 1, without a warning) and only 1 for those of their light
+  filters.
 
 Not read: shadow color, IES angle scale and normalization, and most Karma-specific light
 attributes (see [Karma light settings](#karma-light-settings)). Use the Cycles ray visibility

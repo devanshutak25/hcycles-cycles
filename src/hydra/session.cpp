@@ -452,10 +452,11 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
   _cullObjects.clear();
   _cullBounds.clear();
   {
-    /* Warnings of the old scene, whose materials are all deleted (IsSessionUnused). */
+    /* The new scene prints its warnings again. Its materials are all deleted (IsSessionUnused),
+     * which removed their warnings already. */
     const std::lock_guard<std::mutex> lock(_materialWarningsMutex);
-    _materialWarningKeys.clear();
-    _firstMaterialWarnings.clear();
+    _materialWarnings.clear();
+    _printedMaterialWarnings.clear();
   }
   delete session;
   CreateSession(params, scene_params);

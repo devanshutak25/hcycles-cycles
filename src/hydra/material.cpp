@@ -57,15 +57,16 @@
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
-/* The session of the material sync on this thread, for MaterialWarning(). */
-static thread_local HdCyclesSession *t_warningSession = nullptr;
+/* The session and material of the material sync on this thread, for MaterialWarning(). */
+static thread_local std::pair<HdCyclesSession *, const SdfPath *> t_warningScope = {nullptr,
+                                                                                    nullptr};
 
 void MaterialWarning(const std::string &message, const std::string &key)
 {
   const std::string &id = key.empty() ? message : key;
   bool first;
-  if (t_warningSession) {
-    first = t_warningSession->AddMaterialWarning(id, message);
+  if (HdCyclesSession *const session = t_warningScope.first) {
+    first = session->AddMaterialWarning(t_warningScope.second->GetString(), id, message);
   }
   else {
     /* Outside a material sync (light filters): once per process. */
@@ -1723,14 +1724,16 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     }
     _deferredSince = 0.0;
 
-    /* MaterialWarning() lists the warnings of this sync in the session's render stats. */
+    /* MaterialWarning() lists the warnings of this sync in the session's render stats, instead
+     * of those of the previous sync. */
+    session->ClearMaterialWarnings(id.GetString());
     const struct WarningScope {
-      HdCyclesSession *previous;
+      std::pair<HdCyclesSession *, const SdfPath *> previous;
       ~WarningScope()
       {
-        t_warningSession = previous;
+        t_warningScope = previous;
       }
-    } warningScope = {std::exchange(t_warningSession, session)};
+    } warningScope = {std::exchange(t_warningScope, std::make_pair(session, &id))};
 
     /* HD_CYCLES_TIMING_MATERIALS: print the translation time of each material sync. */
     static const bool printTiming = TfGetenvBool("HD_CYCLES_TIMING_MATERIALS", false);
@@ -2520,6 +2523,8 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
 
 void HdCyclesMaterial::Finalize(HdRenderParam *renderParam)
 {
+  /* A deleted material's warnings leave the render stats. */
+  static_cast<HdCyclesSession *>(renderParam)->ClearMaterialWarnings(GetId().GetString());
   if (!_shader) {
     return;
   }

@@ -153,8 +153,9 @@ overlay is *untested* in the GUI.
 of the render: MaterialX, Karma (`kma_*`, Karma Material Properties) and UsdPreviewSurface inputs
 that are not supported, approximated or ignored. It shows the number of different warnings and
 the first three (each cut at 120 characters); the console and the husk output print each warning
-once. husk writes it into the EXR metadata with the other stats. The list is kept for the life of
-the render (the viewport renderer until it is restarted), also after the material is fixed.
+once. husk writes it into the EXR metadata with the other stats. The list is of the materials as
+they are now: a material's warnings are replaced when it is synced again (edited) and removed when
+it is deleted.
 
 ## Performance and responsiveness
 

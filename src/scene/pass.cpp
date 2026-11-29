@@ -223,6 +223,7 @@ PassInfo Pass::get_info(const PassType type,
     case PASS_VISIBLE_LIGHTS:
       pass_info.num_components = 3;
       pass_info.use_exposure = true;
+      pass_info.support_denoise = true; /* hdCycles: see is_denoised_on_request(). */
       break;
     case PASS_AO:
       pass_info.num_components = 3;
@@ -240,12 +241,15 @@ PassInfo Pass::get_info(const PassType type,
       pass_info.indirect_type = PASS_DIFFUSE_INDIRECT;
       pass_info.divide_type = (!include_albedo) ? PASS_DIFFUSE_COLOR : PASS_NONE;
       pass_info.use_compositing = true;
-      pass_info.is_written = false;
+      /* hdCycles: a denoised one stores the denoised sum of the direct and indirect passes. */
+      pass_info.is_written = mode == PassMode::DENOISED;
+      pass_info.support_denoise = true;
       break;
     case PASS_DIFFUSE_DIRECT:
     case PASS_DIFFUSE_INDIRECT:
       pass_info.num_components = 3;
       pass_info.use_exposure = true;
+      pass_info.support_denoise = true; /* hdCycles: see is_denoised_on_request(). */
       pass_info.divide_type = (!include_albedo) ? PASS_DIFFUSE_COLOR : PASS_NONE;
       pass_info.use_compositing = true;
       break;
@@ -256,12 +260,15 @@ PassInfo Pass::get_info(const PassType type,
       pass_info.indirect_type = PASS_GLOSSY_INDIRECT;
       pass_info.divide_type = (!include_albedo) ? PASS_GLOSSY_COLOR : PASS_NONE;
       pass_info.use_compositing = true;
-      pass_info.is_written = false;
+      /* hdCycles: a denoised one stores the denoised sum of the direct and indirect passes. */
+      pass_info.is_written = mode == PassMode::DENOISED;
+      pass_info.support_denoise = true;
       break;
     case PASS_GLOSSY_DIRECT:
     case PASS_GLOSSY_INDIRECT:
       pass_info.num_components = 3;
       pass_info.use_exposure = true;
+      pass_info.support_denoise = true; /* hdCycles: see is_denoised_on_request(). */
       pass_info.divide_type = (!include_albedo) ? PASS_GLOSSY_COLOR : PASS_NONE;
       pass_info.use_compositing = true;
       break;
@@ -272,12 +279,15 @@ PassInfo Pass::get_info(const PassType type,
       pass_info.indirect_type = PASS_TRANSMISSION_INDIRECT;
       pass_info.divide_type = (!include_albedo) ? PASS_TRANSMISSION_COLOR : PASS_NONE;
       pass_info.use_compositing = true;
-      pass_info.is_written = false;
+      /* hdCycles: a denoised one stores the denoised sum of the direct and indirect passes. */
+      pass_info.is_written = mode == PassMode::DENOISED;
+      pass_info.support_denoise = true;
       break;
     case PASS_TRANSMISSION_DIRECT:
     case PASS_TRANSMISSION_INDIRECT:
       pass_info.num_components = 3;
       pass_info.use_exposure = true;
+      pass_info.support_denoise = true; /* hdCycles: see is_denoised_on_request(). */
       pass_info.divide_type = (!include_albedo) ? PASS_TRANSMISSION_COLOR : PASS_NONE;
       pass_info.use_compositing = true;
       break;
@@ -287,12 +297,15 @@ PassInfo Pass::get_info(const PassType type,
       pass_info.direct_type = PASS_VOLUME_DIRECT;
       pass_info.indirect_type = PASS_VOLUME_INDIRECT;
       pass_info.use_compositing = true;
-      pass_info.is_written = false;
+      /* hdCycles: a denoised one stores the denoised sum of the direct and indirect passes. */
+      pass_info.is_written = mode == PassMode::DENOISED;
+      pass_info.support_denoise = true;
       break;
     case PASS_VOLUME_DIRECT:
     case PASS_VOLUME_INDIRECT:
       pass_info.num_components = 3;
       pass_info.use_exposure = true;
+      pass_info.support_denoise = true; /* hdCycles: see is_denoised_on_request(). */
       break;
     case PASS_VOLUME_SCATTER:
     case PASS_VOLUME_TRANSMIT:
@@ -412,6 +425,32 @@ PassInfo Pass::get_info(const PassType type,
   }
 
   return pass_info;
+}
+
+bool Pass::is_denoised_on_request(const PassType type, const bool is_lightgroup)
+{
+  switch (type) {
+    case PASS_COMBINED:
+      return is_lightgroup;
+    case PASS_EMISSION:
+    case PASS_BACKGROUND:
+    case PASS_VISIBLE_LIGHTS:
+    case PASS_DIFFUSE:
+    case PASS_DIFFUSE_DIRECT:
+    case PASS_DIFFUSE_INDIRECT:
+    case PASS_GLOSSY:
+    case PASS_GLOSSY_DIRECT:
+    case PASS_GLOSSY_INDIRECT:
+    case PASS_TRANSMISSION:
+    case PASS_TRANSMISSION_DIRECT:
+    case PASS_TRANSMISSION_INDIRECT:
+    case PASS_VOLUME:
+    case PASS_VOLUME_DIRECT:
+    case PASS_VOLUME_INDIRECT:
+      return true;
+    default:
+      return false;
+  }
 }
 
 bool Pass::contains(const unique_ptr_vector<Pass> &passes, PassType type)

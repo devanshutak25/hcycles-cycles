@@ -657,11 +657,13 @@ void Film::update_passes(Scene *scene)
 
     /* NOTE: Enable all denoised passes when storage is requested.
      * This way it is possible to tweak denoiser parameters later on. */
-    if (info.support_denoise && use_denoise && pass->get_lightgroup().empty()) {
+    const bool on_request = Pass::is_denoised_on_request(pass->get_type(),
+                                                         !pass->get_lightgroup().empty());
+    if (info.support_denoise && use_denoise && !on_request) {
       add_auto_pass(scene, pass->get_type(), PassMode::DENOISED);
     }
-    /* hdCycles: a denoised light group pass needs the noisy one the kernel writes. */
-    if (info.support_denoise && use_denoise && !pass->get_lightgroup().empty() &&
+    /* hdCycles: a denoised light group or light pass needs the noisy one the kernel writes. */
+    if (info.support_denoise && use_denoise && on_request &&
         pass->get_mode() == PassMode::DENOISED && use_lightgroup_denoise(integrator))
     {
       add_auto_pass(scene, pass->get_type());
@@ -808,7 +810,8 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
      * pass does not support it. */
     const bool need_denoise = pass->get_info().support_denoise &&
                               (use_denoise || is_volume_guiding_pass(pass->get_type())) &&
-                              (pass->get_lightgroup().empty() ||
+                              (!Pass::is_denoised_on_request(pass->get_type(),
+                                                             !pass->get_lightgroup().empty()) ||
                                use_lightgroup_denoise(scene->integrator));
     pass->set_mode(need_denoise ? pass->get_mode() : PassMode::NOISY);
 
@@ -824,18 +827,20 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
 
       /* If both passes have a name and the names are different, don't merge.
        * If either pass has a name, we'll use that name.
-       * hdCycles: except noisy light group passes. The kernel writes one slot per light group, by
-       * its index in Film::update_lightgroups(): a second noisy pass of a group (a denoised one
-       * made noisy above) would shift the slots of the later groups. */
+       * hdCycles: except noisy light group and light passes. The kernel writes one slot per light
+       * group, by its index in Film::update_lightgroups(), and one per light pass type: a second
+       * noisy pass (a denoised one made noisy above) would shift the slots of the later groups,
+       * or stay empty. */
       if (!pass->get_name().empty() && !new_pass->get_name().empty() &&
           pass->get_name() != new_pass->get_name())
       {
-        if (pass->get_lightgroup().empty() || pass->get_mode() != PassMode::NOISY) {
+        if (!Pass::is_denoised_on_request(pass->get_type(), !pass->get_lightgroup().empty()) ||
+            pass->get_mode() != PassMode::NOISY)
+        {
           continue;
         }
-        LOG_WARNING << "Light group pass " << pass->get_name() << " is written as "
-                    << new_pass->get_name() << ", the noisy pass of light group "
-                    << pass->get_lightgroup();
+        LOG_WARNING << "Pass " << pass->get_name() << " is written as " << new_pass->get_name()
+                    << ", the noisy pass of its type and light group";
       }
 
       if (!pass->get_name().empty() && new_pass->get_name().empty()) {

@@ -602,7 +602,7 @@ void LightManager::test_enabled_lights(Scene *scene)
    * needed for finer-tuning of settings (for example, check whether we've
    * got portals or not).
    */
-  vector<BackgroundLight *> background_lights;
+  vector<std::pair<BackgroundLight *, const Object *>> background_lights;
   size_t num_lights = 0;
   bool has_portal = false;
   for (Object *object : scene->objects) {
@@ -615,7 +615,7 @@ void LightManager::test_enabled_lights(Scene *scene)
     has_portal |= light->is_portal_light();
 
     if (light->is_background_light()) {
-      background_lights.push_back(static_cast<BackgroundLight *>(light));
+      background_lights.emplace_back(static_cast<BackgroundLight *>(light), object);
     }
 
     num_lights += light->is_enabled;
@@ -632,8 +632,12 @@ void LightManager::test_enabled_lights(Scene *scene)
      * - If we don't need it (no HDRs etc.)
      */
     Shader *shader = scene->background->get_shader(scene);
-    for (BackgroundLight *light : background_lights) {
-      light->is_enabled = has_portal || (light->use_mis && shader->has_surface_spatial_varying);
+    for (const auto &[light, object] : background_lights) {
+      /* Shadow Color only tints light sampling, so a shadow-colored world needs it even when
+       * the world is uniform. */
+      const bool has_shadow_color = reduce_max(object->get_shadow_color()) > 0.0f;
+      light->is_enabled = has_portal || (light->use_mis && (shader->has_surface_spatial_varying ||
+                                                            has_shadow_color));
       if (light->is_enabled) {
         background_enabled = true;
         background_resolution = light->get_map_resolution();

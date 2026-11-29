@@ -577,6 +577,42 @@ bool HasHoldoutShadowFilter(const std::string &imageFilters)
   return false;
 }
 
+/* The AOVs Karma's denoise image filter denoises: its "aovs" list, render var names
+ * (husd/karmautils.py _make_denoiser, the Denoise AOVs parameter of the Karma LOP). */
+std::vector<std::string> DenoiseFilterAovs(const std::string &imageFilters)
+{
+  std::vector<std::string> aovs;
+  if (imageFilters.find("\"denoise\"") == std::string::npos) {
+    return aovs;
+  }
+  const JsValue root = JsParseString(imageFilters);
+  if (!root.IsArray()) {
+    return aovs;
+  }
+  for (const JsValue &filter : root.GetJsArray()) {
+    if (!filter.IsArray()) {
+      continue;
+    }
+    const JsArray &entry = filter.GetJsArray();
+    if (entry.size() < 2 || !entry[0].IsString() || entry[0].GetString() != "denoise" ||
+        !entry[1].IsObject())
+    {
+      continue;
+    }
+    const JsObject &args = entry[1].GetJsObject();
+    const auto it = args.find("aovs");
+    if (it == args.end() || !it->second.IsArray()) {
+      continue;
+    }
+    for (const JsValue &aov : it->second.GetJsArray()) {
+      if (aov.IsString()) {
+        aovs.push_back(aov.GetString());
+      }
+    }
+  }
+  return aovs;
+}
+
 const std::vector<KarmaFallback> &GetKarmaFallbacks()
 {
   using Settings = HdRenderSettingsMap;
@@ -1558,6 +1594,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     }
     if (key == imageFilter) {
       _renderParam->holdoutShadowAlpha = HasHoldoutShadowFilter(GetStringSetting(value, ""));
+      _renderParam->SetDenoiseAovs(DenoiseFilterAovs(GetStringSetting(value, "")));
     }
     ApplyKarmaFallbacks(key);
     return;

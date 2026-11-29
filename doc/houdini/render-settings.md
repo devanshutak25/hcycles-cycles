@@ -529,7 +529,7 @@ made plain lighting differ.
 | Path Traced Samples | `karma:global:pathtracedsamples` | Max Samples |
 | Diffuse, Reflection, Refraction, Volume Limit | `karma:object:diffuselimit`, `reflectlimit`, `refractlimit`, `volumelimit` (on the render settings) | Max Bounces > Diffuse, Glossy, Transmission, Volume; Total is their sum (Karma has no total limit) |
 | Color Limit (indirect) | `karma:global:colorlimit`, or `colorlimitindirect` when `colorlimitindlinked` is off | Clamping > Indirect Light (the direct clamp is left alone: Cycles' direct clamp also clamps emission and the background) |
-| Denoiser image filter | `karma:global:imagefilter` | Denoise on or off, and the Denoiser for OIDN or OptiX; its `shift` filters (scale, offset, swizzle of the AOVs they name) apply to the output |
+| Denoiser image filter | `karma:global:imagefilter` | Denoise on or off, and the Denoiser for OIDN or OptiX; the light group render vars its Denoise AOVs list names are denoised too ([aovs.md](aovs.md#denoising-and-passes)); its `shift` filters (scale, offset, swizzle of the AOVs they name) apply to the output |
 | Dicing Quality Scale | `karma:global:dicingqualityscale` | Dicing Rate Render (inverse: quality 2 is half the rate) |
 | Offscreen Quality | `karma:global:offscreenquality` | Offscreen Scale (inverse) |
 | Dicing Camera | `karma:global:dicingcamera` | Dicing Camera |

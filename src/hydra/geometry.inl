@@ -291,10 +291,22 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     if (instancePrimvarsDirty) {
       SetInstancePrimvars(lock.scene, primDs, instancePrimvars);
       _instanceSettings.clear();
+      /* Light linking categories of the instances, from their instancers. */
+      const std::vector<VtValue> *categories = nullptr;
       for (HdCyclesInstancer::Primvar &pv : instancePrimvars) {
-        if (!pv.elements.empty()) {
+        if (pv.name == HdCyclesInstancer::CategoriesPrimvar()) {
+          categories = &pv.elements;
+        }
+        else if (!pv.elements.empty()) {
           _instanceSettings.push_back(std::move(pv));
         }
+      }
+      for (size_t i = 0; i < _instances.size(); ++i) {
+        static_cast<HdCyclesSession *>(renderParam)
+            ->SetInstanceCategories(_instances[i],
+                                    categories && i < categories->size() ?
+                                        (*categories)[i].GetWithDefault<VtArray<TfToken>>() :
+                                        VtArray<TfToken>());
       }
     }
   }

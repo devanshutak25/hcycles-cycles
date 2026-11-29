@@ -31,6 +31,11 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
     std::vector<PXR_NS::VtValue> elements;
   };
 
+  /* Pseudo primvar with the light linking categories (HdsiLightLinkingSceneIndex) of each
+   * instance, as VtArray<TfToken> elements: those of the native instance, or those of the point
+   * instancer for all of its instances. */
+  static const PXR_NS::TfToken &CategoriesPrimvar();
+
   HdCyclesInstancer(PXR_NS::HdSceneDelegate *delegate, const PXR_NS::SdfPath &instancerId);
   ~HdCyclesInstancer() override;
 
@@ -67,6 +72,8 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
   double _sampleFps = 0.0;
   std::vector<Sample> _samples;
   std::vector<Primvar> _primvars;
+  /* Light linking categories of all instances (point instancers). */
+  PXR_NS::VtArray<PXR_NS::TfToken> _categories;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

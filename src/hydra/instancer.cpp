@@ -13,6 +13,8 @@
 #include <pxr/base/vt/traits.h>
 #include <pxr/base/vt/typeHeaders.h> /* The element types VtVisitValue visits. */
 #include <pxr/base/vt/visitValue.h>
+#include <pxr/imaging/hd/categoriesSchema.h>
+#include <pxr/imaging/hd/instanceCategoriesSchema.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/instancerTopologySchema.h>
 #include <pxr/imaging/hd/primvarSchema.h>
@@ -32,6 +34,12 @@ HdCyclesInstancer::HdCyclesInstancer(HdSceneDelegate *delegate, const SdfPath &i
 
 HdCyclesInstancer::~HdCyclesInstancer() = default;
 
+const TfToken &HdCyclesInstancer::CategoriesPrimvar()
+{
+  static const TfToken name("__categories");
+  return name;
+}
+
 void HdCyclesInstancer::Sync(HdSceneDelegate *sceneDelegate,
                              HdRenderParam * /*renderParam*/,
                              HdDirtyBits *dirtyBits)
@@ -41,7 +49,9 @@ void HdCyclesInstancer::Sync(HdSceneDelegate *sceneDelegate,
   /* Sampled again for the prototypes, the transform or the instance transforms changed. */
   _samples.clear();
 
-  if (HdChangeTracker::IsAnyPrimvarDirty(*dirtyBits, GetId())) {
+  if (HdChangeTracker::IsAnyPrimvarDirty(*dirtyBits, GetId()) ||
+      (*dirtyBits & HdChangeTracker::DirtyCategories))
+  {
     SyncPrimvars();
   }
 }
@@ -185,6 +195,24 @@ void HdCyclesInstancer::SyncPrimvars()
     }
   }
 
+  /* Light linking categories: HdsiLightLinkingSceneIndex puts those of the instanced prims on
+   * their instancer, per native instance or for all instances of a point instancer. */
+  _categories = {};
+  if (HdCategoriesSchema categories = HdCategoriesSchema::GetFromParent(prim.dataSource)) {
+    _categories = categories.GetIncludedCategoryNames();
+  }
+  if (HdVectorDataSourceHandle instanceDs =
+          HdInstanceCategoriesSchema::GetFromParent(prim.dataSource).GetCategoriesValues())
+  {
+    Primvar pv{CategoriesPrimvar(), 0, {}, std::vector<VtValue>(instanceDs->GetNumElements())};
+    for (size_t i = 0; i < pv.elements.size(); ++i) {
+      if (HdCategoriesSchema categories{HdContainerDataSource::Cast(instanceDs->GetElement(i))}) {
+        pv.elements[i] = VtValue(categories.GetIncludedCategoryNames());
+      }
+    }
+    _primvars.push_back(std::move(pv));
+  }
+
   sceneDelegate->GetRenderIndex().GetChangeTracker().MarkInstancerClean(id);
 }
 
@@ -210,10 +238,22 @@ static std::vector<HdCyclesInstancer::Primvar> ComposeNested(
     repeat(pv.elements);
   }
   for (const HdCyclesInstancer::Primvar &pv : outer) {
-    if (std::any_of(inner.begin(), inner.begin() + numOwn, [&](const auto &own) {
-          return own.name == pv.name;
-        }))
-    {
+    const auto match = std::find_if(inner.begin(), inner.begin() + numOwn, [&](const auto &own) {
+      return own.name == pv.name;
+    });
+    if (match != inner.begin() + numOwn) {
+      /* Instances belong to the light linking categories of all their instancers. */
+      if (pv.name == HdCyclesInstancer::CategoriesPrimvar()) {
+        for (size_t i = 0; i < match->elements.size() && i / numInner < pv.elements.size(); ++i) {
+          VtArray<TfToken> categories = match->elements[i].GetWithDefault<VtArray<TfToken>>();
+          for (const TfToken &category :
+               pv.elements[i / numInner].GetWithDefault<VtArray<TfToken>>())
+          {
+            categories.push_back(category);
+          }
+          match->elements[i] = VtValue(categories);
+        }
+      }
       continue;
     }
     inner.push_back({pv.name, pv.width, {}, {}});
@@ -296,6 +336,10 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
         }
       }
       localPrimvars.push_back({pv.name, pv.width, std::move(values), std::move(elements)});
+    }
+    if (!_categories.empty()) {
+      std::vector<VtValue> elements(instanceIndices.size(), VtValue(_categories));
+      localPrimvars.push_back({CategoriesPrimvar(), 0, {}, std::move(elements)});
     }
   }
 

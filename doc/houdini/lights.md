@@ -161,7 +161,10 @@ Limits:
 
 - Cycles supports at most 64 light linking sets and 64 shadow linking sets. A set is needed for
   each different combination of links that objects receive, not for each light.
-- Point instances use the links of their prototype, not links set per instance.
+- Native instances (instanceable prims) follow the links of their instance prim, and all points
+  of a point instancer follow the links of the point instancer, like USD's light linking. Single
+  points, prims inside an instance (instance proxies) and nested instances cannot be linked on
+  their own: split the point instancer to link a subset of its points, like for Karma.
 
 ## Light filters
 

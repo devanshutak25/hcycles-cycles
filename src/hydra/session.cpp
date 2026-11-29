@@ -451,6 +451,7 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
   _deletedShaders.clear();
   _cullObjects.clear();
   _cullBounds.clear();
+  _instanceCategories.clear();
   {
     /* The new scene prints its warnings again. Its materials are all deleted (IsSessionUnused),
      * which removed their warnings already. */
@@ -466,6 +467,7 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
 void HdCyclesSession::DeleteNode(Object *node)
 {
   _cullObjects.erase(node);
+  _lightLinkingDirty |= _instanceCategories.erase(node) != 0;
   _deletedObjects.insert(node);
 }
 
@@ -1124,6 +1126,20 @@ void HdCyclesSession::SetCategories(const std::string &object, const VtArray<TfT
   }
 }
 
+void HdCyclesSession::SetInstanceCategories(Object *instance,
+                                            const VtArray<TfToken> &categories)
+{
+  if (categories.empty()) {
+    _lightLinkingDirty |= _instanceCategories.erase(instance) != 0;
+    return;
+  }
+  VtArray<TfToken> &own = _instanceCategories[instance];
+  if (own != categories) {
+    own = categories;
+    _lightLinkingDirty = true;
+  }
+}
+
 void HdCyclesSession::SetKarmaDielectricPriority(const SdfPath &id, const bool used)
 {
   if (used ? _karmaPriorityPrims.insert(id).second : _karmaPriorityPrims.erase(id) != 0) {
@@ -1161,7 +1177,8 @@ void HdCyclesSession::UpdateLightLinking()
   _lightLinkingDirty = false;
   /* Without links every object keeps its socket defaults (set 0, member of all sets): skip the
    * pass over all objects, unless an earlier pass set other values. */
-  const bool linked = !_lightLinks.empty() || !_categories.empty();
+  const bool linked = !_lightLinks.empty() || !_categories.empty() ||
+                      !_instanceCategories.empty();
   if (!linked && !_lightLinkingApplied) {
     return;
   }
@@ -1182,20 +1199,36 @@ void HdCyclesSession::UpdateLightLinking()
   }
 
   std::array<std::map<std::vector<TfToken>, uint>, 2> sets = {{{{{}, 0}}, {{{}, 0}}}};
-  std::unordered_map<std::string, std::array<uint, 2>> objectSets;
-  for (const auto &[object, categories] : _categories) {
+  /* The receiver and blocker set of an object in these categories. */
+  const auto setsOf = [&](const VtArray<TfToken> &categories, const VtArray<TfToken> &more) {
+    std::array<uint, 2> result;
     for (int kind = 0; kind < 2; kind++) {
       std::vector<TfToken> linked;
-      for (const TfToken &category : categories) {
-        if (linkCategories[kind].count(category)) {
-          linked.push_back(category);
+      for (const VtArray<TfToken> *list : {&categories, &more}) {
+        for (const TfToken &category : *list) {
+          if (linkCategories[kind].count(category)) {
+            linked.push_back(category);
+          }
         }
       }
       std::sort(linked.begin(), linked.end());
       linked.erase(std::unique(linked.begin(), linked.end()), linked.end());
-      objectSets[object][kind] =
-          sets[kind].emplace(std::move(linked), uint(sets[kind].size())).first->second;
+      result[kind] = sets[kind].emplace(std::move(linked), uint(sets[kind].size())).first->second;
     }
+    return result;
+  };
+  std::unordered_map<std::string, std::array<uint, 2>> objectSets;
+  for (const auto &[object, categories] : _categories) {
+    objectSets[object] = setsOf(categories, {});
+  }
+  /* Instances also belong to the categories of their instancers.
+   * shortcut: one entry and set lookup per instance, slow for millions of linked point instances;
+   * key them by instancer if that shows in profiles. */
+  std::unordered_map<const Object *, std::array<uint, 2>> instanceSets;
+  for (const auto &[instance, categories] : _instanceCategories) {
+    const auto it = _categories.find(instance->name.string());
+    instanceSets[instance] = setsOf(categories,
+                                    it != _categories.end() ? it->second : VtArray<TfToken>());
   }
   if (sets[0].size() > LIGHT_LINK_SET_MAX || sets[1].size() > LIGHT_LINK_SET_MAX) {
     TF_WARN("Cycles supports %d light and %d shadow linking sets, the scene needs %d and %d",
@@ -1228,10 +1261,13 @@ void HdCyclesSession::UpdateLightLinking()
     if (const auto it = _lightLinks.find(object->name.string()); it != _lightLinks.end()) {
       links = it->second;
     }
-    if (const auto it = objectSets.find(object->name.string());
-        !object->get_geometry()->is_light() && it != objectSets.end())
-    {
-      objectSet = it->second;
+    if (!object->get_geometry()->is_light()) {
+      if (const auto it = instanceSets.find(object); it != instanceSets.end()) {
+        objectSet = it->second;
+      }
+      else if (const auto it = objectSets.find(object->name.string()); it != objectSets.end()) {
+        objectSet = it->second;
+      }
     }
 
     object->set_receiver_light_set(objectSet[0]);

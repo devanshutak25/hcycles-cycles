@@ -456,6 +456,7 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
      * which removed their warnings already. */
     const std::lock_guard<std::mutex> lock(_materialWarningsMutex);
     _materialWarnings.clear();
+    _storedMaterialWarnings = 0;
     _printedMaterialWarnings.clear();
   }
   delete session;

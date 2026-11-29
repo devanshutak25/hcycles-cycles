@@ -12,6 +12,7 @@
 #include <pxr/imaging/hd/mesh.h>
 #include <pxr/imaging/hd/meshUtil.h>
 
+#include <memory>
 #include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -58,9 +59,10 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
     PXR_NS::VtVec3fArray points;
     std::vector<PXR_NS::VtVec3fArray> motionPoints;
     bool smooth = true;
-    // Normals turned towards the winding, per vertex or per corner, empty for none
+    // Normals turned towards the winding, per vertex or per corner, null for none
     bool cornerNormals = false;
-    std::vector<CCL_NS::packed_normal> normals;
+    std::unique_ptr<CCL_NS::packed_normal[]> normals;
+    size_t numNormals = 0;
   };
   Staged _staged;
 };

@@ -644,10 +644,18 @@ void ShaderManager::device_update_post(Device *device,
 void ShaderManager::tag_lights_for_compiled_shaders(Scene *scene)
 {
   /* Only modified shaders can change the emission the lights are built from, except for true
-   * displacement, which can move the triangles of an emissive shader that is not modified. */
+   * displacement, which can move the triangles of an emissive shader that is not modified. That
+   * needs a geometry with both, a displacement elsewhere must not hide the light tree refit. */
   bool displacement_modified = false;
-  for (Shader *shader : scene->shaders) {
-    displacement_modified |= shader->is_modified() && shader->need_update_displacement;
+  for (const Geometry *geom : scene->geometry) {
+    bool displaced = false;
+    bool emissive = false;
+    for (const Node *node : geom->get_used_shaders()) {
+      const Shader *shader = static_cast<const Shader *>(node);
+      displaced |= shader->is_modified() && shader->need_update_displacement;
+      emissive |= !is_zero(shader->emission_estimate);
+    }
+    displacement_modified |= displaced && emissive;
   }
 
   const Shader *background_shader = scene->background->get_shader(scene);

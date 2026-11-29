@@ -534,7 +534,7 @@ static vector<LightTreeRefitLight> light_tree_refit_lights(Scene *scene)
       continue;
     }
     const Light *light = static_cast<const Light *>(object->get_geometry());
-    if (!light->is_enabled) {
+    if (!light->get_is_enabled()) {
       continue;
     }
     const LightTreeEmitter emitter(scene, ~device_light_index++, object->index);

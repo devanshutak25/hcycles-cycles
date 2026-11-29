@@ -43,6 +43,11 @@ Environment variables that help with `husk`:
 | `CYCLES_LOGGING_LEVEL=debug` | More detailed log |
 | `HD_CYCLES_TIMING_MATERIALS=1` | Print the time of each material sync and Cycles' update statistics (time of each scene update per manager: shaders, lights, geometry, ...) |
 | `HD_CYCLES_TIMING_LOCK=1` | Print how long the prim syncs and the commit after them waited for the scene lock (held by Cycles' scene update: BVH, lights, images), once per sync |
+| `CYCLES_LIGHT_TREE_REFIT=1` (or `0`) | Refit the light tree in final renders too (`0`: never refit, always rebuild). Unset, only interactive renders refit, see below |
+| `CYCLES_LIGHT_TREE_VERIFY=1` | After each light tree refit, build the tree again and compare the energies (for tests; slow) |
+| `CYCLES_LIGHT_OBJECT_GEOMETRY_UPDATE=1` | Light-only edits also run the geometry update, as in earlier builds (for comparisons) |
+| `CYCLES_OPTIX_BVH_TEMP_PER_BUILD=1` | OptiX allocates the temporary memory of each BVH build on its own instead of reusing it (for comparisons) |
+| `HD_CYCLES_DEBUG_SKY=1` | Print how each dome light, generic light and Karma sky atmosphere reaches the delegate, and whether it is read as a Karma sky (for Karma Physical Sky bug reports) |
 
 **Threads:** the **Threads** setting (`cycles:threads`, Performance panel) limits the CPU threads
 of a `husk` render; 0 uses all cores.
@@ -173,6 +178,9 @@ are only printed to the console.
 - Use the OptiX denoiser for a clean viewport image early, with a low **Start Sample**.
 - Like Blender, the viewport has its own noise threshold (**Viewport Threshold**, 0.1), so it stops
   sampling sooner than a final render; lower it for a cleaner settled viewport image.
+- Editing only the emission of lights or emissive materials (color, strength) refits the light tree
+  instead of rebuilding it, so these edits update sooner in scenes with many emitters. Moves,
+  geometry and visibility changes still rebuild it.
 - Lower **Max Samples** and the bounce limits in the viewport's display options for lookdev, or use
   **Fast GI Approximation**.
 - With a dome light, the viewport image takes a slower path and the low resolution start is not

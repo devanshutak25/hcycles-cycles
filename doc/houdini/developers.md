@@ -124,7 +124,7 @@ The repository is Blender's standalone Cycles repository with the Hydra render d
 | `materialx.cpp` | MaterialX translation (built when USD provides `hdMtlx`) |
 | `resync_scene_index.cpp` | Pass-through scene index that lets the delegate re-sync prims it marks dirty, so motion, primvar AOV and material changes apply without a restart |
 | `node_util.cpp`, `util.cpp` | Value conversion between USD and Cycles sockets; scene index and primvar helpers |
-| `file_reader.cpp` | Loads a USD file into a Cycles session for the standalone `cycles` executable |
+| `file_reader.cpp` | Loads a USD file into a Cycles session for the standalone `cycles` executable, at the stage's start frame, through the render settings camera like husk (else the first camera) |
 
 ### `src/hydra/houdini`: the Houdini integration
 

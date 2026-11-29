@@ -1063,12 +1063,12 @@ ccl_device int bsdf_microfacet_sample(KernelGlobals kg,
 
     H = to_global(local_H, X, Y, N);
   }
-  float cos_HI = dot(H, wi_in);
+  const float cos_HI = dot(H, wi_in);
 
   /* The angle between the half vector and the refracted ray. Not used when sampling reflection. */
   float cos_HO;
   /* Compute Fresnel coefficients. */
-  FresnelCoeff coeff = microfacet_fresnel(kg, bsdf, cos_HI, &cos_HO);
+  const FresnelCoeff coeff = microfacet_fresnel(kg, bsdf, cos_HI, &cos_HO);
 
   if (iszero(coeff)) {
     return LABEL_NONE;
@@ -1078,32 +1078,14 @@ ccl_device int bsdf_microfacet_sample(KernelGlobals kg,
   const float pdf_reflect = average(coeff.reflectance) / average(coeff.sum());
   const bool do_refract = (rand.z >= pdf_reflect);
 
-  /* For retroreflection, recompute H, cos_HI and coeff with reflected wi.
-   * This happens after do_refract is computed to avoid changing refraction rays. */
-  float3 wi = wi_in;
-  if (!do_refract && bsdf->retroreflectivity) {
-    wi = reflect(-wi_in, N);
-    /* cos_NI is preserved by the flip */
-    if (!m_singular) {
-      local_I = make_float3(dot(X, wi), dot(Y, wi), cos_NI);
-      if (m_type == MicrofacetType::GGX) {
-        local_H = microfacet_ggx_sample_vndf(local_I, alpha_x, alpha_y, make_float2(rand));
-      }
-      else {
-        local_H = microfacet_beckmann_sample_vndf(local_I, alpha_x, alpha_y, make_float2(rand));
-      }
-      H = to_global(local_H, X, Y, N);
-    }
-    cos_HI = dot(H, wi);
-    coeff = microfacet_fresnel(kg, bsdf, cos_HI, &cos_HO);
-
-    if (iszero(coeff)) {
-      return LABEL_NONE;
-    }
-  }
-
   /* Compute actual reflected or refracted direction. */
-  *wo = do_refract ? refract_angle(wi, H, cos_HO, m_inv_eta) : 2.0f * cos_HI * H - wi;
+  *wo = do_refract ? refract_angle(wi_in, H, cos_HO, m_inv_eta) : 2.0f * cos_HI * H - wi_in;
+
+  /* Retroreflection: a 180 degree rotation about N keeps cos_HI, D and both Lambdas, so eval and
+   * pdf stay those of bsdf_microfacet_eval() with the rotated wi. Refraction never retroreflects. */
+  if (!do_refract && bsdf->retroreflectivity) {
+    *wo = reflect(-*wo, N);
+  }
 
   /* Ensure that the sampled direction lies in the correct hemisphere.
    * Note that the check against Ng is only performed in the sampling code, not the evaluation.
@@ -1314,6 +1296,8 @@ ccl_device int bsdf_microfacet_ggx_refraction_setup(ccl_private MicrofacetBsdf *
   bsdf->fresnel_type = MicrofacetFresnel::NONE;
   bsdf->energy_scale = 1.0f;
   bsdf->type = CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID;
+  /* Refraction never retroreflects. */
+  bsdf->retroreflectivity = 0.0f;
 
   return SR_BSDF | SR_BSDF_HAS_TRANSMISSION | bsdf_microfacet_eval_flag(bsdf);
 }
@@ -1400,6 +1384,8 @@ ccl_device int bsdf_microfacet_beckmann_refraction_setup(ccl_private MicrofacetB
 
   bsdf->fresnel_type = MicrofacetFresnel::NONE;
   bsdf->type = CLOSURE_BSDF_MICROFACET_BECKMANN_REFRACTION_ID;
+  /* Refraction never retroreflects. */
+  bsdf->retroreflectivity = 0.0f;
 
   return SR_BSDF | SR_BSDF_HAS_TRANSMISSION | bsdf_microfacet_eval_flag(bsdf);
 }

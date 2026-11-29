@@ -63,6 +63,20 @@ class OIDNPass {
     use_denoising_albedo = pass_info.use_denoising_albedo;
   }
 
+  /* hdCycles: a pass of the buffer, for light group passes, which have no offset by type. */
+  OIDNPass(const BufferPass &pass, const char *name)
+      : name(name),
+        type(pass.type),
+        mode(pass.mode),
+        is_lightgroup(!pass.lightgroup.empty()),
+        offset(pass.offset)
+  {
+    const PassInfo pass_info = pass.get_info();
+    num_components = pass_info.num_components;
+    use_compositing = pass_info.use_compositing;
+    use_denoising_albedo = pass_info.use_denoising_albedo;
+  }
+
   operator bool() const
   {
     return name[0] != '\0';
@@ -75,6 +89,7 @@ class OIDNPass {
 
   PassType type = PASS_NONE;
   PassMode mode = PassMode::NOISY;
+  bool is_lightgroup = false;
   int num_components = -1;
   bool use_compositing = false;
   bool use_denoising_albedo = true;
@@ -148,17 +163,46 @@ class OIDNDenoiseContext {
       return true;
     }
 
+    OIDNPass oidn_output_pass(buffer_params_, "output", pass_type, PassMode::DENOISED);
+    if (oidn_output_pass.offset == PASS_UNUSED) {
+      LOG_DFATAL << "Missing denoised pass " << pass_type_as_string(pass_type);
+      return false;
+    }
+
+    return denoise_pass(oidn_color_pass, oidn_output_pass);
+  }
+
+  /* hdCycles: the denoised light group passes, from their noisy ones. */
+  bool denoise_lightgroup_passes()
+  {
+    for (const BufferPass &pass : buffer_params_.passes) {
+      if (pass.mode != PassMode::DENOISED || pass.lightgroup.empty() ||
+          pass.offset == PASS_UNUSED)
+      {
+        continue;
+      }
+      const BufferPass *noisy_pass = buffer_params_.find_pass(
+          pass.type, PassMode::NOISY, pass.lightgroup);
+      if (noisy_pass == nullptr || noisy_pass->offset == PASS_UNUSED) {
+        LOG_DFATAL << "Missing noisy pass of light group " << pass.lightgroup;
+        return false;
+      }
+      OIDNPass oidn_color_pass(*noisy_pass, "color");
+      OIDNPass oidn_output_pass(pass, "output");
+      if (!denoise_pass(oidn_color_pass, oidn_output_pass)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool denoise_pass(OIDNPass &oidn_color_pass, OIDNPass &oidn_output_pass)
+  {
     if (oidn_color_pass.use_denoising_albedo) {
       if (albedo_replaced_with_fake_) {
         LOG_ERROR << "Pass which requires albedo is denoised after fake albedo has been set.";
         return false;
       }
-    }
-
-    OIDNPass oidn_output_pass(buffer_params_, "output", pass_type, PassMode::DENOISED);
-    if (oidn_output_pass.offset == PASS_UNUSED) {
-      LOG_DFATAL << "Missing denoised pass " << pass_type_as_string(pass_type);
-      return false;
     }
 
     OIDNPass oidn_color_access_pass = read_input_pass(oidn_color_pass, oidn_output_pass);
@@ -276,6 +320,7 @@ class OIDNDenoiseContext {
     PassAccessor::PassAccessInfo pass_access_info;
     pass_access_info.type = oidn_pass.type;
     pass_access_info.mode = oidn_pass.mode;
+    pass_access_info.is_lightgroup = oidn_pass.is_lightgroup;
     pass_access_info.offset = oidn_pass.offset;
 
     /* Denoiser operates on passes which are used to calculate the approximation, and is never used
@@ -715,6 +760,10 @@ bool OIDNDenoiser::denoise_buffer(const BufferParams &buffer_params,
          PASS_SHADOW_CATCHER}};
 
     for (const PassType pass_type : passes) {
+      /* hdCycles: light group passes use the real albedo, which the shadow catcher fakes. */
+      if (pass_type == PASS_SHADOW_CATCHER && !context.denoise_lightgroup_passes()) {
+        return false;
+      }
       if (!denoise_run(context, pass_type)) {
         return false;
       }

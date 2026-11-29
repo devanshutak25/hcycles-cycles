@@ -125,6 +125,8 @@ class BufferParams : public Node {
   /* Returns nullptr if pass with given name does not exist. */
   const BufferPass *find_pass(string_view name) const;
   const BufferPass *find_pass(PassType type, PassMode mode = PassMode::NOISY) const;
+  /* hdCycles: the pass of the light group (none for an empty one). */
+  const BufferPass *find_pass(PassType type, PassMode mode, const ustring &lightgroup) const;
 
   /* Get display pass from its name.
    * Will do special logic to replace combined pass with shadow catcher matte. */

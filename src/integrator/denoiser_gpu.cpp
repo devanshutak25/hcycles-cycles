@@ -98,6 +98,9 @@ bool DenoiserGPU::denoise_buffer(const BufferParams &buffer_params,
     if (!denoise_pass(context, PASS_SHADOW_CATCHER_MATTE)) {
       return false;
     }
+    if (!denoise_lightgroup_passes(context)) {
+      return false;
+    }
 
     /* Passes which do not need albedo and hence if real is present it needs to become fake. */
     if (!denoise_pass(context, PASS_SHADOW_CATCHER)) {
@@ -389,6 +392,7 @@ void DenoiserGPU::denoise_color_read(const DenoiseContext &context, const Denois
   PassAccessor::PassAccessInfo pass_access_info;
   pass_access_info.type = pass.type;
   pass_access_info.mode = PassMode::NOISY;
+  pass_access_info.is_lightgroup = pass.is_lightgroup;
   pass_access_info.offset = pass.noisy_offset;
 
   /* Denoiser operates on passes which are used to calculate the approximation, and is never used
@@ -432,6 +436,34 @@ bool DenoiserGPU::denoise_pass(DenoiseContext &context, PassType pass_type)
     return false;
   }
 
+  return denoise_pass(context, pass);
+}
+
+bool DenoiserGPU::denoise_lightgroup_passes(DenoiseContext &context)
+{
+  const BufferParams &buffer_params = context.buffer_params;
+
+  for (const BufferPass &denoised_pass : buffer_params.passes) {
+    if (denoised_pass.mode != PassMode::DENOISED || denoised_pass.lightgroup.empty() ||
+        denoised_pass.offset == PASS_UNUSED)
+    {
+      continue;
+    }
+    const BufferPass *noisy_pass = buffer_params.find_pass(
+        denoised_pass.type, PassMode::NOISY, denoised_pass.lightgroup);
+    if (noisy_pass == nullptr || noisy_pass->offset == PASS_UNUSED) {
+      LOG_DFATAL << "Missing noisy pass of light group " << denoised_pass.lightgroup;
+      return false;
+    }
+    if (!denoise_pass(context, DenoisePass(*noisy_pass, denoised_pass))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool DenoiserGPU::denoise_pass(DenoiseContext &context, const DenoisePass &pass)
+{
   if (pass.use_denoising_albedo) {
     if (context.albedo_replaced_with_fake) {
       LOG_ERROR << "Pass which requires albedo is denoised after fake albedo has been set.";

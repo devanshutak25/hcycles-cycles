@@ -65,6 +65,9 @@ class DenoiserGPU : public Denoiser {
   virtual bool denoise_filter_guiding_preprocess(DenoiseContext &context);
 
   bool denoise_pass(DenoiseContext &context, PassType pass_type);
+  bool denoise_pass(DenoiseContext &context, const DenoisePass &pass);
+  /* hdCycles: the denoised light group passes, from their noisy ones. */
+  bool denoise_lightgroup_passes(DenoiseContext &context);
 
   /* Returns true if task is fully handled. */
   virtual bool denoise_run(const DenoiseContext &context, const DenoisePass &pass) = 0;
@@ -83,7 +86,20 @@ class DenoiserGPU : public Denoiser {
       use_denoising_albedo = pass_info.use_denoising_albedo;
     }
 
+    /* hdCycles: a light group pass, which has no offset by type. */
+    DenoisePass(const BufferPass &noisy_pass, const BufferPass &denoised_pass)
+        : type(noisy_pass.type),
+          is_lightgroup(!noisy_pass.lightgroup.empty()),
+          noisy_offset(noisy_pass.offset),
+          denoised_offset(denoised_pass.offset)
+    {
+      const PassInfo pass_info = noisy_pass.get_info();
+      num_components = pass_info.num_components;
+      use_denoising_albedo = pass_info.use_denoising_albedo;
+    }
+
     PassType type;
+    bool is_lightgroup = false;
 
     int noisy_offset;
     int denoised_offset;

@@ -703,8 +703,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
     /* USD's diffuse and specular multipliers, times those of the light filters. 0 turns off the
-     * diffuse or glossy rays (as before, and the light tree culls by them), other values scale
-     * the light's diffuse or glossy reflection in the kernel. The world has no multipliers. */
+     * diffuse or glossy rays (as before; the light is still selected by the light tree, which
+     * does not cull by visibility), other values scale the light's diffuse or glossy reflection
+     * in the kernel. The world has no multipliers. */
     float diffuse = max(GetTypedValue<float>(lightDs, HdLightTokens->diffuse, 1.0f), 0.0f);
     float specular = max(GetTypedValue<float>(lightDs, HdLightTokens->specular, 1.0f), 0.0f);
     for (const HdCyclesLightFilter &filter : _filters) {

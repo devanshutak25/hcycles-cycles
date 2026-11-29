@@ -82,6 +82,11 @@ class Pass : public Node {
 
   static bool contains(const unique_ptr_vector<Pass> &passes, PassType type);
 
+  /* hdCycles: passes denoised only when they ask for it (the denoised mode), from a noisy pass of
+   * the same type and light group: the light groups and the light passes, which upstream always
+   * writes noisy. */
+  static bool is_denoised_on_request(PassType type, bool is_lightgroup);
+
   /* Returns nullptr if there is no pass with the given name or type+mode. */
   static const Pass *find(const unique_ptr_vector<Pass> &passes, const string &name);
   static const Pass *find(const unique_ptr_vector<Pass> &passes,

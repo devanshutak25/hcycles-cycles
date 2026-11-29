@@ -241,7 +241,8 @@ void PassAccessor::init_kernel_film_convert(KernelFilmConvert *kfilm_convert,
   kfilm_convert->pass_use_filter = pass_info.use_filter;
 
   /* TODO(sergey): Some of the passes needs to become denoised when denoised pass is accessed. */
-  if (pass_info.direct_type != PASS_NONE) {
+  /* hdCycles: a denoised direct + indirect pass stores its own pixels. */
+  if (pass_info.direct_type != PASS_NONE && mode != PassMode::DENOISED) {
     kfilm_convert->pass_offset = buffer_params.get_pass_offset(pass_info.direct_type);
   }
   kfilm_convert->pass_indirect = buffer_params.get_pass_offset(pass_info.indirect_type);

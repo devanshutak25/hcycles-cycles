@@ -98,7 +98,7 @@ bool DenoiserGPU::denoise_buffer(const BufferParams &buffer_params,
     if (!denoise_pass(context, PASS_SHADOW_CATCHER_MATTE)) {
       return false;
     }
-    if (!denoise_lightgroup_passes(context)) {
+    if (!denoise_on_request_passes(context)) {
       return false;
     }
 
@@ -393,6 +393,7 @@ void DenoiserGPU::denoise_color_read(const DenoiseContext &context, const Denois
   pass_access_info.type = pass.type;
   pass_access_info.mode = PassMode::NOISY;
   pass_access_info.is_lightgroup = pass.is_lightgroup;
+  pass_access_info.include_albedo = pass.include_albedo;
   pass_access_info.offset = pass.noisy_offset;
 
   /* Denoiser operates on passes which are used to calculate the approximation, and is never used
@@ -439,20 +440,25 @@ bool DenoiserGPU::denoise_pass(DenoiseContext &context, PassType pass_type)
   return denoise_pass(context, pass);
 }
 
-bool DenoiserGPU::denoise_lightgroup_passes(DenoiseContext &context)
+bool DenoiserGPU::denoise_on_request_passes(DenoiseContext &context)
 {
   const BufferParams &buffer_params = context.buffer_params;
 
   for (const BufferPass &denoised_pass : buffer_params.passes) {
-    if (denoised_pass.mode != PassMode::DENOISED || denoised_pass.lightgroup.empty() ||
+    if (denoised_pass.mode != PassMode::DENOISED ||
+        !Pass::is_denoised_on_request(denoised_pass.type, !denoised_pass.lightgroup.empty()) ||
         denoised_pass.offset == PASS_UNUSED)
     {
       continue;
     }
+    /* A direct + indirect pass is read from its direct and indirect passes: no noisy storage. */
     const BufferPass *noisy_pass = buffer_params.find_pass(
         denoised_pass.type, PassMode::NOISY, denoised_pass.lightgroup);
-    if (noisy_pass == nullptr || noisy_pass->offset == PASS_UNUSED) {
-      LOG_DFATAL << "Missing noisy pass of light group " << denoised_pass.lightgroup;
+    if (noisy_pass == nullptr ||
+        (noisy_pass->offset == PASS_UNUSED && noisy_pass->get_info().is_written))
+    {
+      LOG_DFATAL << "Missing noisy pass " << pass_type_as_string(denoised_pass.type)
+                 << " of light group " << denoised_pass.lightgroup;
       return false;
     }
     if (!denoise_pass(context, DenoisePass(*noisy_pass, denoised_pass))) {

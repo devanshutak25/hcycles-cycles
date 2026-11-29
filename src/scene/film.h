@@ -76,8 +76,9 @@ class Film : public Node {
 
   bool update_lightgroups(Scene *scene);
 
-  /* hdCycles: whether light group passes with the denoised mode are denoised. DLSS and the
-   * denoiser upscale only denoise the combined pass: light groups stay noisy with them. */
+  /* hdCycles: whether light group and light passes with the denoised mode are denoised
+   * (Pass::is_denoised_on_request). DLSS and the denoiser upscale only denoise the combined
+   * pass: these stay noisy with them. */
   static bool use_lightgroup_denoise(const Integrator *integrator);
 
   /* Update passes so that they contain all passes required for the configured functionality. */

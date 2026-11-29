@@ -530,15 +530,19 @@ int Film::get_aov_offset(Scene *scene, string name, bool &is_color)
 
 bool Film::update_lightgroups(Scene *scene)
 {
+  /* hdCycles: numbered in name order, the order of the noisy light group passes the kernel
+   * writes (compare_pass_order), whatever order the passes are in before finalize_passes() sorts
+   * them: a denoised light group pass may come before the noisy one of another group. */
   map<ustring, int> lightgroups;
-  int i = 0;
   for (const Pass *pass : scene->passes) {
     const ustring lightgroup = pass->get_lightgroup();
     if (!lightgroup.empty()) {
-      if (!lightgroups.contains(lightgroup)) {
-        lightgroups[lightgroup] = i++;
-      }
+      lightgroups[lightgroup] = 0;
     }
+  }
+  int i = 0;
+  for (auto &[lightgroup, index] : lightgroups) {
+    index = i++;
   }
   if (scene->lightgroups != lightgroups) {
     scene->lightgroups = lightgroups;
@@ -546,6 +550,12 @@ bool Film::update_lightgroups(Scene *scene)
   }
 
   return false;
+}
+
+bool Film::use_lightgroup_denoise(const Integrator *integrator)
+{
+  return integrator->get_denoiser_type() != DENOISER_DLSS &&
+         integrator->get_denoiser_upscale_factor() == 1.0f;
 }
 
 void Film::update_passes(Scene *scene)
@@ -647,8 +657,15 @@ void Film::update_passes(Scene *scene)
 
     /* NOTE: Enable all denoised passes when storage is requested.
      * This way it is possible to tweak denoiser parameters later on. */
-    if (info.support_denoise && use_denoise) {
+    if (info.support_denoise && use_denoise && pass->get_lightgroup().empty()) {
       add_auto_pass(scene, pass->get_type(), PassMode::DENOISED);
+    }
+    /* hdCycles: a denoised light group pass needs the noisy one the kernel writes. */
+    if (info.support_denoise && use_denoise && !pass->get_lightgroup().empty() &&
+        pass->get_mode() == PassMode::DENOISED && use_lightgroup_denoise(integrator))
+    {
+      add_auto_pass(scene, pass->get_type());
+      scene->passes.back()->set_lightgroup(pass->get_lightgroup());
     }
   }
 
@@ -763,6 +780,14 @@ static bool compare_pass_order(const Pass *a, const Pass *b)
     const int is_lightgroup_a = !a->get_lightgroup().empty();
     const int is_lightgroup_b = !b->get_lightgroup().empty();
     if (is_lightgroup_a == is_lightgroup_b) {
+      /* hdCycles: the kernel writes the noisy light group passes in a row, in the order of
+       * Film::update_lightgroups() (by name): the denoised ones come after them. */
+      if (is_lightgroup_a && a->get_type() == b->get_type()) {
+        if (a->get_mode() != b->get_mode()) {
+          return a->get_mode() == PassMode::NOISY;
+        }
+        return a->get_lightgroup() < b->get_lightgroup();
+      }
       return (a->get_type() < b->get_type());
     }
     return is_lightgroup_b;
@@ -782,7 +807,9 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
     /* Disable denoising on passes if denoising is disabled, or if the
      * pass does not support it. */
     const bool need_denoise = pass->get_info().support_denoise &&
-                              (use_denoise || is_volume_guiding_pass(pass->get_type()));
+                              (use_denoise || is_volume_guiding_pass(pass->get_type())) &&
+                              (pass->get_lightgroup().empty() ||
+                               use_lightgroup_denoise(scene->integrator));
     pass->set_mode(need_denoise ? pass->get_mode() : PassMode::NOISY);
 
     /* Merge duplicate passes. */

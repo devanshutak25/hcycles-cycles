@@ -193,6 +193,19 @@ const BufferPass *BufferParams::find_pass(PassType type, PassMode mode) const
   return nullptr;
 }
 
+const BufferPass *BufferParams::find_pass(PassType type,
+                                          PassMode mode,
+                                          const ustring &lightgroup) const
+{
+  for (const BufferPass &pass : passes) {
+    if (pass.type == type && pass.mode == mode && pass.lightgroup == lightgroup) {
+      return &pass;
+    }
+  }
+
+  return nullptr;
+}
+
 const BufferPass *BufferParams::get_actual_display_pass(PassType type, PassMode mode) const
 {
   const BufferPass *pass = find_pass(type, mode);
@@ -314,11 +327,13 @@ void render_buffers_host_copy_denoised(RenderBuffers *dst,
    * Assume offsets are different to allow copying passes between buffers with different set of
    * passes. */
 
-  struct {
+  struct PassOffsets {
     int dst_offset;
     int src_offset;
     int num_components;
-  } pass_offsets[PASS_NUM];
+  };
+  /* Pass types and the denoised light group passes (hdCycles). */
+  vector<PassOffsets> pass_offsets(PASS_NUM);
 
   int num_passes = 0;
 
@@ -341,6 +356,23 @@ void render_buffers_host_copy_denoised(RenderBuffers *dst,
         Pass::get_info(pass_type, PassMode::DENOISED).num_components;
     ++num_passes;
   }
+
+  /* hdCycles: denoised light group passes, which the pass type offsets above leave out. */
+  pass_offsets.resize(num_passes);
+  for (const BufferPass &dst_pass : dst_params.passes) {
+    if (dst_pass.mode != PassMode::DENOISED || dst_pass.lightgroup.empty() ||
+        dst_pass.offset == PASS_UNUSED)
+    {
+      continue;
+    }
+    const BufferPass *src_pass = src_params.find_pass(
+        dst_pass.type, PassMode::DENOISED, dst_pass.lightgroup);
+    if (src_pass == nullptr || src_pass->offset == PASS_UNUSED) {
+      continue;
+    }
+    pass_offsets.push_back({dst_pass.offset, src_pass->offset, dst_pass.get_info().num_components});
+  }
+  num_passes = int(pass_offsets.size());
 
   /* Copy passes. */
   /* TODO(sergey): Make it more reusable, allowing implement copy of noisy passes. */

@@ -181,7 +181,9 @@ PassInfo Pass::get_info(const PassType type,
     case PASS_COMBINED:
       pass_info.num_components = is_lightgroup ? 3 : 4;
       pass_info.use_exposure = true;
-      pass_info.support_denoise = !is_lightgroup;
+      /* hdCycles: light group passes are denoised when asked for (DENOISED mode); Blender asks
+       * for noisy ones. */
+      pass_info.support_denoise = true;
       break;
     case PASS_DEPTH:
       pass_info.num_components = 1;

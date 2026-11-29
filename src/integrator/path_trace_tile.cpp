@@ -49,7 +49,8 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
   const bool has_denoised_result = path_trace_.has_denoised_result() ||
                                    is_volume_guiding_pass(pass->type);
   if (pass->mode == PassMode::DENOISED && !has_denoised_result) {
-    pass = buffer_params.find_pass(pass->type);
+    /* hdCycles: the noisy pass of the same light group, not the combined pass. */
+    pass = buffer_params.find_pass(pass->type, PassMode::NOISY, pass->lightgroup);
     if (pass == nullptr) {
       /* Happens when denoised result pass is requested but is never written by the kernel. */
       return false;

@@ -27,6 +27,7 @@
 #include <pxr/imaging/hdsi/extComputationPrimvarPruningSceneIndex.h>
 #include <pxr/imaging/hdsi/legacyDisplayStyleOverrideSceneIndex.h>
 #include <pxr/usd/usd/primRange.h>
+#include <pxr/usd/usd/relationship.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/metrics.h>
@@ -63,7 +64,7 @@ class DummyHdTask : public HdTask {
   TfTokenVector tags;
 };
 
-void HdCyclesFileReader::read(Session *session, const char *filepath, const bool use_camera)
+bool HdCyclesFileReader::read(Session *session, const char *filepath, const bool use_camera)
 {
   /* Initialize USD. */
   PlugRegistry::GetInstance().RegisterPlugins(path_get("usd"));
@@ -72,7 +73,7 @@ void HdCyclesFileReader::read(Session *session, const char *filepath, const bool
   const UsdStageRefPtr stage = UsdStage::Open(filepath);
   if (!stage) {
     LOG_ERROR << "USD failed to read " << filepath;
-    return;
+    return false;
   }
 
   /* Init paths. */
@@ -96,7 +97,10 @@ void HdCyclesFileReader::read(Session *session, const char *filepath, const bool
    * Do ext computation (e.g. skinning), flattening and resolve material bindings. */
   UsdImagingStageSceneIndexRefPtr stage_si = UsdImagingStageSceneIndex::New(nullptr);
   stage_si->SetStage(stage);
-  stage_si->SetTime(UsdTimeCode::Default());
+  /* The start frame like husk: at the default time, time-sampled attributes (Houdini writes the
+   * camera transform so) have no value and the camera sits at the origin. */
+  stage_si->SetTime(stage->HasAuthoredTimeCodeRange() ? UsdTimeCode(stage->GetStartTimeCode()) :
+                                                       UsdTimeCode::Default());
 
   HdSceneIndexBaseRefPtr filtered = stage_si;
   filtered = HdSiExtComputationPrimvarPruningSceneIndex::New(filtered);
@@ -144,21 +148,64 @@ void HdCyclesFileReader::read(Session *session, const char *filepath, const bool
   render_index->SyncAll(&tasks, &task_context);
   render_delegate.CommitResources(&render_index->GetChangeTracker());
 
-  /* Use first camera in stage.
-   * TODO: get camera from UsdRender if available. */
+  /* The render settings camera like husk (the first product's, else the settings'), else the
+   * first camera in the stage. */
   if (use_camera) {
-    for (const UsdPrim &prim : stage->Traverse()) {
-      if (prim.IsA<UsdGeomCamera>()) {
-        HdSprim *sprim = render_index->GetSprim(HdPrimTypeTokens->camera, prim.GetPath());
-        if (sprim) {
-          HdCyclesCamera *camera = dynamic_cast<HdCyclesCamera *>(sprim);
-          camera->ApplyCameraSettings(
-              render_delegate.GetRenderParam(), session->scene->camera, camera->GetWindowPolicy());
-          break;
+    HdCyclesCamera *camera = nullptr;
+    const auto cameraAt = [&](const SdfPath &path) {
+      return path.IsEmpty() ? nullptr :
+                              dynamic_cast<HdCyclesCamera *>(
+                                  render_index->GetSprim(HdPrimTypeTokens->camera, path));
+    };
+    const auto relTarget = [](const UsdPrim &prim) {
+      SdfPathVector targets;
+      if (prim) {
+        if (const UsdRelationship rel = prim.GetRelationship(TfToken("camera"))) {
+          rel.GetForwardedTargets(&targets);
         }
       }
+      return targets.empty() ? SdfPath() : targets[0];
+    };
+    /* Generic prim API: the standalone does not link usdRender. */
+    std::string settingsPath;
+    stage->GetMetadata(TfToken("renderSettingsPrimPath"), &settingsPath);
+    UsdPrim settings = settingsPath.empty() ? UsdPrim() :
+                                              stage->GetPrimAtPath(SdfPath(settingsPath));
+    for (const UsdPrim &prim : stage->Traverse()) {
+      if (settings) {
+        break;
+      }
+      if (prim.GetTypeName() == TfToken("RenderSettings")) {
+        settings = prim;
+      }
+    }
+    if (settings) {
+      SdfPathVector products;
+      if (const UsdRelationship rel = settings.GetRelationship(TfToken("products"))) {
+        rel.GetForwardedTargets(&products);
+      }
+      if (!products.empty()) {
+        camera = cameraAt(relTarget(stage->GetPrimAtPath(products[0])));
+      }
+      if (!camera) {
+        camera = cameraAt(relTarget(settings));
+      }
+    }
+    for (const UsdPrim &prim : stage->Traverse()) {
+      if (camera) {
+        break;
+      }
+      if (prim.IsA<UsdGeomCamera>()) {
+        camera = cameraAt(prim.GetPath());
+      }
+    }
+    if (camera) {
+      camera->ApplyCameraSettings(
+          render_delegate.GetRenderParam(), session->scene->camera, camera->GetWindowPolicy());
+      return true;
     }
   }
+  return false;
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

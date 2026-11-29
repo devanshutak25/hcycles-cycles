@@ -24,8 +24,9 @@ class HdCyclesSession;
 
 /* A material translation warning (MaterialX, Karma, UsdPreviewSurface, light filters, value
  * conversions): TF_WARN and the Cycles log (which husk prints), once per key (the message by
- * default). In a MaterialWarningScope (a material or light sync) also listed in the session's
- * render stats (HdCyclesSession::AddMaterialWarning) until the prim is synced again or deleted. */
+ * default). In a MaterialWarningScope (a material or light sync) prefixed with the prim's path
+ * (unless the message has it), kept per prim and also listed in the session's render stats
+ * (HdCyclesSession::AddMaterialWarning) until the prim is synced again or deleted. */
 void MaterialWarning(const std::string &message, const std::string &key = std::string());
 
 /* While it lives, MaterialWarning() on this thread lists its warnings under the prim `id`. Made

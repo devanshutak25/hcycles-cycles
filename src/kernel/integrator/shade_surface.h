@@ -419,6 +419,8 @@ ccl_device
   }
 
   Ray ray ccl_optional_struct_init;
+  /* MNEE has no shadow color: the caustic path is not a shadow of the light. */
+  float mis_weight = 0.0f;
 
 #ifdef __MNEE__
   if (mnee_vertex_count > 0) {
@@ -434,7 +436,7 @@ ccl_device
   else
 #endif /* __MNEE__ */
   {
-    const float mis_weight = light_sample_mis_weight_nee(kg, ls.pdf, bsdf_pdf);
+    mis_weight = light_sample_mis_weight_nee(kg, ls.pdf, bsdf_pdf);
     bsdf_eval_mul(&bsdf_eval, light_shader_eval * ls.eval_fac / ls.pdf * mis_weight);
 
     /* Path termination for constant light shader. */
@@ -473,6 +475,7 @@ ccl_device
       ls.group,
       mnee_vertex_count,
       is_constant_light_shader);
+  light_sample_shadow_color_init(kg, shadow_state, ls.object, mis_weight);
 
   if (is_transmission) {
 #ifdef __VOLUME__

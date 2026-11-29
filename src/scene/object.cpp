@@ -111,6 +111,8 @@ NODE_DEFINE(Object)
 
   SOCKET_INT(dielectric_priority, "Dielectric Priority", -1);
 
+  SOCKET_COLOR(shadow_color, "Shadow Color", zero_float3());
+
   SOCKET_STRING(lightgroup, "Light Group", ustring());
   SOCKET_UINT(receiver_light_set, "Light Set Index", 0);
   SOCKET_UINT64(light_set_membership, "Light Set Membership", LIGHT_LINK_MASK_ALL);
@@ -779,6 +781,9 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
   kobject.visibility = ob->visibility_for_tracing();
   kobject.primitive_type = geom->primitive_type();
   kobject.dielectric_priority = ob->dielectric_priority;
+  kobject.shadow_color[0] = max(ob->shadow_color.x, 0.0f);
+  kobject.shadow_color[1] = max(ob->shadow_color.y, 0.0f);
+  kobject.shadow_color[2] = max(ob->shadow_color.z, 0.0f);
 
   /* Object shadow caustics flag */
   if (ob->is_caustics_caster) {

@@ -5,6 +5,7 @@
 
 #include "hydra/light.h"
 #include "hydra/instancer.h"
+#include "hydra/material.h"
 #ifdef WITH_HYDRA_MATERIALX
 #  include "hydra/materialx.h"
 #endif
@@ -136,15 +137,6 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
 );
 // clang-format on
 
-/* True the first time for a key, process-wide: warnings once, not on every sync of a light. */
-static bool FirstLightWarning(const std::string &key)
-{
-  static thread_mutex mutex;
-  static std::set<std::string> warned;
-  const std::lock_guard<thread_mutex> lock(mutex);
-  return warned.insert(key).second;
-}
-
 /* The inputs of Karma's gobo, gel, barndoor and blocker light filters with their schema defaults:
  * only authored inputs reach Hydra. The barndoor's sides and edges default to 0 (FilterFloat). */
 static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
@@ -264,9 +256,8 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
   const bool cylinder = lightType == HdPrimTypeTokens->cylinderLight;
   for (const SdfPath &path : LightFilterPaths(lightDs)) {
     const auto warn = [&](const std::string &message) {
-      if (FirstLightWarning(path.GetString() + "\n" + message)) {
-        TF_WARN("Light filter %s: %s", path.GetText(), message.c_str());
-      }
+      MaterialWarning("Light filter " + path.GetString() + ": " + message,
+                      path.GetString() + "\n" + message);
     };
     const HdSceneIndexPrim prim = GetPrim(sceneDelegate, path);
     if (prim.primType != HdPrimTypeTokens->lightFilter) {
@@ -405,19 +396,19 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
                 int(FilterFloat(filter, _tokens->contrast) != 0.0f) +
                 int(FilterFloat(filter, _tokens->brightness) != 0.0f) +
                 int(FilterFloat(filter, _tokens->saturation) != 1.0f) >
-            1 &&
-        FirstLightWarning(filter.path.GetString() + "\ngel"))
+            1)
     {
-      TF_WARN("Light filter %s: the order of the gel's gamma, contrast, saturation and brightness "
-              "is approximated",
-              filter.path.GetText());
+      MaterialWarning("Light filter " + filter.path.GetString() +
+                          ": the order of the gel's gamma, contrast, saturation and brightness "
+                          "is approximated",
+                      filter.path.GetString() + "\ngel");
     }
   }
-  if (!filters.empty() && !GetTypedValue<TfToken>(lightDs, HdTokens->lightFilterLink).IsEmpty() &&
-      FirstLightWarning(id.GetString() + "\nlightFilterLink"))
-  {
-    TF_WARN("Light %s: light filter linking is not supported, its filters apply to all objects",
-            id.GetText());
+  if (!filters.empty() && !GetTypedValue<TfToken>(lightDs, HdTokens->lightFilterLink).IsEmpty()) {
+    MaterialWarning("Light " + id.GetString() +
+                        ": light filter linking is not supported, its filters apply to all "
+                        "objects",
+                    id.GetString() + "\nlightFilterLink");
   }
   return filters;
 }
@@ -564,6 +555,13 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
   }
   _deferredSince = 0.0;
   *dirtyBits |= std::exchange(_deferredBits, HdDirtyBits(0));
+
+  /* Light filter, sky and value conversion warnings in the render stats, like a material's.
+   * These dirty bits read the filters and the sky again. */
+  if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyTransform)) {
+    static_cast<HdCyclesSession *>(renderParam)->ClearMaterialWarnings(id.GetString());
+  }
+  const MaterialWarningScope warningScope(static_cast<HdCyclesSession *>(renderParam), id);
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, id);
   const HdContainerDataSourceHandle &primDs = prim.dataSource;
@@ -1188,11 +1186,9 @@ static void BuildGoboNodes(ShaderGraph *graph,
   if (filename.find("<UDIM>") != std::string::npos ||
       filename.find("<UVTILE>") != std::string::npos || !path_exists(filename))
   {
-    if (FirstLightWarning(filter.path.GetString() + "\ngobo map")) {
-      TF_WARN("Light filter %s: gobo map %s not found (UDIM maps are not supported), no gobo",
-              filter.path.GetText(),
-              filename.c_str());
-    }
+    MaterialWarning("Light filter " + filter.path.GetString() + ": gobo map " + filename +
+                        " not found (UDIM maps are not supported), no gobo",
+                    filter.path.GetString() + "\ngobo map");
     return;
   }
   const LightProjection projection = BuildLightProjectionNodes(
@@ -1821,10 +1817,11 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
           SpliceColorMultiply(graph.get(), outputNode, value->output("Vector"));
           hasSpatialVarying = true;
         }
-        else if (FirstLightWarning(filter.path.GetString() + "\nlink " + name.GetString())) {
-          TF_WARN("Light filter %s: the %s connection could not be translated, it is ignored",
-                  filter.path.GetText(),
-                  name.GetText());
+        else {
+          MaterialWarning("Light filter " + filter.path.GetString() + ": the " +
+                              name.GetString() +
+                              " connection could not be translated, it is ignored",
+                          filter.path.GetString() + "\nlink " + name.GetString());
         }
       }
     }
@@ -1887,6 +1884,7 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldSource(_shader);
   static_cast<HdCyclesSession *>(renderParam)->atmospheres.erase(this);
   static_cast<HdCyclesSession *>(renderParam)->RemoveSun(GetId());
+  static_cast<HdCyclesSession *>(renderParam)->ClearMaterialWarnings(GetId().GetString());
   static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
   _instances.Finalize(static_cast<HdCyclesSession *>(renderParam), GetId());
 
@@ -1904,6 +1902,8 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
 void HdCyclesLight::SetSun(HdRenderParam *renderParam)
 {
   if (_light && _sky.atmosphere) {
+    /* Called from the sync of the sun (another light): warnings go under this light. */
+    const MaterialWarningScope warningScope(static_cast<HdCyclesSession *>(renderParam), GetId());
     /* Not the light container: its data sources may already hold unsynced edits. _sky and
      * _domeStrength hold all a sky reads, an empty container keeps the light filters. */
     PopulateShaderGraph(HdRetainedContainerDataSource::New(), renderParam);
@@ -1942,9 +1942,8 @@ void HdCyclesLight::ReadSky(const HdContainerDataSourceHandle &lightDs, HdRender
 
   const SdfPath &id = GetId();
   const auto warn = [&](const char *key, const std::string &message) {
-    if (FirstLightWarning(id.GetString() + "\nsky " + key)) {
-      TF_WARN("Karma sky %s: %s", id.GetText(), message.c_str());
-    }
+    MaterialWarning("Karma sky " + id.GetString() + ": " + message,
+                    id.GetString() + "\nsky " + key);
   };
   /* A color, or a grey float. */
   const auto color = [&](const TfToken &name, const GfVec3f &fallback) {

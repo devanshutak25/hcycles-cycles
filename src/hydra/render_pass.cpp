@@ -257,12 +257,16 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     // Update requested AOV bindings
     const HdRenderPassAovBindingVector &aovBindings = renderPassState->GetAovBindings();
     const bool bakeChanged = _renderParam->bakeChanged.exchange(false);
+    const bool denoiseAovsChanged = _renderParam->denoiseAovsChanged.exchange(false);
     if (_renderParam->GetAovBindings() != aovBindings ||
         // Need to resync passes when denoising is enabled or disabled to update the pass mode
+        // (also of the light groups, which DLSS and the denoiser upscale leave noisy)
         (settingsVersion != _lastSettingsVersion &&
-         scene->integrator->use_denoise_is_modified()) ||
-        // and for the bake input passes
-        bakeChanged)
+         (scene->integrator->use_denoise_is_modified() ||
+          scene->integrator->denoiser_type_is_modified() ||
+          scene->integrator->denoiser_upscale_factor_is_modified())) ||
+        // and for the bake input passes, and the light groups Karma's denoise filter names
+        bakeChanged || denoiseAovsChanged)
     {
       if (_renderParam->SyncAovBindings(aovBindings)) {
         // Every shader writes the primvar AOVs: rebuild the shaders, then export the primvars

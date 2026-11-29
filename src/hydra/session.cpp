@@ -23,6 +23,7 @@
 
 #include "hydra/dome_texture.h"
 #include "session/session.h"
+#include "util/log.h"
 #include "util/path.h"
 #include "util/string.h"
 #include "util/time.h"
@@ -250,6 +251,28 @@ PassType AovToPassType(const HdRenderPassAovBinding &aovBinding,
   const HdFormat format = aovBinding.renderBuffer ? aovBinding.renderBuffer->GetFormat() :
                                                     HdFormatInvalid;
   return HdGetComponentCount(format) == 1 ? PASS_AOV_VALUE : PASS_AOV_COLOR;
+}
+
+// Whether a render var asks to be denoised: its driver:parameters:aov:cycles:denoise setting, or
+// else Karma's denoise image filter names it (by render var or husk AOV name).
+bool AovWantsDenoise(const HdRenderPassAovBinding &aovBinding,
+                     const std::vector<string> &denoiseAovs)
+{
+  const auto it = aovBinding.aovSettings.find(TfToken("driver:parameters:aov:cycles:denoise"));
+  if (it != aovBinding.aovSettings.end()) {
+    return VtValue::Cast<bool>(it->second).GetWithDefault(false);
+  }
+  const string names[] = {aovBinding.aovName.GetString(),
+                          GetAovSetting(aovBinding, TfToken("driver:parameters:aov:husk:name")),
+                          GetAovSetting(aovBinding, TfToken("driver:parameters:aov:name"))};
+  for (const string &name : names) {
+    if (!name.empty() &&
+        std::find(denoiseAovs.begin(), denoiseAovs.end(), name) != denoiseAovs.end())
+    {
+      return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace
@@ -1393,8 +1416,23 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
   }
 
+  /* Render vars asking for a denoising Cycles does not do: warned once, in the render stats. */
+  static const std::string kAovWarnings = "AOV bindings";
+  ClearMaterialWarnings(kAovWarnings);
+  const auto aovWarning = [this](const string &message) {
+    if (AddMaterialWarning(kAovWarnings, message, message)) {
+      TF_WARN("%s", message.c_str());
+      /* husk hides TF warnings, the Cycles log reaches its output. */
+      LOG_WARNING << message;
+    }
+  };
+  const bool useDenoise = scene->integrator->get_use_denoise();
+  const bool lightgroupDenoise = useDenoise && Film::use_lightgroup_denoise(scene->integrator);
+  const std::vector<string> denoiseAovs = GetDenoiseAovs();
+
   std::unordered_map<int, const Pass *> passOfType;
-  /* Film gives each light group name one slot: AOVs of the same group read its first pass. */
+  /* Film gives each light group name one slot: AOVs of the same group read its first pass, a
+   * noisy and a denoised one. */
   std::unordered_map<string, const Pass *> passOfLightgroup;
   std::vector<std::pair<string, string>> primvarAovs;
   bool motionPassBound = false;
@@ -1456,6 +1494,20 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       lightgroup = LpeLightgroup(GetLpe(aovBinding));
     }
 
+    /* Per render var denoising: Cycles denoises the beauty (always) and the light groups. */
+    const bool denoise = useDenoise && AovWantsDenoise(aovBinding, denoiseAovs);
+    if (denoise && lightgroup.empty() && !Pass::get_info(type).support_denoise) {
+      aovWarning(string("AOV ") + aovBinding.aovName.GetText() +
+                 " is written noisy: Cycles denoises only the beauty and light groups");
+    }
+    else if (denoise && !lightgroup.empty() && !lightgroupDenoise) {
+      aovWarning(string("AOV ") + aovBinding.aovName.GetText() +
+                 " is written noisy: light groups are not denoised with DLSS or the denoiser "
+                 "upscale");
+    }
+    const bool denoiseLightgroup = denoise && !lightgroup.empty() && lightgroupDenoise;
+    const string lightgroupKey = denoiseLightgroup ? lightgroup + "\n(denoised)" : lightgroup;
+
     // The kernel writes one buffer per pass type, so AOVs of the same type (the beauty and a
     // "C.*[LO]" LPE, for example) read the first pass of that type. Shader AOVs and light groups
     // have a pass each.
@@ -1479,15 +1531,16 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
 
     if (!lightgroup.empty()) {
-      const auto existing = passOfLightgroup.find(lightgroup);
+      const auto existing = passOfLightgroup.find(lightgroupKey);
       if (existing != passOfLightgroup.end()) {
         _passNames[aovBinding.aovName] = existing->second->get_name().string();
         continue;
       }
     }
 
-    // Light group passes are not denoised (like in Blender)
-    const PassMode mode = lightgroup.empty() ? PassMode::DENOISED : PassMode::NOISY;
+    // Light group passes are not denoised (like in Blender), unless the render var asks for it
+    const PassMode mode = lightgroup.empty() || denoiseLightgroup ? PassMode::DENOISED :
+                                                                    PassMode::NOISY;
 
     Pass *pass = scene->create_node<Pass>();
     pass->set_type(type);
@@ -1518,7 +1571,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       passOfType[type] = pass;
     }
     else {
-      passOfLightgroup[lightgroup] = pass;
+      passOfLightgroup[lightgroupKey] = pass;
     }
   }
 

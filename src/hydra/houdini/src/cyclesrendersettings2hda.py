@@ -287,6 +287,7 @@ def add_var(name, source, source_type, data_type):
     prim.CreateAttribute("driver:parameters:aov:husk:format", Sdf.ValueTypeNames.String).Set(
         data_type)
     ordered_vars.AddTarget(var.GetPath())
+    return prim
 
 
 for parm, render_vars in PASSES:
@@ -348,10 +349,15 @@ if top.evalParm("lightgroups_auto"):
                                    UsdGeom.Tokens.constant).Set("Rest")
     groups.append("Rest")
 added = set()
+denoise_groups = top.evalParm("lightgroups_denoise")
 for name in groups:
     if name and name not in added:
         added.add(name)
-        add_var("Combined_" + name, "lightgroup:" + name, "raw", "color3f")
+        prim = add_var("Combined_" + name, "lightgroup:" + name, "raw", "color3f")
+        if denoise_groups:
+            # Denoised like the beauty when Denoise is on (per render var setting)
+            prim.CreateAttribute("driver:parameters:aov:cycles:denoise",
+                                 Sdf.ValueTypeNames.Bool).Set(True)
 
 # Blender's Bake Type: one more render var, the light ones by their Direct, Indirect and Color
 # influence (Blender's session.cpp bake passes; with Color, the light passes include the albedo)
@@ -522,6 +528,11 @@ def aov_parameters(passes_folder):
              "prim, dome lights in Environment, and every object without a Light Group in Rest "
              "(emissive objects), and render a Combined_<name> render var for each. Lights "
              "must be above this node."))
+    lightgroup.addParmTemplate(hou.ToggleParmTemplate(
+        "lightgroups_denoise", "Denoise Light Groups", default_value=False,
+        help="Denoise the light group render vars too when Denoise is on (OpenImageDenoise or "
+             "OptiX, with the beauty's albedo and normal). Their sum stays close to the "
+             "denoised beauty. Not with DLSS or the denoiser upscale."))
     groups = hou.FolderParmTemplate("lightgroups", "Light Groups",
                                     folder_type=hou.folderType.MultiparmBlock)
     groups.setHelp("A Combined_<name> render var per light group: the light of the lights, "

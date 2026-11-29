@@ -698,6 +698,25 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
    * the beauty alpha keeps the holdout shadows, read when the passes are created.
    * shortcut: its shadowcatcheralpha strength is taken as 1, scale the alpha if one needs less. */
   std::atomic<bool> holdoutShadowAlpha = false;
+  /* The AOVs Karma's denoise image filter names (its "aovs" list): SyncAovBindings denoises the
+   * light groups among them. Returns whether they changed. */
+  bool SetDenoiseAovs(std::vector<std::string> aovs)
+  {
+    const std::lock_guard<std::mutex> lock(_denoiseAovsMutex);
+    if (aovs == _denoiseAovs) {
+      return false;
+    }
+    _denoiseAovs = std::move(aovs);
+    denoiseAovsChanged = true;
+    return true;
+  }
+  std::vector<std::string> GetDenoiseAovs() const
+  {
+    const std::lock_guard<std::mutex> lock(_denoiseAovsMutex);
+    return _denoiseAovs;
+  }
+  /* Set when the denoise AOVs change: the render pass syncs the AOV bindings again. */
+  std::atomic<bool> denoiseAovsChanged = false;
 
   // Whether a requested re-sync has not reached the render yet
   bool IsResyncing() const
@@ -783,6 +802,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<bool> _motionBlurDisabled = false;
   int _motionSteps = 1;
   DicingSettings _dicing;
+  mutable std::mutex _denoiseAovsMutex;
+  std::vector<std::string> _denoiseAovs;
   mutable std::mutex _bakeMutex;
   BakeSettings _bake;
   std::vector<std::string> _bakeSourcePrims;

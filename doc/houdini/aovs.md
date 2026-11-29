@@ -159,8 +159,10 @@ The groups of all lights then add up to the beauty. Notes:
 - Lights with the same name under different parents share one group; a warning names them.
 - The warnings show on the node inside the LOP (`aovs`), not on the LOP itself.
 
-Light group images are not denoised. Lights and objects without a Light Group use their Karma LPE
-tag as their light group (see [Karma's AOVs](#karmas-aovs)).
+Light group images are written noisy unless **Denoise Light Groups** (toggle above the list) is
+on: with Denoise on, each light group image is then denoised like the beauty (see
+[Denoising and passes](#denoising-and-passes)). Lights and objects without a Light Group use their
+Karma LPE tag as their light group (see [Karma's AOVs](#karmas-aovs)).
 
 ### Split Render Product by Render Var
 
@@ -273,5 +275,23 @@ also with a dome light. Files rendered with `husk` keep the camera distance in s
 ## Denoising and passes
 
 With Denoise on, the beauty is denoised. The other passes are written as rendered; use the
-Denoising Data passes to denoise them in compositing if needed. Light group passes are always
-written noisy.
+Denoising Data passes to denoise them in compositing if needed.
+
+Light group render vars (`lightgroup:<name>` and Karma's per LPE tag beauty `C.*<L.'tag'>`) are
+denoised too when they ask for it, with the same denoiser (OpenImageDenoise or OptiX) and the
+beauty's albedo and normal guides:
+
+- **Cycles:** the **Denoise Light Groups** toggle of the Cycles Render Settings LOP, or a render
+  var setting `bool driver:parameters:aov:cycles:denoise = 1` on render vars you author. The
+  setting also turns denoising off for a render var (`= 0`) that the Karma list names.
+- **Karma:** the light group render vars named in the **Denoise AOVs** list of the Karma Render
+  Settings LOP (the `aovs` of its denoise image filter in `karma:global:imagefilter`), by render
+  var name or husk AOV name. With **Separate AOVs for Denoising**, the `<name>_denoise` copy is
+  denoised and the original stays noisy.
+
+Each light group is denoised on its own, so the denoised groups add up to the denoised beauty
+closely but not exactly. Two render vars of one light group, one denoised and one not, get one
+image each. Light groups stay noisy with DLSS or the denoiser upscale. Render vars that ask for
+denoising but are neither the beauty nor a light group (the diffuse pass, a shader AOV, ...) are
+written noisy, with a warning in the husk output and the render stats (`cyclesWarnings`). The
+beauty is always denoised with Denoise on, also when the Karma list leaves it out.

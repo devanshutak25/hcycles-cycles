@@ -45,6 +45,8 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
   if (pass == nullptr) {
     return false;
   }
+  /* hdCycles: the noisy fallback below is read with the albedo setting of the requested pass. */
+  const bool include_albedo = pass->include_albedo;
 
   const bool has_denoised_result = path_trace_.has_denoised_result() ||
                                    is_volume_guiding_pass(pass->type);
@@ -68,6 +70,7 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
   const int num_samples = path_trace_.get_num_render_tile_samples();
 
   PassAccessor::PassAccessInfo pass_access_info(*pass);
+  pass_access_info.include_albedo = include_albedo;
   pass_access_info.use_approximate_shadow_catcher = buffer_params.use_approximate_shadow_catcher;
   pass_access_info.use_approximate_shadow_catcher_background =
       pass_access_info.use_approximate_shadow_catcher && !buffer_params.use_transparent_background;

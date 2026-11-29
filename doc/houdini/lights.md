@@ -80,7 +80,7 @@ The delegate converts the USD light attributes so that lights match Karma, both 
   multipliers (other values are 1, with a warning) and only 1 for those of their light
   filters.
 
-Not read: shadow distance and falloff, IES angle scale and normalization, and most
+Not read: shadow falloff, IES angle scale and normalization, and most
 Karma-specific light attributes (see [Karma light settings](#karma-light-settings)). Use the
 Cycles ray visibility settings below for per-ray-type control.
 
@@ -110,8 +110,25 @@ lights included:
   the rays that shadow linking sends to a light a bounce ray hit through an excluded blocker are
   not affected.
 - A scene without a non-black shadow color renders exactly as before (the kernel feature is off).
-- **Distance**, **Falloff** and **Falloff Gamma** (`shadow:distance`, `shadow:falloff`,
-  `shadow:falloffGamma`) are not supported: shadows are not limited, with a warning in the
+- **Distance** (`shadow:distance`, -1 by default: no limit) limits the shadows of the light, like
+  in Karma: only blockers within that distance of the shaded point cast shadows, measured in
+  world units along the shadow ray (0 is no shadow at all). It works for point, sphere, spot,
+  rect, disk and distant lights and the dome light (with several dome lights, the first visible
+  one's distance applies to the world). Geometry and cylinder lights are emissive meshes in
+  Cycles and do not support it: their shadows are not limited, with a warning in the render
+  stats.
+- Like the shadow color, the distance applies to light sampling (next event estimation). A
+  bounce ray that would have reached the light is still stopped by a blocker beyond the
+  distance, so a light sample blocked only beyond the distance contributes the full light
+  (without its multiple importance weight): the image converges to the unshadowed light there,
+  at the cost of a second shadow ray for those samples only. Only opaque blockers count for this:
+  a transparent blocker beyond the distance still dims the bounce ray part of the light a little.
+  Volumes are not limited (a volume between the distance and the light still attenuates it).
+  Caustics from Shadow Caustics (MNEE), ambient occlusion and shadow linking's rays to a light a
+  bounce ray hit are not limited. With a shadow color, blockers within the distance are tinted.
+- A scene without a shadow distance renders exactly as before (the kernel feature is off).
+- **Falloff** and **Falloff Gamma** (`shadow:falloff`, `shadow:falloffGamma`) are not supported
+  (Karma does not list them either): shadows do not fade with distance, with a warning in the
   render stats.
 
 ## Cycles light settings

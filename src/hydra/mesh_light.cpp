@@ -373,10 +373,16 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
   }
 
   const bool isLight = lightDs != nullptr;
+  /* Shadow Color in the kernel, for the light shader or the material's emission, whichever the
+   * mesh emits. An emissive mesh has no Cast Shadow: Shadow Enable off is white. */
+  const float3 shadowColor = isLight ? LightShadowColor(lightDs, id, true) : zero_float3();
   /* Karma's CL, not CO: the camera sees a light (the material's emission too). */
   for (Object *instance : instances) {
-    if (instance->get_is_geometry_light() != isLight) {
+    if (instance->get_is_geometry_light() != isLight ||
+        !isequal(instance->get_shadow_color(), shadowColor))
+    {
       instance->set_is_geometry_light(isLight);
+      instance->set_shadow_color(shadowColor);
       instance->tag_update(scene);
     }
   }

@@ -757,10 +757,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     _object->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     /* UpdateScene() gives the world the light group of the first dome light. */
 
-    /* Shadow Enable, also when no longer authored. Shadow Color in the kernel on the light's
-     * object (the world's for a dome), instances copy it. */
-    _light->set_cast_shadow(GetTypedValue<bool>(lightDs, HdLightTokens->shadowEnable, true));
-    _object->set_shadow_color(LightShadowColor(lightDs, id, false));
+    /* Shadow Enable and Color in the kernel on the light's object (the world's for a dome),
+     * instances copy it. Not Cast Shadow for Shadow Enable: with MIS it loses the light that
+     * bounce rays would have brought through the blockers. */
+    _object->set_shadow_color(LightShadowColor(lightDs, id));
     if (_lightType == HdPrimTypeTokens->domeLight && _object->shadow_color_is_modified()) {
       /* A shadow-colored world samples also with Multiple Importance off, UpdateScene(). */
       static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;

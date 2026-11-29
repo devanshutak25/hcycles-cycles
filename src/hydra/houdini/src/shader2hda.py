@@ -18,7 +18,6 @@ the Cycles socket defaults are written to --defaults-out, for the render delegat
 import json
 import math
 import os
-import re
 import sys
 import traceback
 import argparse
@@ -28,20 +27,14 @@ import shaderhda
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import blender_layout  # noqa: E402
+import node_help  # noqa: E402
 
 
 def log(message, severity=hou.severityType.Message):
     print("[shader2hda] " + message)
 
 
-def sanitize_parm_name(name):
-    name = name.strip()
-    name = re.sub(r"[^0-9a-zA-Z_]", "_", name)
-    if re.match(r"^[0-9]", name):
-        name = "_" + name
-    if not name:
-        name = "param"
-    return name
+sanitize_parm_name = blender_layout.sanitize_parm_name
 
 
 VOP_TYPE_MAP = {
@@ -218,18 +211,7 @@ def node_params(node_data, layouts, problems):
                    "menu": list((s.get("enum_values") or {}).items()) or None,
                    "range": None, "panel": None, "hidden": False, "hidewhen": [], "help": ""}
                   for s in node_data["inputs"]]
-    used = set()
-    for param in params:
-        name = param.get("name") or param["socket"]["name"]
-        base = name
-        i = 1
-        while name in used:
-            name = base + "_" + str(i)
-            i += 1
-        used.add(name)
-        param["parm"] = name
-        # Houdini parameter names cannot contain dots (tex_mapping.scale).
-        param["parm_ui"] = sanitize_parm_name(name)
+    blender_layout.name_params(params)
     return label, panels, params
 
 
@@ -449,6 +431,7 @@ def create_hda(node_data, install_dir, layouts, problems):
                            SYNC_NODE_VERSION % {"ramps": ramps, "angles": angles, "extra": extra})
         hda_def.setExtraFileOption("SyncNodeVersion/IsPython", True)
         hda_def.setExtraFileOption("SyncNodeVersion/IsScript", True)
+    node_help.add_help(hda_def, lambda: node_help.shader_wiki(node_data, label, params), log)
     hda_def.save(hda_path)
 
     log("Created: " + hda_path)

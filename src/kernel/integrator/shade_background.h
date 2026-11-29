@@ -246,7 +246,8 @@ ccl_device_inline ShaderEvalResult integrate_sun_lights(
                                 mis_weight,
                                 render_buffer,
                                 object_lightgroup(kg, klight->object_id),
-                                true);
+                                true,
+                                klight);
   }
 
   return SHADER_EVAL_OK;

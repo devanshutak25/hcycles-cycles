@@ -432,6 +432,9 @@ class LightTree {
     return emitters_.data();
   }
 
+  /* Check whether the light tree can use this triangle as light-emissive. */
+  static bool triangle_usable_as_light(Mesh *mesh, const int prim_id);
+
  private:
   /* Thread. */
   TaskPool task_pool;
@@ -453,9 +456,6 @@ class LightTree {
                     LightTreeMeasure &measure,
                     LightTreeLightLink &light_link,
                     int &split_dim);
-
-  /* Check whether the light tree can use this triangle as light-emissive. */
-  bool triangle_usable_as_light(Mesh *mesh, const int prim_id);
 
   /* Add all the emissive triangles of a mesh to the light tree. */
   void add_mesh(Scene *scene, Mesh *mesh, const int object_id);

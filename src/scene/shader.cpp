@@ -660,7 +660,11 @@ void ShaderManager::tag_lights_for_compiled_shaders(Scene *scene)
     if ((emissive && (shader->is_modified() || displacement_modified)) ||
         (shader == background_shader && shader->is_modified()))
     {
-      scene->light_manager->tag_update(scene, LightManager::SHADER_COMPILED);
+      /* Displacement moves emissive triangles: the light tree is built again, not refit. */
+      scene->light_manager->tag_update(scene,
+                                       displacement_modified ?
+                                           LightManager::EMISSIVE_MESH_MODIFIED :
+                                           LightManager::SHADER_COMPILED);
       return;
     }
   }

@@ -218,7 +218,10 @@ class LightManager {
   void remove_ies(const int slot);
 
   void device_update(Device *device, DeviceScene *dscene, Scene *scene, Progress &progress);
-  void device_free(Device *device, DeviceScene *dscene, const bool free_background = true);
+  void device_free(Device *device,
+                   DeviceScene *dscene,
+                   const bool free_background = true,
+                   const bool free_light_tree = true);
 
   void tag_update(Scene *scene, const uint32_t flag);
 
@@ -242,6 +245,10 @@ class LightManager {
                                   Scene *scene,
                                   Progress &progress);
   void device_update_tree(Device *device, DeviceScene *dscene, Scene *scene, Progress &progress);
+  /* Update only the energies of the light tree of the last build, when nothing else changed. */
+  const char *light_tree_refit_blocker(Scene *scene) const;
+  bool device_update_tree_refit(DeviceScene *dscene, Scene *scene);
+  void device_free_light_tree(DeviceScene *dscene);
   void device_update_background(Device *device,
                                 DeviceScene *dscene,
                                 Scene *scene,

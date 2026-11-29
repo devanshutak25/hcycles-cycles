@@ -24,6 +24,7 @@ class Object;
 class Progress;
 class Scene;
 class Shader;
+struct LightTreeState;
 
 class Light : public Geometry {
  public:
@@ -209,6 +210,7 @@ class LightManager {
   bool need_update_background;
 
   LightManager();
+  ~LightManager();
 
   /* IES texture management */
   int add_ies(const string &content, const bool log_parsing_error);
@@ -259,6 +261,9 @@ class LightManager {
   int last_background_resolution;
 
   uint32_t update_flags;
+
+  /* State kept between light tree builds. */
+  unique_ptr<LightTreeState> light_tree_state;
 };
 
 CCL_NAMESPACE_END

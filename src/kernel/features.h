@@ -94,6 +94,9 @@ CCL_NAMESPACE_BEGIN
 /* Lights with a shadow color other than black. */
 #define KERNEL_FEATURE_SHADOW_COLOR (1ULL << 35ULL)
 
+/* Lights with a shadow distance, only blockers within it cast shadows. */
+#define KERNEL_FEATURE_SHADOW_DISTANCE (1ULL << 36ULL)
+
 /* Shader node feature mask, to specialize shader evaluation for kernels. */
 
 #define KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT \

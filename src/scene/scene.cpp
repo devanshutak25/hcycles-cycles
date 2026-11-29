@@ -612,6 +612,9 @@ void Scene::update_kernel_features()
       {
         kernel_features |= KERNEL_FEATURE_LIGHT_MULTIPLIERS;
       }
+      if (light->get_shadow_distance() < FLT_MAX) {
+        kernel_features |= KERNEL_FEATURE_SHADOW_DISTANCE;
+      }
     }
     if (object->get_dielectric_priority() > 0) {
       kernel_features |= KERNEL_FEATURE_DIELECTRIC_PRIORITY;
@@ -732,6 +735,8 @@ static void log_kernel_features(const uint64_t features)
   LOG_INFO << "Use Light Multipliers "
            << string_from_bool(features & KERNEL_FEATURE_LIGHT_MULTIPLIERS);
   LOG_INFO << "Use Shadow Color " << string_from_bool(features & KERNEL_FEATURE_SHADOW_COLOR);
+  LOG_INFO << "Use Shadow Distance "
+           << string_from_bool(features & KERNEL_FEATURE_SHADOW_DISTANCE);
 }
 
 bool Scene::load_kernels(Progress &progress)

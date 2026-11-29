@@ -379,6 +379,29 @@ ccl_device_inline void light_sample_shadow_color_init(KernelGlobals kg,
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, shadow_color_throughput) = weight * throughput;
 }
 
+/* Shadow distance of the lamp or world of a next event estimation shadow path: only blockers
+ * this close to the shaded point cast shadows, the shadow ray ends there
+ * (integrator_intersect_shadow). Bounce rays still hit the blockers beyond it instead of the
+ * light, so a light sample blocked only beyond the distance gives the light without its MIS
+ * weight: the state keeps one over it. Not for emissive meshes and MNEE (no MIS weight). */
+ccl_device_inline void light_sample_shadow_distance_init(KernelGlobals kg,
+                                                         IntegratorShadowState shadow_state,
+                                                         const ccl_private LightSample *ls,
+                                                         const float mis_weight)
+{
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_DISTANCE) ||
+      ls->type == LIGHT_TRIANGLE || mis_weight <= 0.0f)
+  {
+    return;
+  }
+  const float distance = kernel_data_fetch(lights, ls->prim).shadow_distance;
+  if (distance == FLT_MAX) {
+    return;
+  }
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, shadow_distance) = distance;
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, shadow_distance_weight) = 1.0f / mis_weight;
+}
+
 /* Next event estimation sampling.
  *
  * Sample a position on a light in the scene, from a position on a surface or

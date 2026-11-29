@@ -1641,7 +1641,10 @@ struct KernelLight {
   /* Multipliers of the light's diffuse and glossy reflection, 1 is unchanged. */
   float diffuse_fac;
   float glossy_fac;
-  int pad[3];
+  /* Only blockers this close to the shaded point cast shadows, FLT_MAX for all
+   * (light_sample_shadow_distance_init). */
+  float shadow_distance;
+  int pad[2];
   union {
     KernelSpotLight spot;
     KernelAreaLight area;

@@ -14,6 +14,7 @@ For a Blender-like world with nodes you edit, use the **Cycles World** LOP; for 
 physical sun and sky, the **Cycles Sun & Sky** LOP (both below). Karma's **Physical Sky** LOP also
 renders, approximately: its Dome Light mode as Cycles' Hosek-Wilkie sky, its Atmospheric mode as the
 multiple scattering sky lit by its sun (no haze on objects, no ground sphere); unsupported inputs warn.
+See [Karma Physical Sky](#karma-physical-sky).
 
 ## Using a material as the world
 
@@ -164,6 +165,27 @@ Blender's Sun Position add-on.
 **Brightness:** a physical sky with the sun is bright. The sun disc has very high values: where
 the camera sees it, a 16-bit (half float) image overflows to infinity. Lower Strength or the film exposure, or turn
 off the Camera visibility of the dome light (its Cycles tab) and use a separate backdrop.
+
+## Karma Physical Sky
+
+The Physical Sky LOP writes a sun (a Distant Light) and either a sky dome (Dome Light mode) or an
+atmosphere (Atmospheric mode). Both render as a dome light:
+
+- **Dome Light mode:** Cycles' Hosek-Wilkie sky with the LOP's Solar Altitude, Azimuth, Turbidity
+  (1 to 10 in Cycles, clamped with a warning) and Horizon Blur. Below the horizon the ground is
+  always the sky's **Ground Color** (`inputs:ground_color`), like Karma: the LOP computes the
+  ground and writes it there, and Karma ignores `computegroundcolor`, so Cycles does too.
+- **Atmospheric mode:** Cycles' Multiple Scattering sky, from the Rayleigh, Mie and extra
+  (ozone) coefficients. It is lit by the **brightest visible Distant Light** of the scene, through
+  its irradiance (intensity, exposure and color, after Normalize), in that light's direction. With
+  no visible distant light the atmosphere is dark, as in Karma, whether the sun is hidden or
+  deleted. Another distant light that is brighter than the sun becomes the atmosphere's sun.
+
+Not supported: color temperature and portals on the sky, scale heights other than 8000 / 1200 m,
+an ozone layer other than 25 / 30 km, Mie Phase other than 0.8, tinted coefficients (these warn);
+haze on objects, the ground sphere, observer altitude, the sun's color through the atmosphere (the
+sun stays as authored) and the quality settings (lutdim, step sizes) are ignored. The Location,
+Date and Time mode is read only through the solar angles the LOP writes (*untested*).
 
 ## World volumes
 

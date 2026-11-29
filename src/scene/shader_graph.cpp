@@ -221,6 +221,7 @@ ShaderGraph::ShaderGraph()
 {
   finalized = false;
   simplified = false;
+  interior_medium_connected = false;
   num_node_ids = 0;
   create_node<OutputNode>();
 }

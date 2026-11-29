@@ -611,6 +611,8 @@ class OpenPBRBsdfNode : public BsdfBaseNode {
   bool has_dispersion() override;
   void simplify_settings(Scene *scene) override;
   void expand(ShaderGraph *graph) override;
+  bool has_bump() override;
+  bool has_bssrdf_bump() override;
 
  protected:
   /* Checks whether the given weight input is potentially non-zero. */

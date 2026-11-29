@@ -2800,7 +2800,7 @@ void OpenPBRBsdfNode::attributes(Shader *shader, AttributeRequestSet *attributes
 {
   if (shader->has_surface_link()) {
 
-    if (!input("Geometry Tangent")->link || !input("Geometry Coat Normal")->link) {
+    if (!input("Geometry Tangent")->link || !input("Geometry Coat Tangent")->link) {
       attributes->add(ATTR_STD_GENERATED);
     }
   }
@@ -2936,6 +2936,19 @@ bool OpenPBRBsdfNode::has_dispersion()
          is_possibly_nonzero("Transmission Weight");
 }
 
+bool OpenPBRBsdfNode::has_bump()
+{
+  /* Detect if anything is plugged into the normal input besides the default */
+  ShaderInput *normal_in = input("Geometry Normal");
+  return (normal_in && normal_in->link &&
+          normal_in->link->parent->special_type != SHADER_SPECIAL_TYPE_GEOMETRY);
+}
+
+bool OpenPBRBsdfNode::has_bssrdf_bump()
+{
+  return has_surface_bssrdf() && has_bump();
+}
+
 bool OpenPBRBsdfNode::is_possibly_nonzero(const char *name)
 {
   ShaderInput *shader_input = input(name);
@@ -3032,12 +3045,13 @@ void OpenPBRBsdfNode::simplify_settings(Scene * /* scene */)
  * When the sockets are linked, we create math nodes that give the equivalent conversion. */
 void OpenPBRBsdfNode::expand(ShaderGraph *graph)
 {
-  if (!has_volume()) {
+  if (!has_volume() || output("BSDF")->links.empty()) {
     return;
   }
 
   /* Create a volume node for non-zero transmission depth. */
   VolumeCoefficientsNode *volume = graph->create_node<VolumeCoefficientsNode>();
+  graph->relink(input("Transmission Scatter Anisotropy"), volume->input("Anisotropy"));
 
   ShaderInput *scatter_in = input("Transmission Scatter");
   ShaderInput *depth_in = input("Transmission Depth");
@@ -3197,7 +3211,10 @@ void OpenPBRBsdfNode::expand(ShaderGraph *graph)
   }
 
   /* Connect newly created volume node to the Material Output. */
-  if (volume_in->link) {
+  if (graph->interior_medium_connected) {
+    /* Already connected by another OpenPBR node. */
+  }
+  else if (volume_in->link) {
     AddClosureNode *add = graph->create_node<AddClosureNode>();
     graph->relink(volume_in, add->input("Closure1"));
     graph->connect(volume_out, add->input("Closure2"));
@@ -3206,6 +3223,8 @@ void OpenPBRBsdfNode::expand(ShaderGraph *graph)
   else {
     graph->connect(volume_out, volume_in);
   }
+
+  graph->interior_medium_connected = true;
 
   /* Clear transmission color. */
   set_transmission_color(one_float3());

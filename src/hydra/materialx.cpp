@@ -3301,18 +3301,15 @@ class Translator {
       LinkGeom(input("normal"), In(bsdf, "Normal"));
       return WithThroughput(Of(Out(bsdf, "BSDF"), Kind::Closure), Const(0.0f));
     }
-    if (category == "dielectric_bsdf" || category == "conductor_bsdf" ||
-        category == "generalized_schlick_bsdf")
-    {
-      const Val retroreflective = input("retroreflective");
-      if (!retroreflective.isConstant() || retroreflective.c.x != 0.0f) {
-        Warn(category + " retroreflective is not supported: ignored");
-      }
-    }
     /* Thin film, in nanometers in MaterialX and Cycles. */
     const auto linkThinFilm = [&](ShaderNode *bsdf) {
       Link(input("thinfilm_thickness"), In(bsdf, "Thin Film Thickness"));
       Link(input("thinfilm_ior"), In(bsdf, "Thin Film IOR"));
+    };
+    /* MaterialX 1.39 bool on the reflection lobe; Cycles' probability 1 always retroreflects.
+     * The refraction never retroreflects, in both. */
+    const auto linkRetroreflective = [&](ShaderNode *bsdf) {
+      Link(input("retroreflective"), In(bsdf, "Retroreflectivity"));
     };
     const auto warnThinFilmT = [&](const std::string &mode) {
       if (!IsZero(input("thinfilm_thickness"))) {
@@ -3350,6 +3347,7 @@ class Translator {
         LinkGeom(input("normal"), In(bsdf, "Normal"));
         LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         linkThinFilm(bsdf);
+        linkRetroreflective(bsdf);
         return layered(Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight")));
       }
       if (mode == "T") {
@@ -3373,6 +3371,7 @@ class Translator {
         LinkGeom(input("normal"), In(bsdf, "Normal"));
         LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         linkThinFilm(bsdf);
+        linkRetroreflective(bsdf);
         return layered(Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight")));
       }
       const Val ior = input("ior");
@@ -3382,6 +3381,7 @@ class Translator {
       Link(RefractionRoughness(ior, input("roughness")), In(bsdf, "Roughness"));
       LinkGeom(input("normal"), In(bsdf, "Normal"));
       linkThinFilm(bsdf);
+      linkRetroreflective(bsdf);
       return layered(Of(Out(bsdf, "BSDF"), Kind::Closure));
     }
     if (category == "conductor_bsdf" || category == "generalized_schlick_bsdf") {
@@ -3422,6 +3422,7 @@ class Translator {
         LinkGeom(input("normal"), In(bsdf, "Normal"));
         LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         linkThinFilm(bsdf);
+        linkRetroreflective(bsdf);
         reflection = Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
       }
       if (mode != "T" && mode != "RT") {

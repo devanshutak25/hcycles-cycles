@@ -703,33 +703,37 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
         visibility &= ~ray;
       }
     }
-    /* USD's diffuse and specular multipliers, times those of the light filters. 0 turns off the
-     * diffuse or glossy rays (as before; the light is still selected by the light tree, which
-     * does not cull by visibility), other values scale the light's diffuse or glossy reflection
-     * in the kernel. The world has no multipliers. */
+    /* USD's diffuse and specular multipliers, times those of the light filters. Any value, 0
+     * included, scales the light's diffuse or glossy reflection in the kernel, so each lobe of a
+     * mixed material converges to its own factor. Only when both are 0 the light turns off its
+     * diffuse and glossy rays instead (exact without a scaled lobe left, no kernel feature). The
+     * world has no multipliers: 0 turns off its rays, other values are 1. */
     float diffuse = max(GetTypedValue<float>(lightDs, HdLightTokens->diffuse, 1.0f), 0.0f);
     float specular = max(GetTypedValue<float>(lightDs, HdLightTokens->specular, 1.0f), 0.0f);
     for (const HdCyclesLightFilter &filter : _filters) {
       diffuse *= max(FilterFloat(filter, _tokens->diffuse), 0.0f);
       specular *= max(FilterFloat(filter, _tokens->specular), 0.0f);
     }
-    if (diffuse == 0.0f) {
-      visibility &= ~PATH_RAY_VISIBILITY_DIFFUSE;
+    const bool dome = _lightType == HdPrimTypeTokens->domeLight;
+    if (dome &&
+        ((diffuse != 0.0f && diffuse != 1.0f) || (specular != 0.0f && specular != 1.0f)))
+    {
+      MaterialWarning("Light " + id.GetString() +
+                          ": diffuse and specular multipliers other than 0 or 1 are not "
+                          "supported on a dome light: they are 1",
+                      id.GetString() + "\nmultiplier");
     }
-    if (specular == 0.0f) {
-      visibility &= ~PATH_RAY_VISIBILITY_GLOSSY;
-    }
-    if (_lightType == HdPrimTypeTokens->domeLight) {
-      if ((diffuse != 0.0f && diffuse != 1.0f) || (specular != 0.0f && specular != 1.0f)) {
-        MaterialWarning("Light " + id.GetString() +
-                            ": diffuse and specular multipliers other than 0 or 1 are not "
-                            "supported on a dome light: they are 1",
-                        id.GetString() + "\nmultiplier");
+    if (dome || (diffuse == 0.0f && specular == 0.0f)) {
+      if (diffuse == 0.0f) {
+        visibility &= ~PATH_RAY_VISIBILITY_DIFFUSE;
+      }
+      if (specular == 0.0f) {
+        visibility &= ~PATH_RAY_VISIBILITY_GLOSSY;
       }
       diffuse = specular = 1.0f;
     }
-    _light->set_diffuse_factor(diffuse == 0.0f ? 1.0f : diffuse);
-    _light->set_specular_factor(specular == 0.0f ? 1.0f : specular);
+    _light->set_diffuse_factor(diffuse);
+    _light->set_specular_factor(specular);
     _object->set_visibility(visibility);
     if (_lightType == HdPrimTypeTokens->domeLight && _object->visibility_is_modified()) {
       /* The world takes the dome's ray visibility in UpdateScene(). */

@@ -10,7 +10,6 @@
 #include "scene/shader_nodes.h"
 #include "util/colorspace.h"
 #include "util/ies.h"
-#include "util/log.h"
 #include "util/path.h"
 
 #include <pxr/base/gf/vec3f.h>
@@ -293,7 +292,6 @@ class Translator {
                       int>,
            Val>
       _curvature;
-  std::set<std::string> _warned;
   /* Outputs of `surface` nodes without a BSDF or EDF (only their opacity, if any). */
   std::set<const ShaderOutput *> _emptySurfaces;
   /* Interior volume closure of the surface, see interiorVolume. */
@@ -301,11 +299,7 @@ class Translator {
 
   void Warn(const std::string &message)
   {
-    if (_warned.insert(message).second) {
-      TF_WARN("MaterialX material %s: %s", _materialId.GetText(), message.c_str());
-      /* husk hides TF warnings, the Cycles log reaches its output. */
-      LOG_WARNING << "MaterialX material " << _materialId.GetString() << ": " << message;
-    }
+    MaterialWarning("MaterialX material " + _materialId.GetString() + ": " + message);
   }
 
   /* Cycles graph helpers. */
@@ -5147,9 +5141,9 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
   if (interior.out) {
     ShaderInput *volume = graph->output()->input("Volume");
     if (volume->link) {
-      TF_WARN("MaterialX material %s: the volume terminal replaces the interior volume of the "
-              "surface (transmission_depth, attenuation)",
-              materialId.GetText());
+      MaterialWarning("MaterialX material " + materialId.GetString() +
+                      ": the volume terminal replaces the interior volume of the surface "
+                      "(transmission_depth, attenuation)");
     }
     else {
       graph->connect(interior.out, volume);

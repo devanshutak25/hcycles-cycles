@@ -19,11 +19,12 @@
                                     "cycles:bvh_time_steps",
                                     "cycles:use_curves_bvh" ],
         "husk.default_output" : "cycles.exr",
-        "viewstats" : [ "Samples", "Remaining", "Device" ],
+        "viewstats" : [ "Samples", "Remaining", "Device", "Warnings" ],
         "statsdatapaths" : {
             "Samples"   : "cyclesSamples",
             "Remaining" : "cyclesRemaining",
-            "Device"    : "cyclesDevice"
+            "Device"    : "cyclesDevice",
+            "Warnings"  : "cyclesWarnings"
         }
     }
 }

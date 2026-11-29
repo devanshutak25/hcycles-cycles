@@ -198,14 +198,17 @@ These are the open limits of the current version that affect users.
   second.
 - With a dome light, the viewport image takes a slower path and the low resolution start of each
   change is not shown; transparent pixels show Houdini's environment map display.
-- DLSS has no upscaling modes, and needs an RTX GPU with driver 620 or newer. The shareable build
-  does not include DLSS.
+- DLSS needs an RTX GPU with driver 620 or newer and a build made with the DLSS SDK (the
+  shareable zip is currently built without it). Viewport Upscale Mode is *untested*; with it,
+  AOVs other than the color are scaled up from the lower resolution (nearest pixel).
+- Houdini 22 draws no viewport overlays (light guides, selection wireframes) over any Hydra
+  delegate's image, Cycles included.
 - Camera LOPs saved with earlier builds author `cycles:camera:*` attributes: changes to them need
   a render restart. Cameras from this build author `primvars:cycles:camera:*` and update live.
 
 **Other**
 
-- Path guiding is not enabled; its settings do nothing.
+- Path guiding works on the CPU only (like in Blender); GPU renders ignore it.
 - AMD (HIP) and Intel (oneAPI) GPUs are not supported.
 - The Huang hair model gives a slightly different noise pattern on the CPU and the GPU for the same
   seed (the average is the same).

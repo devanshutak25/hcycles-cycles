@@ -751,6 +751,8 @@ void GeometryManager::device_update_attributes(Device *device,
   /* Object attributes are not recorded as spans, one per instance would cost far more than the
    * table itself. They follow all geometry spans and are freshly created (modified) every update,
    * so they are always written; only a table resize, which drops the host buffer, matters. */
+  /* table_resized and attributes_need_realloc list the AttrKernelDataType tables by hand. */
+  static_assert(int(AttrKernelDataType::NUM) == 8, "Update the per-table flag arrays");
   const bool table_resized[int(AttrKernelDataType::NUM) + 3] = {
       builder.attr_float.resized(),
       builder.attr_float2.resized(),

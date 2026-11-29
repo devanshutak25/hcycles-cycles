@@ -379,7 +379,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const int64_t us = int64_t((time_dt() - heldStart) * 1e6);
     ++hold.syncs;
     hold.heldUs += us;
-    /* Unsynchronized maximum, like the lock waits. */
+    /* Serialized by the scene lock, still held here. Stage time of deferred syncs and of Stage
+     * calls that staged nothing is not counted. */
     if (us > hold.heldMaxUs) {
       hold.heldMaxUs = us;
     }

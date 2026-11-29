@@ -24,7 +24,7 @@
             "Samples"   : "cyclesSamples",
             "Remaining" : "cyclesRemaining",
             "Device"    : "cyclesDevice",
-            "Warnings"  : "cyclesWarnings"
+            "Warnings"  : "cyclesWarningCount"
         }
     }
 }

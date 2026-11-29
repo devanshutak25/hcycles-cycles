@@ -67,14 +67,16 @@ The delegate converts the USD light attributes so that lights match Karma, both 
 - **Visibility:** an invisible light (USD visibility `invisible`) is switched off.
 
 - **Diffuse and specular multipliers:** `diffuse` and `specular` (times those of the light
-  filters) scale the light's diffuse and glossy reflection. 0 turns the contribution off (like
-  the ray visibility settings below), and so does a negative value (it is clamped to 0).
-  Refraction and volumes are not scaled. Light sampling and bounces both scale each lobe of the
-  material, so mixed diffuse and glossy materials converge to the scaled sum (the `mix` case
-  of `lightmult_s41` checks it). Diffuse includes translucency, sheen and subsurface scattering;
+  filters) scale the light's diffuse and glossy reflection. 0 turns the contribution off, and so
+  does a negative value (it is clamped to 0). When both are 0 the light turns off its diffuse
+  and glossy rays instead, like the ray visibility settings below. Refraction and volumes are not
+  scaled, and neither are caustics through a refractive caster (MNEE or not), whose last event
+  before the light is the refraction. Light sampling and bounces both scale each lobe of the
+  material, so mixed diffuse and glossy materials converge to the scaled sum, also in the direct
+  diffuse and glossy passes. Diffuse includes translucency, sheen and subsurface scattering;
   glossy includes coat, velvet, the reflection side of glass and all of the Chiang and Huang
   hair lobes. Dome lights only take 0 or 1. Cylinder lights only take 0 or 1 for their own
-  multipliers (other values are 1, without a warning) and only 1 for those of their light
+  multipliers (other values are 1, with a warning) and only 1 for those of their light
   filters.
 
 Not read: shadow color, IES angle scale and normalization, and most Karma-specific light

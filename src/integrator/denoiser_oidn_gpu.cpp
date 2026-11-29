@@ -297,6 +297,11 @@ bool OIDNDenoiserGPU::denoise_run(const DenoiseContext &context, const DenoisePa
   const int64_t pixel_stride_in_bytes = context.guiding_params.pass_stride * sizeof(float);
   const int64_t row_stride_in_bytes = context.guiding_params.stride * pixel_stride_in_bytes;
 
+  /* The prefilters write in place, so run them once per buffer and reuse the result for every
+   * pass (light groups add one run each). */
+  const bool prefilter_guides = params_.prefilter == DENOISER_PREFILTER_ACCURATE &&
+                                !context.guides_prefiltered;
+
   if (base_.use_pass_albedo_) {
     set_filter_pass(base_.oidn_filter_,
                     "albedo",
@@ -308,7 +313,7 @@ bool OIDNDenoiserGPU::denoise_run(const DenoiseContext &context, const DenoisePa
                     pixel_stride_in_bytes,
                     row_stride_in_bytes);
 
-    if (params_.prefilter == DENOISER_PREFILTER_ACCURATE) {
+    if (prefilter_guides) {
       set_filter_pass(base_.albedo_filter_,
                       "albedo",
                       d_guiding_buffer,
@@ -346,7 +351,7 @@ bool OIDNDenoiserGPU::denoise_run(const DenoiseContext &context, const DenoisePa
                     pixel_stride_in_bytes,
                     row_stride_in_bytes);
 
-    if (params_.prefilter == DENOISER_PREFILTER_ACCURATE) {
+    if (prefilter_guides) {
       set_filter_pass(base_.normal_filter_,
                       "normal",
                       d_guiding_buffer,
@@ -371,6 +376,10 @@ bool OIDNDenoiserGPU::denoise_run(const DenoiseContext &context, const DenoisePa
         return false;
       }
     }
+  }
+
+  if (prefilter_guides) {
+    context.guides_prefiltered = true;
   }
 
   oidnSetFilterInt(base_.oidn_filter_, "cleanAux", params_.prefilter != DENOISER_PREFILTER_FAST);

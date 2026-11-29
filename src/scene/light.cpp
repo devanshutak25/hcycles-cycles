@@ -1444,6 +1444,161 @@ bool LightManager::device_update_tree_refit(DeviceScene *dscene, Scene *scene)
   return true;
 }
 
+template<typename T> static vector<T> light_tree_array_copy(const device_vector<T> &array)
+{
+  return vector<T>(array.data(), array.data() + array.size());
+}
+
+template<typename T>
+static void light_tree_array_restore(device_vector<T> &array, const vector<T> &copy)
+{
+  T *data = array.alloc(copy.size());
+  std::copy(copy.begin(), copy.end(), data);
+  array.copy_to_device();
+}
+
+/* CYCLES_LIGHT_TREE_VERIFY=1 (tests): after a refit, build the tree again and compare the energies
+ * of the emitters and of the nodes (only the roots when the rebuild has another topology). A wrong
+ * refit energy only adds noise, so renders cannot show it. The refit tree is put back afterwards. */
+void LightManager::device_update_tree_refit_verify(Device *device,
+                                                   DeviceScene *dscene,
+                                                   Scene *scene,
+                                                   Progress &progress)
+{
+  static const bool verify = [] {
+    const char *str = getenv("CYCLES_LIGHT_TREE_VERIFY");
+    return str && atoi(str) != 0;
+  }();
+  if (!verify) {
+    return;
+  }
+
+  const vector<KernelLightTreeNode> nodes = light_tree_array_copy(dscene->light_tree_nodes);
+  const vector<KernelLightTreeEmitter> emitters = light_tree_array_copy(
+      dscene->light_tree_emitters);
+  const vector<uint> light_to_tree = light_tree_array_copy(dscene->light_to_tree);
+  const vector<uint> object_lookup_offset = light_tree_array_copy(dscene->object_lookup_offset);
+  const vector<uint> triangle_to_tree = light_tree_array_copy(dscene->triangle_to_tree);
+  KernelLightLinkSet light_link_sets[LIGHT_LINK_SET_MAX];
+  memcpy(light_link_sets, dscene->data.light_link_sets, sizeof(light_link_sets));
+
+  device_update_tree(device, dscene, scene, progress);
+  if (progress.get_cancel()) {
+    return;
+  }
+
+  const KernelLightTreeNode *knodes = dscene->light_tree_nodes.data();
+  const KernelLightTreeEmitter *kemitters = dscene->light_tree_emitters.data();
+  const size_t num_nodes = dscene->light_tree_nodes.size();
+  const size_t num_emitters = dscene->light_tree_emitters.size();
+
+  /* Emitter energies are equal, node sums only up to the float summation order. */
+  const float tolerance = 1e-4f;
+  auto differs = [tolerance](const float a, const float b) {
+    return !(fabsf(a - b) <= tolerance * max(fabsf(a), fabsf(b)));
+  };
+  /* An emitter is a light (~device index), a triangle or a mesh instance (OBJECT_NONE). */
+  auto key = [](const KernelLightTreeEmitter &kemitter) {
+    return (uint64_t(uint(kemitter.object_id)) << 32) | uint(kemitter.light.id);
+  };
+
+  /* The rebuild may order the emitters differently. */
+  std::unordered_map<uint64_t, float> rebuild_energy;
+  for (size_t i = 0; i < num_emitters; i++) {
+    rebuild_energy[key(kemitters[i])] = kemitters[i].energy;
+  }
+  bool same_topology = nodes.size() == num_nodes && emitters.size() == num_emitters &&
+                       memcmp(light_link_sets,
+                              dscene->data.light_link_sets,
+                              sizeof(light_link_sets)) == 0;
+  /* Emitters of the refit missing in the rebuild count as mismatches, extra ones of the rebuild
+   * by the difference in count. */
+  size_t emitter_mismatches = (num_emitters > emitters.size()) ? num_emitters - emitters.size() :
+                                                                 0;
+  size_t first_emitter = emitters.size();
+  float first_emitter_refit = 0.0f;
+  float first_emitter_rebuild = 0.0f;
+  for (size_t i = 0; i < emitters.size(); i++) {
+    const auto it = rebuild_energy.find(key(emitters[i]));
+    /* -1: the rebuild has no such emitter. */
+    const float rebuild = (it == rebuild_energy.end()) ? -1.0f : it->second;
+    if (differs(emitters[i].energy, rebuild)) {
+      if (first_emitter == emitters.size()) {
+        first_emitter = i;
+        first_emitter_refit = emitters[i].energy;
+        first_emitter_rebuild = rebuild;
+      }
+      emitter_mismatches++;
+    }
+    if (same_topology &&
+        (key(emitters[i]) != key(kemitters[i]) || emitters[i].bit_trail != kemitters[i].bit_trail))
+    {
+      same_topology = false;
+    }
+  }
+
+  for (size_t i = 0; same_topology && i < num_nodes; i++) {
+    const KernelLightTreeNode &a = nodes[i];
+    const KernelLightTreeNode &b = knodes[i];
+    same_topology = a.type == b.type && a.num_emitters == b.num_emitters &&
+                    a.inner.left_child == b.inner.left_child &&
+                    (a.type != LIGHT_TREE_INNER || a.inner.right_child == b.inner.right_child) &&
+                    a.bit_trail == b.bit_trail && a.bit_skip == b.bit_skip;
+  }
+  /* Every node with the same topology, else the root of every light linking tree: its energy is
+   * the sum of the whole tree whatever the splits. */
+  vector<std::pair<uint, uint>> compare_nodes; /* Refit node, rebuild node. */
+  if (same_topology) {
+    for (size_t i = 0; i < num_nodes; i++) {
+      compare_nodes.emplace_back(uint(i), uint(i));
+    }
+  }
+  else if (!nodes.empty() && num_nodes) {
+    for (int tree_index = 0; tree_index < LIGHT_LINK_SET_MAX; tree_index++) {
+      if (light_tree_state->light_link_receiver_used & (uint64_t(1) << tree_index)) {
+        compare_nodes.emplace_back(light_link_sets[tree_index].light_tree_root,
+                                   dscene->data.light_link_sets[tree_index].light_tree_root);
+      }
+    }
+  }
+  size_t node_mismatches = 0;
+  std::pair<uint, uint> first_node(0, 0);
+  for (const std::pair<uint, uint> &node : compare_nodes) {
+    if (differs(nodes[node.first].energy, knodes[node.second].energy)) {
+      if (node_mismatches++ == 0) {
+        first_node = node;
+      }
+    }
+  }
+
+  const char *compared = same_topology ? " nodes (same topology)" :
+                                         " tree roots (the rebuild has another topology)";
+  if (emitter_mismatches == 0 && node_mismatches == 0) {
+    LOG_INFO << "light tree refit verify: OK, " << emitters.size() << " emitters and "
+             << compare_nodes.size() << compared << " agree within " << tolerance
+             << " relative.";
+  }
+  else {
+    LOG_WARNING << "light tree refit verify: FAILED, " << emitter_mismatches << " of "
+                << emitters.size() << " emitters (rebuild " << num_emitters << ") and "
+                << node_mismatches << " of " << compare_nodes.size() << compared
+                << " differ by more than " << tolerance << " relative. First emitter "
+                << first_emitter << ": refit " << first_emitter_refit << ", rebuild "
+                << first_emitter_rebuild << " (-1: missing); first node " << first_node.first
+                << ": refit " << (node_mismatches ? nodes[first_node.first].energy : 0.0f)
+                << ", rebuild " << (node_mismatches ? knodes[first_node.second].energy : 0.0f)
+                << ".";
+  }
+
+  /* Render with the refit tree, as without the verify. */
+  light_tree_array_restore(dscene->light_tree_nodes, nodes);
+  light_tree_array_restore(dscene->light_tree_emitters, emitters);
+  light_tree_array_restore(dscene->light_to_tree, light_to_tree);
+  light_tree_array_restore(dscene->object_lookup_offset, object_lookup_offset);
+  light_tree_array_restore(dscene->triangle_to_tree, triangle_to_tree);
+  memcpy(dscene->data.light_link_sets, light_link_sets, sizeof(light_link_sets));
+}
+
 static void background_cdf(int start,
                            const int end,
                            const int res_x,
@@ -1802,11 +1957,14 @@ void LightManager::device_update(Device *device,
     device_free_light_tree(dscene);
     refit = false;
   }
-  if (!refit) {
+  if (refit) {
+    device_update_tree_refit_verify(device, dscene, scene, progress);
+  }
+  else {
     device_update_tree(device, dscene, scene, progress);
-    if (progress.get_cancel()) {
-      return;
-    }
+  }
+  if (progress.get_cancel()) {
+    return;
   }
 
   device_update_ies(dscene);

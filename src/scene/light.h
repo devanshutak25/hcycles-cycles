@@ -248,6 +248,10 @@ class LightManager {
   /* Update only the energies of the light tree of the last build, when nothing else changed. */
   const char *light_tree_refit_blocker(Scene *scene) const;
   bool device_update_tree_refit(DeviceScene *dscene, Scene *scene);
+  void device_update_tree_refit_verify(Device *device,
+                                       DeviceScene *dscene,
+                                       Scene *scene,
+                                       Progress &progress);
   void device_free_light_tree(DeviceScene *dscene);
   void device_update_background(Device *device,
                                 DeviceScene *dscene,

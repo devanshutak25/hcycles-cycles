@@ -435,13 +435,14 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
         warn("attenuation style " + style + " is not supported, the light is unchanged");
       }
     }
-    /* Other lights scale their diffuse and glossy reflection, the world has no multipliers. */
-    const bool dome = lightType == HdPrimTypeTokens->domeLight;
-    for (const TfToken &name : {_tokens->diffuse, _tokens->specular}) {
-      const float value = FilterFloat(filter, name);
-      if (value != 1.0f && (cylinder || (dome && value != 0.0f))) {
-        warn("a " + name.GetString() + " multiplier other than " + (cylinder ? "1" : "0 or 1") +
-             " is not supported on a " + (cylinder ? "cylinder" : "dome") + " light: it is 1");
+    /* Other lights scale their diffuse and glossy reflection. A dome light warns once in Sync(),
+     * on the product with its own multipliers. */
+    if (cylinder) {
+      for (const TfToken &name : {_tokens->diffuse, _tokens->specular}) {
+        if (FilterFloat(filter, name) != 1.0f) {
+          warn("a " + name.GetString() +
+               " multiplier other than 1 is not supported on a cylinder light: it is 1");
+        }
       }
     }
   }

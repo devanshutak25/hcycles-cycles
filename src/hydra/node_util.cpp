@@ -4,9 +4,11 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/node_util.h"
+#include "hydra/material.h"
 #include "kernel/types.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
+#include "util/string.h"
 #include "util/transform.h"
 
 #include <pxr/base/gf/matrix3d.h>
@@ -25,6 +27,9 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
+/* Set by a failed conversion, warned about by SetNodeValue with the node and socket. */
+thread_local bool t_conversionFailed = false;
+
 template<typename DstType> DstType convertToCycles(const VtValue &value)
 {
   if (value.IsHolding<DstType>()) {
@@ -36,7 +41,7 @@ template<typename DstType> DstType convertToCycles(const VtValue &value)
     return castedValue.UncheckedGet<DstType>();
   }
 
-  TF_WARN("Could not convert VtValue to Cycles type");
+  t_conversionFailed = true;
   return DstType(0);
 }
 
@@ -66,7 +71,7 @@ template<> float3 convertToCycles<float3>(const VtValue &value)
     return make_float3(convertedValue[0], convertedValue[1], convertedValue[2]);
   }
 
-  TF_WARN("Could not convert VtValue to float3");
+  t_conversionFailed = true;
   return zero_float3();
 }
 
@@ -95,7 +100,7 @@ template<> ustring convertToCycles<ustring>(const VtValue &value)
     return convertToCycles<ustring>(VtValue::Cast<SdfAssetPath>(value));
   }
 
-  TF_WARN("Could not convert VtValue to ustring");
+  t_conversionFailed = true;
   return ustring();
 }
 
@@ -165,7 +170,7 @@ template<> Transform convertToCycles<Transform>(const VtValue &value)
     return convertToCycles<Transform>(VtValue::Cast<GfMatrix3d>(value));
   }
 
-  TF_WARN("Could not convert VtValue to Transform");
+  t_conversionFailed = true;
   return transform_identity();
 }
 
@@ -270,7 +275,7 @@ template<> array<ustring> convertToCyclesArray<ustring, void>(const VtValue &val
     return convertToCyclesArray<ustring, void>(VtValue::Cast<SdfPathArray>(value));
   }
 
-  TF_WARN("Could not convert VtValue to array<ustring>");
+  t_conversionFailed = true;
   return array<ustring>();
 }
 
@@ -316,7 +321,7 @@ template<> array<Transform> convertToCyclesArray<Transform, void>(const VtValue 
     return convertToCyclesTransformArray<VtMatrix3dArray>(VtValue::Cast<VtMatrix3dArray>(value));
   }
 
-  TF_WARN("Could not convert VtValue to array<Transform>");
+  t_conversionFailed = true;
   return array<Transform>();
 }
 
@@ -424,6 +429,7 @@ template<> VtValue convertFromCyclesArray<Transform, void>(const array<Transform
 
 void SetNodeValue(Node *node, const SocketType &socket, const VtValue &value)
 {
+  t_conversionFailed = false;
   switch (socket.type) {
     default:
     case SocketType::UNDEFINED:
@@ -517,6 +523,15 @@ void SetNodeValue(Node *node, const SocketType &socket, const VtValue &value)
       TF_WARN("Unimplemented conversion: SocketType::NODE_ARRAY");
       break;
     }
+  }
+  if (t_conversionFailed) {
+    /* In the render stats of the material or light being synced. */
+    MaterialWarning(string_printf("Could not convert a %s value to the %s socket '%s' of a %s "
+                                  "node",
+                                  value.GetTypeName().c_str(),
+                                  SocketType::type_name(socket.type).c_str(),
+                                  socket.name.c_str(),
+                                  node->type->name.c_str()));
   }
 }
 

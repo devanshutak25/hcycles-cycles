@@ -27,6 +27,7 @@
 #include "scene/shader_nodes.h"
 #include "scene/shader_nodes_mx.h"
 #include "util/colorspace.h"
+#include "util/log.h"
 #include "util/md5.h"
 #include "util/path.h"
 #include "util/string.h"
@@ -55,6 +56,30 @@
 #include <set>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+/* The session of the material sync on this thread, for MaterialWarning(). */
+static thread_local HdCyclesSession *t_warningSession = nullptr;
+
+void MaterialWarning(const std::string &message, const std::string &key)
+{
+  const std::string &id = key.empty() ? message : key;
+  bool first;
+  if (t_warningSession) {
+    first = t_warningSession->AddMaterialWarning(id, message);
+  }
+  else {
+    /* Outside a material sync (light filters): once per process. */
+    static thread_mutex mutex;
+    static std::set<std::string> warned;
+    const std::lock_guard<thread_mutex> lock(mutex);
+    first = warned.insert(id).second;
+  }
+  if (first) {
+    TF_WARN("%s", message.c_str());
+    /* husk hides TF warnings, the Cycles log reaches its output. */
+    LOG_WARNING << message;
+  }
+}
 
 /* Normalize a material network node name to a full SdfPath. The schema may
  * provide either a full path or a bare identifier. */
@@ -752,16 +777,6 @@ class UsdToCyclesTransform2d : public UsdToCyclesMapping {
   }
 };
 
-/* True the first time for a key, process-wide: warnings once, not on every rebuild of a
- * material. */
-static bool FirstWarning(const std::string &key)
-{
-  static thread_mutex mutex;
-  static std::set<std::string> warned;
-  const std::lock_guard<thread_mutex> lock(mutex);
-  return warned.insert(key).second;
-}
-
 /* Karma Hair (kma_hair, Chiang et al.) as the Chiang Principled Hair BSDF with melanin, with
  * Karma's defaults. Base Color is a dye like the Principled Hair Tint, Base darkens it, Thickness
  * Scale scales the absorption, Diffuse mixes in a Diffuse BSDF and Tint weights the result.
@@ -813,10 +828,8 @@ class UsdToCyclesKarmaHair : public UsdToCyclesMapping {
         graph->connect(link, hair->input("Radial Roughness"));
       }
     }
-    if (GetParameter(params, CyclesMaterialTokens->roughness_advanced, 0) != 0 &&
-        FirstWarning("kma_hair.roughness_advanced"))
-    {
-      TF_WARN("Karma Hair TT and TRT roughness scales are fixed at 0.25 and 4 in Cycles");
+    if (GetParameter(params, CyclesMaterialTokens->roughness_advanced, 0) != 0) {
+      MaterialWarning("Karma Hair TT and TRT roughness scales are fixed at 0.25 and 4 in Cycles");
     }
 
     /* Base scales the dye towards black. Thickness Scale k scales the absorption, which is
@@ -919,16 +932,14 @@ class UsdToCyclesKarmaFur : public UsdToCyclesKarmaHair {
                            param(CyclesMaterialTokens->medulla_opacity, 1.0f);
     for (const char *name : {"cuticle_reflectance", "cortex_blendN", "medulla_blendN"}) {
       const float fallback = string(name) == "cuticle_reflectance" ? 1.0f : 0.0f;
-      if (GetParameter(params, TfToken(name), fallback) != fallback &&
-          FirstWarning(string("kma_fur.") + name))
-      {
-        TF_WARN("Karma Fur input '%s' is not supported in Cycles and is ignored", name);
+      if (GetParameter(params, TfToken(name), fallback) != fallback) {
+        MaterialWarning(string_printf(
+            "Karma Fur input '%s' is not supported in Cycles and is ignored", name));
       }
     }
-    if (GetParameter(params, TfToken("color_R2"), GfVec3f(0.0f)) != GfVec3f(0.0f) &&
-        FirstWarning("kma_fur.color_R2"))
-    {
-      TF_WARN("Karma Fur extra R lobe (color_R2) is not supported in Cycles and is ignored");
+    if (GetParameter(params, TfToken("color_R2"), GfVec3f(0.0f)) != GfVec3f(0.0f)) {
+      MaterialWarning(
+          "Karma Fur extra R lobe (color_R2) is not supported in Cycles and is ignored");
     }
     if (fraction <= 0.0f) {
       return closure;
@@ -1173,17 +1184,13 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
   if (!nodes || !terminals) {
     return settings;
   }
-  /* Once per property (and kind of message), process-wide. */
+  /* Once per property (and kind of message). */
   const auto warn = [&](const std::string &key, const TfToken &name, const char *reason) {
-    static thread_mutex mutex;
-    static std::set<std::string> warned;
-    const std::lock_guard<thread_mutex> lock(mutex);
-    if (warned.insert(key).second) {
-      TF_WARN("Material %s: Karma material property %s is ignored (%s)",
-              id.GetText(),
-              name.GetText(),
-              reason);
-    }
+    MaterialWarning(string_printf("Material %s: Karma material property %s is ignored (%s)",
+                                  id.GetText(),
+                                  name.GetText(),
+                                  reason),
+                    "karma:" + key);
   };
   /* The surface shader's properties win over the volume's and displacement's. */
   TfTokenVector order = terminals.GetNames();
@@ -1716,6 +1723,15 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     }
     _deferredSince = 0.0;
 
+    /* MaterialWarning() lists the warnings of this sync in the session's render stats. */
+    const struct WarningScope {
+      HdCyclesSession *previous;
+      ~WarningScope()
+      {
+        t_warningSession = previous;
+      }
+    } warningScope = {std::exchange(t_warningSession, session)};
+
     /* HD_CYCLES_TIMING_MATERIALS: print the translation time of each material sync. */
     static const bool printTiming = TfGetenvBool("HD_CYCLES_TIMING_MATERIALS", false);
     TfStopwatch timer;
@@ -1917,17 +1933,20 @@ void HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
     if (!input) {
       if (inputMapping) {
         if (inputMapping->hasParameterMapping(paramName)) {
-          TF_WARN("USD input '%s' on node '%s' maps to unavailable Cycles input '%s' on '%s'",
-                  paramName.GetText(),
-                  nodePath.GetText(),
-                  inputName.c_str(),
-                  nodeDesc.node->name.c_str());
+          MaterialWarning(
+              string_printf("USD input '%s' on node '%s' maps to unavailable Cycles input '%s' "
+                            "on '%s'",
+                            paramName.GetText(),
+                            nodePath.GetText(),
+                            inputName.c_str(),
+                            nodeDesc.node->name.c_str()));
         }
         else {
-          TF_WARN("Unsupported USD input '%s' on node '%s' ('%s'); value ignored",
-                  paramName.GetText(),
-                  nodePath.GetText(),
-                  nodeDesc.node->name.c_str());
+          MaterialWarning(string_printf("Unsupported USD input '%s' on node '%s' ('%s'); value "
+                                        "ignored",
+                                        paramName.GetText(),
+                                        nodePath.GetText(),
+                                        nodeDesc.node->name.c_str()));
         }
       }
       else {
@@ -2012,11 +2031,10 @@ void HdCyclesMaterial::UpdateConnections(
           TfStringStartsWith(dstSocketName.GetString(), "wetness"))
       {
         /* Once per node and input, not on every rebuild of the material. */
-        if (FirstWarning(nodePath.GetString() + "." + dstSocketName.GetString())) {
-          TF_WARN("Connection to '%s.%s' is not supported: its authored value is used",
-                  nodePath.GetText(),
-                  dstSocketName.GetText());
-        }
+        MaterialWarning(
+            string_printf("Connection to '%s.%s' is not supported: its authored value is used",
+                          nodePath.GetText(),
+                          dstSocketName.GetText()));
       }
       continue;
     }
@@ -2030,17 +2048,20 @@ void HdCyclesMaterial::UpdateConnections(
     if (!input) {
       if (inputMapping) {
         if (inputMapping->hasParameterMapping(dstSocketName)) {
-          TF_WARN("USD input '%s' on node '%s' maps to unavailable Cycles input '%s' on '%s'",
-                  dstSocketName.GetText(),
-                  nodePath.GetText(),
-                  inputName.c_str(),
-                  nodeDesc.node->name.c_str());
+          MaterialWarning(
+              string_printf("USD input '%s' on node '%s' maps to unavailable Cycles input '%s' "
+                            "on '%s'",
+                            dstSocketName.GetText(),
+                            nodePath.GetText(),
+                            inputName.c_str(),
+                            nodeDesc.node->name.c_str()));
         }
         else {
-          TF_WARN("Unsupported USD input '%s' on node '%s' ('%s'); connection ignored",
-                  dstSocketName.GetText(),
-                  nodePath.GetText(),
-                  nodeDesc.node->name.c_str());
+          MaterialWarning(string_printf("Unsupported USD input '%s' on node '%s' ('%s'); "
+                                        "connection ignored",
+                                        dstSocketName.GetText(),
+                                        nodePath.GetText(),
+                                        nodeDesc.node->name.c_str()));
         }
       }
       else {
@@ -2056,8 +2077,9 @@ void HdCyclesMaterial::UpdateConnections(
      * inputs etc). Cycles inputs are single-connection, and the right lowering
      * depends on the node type, so just take the first and warn. */
     if (count > 1) {
-      TF_WARN(
-          "Ignoring multiple connections to '%s.%s'", nodePath.GetText(), dstSocketName.GetText());
+      MaterialWarning(string_printf("Ignoring multiple connections to '%s.%s'",
+                                    nodePath.GetText(),
+                                    dstSocketName.GetText()));
     }
 
     HdMaterialConnectionSchema connSchema = connVec.GetElement(0);
@@ -2371,17 +2393,18 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
               "Volume" :
               nullptr;
       if (!graphInput) {
-        TF_WARN("Material %s: MaterialX node on the terminal '%s' is not supported",
-                materialId.GetText(),
-                terminalName.GetText());
+        MaterialWarning(string_printf("Material %s: MaterialX node on the terminal '%s' is not "
+                                      "supported",
+                                      materialId.GetText(),
+                                      terminalName.GetText()));
       }
       else if (!linkMaterialX(
                    nameIt->second, upstreamOutputName, graph->output()->input(graphInput)))
       {
-        TF_WARN("Material %s: the MaterialX %s '%s' could not be translated",
-                materialId.GetText(),
-                terminalName.GetText(),
-                nameIt->second.GetText());
+        MaterialWarning(string_printf("Material %s: the MaterialX %s '%s' could not be translated",
+                                      materialId.GetText(),
+                                      terminalName.GetText(),
+                                      nameIt->second.GetText()));
       }
       continue;
     }

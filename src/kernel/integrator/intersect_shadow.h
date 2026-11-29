@@ -149,6 +149,42 @@ ccl_device bool integrate_intersect_shadow_transparent(KernelGlobals kg,
 }
 #endif
 
+/* A light with a shadow distance (light_sample_shadow_distance_init), the shadow ray ending at
+ * it saw no blocker: a blocker between it and the light stops the bounce rays towards the light
+ * instead, so this light sample gives the light without its MIS weight. Checked once, the
+ * transparent shadow kernel intersects again after many hits. */
+ccl_device void integrate_intersect_shadow_distance_beyond(KernelGlobals kg,
+                                                           IntegratorShadowState state,
+                                                           const ccl_private Ray *ray,
+                                                           const float light_tmax,
+                                                           const uint visibility)
+{
+  const float weight = INTEGRATOR_STATE(state, shadow_path, shadow_distance_weight);
+  if (weight == 1.0f) {
+    return;
+  }
+  INTEGRATOR_STATE_WRITE(state, shadow_path, shadow_distance_weight) = 1.0f;
+
+  /* Opaque blockers only: transparent ones beyond the distance keep the MIS weight. */
+  constexpr const uint opaque_mask = SHADOW_CATCHER_VISIBILITY_SHIFT(
+                                         PATH_RAY_VISIBILITY_SHADOW_OPAQUE) |
+                                     PATH_RAY_VISIBILITY_SHADOW_OPAQUE;
+  Ray beyond_ray = *ray;
+  beyond_ray.tmin = ray->tmax;
+  beyond_ray.tmax = light_tmax;
+  if (!scene_intersect_shadow(kg, &beyond_ray, visibility & opaque_mask)) {
+    return;
+  }
+  const Spectrum throughput = INTEGRATOR_STATE(state, shadow_path, throughput);
+  INTEGRATOR_STATE_WRITE(state, shadow_path, throughput) = throughput * weight;
+  if (kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_COLOR) {
+    /* The shadow color of blockers within the distance, also without the MIS weight
+     * (integrate_shadow_color). */
+    const Spectrum color_weight = INTEGRATOR_STATE(state, shadow_path, shadow_color_weight);
+    INTEGRATOR_STATE_WRITE(state, shadow_path, shadow_color_weight) = color_weight / weight;
+  }
+}
+
 ccl_device void integrator_intersect_shadow(KernelGlobals kg, IntegratorShadowState state)
 {
   PROFILING_INIT(kg, PROFILING_INTERSECT_SHADOW);
@@ -160,6 +196,16 @@ ccl_device void integrator_intersect_shadow(KernelGlobals kg, IntegratorShadowSt
   /* Compute visibility. */
   const uint visibility = integrate_intersect_shadow_visibility(state);
 
+  /* Only blockers within the light's shadow distance cast shadows. The state keeps the full ray,
+   * the light and volume shadows use it. */
+  const float light_tmax = ray.tmax;
+  const float shadow_distance = (kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_DISTANCE) ?
+                                    INTEGRATOR_STATE(state, shadow_path, shadow_distance) :
+                                    FLT_MAX;
+  if (shadow_distance < ray.tmax) {
+    ray.tmax = fmaxf(shadow_distance, ray.tmin);
+  }
+
 #ifdef __TRANSPARENT_SHADOWS__
   /* TODO: compile different kernels depending on this? Especially for OptiX
    * conditional trace calls are bad. */
@@ -169,6 +215,10 @@ ccl_device void integrator_intersect_shadow(KernelGlobals kg, IntegratorShadowSt
 #else
   const bool opaque_hit = integrate_intersect_shadow_opaque(kg, state, &ray, visibility);
 #endif
+
+  if (!opaque_hit && shadow_distance < light_tmax) {
+    integrate_intersect_shadow_distance_beyond(kg, state, &ray, light_tmax, visibility);
+  }
 
   if (opaque_hit) {
     const Spectrum shadow_color_throughput =

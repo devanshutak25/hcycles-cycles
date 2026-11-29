@@ -47,6 +47,10 @@ class Light : public Geometry {
   NODE_SOCKET_API(float, diffuse_factor)
   NODE_SOCKET_API(float, specular_factor)
 
+  /* Only blockers this close to the shaded point cast shadows of the light (next event
+   * estimation), FLT_MAX (default) for all. */
+  NODE_SOCKET_API(float, shadow_distance)
+
   /* Normalize power by the surface area of the light. */
   NODE_SOCKET_API(bool, normalize)
 

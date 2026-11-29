@@ -107,6 +107,8 @@ NODE_ABSTRACT_DEFINE(Light)
   SOCKET_FLOAT(diffuse_factor, "Diffuse Factor", 1.0f);
   SOCKET_FLOAT(specular_factor, "Specular Factor", 1.0f);
 
+  SOCKET_FLOAT(shadow_distance, "Shadow Distance", FLT_MAX);
+
   SOCKET_BOOLEAN(is_enabled, "Is Enabled", true);
 
   SOCKET_BOOLEAN(normalize, "Normalize", true);
@@ -490,6 +492,7 @@ void Light::copy_to_kernel(KernelLight *klight,
   klight->use_caustics = use_caustics;
   klight->diffuse_fac = max(diffuse_factor, 0.0f);
   klight->glossy_fac = max(specular_factor, 0.0f);
+  klight->shadow_distance = max(shadow_distance, 0.0f);
 }
 
 /* Light Manager */

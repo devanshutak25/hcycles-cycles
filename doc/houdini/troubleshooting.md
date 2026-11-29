@@ -114,7 +114,8 @@ license error, run the Python Shell version inside Houdini instead.
 
 ### A texture does not update after I changed the file
 
-Use **Reload Textures** in the viewport's renderer menu, or edit the material.
+Use **Reload Textures** in the viewport's renderer menu, or edit the material. A true displacement
+map changed on disk (also UDIM tiles) then displaces the meshes again.
 
 ### A husk job fails with "Delegate fatal error (1) detected"
 
@@ -141,12 +142,15 @@ These are the open limits of the current version that affect users.
 
 **Lights and world**
 
-- Cylinder lights are mesh lights: shadow enable, shaping (IES, cone) and textures do not apply to them.
+- Cylinder lights are mesh lights: shaping (IES, cone), spread and textures do not apply to them.
 - Geometry lights (*untested*): with Material Glow Tints Light or Independent, the light's
   Intensity and Color are not applied; curves and points are not light sampled. Instanced lights
   are not motion blurred.
 - Dome lights with a Z pole axis (`poleAxis` of DomeLight_1) are not supported.
-- At most 64 light linking and 64 shadow linking sets; point instances use their prototype's links.
+- At most 64 light linking and 64 shadow linking sets; all points of a point instancer follow the
+  point instancer's links (single points cannot be linked on their own).
+- Karma Physical Sky, Atmospheric mode: an approximation (sky near and opposite a low sun is
+  darker than Karma's), see [world.md](world.md#karma-physical-sky).
 
 **Materials and textures**
 

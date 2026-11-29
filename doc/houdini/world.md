@@ -187,6 +187,11 @@ haze on objects, the ground sphere, observer altitude, the sun's color through t
 sun stays as authored) and the quality settings (lutdim, step sizes) are ignored. The Location,
 Date and Time mode is read only through the solar angles the LOP writes (*untested*).
 
+The Dome Light mode matches Karma within 0.5 %. The Atmospheric mode is an approximation: with a
+low sun (10 degrees) the sky around the sun is about half as bright as Karma's and the sky
+opposite the sun about 0.67x. A sun disc seen by the camera is brighter in Cycles: Karma clamps it
+(Color Limit, 20 by default) and rarely samples it.
+
 ## World volumes
 
 A volume shader on the world material's volume output fills the whole scene, like Blender's world

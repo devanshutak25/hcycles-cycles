@@ -103,9 +103,16 @@ static void scene_init()
   options.scene = options.session->scene.get();
 
   /* Read XML or USD */
+  bool stage_camera = false;
 #ifdef WITH_USD
   if (!string_endswith(string_to_lower(options.filepath), ".xml")) {
-    HD_CYCLES_NS::HdCyclesFileReader::read(options.session.get(), options.filepath.c_str());
+    /* The USD camera conforms its aperture to the image size: set it first. */
+    if (!(options.width == 0 || options.height == 0)) {
+      options.scene->camera->set_full_width(options.width);
+      options.scene->camera->set_full_height(options.height);
+    }
+    stage_camera = HD_CYCLES_NS::HdCyclesFileReader::read(options.session.get(),
+                                                          options.filepath.c_str());
   }
   else
 #endif
@@ -123,8 +130,10 @@ static void scene_init()
     options.height = options.scene->camera->get_full_height();
   }
 
-  /* Calculate Viewplane */
-  options.scene->camera->compute_auto_viewplane();
+  /* Calculate Viewplane, a stage camera has its own (aperture, offsets, orthographic size). */
+  if (!stage_camera) {
+    options.scene->camera->compute_auto_viewplane();
+  }
 }
 
 static void session_init()

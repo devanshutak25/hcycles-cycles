@@ -15,6 +15,7 @@
 #include "util/md5.h"
 #include "util/path.h"
 #include "util/queue.h"
+#include "util/string.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -814,19 +815,36 @@ void ShaderGraph::compute_displacement_hash()
     }
 
     /* An image file changed on disk at the same path displaces again, like the image manager
-     * loads it again (OIIOImageLoader::equals). shortcut: not the tiles of UDIM paths, stat them
-     * if in place edits of UDIM displacement maps matter. */
+     * loads it again (OIIOImageLoader::equals). UDIM paths stamp every tile file. */
     ustring filename;
+    const array<int> *tiles = nullptr;
     if (node->type == ImageTextureNode::get_node_type()) {
-      filename = static_cast<ImageTextureNode *>(node)->get_filename();
+      ImageTextureNode *image_node = static_cast<ImageTextureNode *>(node);
+      filename = image_node->get_filename();
+      tiles = &image_node->get_tiles();
     }
     else if (node->type == EnvironmentTextureNode::get_node_type()) {
       filename = static_cast<EnvironmentTextureNode *>(node)->get_filename();
     }
     if (!filename.empty()) {
-      const uint64_t stamp[2] = {path_modified_time(filename.string()),
-                                 uint64_t(path_file_size(filename.string()))};
-      md5.append((const uint8_t *)stamp, sizeof(stamp));
+      auto stamp_file = [&md5](const string &path) {
+        const uint64_t stamp[2] = {path_modified_time(path), uint64_t(path_file_size(path))};
+        md5.append((const uint8_t *)stamp, sizeof(stamp));
+      };
+      if (tiles && tiles->size() != 0) {
+        /* Same tile name patterns as ImageManager::add_image. */
+        for (const int tile : *tiles) {
+          string tile_filename = filename.string();
+          string_replace(tile_filename, "<UDIM>", string_printf("%04d", tile));
+          const int u = ((tile - 1001) % 10);
+          const int v = ((tile - 1001) / 10);
+          string_replace(tile_filename, "<UVTILE>", string_printf("u%d_v%d", u + 1, v + 1));
+          stamp_file(tile_filename);
+        }
+      }
+      else {
+        stamp_file(filename.string());
+      }
     }
   }
 

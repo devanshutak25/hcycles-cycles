@@ -211,7 +211,9 @@ static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
       {_tokens->diffuse, VtValue(1.0f)},
       {_tokens->specular, VtValue(1.0f)},
   };
-  /* No diffuse and specular inputs either: 1 keeps the light's ray visibility. */
+  /* Those of its shader (Sdr), as for the blocker: Ramp Near 0 and a white to black ramp, not the
+   * schema's 1 and black to white. No diffuse and specular inputs either: 1 keeps the light's ray
+   * visibility. */
   static const std::map<TfToken, VtValue> attenuation = {
       {_tokens->style, VtValue(TfToken("physical"))},
       {_tokens->atten, VtValue(1e6f)},
@@ -222,10 +224,10 @@ static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
       {_tokens->nearfalloff, VtValue(0.1f)},
       {_tokens->farEdge, VtValue(1e6f)},
       {_tokens->farfalloff, VtValue(0.1f)},
-      {_tokens->rampnear, VtValue(1.0f)},
+      {_tokens->rampnear, VtValue(0.0f)},
       {_tokens->rampfar, VtValue(1e6f)},
       {_tokens->ramp_keys, VtValue(VtFloatArray{0.0f, 1.0f})},
-      {_tokens->ramp_values, VtValue(VtVec3fArray{GfVec3f(0.0f), GfVec3f(1.0f)})},
+      {_tokens->ramp_values, VtValue(VtVec3fArray{GfVec3f(1.0f), GfVec3f(0.0f)})},
       {_tokens->ramp_basis, VtValue(VtTokenArray{TfToken("linear"), TfToken("linear")})},
       {_tokens->diffuse, VtValue(1.0f)},
       {_tokens->specular, VtValue(1.0f)},

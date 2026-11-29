@@ -365,6 +365,9 @@ void BackgroundLight::copy_to_kernel(KernelLight *klight,
     shader_flags |= SHADER_EXCLUDE_SCATTER;
   }
   Light::copy_to_kernel(klight, scene, object, shader_flags);
+  /* The world's forward hits have no diffuse and glossy factors: keep light sampling equal. */
+  klight->diffuse_fac = 1.0f;
+  klight->glossy_fac = 1.0f;
 }
 
 void Light::tag_update(Scene *scene)

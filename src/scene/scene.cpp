@@ -607,7 +607,9 @@ void Scene::update_kernel_features()
       if (light->get_use_caustics()) {
         has_caustics_light = true;
       }
-      if (light->get_diffuse_factor() != 1.0f || light->get_specular_factor() != 1.0f) {
+      if (!light->is_background_light() &&
+          (light->get_diffuse_factor() != 1.0f || light->get_specular_factor() != 1.0f))
+      {
         kernel_features |= KERNEL_FEATURE_LIGHT_MULTIPLIERS;
       }
     }

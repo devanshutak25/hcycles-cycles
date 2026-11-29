@@ -17,6 +17,7 @@
 #include "util/hash.h"
 #include "util/time.h"
 
+#include <pxr/base/tf/getenv.h>
 #include <pxr/imaging/hd/categoriesSchema.h>
 #include <pxr/imaging/hd/materialBindingSchema.h>
 #include <pxr/imaging/hd/materialBindingsSchema.h>
@@ -93,6 +94,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   }
   _deferredSince = 0.0;
   *dirtyBits |= std::exchange(_deferredBits, HdDirtyBits(0));
+  /* HD_CYCLES_TIMING_LOCK: how long this sync holds the scene lock, printed by CommitResources. */
+  static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
+  const double heldStart = timeLock ? time_dt() : 0.0;
 
   Base::_UpdateInstancer(sceneDelegate, dirtyBits);
   HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), Base::GetInstancerId());
@@ -360,6 +364,17 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   }
 
   *dirtyBits = HdChangeTracker::Clean;
+
+  if (timeLock && _geom->geometry_type <= Geometry::POINTCLOUD) {
+    HdCyclesSession::SyncHold &hold = session->syncHolds[_geom->geometry_type];
+    const int64_t us = int64_t((time_dt() - heldStart) * 1e6);
+    ++hold.syncs;
+    hold.heldUs += us;
+    /* Unsynchronized maximum, like the lock waits. */
+    if (us > hold.heldMaxUs) {
+      hold.heldMaxUs = us;
+    }
+  }
 }
 
 template<typename Base, typename CyclesBase>

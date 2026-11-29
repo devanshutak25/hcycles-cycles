@@ -168,8 +168,9 @@ void ApplyPrimvars(CCL_NS::AttributeSet &attributes,
                    CCL_NS::AttributeStandard std,
                    bool dropExtraValues = false);
 
-/* Ray visibility of a light from USD's diffuse and specular multipliers: Cycles lights have no
- * multipliers, a multiplier of 0 turns off the diffuse or glossy rays. */
+/* Ray visibility of a light from USD's diffuse and specular multipliers: a multiplier of 0 turns
+ * off the diffuse or glossy rays. Used by cylinder lights (emissive meshes, no multipliers);
+ * Cycles lights also scale by other values (HdCyclesLight::Sync). */
 unsigned int LightMultiplierVisibility(const PXR_NS::HdContainerDataSourceHandle &light);
 
 /* Paths of the light filters of a light ("light:filters", HdTokens->filters), in order. */

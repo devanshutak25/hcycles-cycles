@@ -435,11 +435,13 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
         warn("attenuation style " + style + " is not supported, the light is unchanged");
       }
     }
+    /* Other lights scale their diffuse and glossy reflection, the world has no multipliers. */
+    const bool dome = lightType == HdPrimTypeTokens->domeLight;
     for (const TfToken &name : {_tokens->diffuse, _tokens->specular}) {
       const float value = FilterFloat(filter, name);
-      if (value != 1.0f && (value != 0.0f || cylinder)) {
+      if (value != 1.0f && (cylinder || (dome && value != 0.0f))) {
         warn("a " + name.GetString() + " multiplier other than " + (cylinder ? "1" : "0 or 1") +
-             " is not supported: it is 1");
+             " is not supported on a " + (cylinder ? "cylinder" : "dome") + " light: it is 1");
       }
     }
   }
@@ -700,16 +702,32 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
         visibility &= ~ray;
       }
     }
-    visibility &= LightMultiplierVisibility(lightDs);
-    /* The light filters' diffuse and specular multipliers, as the light's own. */
+    /* USD's diffuse and specular multipliers, times those of the light filters. 0 turns off the
+     * diffuse or glossy rays (as before, and the light tree culls by them), other values scale
+     * the light's diffuse or glossy reflection in the kernel. The world has no multipliers. */
+    float diffuse = max(GetTypedValue<float>(lightDs, HdLightTokens->diffuse, 1.0f), 0.0f);
+    float specular = max(GetTypedValue<float>(lightDs, HdLightTokens->specular, 1.0f), 0.0f);
     for (const HdCyclesLightFilter &filter : _filters) {
-      if (FilterFloat(filter, _tokens->diffuse) == 0.0f) {
-        visibility &= ~PATH_RAY_VISIBILITY_DIFFUSE;
-      }
-      if (FilterFloat(filter, _tokens->specular) == 0.0f) {
-        visibility &= ~PATH_RAY_VISIBILITY_GLOSSY;
-      }
+      diffuse *= max(FilterFloat(filter, _tokens->diffuse), 0.0f);
+      specular *= max(FilterFloat(filter, _tokens->specular), 0.0f);
     }
+    if (diffuse == 0.0f) {
+      visibility &= ~PATH_RAY_VISIBILITY_DIFFUSE;
+    }
+    if (specular == 0.0f) {
+      visibility &= ~PATH_RAY_VISIBILITY_GLOSSY;
+    }
+    if (_lightType == HdPrimTypeTokens->domeLight) {
+      if ((diffuse != 0.0f && diffuse != 1.0f) || (specular != 0.0f && specular != 1.0f)) {
+        MaterialWarning("Light " + id.GetString() +
+                            ": diffuse and specular multipliers other than 0 or 1 are not "
+                            "supported on a dome light: they are 1",
+                        id.GetString() + "\nmultiplier");
+      }
+      diffuse = specular = 1.0f;
+    }
+    _light->set_diffuse_factor(diffuse == 0.0f ? 1.0f : diffuse);
+    _light->set_specular_factor(specular == 0.0f ? 1.0f : specular);
     _object->set_visibility(visibility);
     if (_lightType == HdPrimTypeTokens->domeLight && _object->visibility_is_modified()) {
       /* The world takes the dome's ray visibility in UpdateScene(). */

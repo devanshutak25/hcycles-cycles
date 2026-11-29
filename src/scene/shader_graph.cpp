@@ -13,6 +13,7 @@
 
 #include "util/log.h"
 #include "util/md5.h"
+#include "util/path.h"
 #include "util/queue.h"
 
 CCL_NAMESPACE_BEGIN
@@ -810,6 +811,22 @@ void ShaderGraph::compute_displacement_hash()
        * in the code of the node we need an exception. */
       OSLNode *oslnode = static_cast<OSLNode *>(node);
       md5.append(oslnode->bytecode_hash);
+    }
+
+    /* An image file changed on disk at the same path displaces again, like the image manager
+     * loads it again (OIIOImageLoader::equals). shortcut: not the tiles of UDIM paths, stat them
+     * if in place edits of UDIM displacement maps matter. */
+    ustring filename;
+    if (node->type == ImageTextureNode::get_node_type()) {
+      filename = static_cast<ImageTextureNode *>(node)->get_filename();
+    }
+    else if (node->type == EnvironmentTextureNode::get_node_type()) {
+      filename = static_cast<EnvironmentTextureNode *>(node)->get_filename();
+    }
+    if (!filename.empty()) {
+      const uint64_t stamp[2] = {path_modified_time(filename.string()),
+                                 uint64_t(path_file_size(filename.string()))};
+      md5.append((const uint8_t *)stamp, sizeof(stamp));
     }
   }
 

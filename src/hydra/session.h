@@ -666,6 +666,17 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<int64_t> lockWaitMaxUs = 0;
   // The OS thread id of the longest wait (NativeThreadId)
   std::atomic<unsigned long> lockWaitMaxThread = 0;
+  // HD_CYCLES_TIMING_LOCK: how long geometry syncs held the scene lock since the last
+  // CommitResources, indexed by CCL_NS::Geometry::Type (mesh, hair, volume, pointcloud), and how
+  // many of them staged their arrays before taking it (HD_CYCLES_NARROW_SYNC_LOCK)
+  struct SyncHold {
+    std::atomic<int> syncs = 0;
+    std::atomic<int64_t> heldUs = 0;
+    std::atomic<int64_t> heldMaxUs = 0;
+    std::atomic<int> staged = 0;
+    std::atomic<int64_t> stagedUs = 0;
+  };
+  SyncHold syncHolds[4];
   // A light was added or removed since the last UpdateScene(), set with the scene locked
   bool lightsChanged = false;
   // Lights made of mesh objects (cylinder lights): they count as lights for the default world

@@ -29,6 +29,25 @@ ccl_device_inline bool light_select_reached_max_bounces(KernelGlobals kg,
   return (bounce > kernel_data_fetch(lights, index).max_bounces);
 }
 
+/* Diffuse and glossy multipliers of a light hit by a path. The last bounce's diffuse and glossy
+ * split of its full BSDF evaluation weights them like next event estimation does, so both MIS
+ * strategies converge to diffuse_fac * diffuse + glossy_fac * glossy (transmission and volume
+ * scattering unscaled). */
+ccl_device_inline Spectrum light_path_multiplier(KernelGlobals kg,
+                                                 ConstIntegratorState state,
+                                                 const ccl_global KernelLight *klight)
+{
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS)) {
+    return one_spectrum();
+  }
+  const Spectrum diffuse = INTEGRATOR_STATE(state, path, light_mult_diffuse_weight);
+  const Spectrum glossy = INTEGRATOR_STATE(state, path, light_mult_glossy_weight);
+  /* max: rounding of the split must not go negative with a multiplier of 0. */
+  return max(one_spectrum() + (klight->diffuse_fac - 1.0f) * diffuse +
+                 (klight->glossy_fac - 1.0f) * glossy,
+             zero_spectrum());
+}
+
 /* Light linking. */
 
 ccl_device_inline int light_link_receiver_nee(KernelGlobals kg, const ccl_private ShaderData *sd)

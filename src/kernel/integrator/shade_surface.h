@@ -408,7 +408,8 @@ ccl_device
       kg, state, sd, ls.D, &bsdf_eval, ls.shader, avg_roughness_squared);
 
   /* The light's diffuse and glossy multipliers. */
-  if (ls.type != LIGHT_TRIANGLE) {
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) && ls.type != LIGHT_TRIANGLE)
+  {
     const ccl_global KernelLight *klight = &kernel_data_fetch(lights, ls.prim);
     if (klight->diffuse_fac != 1.0f || klight->glossy_fac != 1.0f) {
       bsdf_eval_mul_diffuse_glossy(&bsdf_eval, klight->diffuse_fac, klight->glossy_fac);
@@ -623,6 +624,17 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
       INTEGRATOR_STATE_WRITE(state, path, pass_glossy_weight) = bsdf_eval_pass_glossy_weight(
           &bsdf_eval);
     }
+  }
+
+  /* The diffuse and glossy split of the full (MIS) evaluation in the throughput, so a light hit
+   * next scales by the same lobe weights as NEE. Transparent bounces keep the previous split. */
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) &&
+      !(label & LABEL_TRANSPARENT))
+  {
+    INTEGRATOR_STATE_WRITE(state, path, light_mult_diffuse_weight) = bsdf_eval_pass_diffuse_weight(
+        &bsdf_eval);
+    INTEGRATOR_STATE_WRITE(state, path, light_mult_glossy_weight) = bsdf_eval_pass_glossy_weight(
+        &bsdf_eval);
   }
 
   /* Update path state */

@@ -103,7 +103,6 @@ ccl_device bool shadow_linking_shade_light(KernelGlobals kg,
       kg, state, path_visibility, path_flag, isect.prim, isect.object, light_eval.pdf, ray.P);
 
   light_weight = light_eval.eval_fac * mis_weight *
-                 light_path_multiplier(klight, path_visibility, path_flag) *
                  INTEGRATOR_STATE(state, shadow_link, dedicated_light_weight);
   light_group = object_lightgroup(kg, klight->object_id);
   shader_id = klight->shader_id;
@@ -177,6 +176,9 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
   const bool is_constant_light_shader = light_sample_shader_eval_nee_constant(
       kg, shader_id, isect.prim, isect.type == PRIMITIVE_LAMP, light_eval);
   light_eval *= light_weight;
+  if (isect.type == PRIMITIVE_LAMP) {
+    light_eval *= light_path_multiplier(kg, state, &kernel_data_fetch(lights, isect.prim));
+  }
 
   if (is_zero(light_eval)) {
     return;

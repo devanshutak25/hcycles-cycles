@@ -73,6 +73,10 @@ void MaterialWarning(const std::string &message, const std::string &key)
     static thread_mutex mutex;
     static std::set<std::string> warned;
     const std::lock_guard<thread_mutex> lock(mutex);
+    /* Bounded: past 1024 keys, warnings print again. */
+    if (warned.size() >= 1024) {
+      warned.clear();
+    }
     first = warned.insert(id).second;
   }
   if (first) {

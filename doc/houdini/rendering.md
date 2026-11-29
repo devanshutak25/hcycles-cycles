@@ -155,7 +155,8 @@ are not supported, approximated or ignored. `cyclesWarnings` (only when there ar
 overlay) has the count and the first three (each cut at 120 characters); the console and the
 husk output print each warning once. husk writes both into the EXR metadata with the other stats.
 The list is of the materials as they are now: a material's warnings are replaced when it is synced
-again (edited) and removed when it is deleted.
+again (edited) and removed when it is deleted. At most 64 messages are kept, the others are only
+counted.
 
 ## Performance and responsiveness
 

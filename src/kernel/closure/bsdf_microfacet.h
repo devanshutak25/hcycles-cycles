@@ -1613,7 +1613,6 @@ ccl_device_inline void bsdf_thin_glass_transmission_setup(KernelGlobals kg,
                                                           const float3 N,
                                                           const float alpha,
                                                           const float ior,
-                                                          const float retroreflectivity,
                                                           const PathRayVisibility ray_visibility,
                                                           const uint32_t path_flag)
 {
@@ -1639,7 +1638,9 @@ ccl_device_inline void bsdf_thin_glass_transmission_setup(KernelGlobals kg,
     bsdf->fresnel_type = MicrofacetFresnel::NONE;
     bsdf->energy_scale = 1.0f;
     bsdf->type = CLOSURE_BSDF_THIN_GLASS_TRANSMISSION_ID;
-    bsdf->retroreflectivity = retroreflectivity;
+    /* Transmission never retroreflects. This lobe is evaluated as a reflection about -N, so a
+     * non-zero value here would flip it. */
+    bsdf->retroreflectivity = 0.0f;
     sd->runtime_flag |= (SR_BSDF | SR_BSDF_HAS_TRANSMISSION | bsdf_microfacet_eval_flag(bsdf));
     bsdf_microfacet_setup_fresnel_constant(kg, bsdf, reflect(sd->wi, N), one_spectrum());
   }
@@ -1717,7 +1718,6 @@ ccl_device FresnelCoeff bsdf_thin_glass_setup(KernelGlobals kg,
       N,
       alpha,
       ior,
-      retroreflectivity,
       ray_visibility,
       path_flag);
 

@@ -16,6 +16,7 @@ import sys
 import hou
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import node_help  # noqa: E402
 import script_node  # noqa: E402
 
 
@@ -62,6 +63,12 @@ def main():
     with open(script_node.__file__, "r") as f:
         definition.addSection("PythonModule", f.read())
     definition.setExtraFileOption("PythonModule/IsPython", True)
+    node_help.add_help(definition, lambda: node_help.hda_wiki(
+        definition, "Cycles Script", "vop", "Runs an OSL shader, like Blender's Script node.",
+        ["Set Shader File to an OSL source (.osl) or bytecode (.oso) file and press Load Shader: "
+         "the node becomes a node type with the inputs and outputs of that shader. OSL needs Open "
+         "Shading Language on in the render settings, and renders on the CPU and with OptiX.", "",
+         "See _Open Shading Language (OSL)_ in the %s (`osl.md`)." % node_help.MANUAL]))
     definition.save(hda_path)
     print("[script2hda] Wrote %s" % hda_path)
 

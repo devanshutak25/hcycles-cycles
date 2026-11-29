@@ -24,6 +24,7 @@ import sys
 import hou
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import node_help  # noqa: E402
 import rendersettings2ds  # noqa: E402
 
 NODE_TYPE = "cyclesrendersettings"
@@ -734,6 +735,15 @@ def main():
     definition.setExtraFileOption("SyncNodeVersion/IsPython", True)
     definition.setExtraFileOption("SyncNodeVersion/IsScript", True)
     definition.setExtraFileOption("UnlockOnCreate", False)
+    node_help.add_help(definition, lambda: node_help.hda_wiki(
+        definition, LABEL, "lop", "Render settings, product and render vars for Cycles in one node.",
+        ["Like the Karma Render Settings LOP, this node creates the render settings, render product "
+         "and render var primitives for rendering with Cycles: output picture, camera and "
+         "resolution at the top, and the Cycles render settings below, laid out like Blender's "
+         "Cycles render properties. Unlike the Cycles tab of the Render Settings LOP, every "
+         "setting is authored, so the node fully defines the render.", "",
+         "See _Render settings_ and _AOVs and render passes_ in the %s (`render-settings.md`, "
+         "`aovs.md`)." % node_help.MANUAL]), log)
     definition.save(hda_path)
 
     # Check that the node creates the render prims with the expected settings.

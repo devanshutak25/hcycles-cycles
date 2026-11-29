@@ -22,6 +22,9 @@ import sys
 
 import hou
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import node_help  # noqa: E402
+
 NODE_TYPE = "cyclessky"
 LABEL = "Cycles Sun & Sky"
 
@@ -411,6 +414,16 @@ def main():
     definition.addSection("PythonModule", SUN_POSITION)
     definition.setExtraFileOption("PythonModule/IsPython", True)
     definition.setExtraFileOption("UnlockOnCreate", False)
+    node_help.add_help(definition, lambda: node_help.hda_wiki(
+        definition, LABEL, "lop", "A Blender-like sky world: dome light with a Sky Texture.",
+        ["Authors a dome light whose Cycles world material is a Sky Texture through a Background "
+         "shader, like a Blender world with a sky: the sky's sun disc lights the scene, and Cycles "
+         "samples the sun directly. The sun is placed by elevation and azimuth, or by a location, "
+         "date and time (NOAA solar position, like Blender's Sun Position add-on). An optional fog "
+         "box adds fog.", "",
+         "Houdini is Y-up: the sky's zenith is the light's +Y, north is -Z and east is +X (North "
+         "Offset rotates the compass around +Y).", "",
+         "See _World and environment shaders_ in the %s (`world.md`)." % node_help.MANUAL]), log)
     definition.save(hda_path)
 
     # Check the authored light, material and sun angles.

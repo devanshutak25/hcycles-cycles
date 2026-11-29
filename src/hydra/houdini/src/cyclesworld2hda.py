@@ -22,6 +22,9 @@ import sys
 import hou
 import voptoolutils
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import node_help  # noqa: E402
+
 NODE_TYPE = "cyclesworld"
 LABEL = "Cycles World"
 
@@ -396,6 +399,15 @@ def main():
     # The world nodes stay editable while the node is locked (saved with the scene).
     definition.addSection("EditableNodes", MATLIB + "/" + BUILDER)
     definition.setExtraFileOption("UnlockOnCreate", False)
+    node_help.add_help(definition, lambda: node_help.hda_wiki(
+        definition, LABEL, "lop", "A Blender-like world built from Cycles shader nodes.",
+        ["Authors a dome light whose Cycles world material is built from shader nodes you edit, "
+         "like Blender's World nodes. Edit World Nodes jumps into the USD Cycles Material Builder "
+         "inside the node; Apply Preset replaces its nodes with one of the presets (HDRI, Sky, "
+         "Color, Gradient, HDRI + Camera Background).", "",
+         "The presets link the Background strength and the HDRI file to the Strength and HDRI File "
+         "parameters, so these stay in sync until you rewire the nodes.", "",
+         "See _World and environment shaders_ in the %s (`world.md`)." % node_help.MANUAL]), log)
     definition.save(hda_path)
 
     # Check the authored light and material, editing inside the locked node and Apply Preset.

@@ -97,6 +97,16 @@ ccl_device_inline void bsdf_eval_mul(ccl_private BsdfEval *eval, Spectrum value)
   eval->sum *= value;
 }
 
+/* Scale the diffuse and glossy parts, e.g. by a light's diffuse and glossy multipliers. */
+ccl_device_inline void bsdf_eval_mul_diffuse_glossy(ccl_private BsdfEval *eval,
+                                                    const float diffuse_fac,
+                                                    const float glossy_fac)
+{
+  eval->sum += eval->diffuse * (diffuse_fac - 1.0f) + eval->glossy * (glossy_fac - 1.0f);
+  eval->diffuse *= diffuse_fac;
+  eval->glossy *= glossy_fac;
+}
+
 ccl_device_inline Spectrum bsdf_eval_sum(const ccl_private BsdfEval *eval)
 {
   return eval->sum;

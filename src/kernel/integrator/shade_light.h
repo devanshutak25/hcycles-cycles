@@ -58,7 +58,9 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
   if (eval_result == SHADER_EVAL_CACHE_MISS) {
     return SHADER_EVAL_CACHE_MISS;
   }
-  const float3 eval = shader_eval * light_eval.eval_fac;
+  const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
+  const float3 eval = shader_eval * light_eval.eval_fac *
+                      light_path_multiplier(klight, path_visibility, path_flag);
   if (is_zero(eval)) {
     return SHADER_EVAL_EMPTY;
   }
@@ -69,7 +71,6 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
 
   /* Write to render buffer. */
   guiding_record_surface_emission(kg, state, eval, mis_weight);
-  const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
   film_write_surface_emission(kg,
                               state,
                               eval,

@@ -93,4 +93,22 @@ ccl_device_inline bool is_light_shader_visible_to_path(const int shader,
   return true;
 }
 
+/* Diffuse or glossy multiplier of a light hit by a path, by the type of the last bounce, with the
+ * same rays as the visibility flags above.
+ * shortcut: the bounce's sampled lobe picks the multiplier, while its throughput holds all lobes;
+ * mixed diffuse + glossy materials are slightly off versus NEE, which scales each lobe. Exact for
+ * single lobe materials. Store the bounce's diffuse/glossy split in the path state if needed. */
+ccl_device_inline float light_path_multiplier(const ccl_global KernelLight *klight,
+                                              const PathRayVisibility path_visibility,
+                                              const uint32_t path_flag)
+{
+  if (path_visibility & PATH_RAY_VISIBILITY_DIFFUSE) {
+    return klight->diffuse_fac;
+  }
+  if ((path_visibility & PATH_RAY_VISIBILITY_GLOSSY) && (path_flag & PATH_RAY_REFLECT)) {
+    return klight->glossy_fac;
+  }
+  return 1.0f;
+}
+
 CCL_NAMESPACE_END

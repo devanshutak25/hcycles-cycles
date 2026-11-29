@@ -407,6 +407,14 @@ ccl_device
   const float bsdf_pdf = surface_shader_bsdf_eval(
       kg, state, sd, ls.D, &bsdf_eval, ls.shader, avg_roughness_squared);
 
+  /* The light's diffuse and glossy multipliers. */
+  if (ls.type != LIGHT_TRIANGLE) {
+    const ccl_global KernelLight *klight = &kernel_data_fetch(lights, ls.prim);
+    if (klight->diffuse_fac != 1.0f || klight->glossy_fac != 1.0f) {
+      bsdf_eval_mul_diffuse_glossy(&bsdf_eval, klight->diffuse_fac, klight->glossy_fac);
+    }
+  }
+
   Ray ray ccl_optional_struct_init;
 
 #ifdef __MNEE__

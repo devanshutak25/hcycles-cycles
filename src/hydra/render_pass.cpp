@@ -261,10 +261,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     if (_renderParam->GetAovBindings() != aovBindings ||
         // Need to resync passes when denoising is enabled or disabled to update the pass mode
         // (also of the light groups, which DLSS and the denoiser upscale leave noisy)
-        (settingsVersion != _lastSettingsVersion &&
-         (scene->integrator->use_denoise_is_modified() ||
-          scene->integrator->denoiser_type_is_modified() ||
-          scene->integrator->denoiser_upscale_factor_is_modified())) ||
+        _renderParam->AovDenoiseChanged() ||
         // and for the bake input passes, and the light groups Karma's denoise filter names
         bakeChanged || denoiseAovsChanged)
     {

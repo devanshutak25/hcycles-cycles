@@ -523,6 +523,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // Returns true when the primvar AOVs changed: materials then need to be rebuilt, and geometry
   // to export the primvars.
   bool SyncAovBindings(const PXR_NS::HdRenderPassAovBindingVector &aovBindings);
+  // Whether the denoising the AOV bindings were last synced with changed (the pass modes depend
+  // on it). Called with the scene locked, like SyncAovBindings.
+  bool AovDenoiseChanged() const;
 
   // Primvar AOVs as (Cycles pass name, primvar name): every shader writes the primvar to the pass
   const std::vector<std::pair<std::string, std::string>> &GetPrimvarAovs() const
@@ -804,6 +807,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   DicingSettings _dicing;
   mutable std::mutex _denoiseAovsMutex;
   std::vector<std::string> _denoiseAovs;
+  /* The denoising the last SyncAovBindings applied: compared locally, the integrator modified
+   * flags may clear before the render pass reads them. */
+  bool _syncedUseDenoise = false;
+  bool _syncedLightgroupDenoise = false;
+  bool _syncedLightgroupWantsDenoise = false;
   mutable std::mutex _bakeMutex;
   BakeSettings _bake;
   std::vector<std::string> _bakeSourcePrims;

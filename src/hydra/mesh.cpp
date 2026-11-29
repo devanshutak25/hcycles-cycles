@@ -1018,7 +1018,9 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
       geom_indices[i * 3 + 1] = triangle[1];
       geom_indices[i * 3 + 2] = triangle[2];
     }
-    if (NarrowSyncLock()) {
+    /* Only interactive renders stage (12 B per triangle for the mesh's lifetime): a batch render
+     * never defers a sync, like CanDeferSync, so no render waits for its lock. */
+    if (NarrowSyncLock() && !_session->session->params.background) {
       _triangles = std::move(triangles);
     }
 

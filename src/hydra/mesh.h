@@ -50,7 +50,7 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   PXR_NS::HdMeshTopology _topology;
   PXR_NS::VtIntArray _primitiveParams;
   // The triangles of the topology (not subdivided), kept for Stage: the mesh's own copy belongs
-  // to the scene. Empty with HD_CYCLES_NARROW_SYNC_LOCK=0.
+  // to the scene. Empty in batch renders and with HD_CYCLES_NARROW_SYNC_LOCK=0.
   PXR_NS::VtVec3iArray _triangles;
   // Points and normals of a points edit, staged without the scene lock (Stage)
   struct Staged {

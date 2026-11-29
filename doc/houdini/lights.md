@@ -98,7 +98,9 @@ lights included:
   L x (T + (1 - T) x color) instead of L x T. Black is a regular shadow, white no shadow; values
   above 1 brighten the shadow, negative values are 0. Transparent shadows and volumes give T, so
   a half transparent blocker gives a half tinted shadow. The dome light tints the shadows of the
-  world. The tint follows the light's light linking, shadow linking, light group and light
+  world; a dome light with a non-black shadow color always samples the world, also a uniform
+  color one or with Multiple Importance off (with several dome lights, the first one's shadow
+  color applies). The tint follows the light's light linking, shadow linking, light group and light
   passes. A shadow catcher catches the tinted shadow (*untested*).
 - Only light sampling (next event estimation) sees the shadow color: a bounce ray that hits the
   light directly is unchanged, and it cannot be "shadowed" because a blocked ray never reaches

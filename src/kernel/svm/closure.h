@@ -219,7 +219,7 @@ ccl_device_inline Spectrum openpbr_bsdf_emission(KernelGlobals kg,
     weight = closure_layering_weight(albedo, weight);
   }
 
-  /* Emission (attenuated by sheen and coat) */
+  /* Emission (attenuated by fuzz and coat) */
   const float emission_luminance = fmaxf(stack_load(stack, data.emission_luminance), 0.0f);
   const float3 emission_color = max(stack_load(stack, data.emission_color), zero_float3());
   const float3 emission = emission_color * emission_luminance;
@@ -658,7 +658,7 @@ ccl_device
                                   {specular.color, transmission_color},
                                   transmission.weight * weight,
                                   valid_reflection_N,
-                                  len(specular_alpha) * M_SQRT1_2F,
+                                  sqr(specular.roughness),
                                   specular.ior,
                                   thin_film,
                                   ray_visibility,
@@ -687,7 +687,6 @@ ccl_device
               if (fresnel) {
                 fresnel->thin_film = thin_film;
                 if (backfacing) {
-                  /* TODO(OpenPBR): do we need to modulate thin film IOR too? */
                   adjust_thin_film_ior_at_backface(fresnel->thin_film.ior, specular.ior);
                 }
                 fresnel->tint = {specular_tint, transmission_color};
@@ -743,12 +742,11 @@ ccl_device
             bssrdf->radius = subsurface.radius;
             bssrdf->albedo = subsurface.color;
             bssrdf->N = maybe_ensure_valid_specular_reflection(sd, N);
-            // To match with the OSL code path
-            // TODO (OpenPBR): double check the OSL/MaterialX spec for the BSSRDF closure
+            /* TODO (OpenPBR): We need to double check with the OpenPBR community
+             * how the BSSRDF slab is defined exactly. E.g., MaterialX defines it as a
+             * Lambertian transmissive surface with an interior volume. */
             bssrdf->alpha = 1.0f;  // To match with the OSL code path
             bssrdf->ior = 1.4f;    // To match with the OSL code path
-            // bssrdf->alpha = specular_alpha.x;
-            // bssrdf->ior = specular.ior;
             bssrdf->anisotropy = subsurface.anisotropy;
 
             /* setup bsdf */

@@ -8,8 +8,6 @@
 #include "node_math.h"
 
 #define BSDF_T closure color
-#define VDF_T closure color
-#define EDF_T closure color
 
 /* A small cutoff number. Same as in `kernel/constants.h`. */
 #define EPS 1e-5
@@ -178,7 +176,7 @@ BSDF_T openpbr_metal(color base_color,
   BSDF_T F_metal = microfacet_f82_tint(
       "multi_ggx", N, T, roughness.x, roughness.y, base_color, specular_color);
 
-  return specular_weight * mix(F_metal, F_metal_film, thin_film.weight);
+  return saturate(specular_weight) * mix(F_metal, F_metal_film, thin_film.weight);
 }
 
 /* Subsurface. */
@@ -198,10 +196,9 @@ BSDF_T openpbr_subsurface(Subsurface sss, int thin_walled, float roughness, norm
 }
 
 /* Translucent base. OpenPBR Surface Specification, Section 3.2.4. */
-BSDF_T openpbr_translucent(color reflection_color,
+BSDF_T openpbr_translucent(Specular specular,
                            Transmission transmission,
                            vector2 roughness,
-                           float ior,
                            ThinFilm thin_film,
                            int thin_walled,
                            normal N,
@@ -210,19 +207,19 @@ BSDF_T openpbr_translucent(color reflection_color,
   if (thin_walled) {
     /* OpenPBR Surface Specification v1.1, Section 3.9. */
     BSDF_T ThinGlass = thin_glass(
-        N, reflection_color, transmission.tint, ior, roughness.x, 0.0, 1.0, 1);
+        N, specular.tint, transmission.tint, specular.ior, sqr(specular.roughness), 0.0, 1.0, 1);
     BSDF_T ThinGlass_film = thin_glass(N,
-                                       reflection_color,
+                                       specular.tint,
                                        transmission.tint,
-                                       ior,
-                                       roughness.x,
+                                       specular.ior,
+                                       sqr(specular.roughness),
                                        thin_film.thickness,
                                        thin_film.ior,
                                        1);
     return mix(ThinGlass, ThinGlass_film, thin_film.weight);
   }
 
-  color specular_tint = backfacing() ? color(1.0) : reflection_color;
+  color specular_tint = backfacing() ? color(1.0) : specular.tint;
   float inv_abbe = transmission.dispersion_scale / transmission.dispersion_abbe_number;
   BSDF_T Glass_no_film = dielectric_bsdf(N,
                                          T,
@@ -230,7 +227,7 @@ BSDF_T openpbr_translucent(color reflection_color,
                                          transmission.tint,
                                          roughness.x,
                                          roughness.y,
-                                         ior,
+                                         specular.ior,
                                          "multi_ggx",
                                          "inv_abbe",
                                          inv_abbe);
@@ -240,7 +237,7 @@ BSDF_T openpbr_translucent(color reflection_color,
                                       transmission.tint,
                                       roughness.x,
                                       roughness.y,
-                                      ior,
+                                      specular.ior,
                                       "multi_ggx",
                                       "inv_abbe",
                                       inv_abbe,
@@ -398,7 +395,7 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
                                normal GeometryTangent = normalize(dPdu),
                                normal GeometryCoatNormal = N,
                                normal GeometryCoatTangent = normalize(dPdu),
-                               output closure color BSDF = 0)
+                               output BSDF_T BSDF = 0)
 {
   /* Clamp parameters. OpenPBR Surface Specification v1.1, Section 5. */
   /* Base. */
@@ -475,7 +472,7 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
   BSDF_T S_subsurface = openpbr_subsurface(
       sss, thin_walled, base.diffuse_roughness, GeometryNormal);
   BSDF_T S_translucent_base = openpbr_translucent(
-      specular.tint, transmission, alpha, specular.ior, thin_film, thin_walled, GeometryNormal, T);
+      specular, transmission, alpha, thin_film, thin_walled, GeometryNormal, T);
   BSDF_T S_metal = openpbr_metal(
       base.tint, specular.weight, specular.tint, alpha, thin_film, GeometryNormal, T);
   BSDF_T S_coat = openpbr_coat(coat);
@@ -485,8 +482,8 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
   /* Final material composition. OpenPBR Surface Specification v1.1, Section 3. */
   BSDF_T M_opaque_base = layer(S_gloss, mix(S_subsurface, S_diffuse, 1.0 - sss.weight));
   BSDF_T M_dielectric_base = mix(M_opaque_base, S_translucent_base, transmission.weight);
-  BSDF_T M_base_substrate = mix(S_metal, M_dielectric_base, 1.0 - base.metalness) + S_emission;
-  BSDF_T M_coated_base = layer(S_coat, coat_darkening * M_base_substrate, coat.weight);
+  BSDF_T M_base_substrate = coat_darkening * mix(S_metal, M_dielectric_base, 1.0 - base.metalness);
+  BSDF_T M_coated_base = layer(S_coat, M_base_substrate + S_emission, coat.weight);
   BSDF_T M_surface = layer(S_fuzz, M_coated_base, fuzz_weight);
 
   BSDF = mix(transparent(), M_surface, geometry_opacity);

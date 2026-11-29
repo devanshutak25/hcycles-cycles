@@ -205,8 +205,3 @@ color saturate(color c)
 {
   return clamp(c, color(0.0), color(1.0));
 }
-
-float reduce_min(color c)
-{
-  return min(min(c[0], c[1]), c[2]);
-}

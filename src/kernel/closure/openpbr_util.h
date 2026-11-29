@@ -124,6 +124,7 @@ ccl_device_forceinline Coat openpbr_coat(const ccl_global SVMNodeOpenPBRBsdfData
   Coat coat;
   coat.weight = closure_weight_cutoff(saturatef(stack_load(stack, data.coat_weight)));
   if (coat.weight == 0.0f) {
+    coat.N = N;
     return coat;
   }
 
@@ -202,7 +203,7 @@ ccl_device_inline Specular openpbr_specular(const ccl_global SVMNodeOpenPBRBsdfD
 ccl_device_inline float2 openpbr_specular_roughness(const ccl_global SVMNodeOpenPBRBsdfData &data,
                                                     const ccl_private float *ccl_restrict stack,
                                                     ccl_private float3 *tangent,
-                                                    ccl_private float specular_roughness,
+                                                    float specular_roughness,
                                                     const ccl_private Coat &coat)
 {
   if ((coat.weight > 0.0f) && (coat.roughness > 0.0f)) {

@@ -56,7 +56,9 @@ static Device *find_best_device(Device *device,
     }
 #ifdef WITH_DLSS
     /* hdCycles: the DLSS bit is only a candidate (device/cuda/device.cpp), check it (cached). */
-    if (type == DENOISER_DLSS && !DLSSDenoiser::is_device_supported(sub_device->info)) {
+    if (type == DENOISER_DLSS && (!DLSSDenoiser::is_device_supported(sub_device->info) ||
+                                  !DLSSDenoiser::is_ngx_available(sub_device)))
+    {
       return;
     }
 #endif
@@ -113,7 +115,8 @@ bool use_dlss_denoiser(Device *denoiser_device, const DenoiseParams &params)
 {
 #ifdef WITH_DLSS
   return (params.type == DENOISER_DLSS &&
-          DLSSDenoiser::is_device_supported(denoiser_device->info));
+          DLSSDenoiser::is_device_supported(denoiser_device->info) &&
+          DLSSDenoiser::is_ngx_available(denoiser_device));
 #else
   (void)denoiser_device;
   (void)params;
@@ -173,7 +176,7 @@ unique_ptr<Denoiser> Denoiser::create(Device *denoiser_device,
 {
 
   Device *single_denoiser_device;
-  const DenoiseParams effective_denoiser_params = get_effective_denoise_params(
+  DenoiseParams effective_denoiser_params = get_effective_denoise_params(
       denoiser_device, cpu_fallback_device, params, interop_device, single_denoiser_device);
 
   const bool is_cpu_denoiser_device = single_denoiser_device->info.type == DEVICE_CPU;
@@ -193,7 +196,16 @@ unique_ptr<Denoiser> Denoiser::create(Device *denoiser_device,
 
 #ifdef WITH_DLSS
     if (use_dlss_denoiser(single_denoiser_device, effective_denoiser_params)) {
-      return make_unique<DLSSDenoiser>(single_denoiser_device, effective_denoiser_params);
+      unique_ptr<DLSSDenoiser> dlss = make_unique<DLSSDenoiser>(single_denoiser_device,
+                                                                effective_denoiser_params);
+      if (dlss->is_initialized()) {
+        return dlss;
+      }
+      /* hdCycles: NGX init failed (logged; is_ngx_available() now says no). Fall back to OIDN
+       * on the CPU, as get_effective_denoise_params() does for an unsupported device. */
+      effective_denoiser_params.type = DENOISER_OPENIMAGEDENOISE;
+      effective_denoiser_params.use_gpu = false;
+      effective_denoiser_params.upscale_factor = 1.0f;
     }
 #endif
   }

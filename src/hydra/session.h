@@ -14,6 +14,7 @@
 #include "util/transform.h"
 
 #include <pxr/base/tf/token.h>
+#include <pxr/base/vt/value.h>
 #include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/usd/sdf/path.h>
 
@@ -88,10 +89,12 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
                      const PXR_NS::TfToken &shadowLink);
   void SetCategories(const std::string &object,
                      const PXR_NS::VtArray<PXR_NS::TfToken> &categories);
-  // Categories an instance gets from its instancers (native instances, point instancers), on top
-  // of those of its prototype's name. Empty removes them, like deleting the object.
-  void SetInstanceCategories(CCL_NS::Object *instance,
-                             const PXR_NS::VtArray<PXR_NS::TfToken> &categories);
+  // Categories the instances of a prototype get from their instancers (native instances, point
+  // instancers), on top of the prototype's own: a VtArray<TfToken> per instance, none removes
+  // them. `instances` is the prototype's list, read until RemoveLinking(prototype).
+  void SetInstanceCategories(const std::string &prototype,
+                             const std::vector<CCL_NS::Object *> &instances,
+                             const std::vector<PXR_NS::VtValue> *categories);
   void RemoveLinking(const std::string &name);
   // Objects were added: they need their sets
   void TagLightLinking()
@@ -716,7 +719,16 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   std::unordered_map<std::string, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> _lightLinks;
   std::unordered_map<std::string, PXR_NS::VtArray<PXR_NS::TfToken>> _categories;
-  std::unordered_map<const CCL_NS::Object *, PXR_NS::VtArray<PXR_NS::TfToken>> _instanceCategories;
+  // Per prototype, not per instance: each distinct category list of its instances once, and
+  // which one each instance has (none: all have the first). Instances from `count` on have only
+  // those of the prototype.
+  struct InstanceCategories {
+    const std::vector<CCL_NS::Object *> *instances = nullptr;
+    std::vector<PXR_NS::VtArray<PXR_NS::TfToken>> categories;
+    std::vector<uint32_t> index;
+    size_t count = 0;
+  };
+  std::unordered_map<std::string, InstanceCategories> _instanceCategories;
   bool _lightLinkingDirty = false;
   // The last UpdateLightLinking pass had links, so objects may have non-default link sockets
   bool _lightLinkingApplied = false;

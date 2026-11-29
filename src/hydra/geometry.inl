@@ -82,6 +82,13 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
    * instancer sync takes no scene lock. */
   const bool tryLock = _geom && session->CanDeferSync(_deferredSince);
   Initialize(renderParam);
+  /* HD_CYCLES_TIMING_LOCK: how long this sync holds the scene lock, printed by CommitResources. */
+  static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
+  const double stageStart = timeLock ? time_dt() : 0.0;
+  /* With the deferred bits, which the sync below adds. A deferred sync drops what it staged and
+   * stages again when synced again. */
+  const bool staged = Stage(sceneDelegate, *dirtyBits | _deferredBits);
+  const double stageEnd = timeLock ? time_dt() : 0.0;
   const SceneLock lock(renderParam, tryLock);
   if (!lock.OwnsLock()) {
     if (_deferredSince == 0.0) {
@@ -94,8 +101,6 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   }
   _deferredSince = 0.0;
   *dirtyBits |= std::exchange(_deferredBits, HdDirtyBits(0));
-  /* HD_CYCLES_TIMING_LOCK: how long this sync holds the scene lock, printed by CommitResources. */
-  static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
   const double heldStart = timeLock ? time_dt() : 0.0;
 
   Base::_UpdateInstancer(sceneDelegate, dirtyBits);
@@ -373,6 +378,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     /* Unsynchronized maximum, like the lock waits. */
     if (us > hold.heldMaxUs) {
       hold.heldMaxUs = us;
+    }
+    if (staged) {
+      ++hold.staged;
+      hold.stagedUs += int64_t((stageEnd - stageStart) * 1e6);
     }
   }
 }
@@ -751,8 +760,17 @@ void HdCyclesGeometry<Base, CyclesBase>::SetPositions(
     const std::function<VtVec3fArray(const VtVec3fArray &)> &remap,
     const TfToken &pointsPrimvar)
 {
-  static_assert(sizeof(GfVec3f) == sizeof(packed_float3));
+  WritePositions(
+      attr_P, points, numPoints, ReadMotionPositions(primvars, points, remap, pointsPrimvar), remap);
+}
 
+template<typename Base, typename CyclesBase>
+std::vector<VtVec3fArray> HdCyclesGeometry<Base, CyclesBase>::ReadMotionPositions(
+    const HdPrimvarsSchema &primvars,
+    const VtVec3fArray &points,
+    const std::function<VtVec3fArray(const VtVec3fArray &)> &remap,
+    const TfToken &pointsPrimvar) const
+{
   /* Motion blur: positions at the motion steps, from time samples of the points (the scene index
    * resolves velocities into those). Rendered at the center step. */
   const HdSampledDataSourceHandle pointsDs = primvars.GetPrimvar(pointsPrimvar).GetPrimvarValue();
@@ -773,6 +791,18 @@ void HdCyclesGeometry<Base, CyclesBase>::SetPositions(
                                      stepValue.UncheckedGet<VtVec3fArray>());
     }
   }
+  return motionPoints;
+}
+
+template<typename Base, typename CyclesBase>
+void HdCyclesGeometry<Base, CyclesBase>::WritePositions(
+    Attribute *attr_P,
+    const VtVec3fArray &points,
+    const size_t numPoints,
+    const std::vector<VtVec3fArray> &motionPoints,
+    const std::function<VtVec3fArray(const VtVec3fArray &)> &remap)
+{
+  static_assert(sizeof(GfVec3f) == sizeof(packed_float3));
 
   /* Like Blender, the motion pass only needs the positions, motion blur also the motion BVH. */
   _geom->set_use_motion_blur(!motionPoints.empty() &&

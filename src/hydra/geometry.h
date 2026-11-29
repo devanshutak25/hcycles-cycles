@@ -54,6 +54,14 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   virtual void Populate(PXR_NS::HdSceneDelegate *sceneDelegate,
                         PXR_NS::HdDirtyBits dirtyBits,
                         bool &rebuild) = 0;
+  /* Before the scene lock: read and convert what Populate will copy into the geometry, from the
+   * scene and this prim's own state only, never from a Cycles node (the session thread updates
+   * them meanwhile). Returns whether it staged anything. Populate takes what still matches. */
+  virtual bool Stage(PXR_NS::HdSceneDelegate * /*sceneDelegate*/,
+                     PXR_NS::HdDirtyBits /*dirtyBits*/)
+  {
+    return false;
+  }
 
   /* Object color of every instance, from a constant displayColor value. */
   void SetInstanceColor(const PXR_NS::VtValue &value);
@@ -70,6 +78,20 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
       size_t numPoints,
       const std::function<PXR_NS::VtVec3fArray(const PXR_NS::VtVec3fArray &)> &remap = {},
       const PXR_NS::TfToken &pointsPrimvar = PXR_NS::HdTokens->points);
+  /* SetPositions in two parts: the remapped points at the motion steps (empty when they do not
+   * move over the shutter), which reads no Cycles node and needs no scene lock, and the write of
+   * the positions into the geometry. */
+  std::vector<PXR_NS::VtVec3fArray> ReadMotionPositions(
+      const PXR_NS::HdPrimvarsSchema &primvars,
+      const PXR_NS::VtVec3fArray &points,
+      const std::function<PXR_NS::VtVec3fArray(const PXR_NS::VtVec3fArray &)> &remap = {},
+      const PXR_NS::TfToken &pointsPrimvar = PXR_NS::HdTokens->points) const;
+  void WritePositions(
+      CCL_NS::Attribute *attr_P,
+      const PXR_NS::VtVec3fArray &points,
+      size_t numPoints,
+      const std::vector<PXR_NS::VtVec3fArray> &motionPoints,
+      const std::function<PXR_NS::VtVec3fArray(const PXR_NS::VtVec3fArray &)> &remap = {});
 
   /* Times of the motion steps of this object: none when its motion blur is off, its own number
    * of steps or of transform (`deform` false) or deformation samples when set. `ds` is the

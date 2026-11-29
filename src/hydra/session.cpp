@@ -1602,7 +1602,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 
   /* The lights the camera sees go to the visible lights pass when there is one, else to the
    * emission pass (Blender's): Karma's CO alone gets an unread one. */
-  if (lpeEmissionBound && !passOfType.count(PASS_VISIBLE_LIGHTS)) {
+  if (lpeEmissionBound && !passOfType.count(PASS_VISIBLE_LIGHTS) &&
+      !denoisedPassOfType.count(PASS_VISIBLE_LIGHTS))
+  {
     Pass *pass = scene->create_node<Pass>();
     pass->set_type(PASS_VISIBLE_LIGHTS);
     pass->set_mode(PassMode::NOISY);

@@ -404,8 +404,9 @@ reason is printed before it, at the default husk verbosity, for example
 
 ### Notes on the reference
 
-- **Path guiding:** the Path Guiding panel is present, but the shareable build is made without path
-  guiding, so these settings currently have no effect. Path guiding is CPU-only in Cycles.
+- **Path guiding:** path guiding is CPU-only in Cycles: GPU renders ignore these settings. Builds
+  made with `WITH_CYCLES_PATH_GUIDING=OFF` (see [developers.md](developers.md#optional-features))
+  ignore them too.
 - **Transparent background:** when `cycles:background:transparent` is not authored, the background
   is transparent unless the scene has a dome light, like other Hydra renderers. Authoring it, on or
   off, overrides that automatic choice.

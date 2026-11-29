@@ -40,6 +40,7 @@
 #include "util/murmurhash.h"
 #include "util/path.h"
 #include "util/string.h"
+#include "util/task.h"
 #include "util/time.h"
 #include "util/version.h"
 #include "session/session.h"
@@ -877,6 +878,27 @@ HdCyclesResyncSceneIndexPtr FindResyncSceneIndex(const HdSceneIndexBaseRefPtr &s
   return nullptr;
 }
 
+/* Viewport CPU renders leave two threads to the Houdini UI, which otherwise stalls on redraws
+ * while the render holds every core (about 6 % less render speed). Only the render arena shrinks:
+ * a session thread count would limit TBB in the whole Houdini process (see SetRenderSetting). An
+ * authored Threads count is used instead. GPU devices and husk keep all threads. */
+void SetViewportCpuThreads(const HdCyclesSession &renderParam, const HdRenderSettingsMap &settings)
+{
+  DeviceInfo &info = renderParam.session->device->info;
+  if (!renderParam.IsViewport() || info.type != DEVICE_CPU) {
+    return;
+  }
+  const auto it = settings.find(HdCyclesRenderSettingsTokens->threads);
+  const int authored = it != settings.end() ? VtValue::Cast<int>(it->second).GetWithDefault(0) :
+                                              0;
+  /* All threads: the CPU device was created with them and made thread globals for that many.
+   * Not the current count, so a setting sent again does not take two more. */
+  const int all = TaskScheduler::max_concurrency();
+  const int threads = authored > 0 ? std::min(authored, all) : std::max(1, all - 2);
+  /* A running render sized its thread globals by the count at its start: only lower it then. */
+  info.cpu_threads = renderParam.IsSessionUnused() ? threads : std::min(threads, info.cpu_threads);
+}
+
 }  // namespace
 
 HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
@@ -1606,6 +1628,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     UpdateDicing();
   }
   if (IsSessionSetting(key)) {
+    if (key == HdCyclesRenderSettingsTokens->threads) {
+      SetViewportCpuThreads(*_renderParam, _settingsMap);
+    }
     /* A thread count limits TBB in the whole process, which hangs Houdini with one thread: keep
      * the count the session was created with (all threads, unless husk set it). */
     HdRenderSettingsMap settings = _settingsMap;
@@ -1676,6 +1701,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       renderDevice->use_gpu_concurrent_states_growth =
           session->params.use_gpu_concurrent_states_growth;
     });
+    /* Runs again for each new session, which is created before this setting arrives. */
+    SetViewportCpuThreads(*_renderParam, _settingsMap);
     /* Pixel Size and Simplify's Texture Resolution differ in the viewport: set one again when
      * it came before this setting, which sets all session settings (may recreate the session,
      * so nothing after this uses it). */

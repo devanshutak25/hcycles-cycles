@@ -715,8 +715,11 @@ void HdCyclesSession::UpdateScene()
     for (const Object *object : domeObjects) {
       Light *light = static_cast<Light *>(object->get_geometry());
       const auto mis = _domeUseMis.find(light);
+      /* Shadow Color only tints light sampling: a shadow-colored world samples even when
+       * Multiple Importance is off. */
       const bool useMis = light == background_light &&
-                          (mis == _domeUseMis.end() || mis->second);
+                          (mis == _domeUseMis.end() || mis->second ||
+                           reduce_max(object->get_shadow_color()) > 0.0f);
       if (light->get_use_mis() != useMis) {
         light->set_use_mis(useMis);
         light->tag_update(scene);

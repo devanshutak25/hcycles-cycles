@@ -83,13 +83,15 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // Light and shadow linking: the link categories of each light and the categories each object
   // belongs to (from HdsiLightLinkingSceneIndex), by object name. UpdateScene turns them into
   // Cycles light and shadow sets. Called with the scene locked.
-  // shortcut: per-instance categories of point instancers are ignored (instances use the
-  // prototype's), read HdInstanceCategoriesSchema if instances need their own links.
   void SetLightLinks(const std::string &light,
                      const PXR_NS::TfToken &lightLink,
                      const PXR_NS::TfToken &shadowLink);
   void SetCategories(const std::string &object,
                      const PXR_NS::VtArray<PXR_NS::TfToken> &categories);
+  // Categories an instance gets from its instancers (native instances, point instancers), on top
+  // of those of its prototype's name. Empty removes them, like deleting the object.
+  void SetInstanceCategories(CCL_NS::Object *instance,
+                             const PXR_NS::VtArray<PXR_NS::TfToken> &categories);
   void RemoveLinking(const std::string &name);
   // Objects were added: they need their sets
   void TagLightLinking()
@@ -714,6 +716,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   std::unordered_map<std::string, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> _lightLinks;
   std::unordered_map<std::string, PXR_NS::VtArray<PXR_NS::TfToken>> _categories;
+  std::unordered_map<const CCL_NS::Object *, PXR_NS::VtArray<PXR_NS::TfToken>> _instanceCategories;
   bool _lightLinkingDirty = false;
   // The last UpdateLightLinking pass had links, so objects may have non-default link sockets
   bool _lightLinkingApplied = false;

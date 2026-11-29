@@ -484,6 +484,32 @@ def node_layout(cycles_node, layouts, problems):
     return label, panels, top + in_panels
 
 
+def sanitize_parm_name(name):
+    name = name.strip()
+    name = re.sub(r"[^0-9a-zA-Z_]", "_", name)
+    if re.match(r"^[0-9]", name):
+        name = "_" + name
+    if not name:
+        name = "param"
+    return name
+
+
+def name_params(params):
+    """Give each laid out parameter a unique "parm" name and its Houdini "parm_ui" name."""
+    used = set()
+    for param in params:
+        name = param.get("name") or param["socket"]["name"]
+        base = name
+        i = 1
+        while name in used:
+            name = base + "_" + str(i)
+            i += 1
+        used.add(name)
+        param["parm"] = name
+        # Houdini parameter names cannot contain dots (tex_mapping.scale).
+        param["parm_ui"] = sanitize_parm_name(name)
+
+
 def extra_outputs(cycles_node):
     """Outputs the render delegate adds to a node: the color (or vector), value and alpha of each
     Raycast attribute, like the Attribute node."""

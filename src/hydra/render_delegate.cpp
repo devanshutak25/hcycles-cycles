@@ -2162,16 +2162,20 @@ bool HdCyclesDelegate::UpdateSampling()
     return VtValue::Cast<bool>(find(key)).GetWithDefault(false);
   };
 
-  /* Like Blender's sync_integrator, the viewport has its own adaptive sampling toggle (on),
-   * threshold (0.1) and min samples (0, automatic), final renders the integrator's sockets. */
+  /* Like Blender's sync_integrator, the viewport has its own adaptive sampling toggle, threshold
+   * and min samples, final renders the integrator's sockets. Unauthored, the toggle and min
+   * samples are the socket defaults (the UI's too, rendersettings2ds.py load_sockets). */
   const char *const adaptiveNames[] = {
       "use_adaptive_sampling", "adaptive_threshold", "adaptive_min_samples"};
   const TfToken previewAdaptive[] = {HdCyclesRenderSettingsTokens->usePreviewAdaptiveSampling,
                                      HdCyclesRenderSettingsTokens->previewAdaptiveThreshold,
                                      HdCyclesRenderSettingsTokens->previewAdaptiveMinSamples};
   const std::unique_ptr<Node> adaptive = integrator->type->create(integrator->type);
+  /* Blender's viewport default, no socket: keep it equal to cycles:preview_adaptive_threshold in
+   * SESSION_SETTINGS (rendersettings2ds.py), the UI default. */
+  constexpr float previewAdaptiveThreshold = 0.1f;
   if (viewport) {
-    static_cast<Integrator *>(adaptive.get())->set_adaptive_threshold(0.1f);
+    static_cast<Integrator *>(adaptive.get())->set_adaptive_threshold(previewAdaptiveThreshold);
   }
   std::vector<const SocketType *> adaptiveSockets;
   for (int i = 0; i < 3; i++) {

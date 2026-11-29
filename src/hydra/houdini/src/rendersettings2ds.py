@@ -89,10 +89,12 @@ SESSION_SETTINGS = {
     },
     "cycles:auto_scrambling_distance": {"type": "boolean", "default": False},
     "cycles:preview_scrambling_distance": {"type": "boolean", "default": False},
-    # Blender's viewport adaptive sampling, final renders use the integrator's
-    "cycles:use_preview_adaptive_sampling": {"type": "boolean", "default": True},
+    # Blender's viewport adaptive sampling, final renders use the integrator's. The toggle and min
+    # samples default to the integrator sockets' (load_sockets), the threshold has no socket: keep
+    # it equal to previewAdaptiveThreshold in render_delegate.cpp (UpdateSampling).
+    "cycles:use_preview_adaptive_sampling": {"type": "boolean"},
     "cycles:preview_adaptive_threshold": {"type": "float", "default": 0.1},
-    "cycles:preview_adaptive_min_samples": {"type": "int", "default": 0},
+    "cycles:preview_adaptive_min_samples": {"type": "int"},
     "cycles:use_animated_seed": {"type": "boolean", "default": False},
     # Blender's Fast GI toggle, method, bounces and world AO factor, which the delegate maps to
     # the integrator's ao_factor, ao_additive_factor and ao_bounces.
@@ -1358,6 +1360,13 @@ def load_sockets(json_path):
     for node in data["nodes"]:
         for socket in node["inputs"]:
             sockets["cycles:%s:%s" % (node["name"], socket["name"])] = socket
+    # The viewport adaptive toggle and min samples start from the integrator's sockets in the
+    # delegate (UpdateSampling), so their defaults are the sockets'
+    for preview, final in (("cycles:use_preview_adaptive_sampling",
+                            "cycles:integrator:use_adaptive_sampling"),
+                           ("cycles:preview_adaptive_min_samples",
+                            "cycles:integrator:adaptive_min_samples")):
+        sockets[preview] = dict(sockets[preview], default=sockets[final]["default"])
     # Blender's Automatic pattern, the default, which the delegate resolves (no Cycles enum value)
     pattern = dict(sockets["cycles:integrator:sampling_pattern"])
     pattern["enum_values"] = dict({"automatic": "Automatic"}, **pattern["enum_values"])

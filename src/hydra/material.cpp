@@ -529,7 +529,7 @@ class UsdToCyclesMapping {
       if (name == CyclesMaterialTokens->rgb) {
         return "color";
       }
-      /* TODO: Is there a better mapping than 'color'? */
+      /* UsdUVTexture's channels of the color, separated by UsdToCyclesTexture::channel(). */
       if (name == CyclesMaterialTokens->r || name == CyclesMaterialTokens->g ||
           name == CyclesMaterialTokens->b)
       {
@@ -557,6 +557,15 @@ class UsdToCyclesMapping {
     /* Simple mapping case */
     const auto it = _paramMap.find(name);
     return it != _paramMap.end() ? it->second.string() : name.GetString();
+  }
+
+  /* The output a USD output links from, given the one parameterName() found: for outputs that
+   * need a node after it. */
+  virtual ShaderOutput *channel(ShaderGraph * /*graph*/,
+                                ShaderOutput *output,
+                                const TfToken & /*name*/) const
+  {
+    return output;
   }
 
  private:
@@ -589,6 +598,37 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
     return UsdToCyclesMapping::parameterName(name, inputConnection, value);
   }
 
+  /* The r, g and b outputs are the channels of the color, from one Separate Color node per
+   * texture: linked to a float input, the color would convert to its luminance. A single channel
+   * texture repeats its value in all three, like the spec says (Cycles loads it as gray). */
+  ShaderOutput *channel(ShaderGraph *graph,
+                        ShaderOutput *output,
+                        const TfToken &name) const override
+  {
+    const char *socket = name == CyclesMaterialTokens->r ? "Red" :
+                         name == CyclesMaterialTokens->g ? "Green" :
+                         name == CyclesMaterialTokens->b ? "Blue" :
+                                                           nullptr;
+    if (!socket || !output) {
+      return output;
+    }
+    SeparateColorNode *separate = nullptr;
+    for (ShaderInput *link : output->links) {
+      if (link->parent->type == SeparateColorNode::get_node_type() &&
+          static_cast<SeparateColorNode *>(link->parent)->get_color_type() ==
+              NODE_COMBSEP_COLOR_RGB)
+      {
+        separate = static_cast<SeparateColorNode *>(link->parent);
+        break;
+      }
+    }
+    if (!separate) {
+      separate = graph->create_node<SeparateColorNode>();
+      graph->connect(output, separate->input("Color"));
+    }
+    return separate->output(socket);
+  }
+
   bool isInputUsed(const TfToken &name,
                    const HdMaterialNodeParameterContainerSchema & /*params*/) const override
   {
@@ -608,7 +648,8 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
     image->set_missing(make_float3(fallback[0], fallback[1], fallback[2]));
     image->set_missing_alpha(fallback[3]);
 
-    /* The outputs are the texture values times scale plus bias, e.g. to unpack normal maps.
+    /* The outputs are the texture values times scale plus bias, e.g. to unpack normal maps, also
+     * the channels of channel() after them.
      * shortcut: authored values only, a connected scale or bias is ignored; add it when an asset
      * needs it. */
     const GfVec4f scale = GetParameter(params, CyclesMaterialTokens->scale, GfVec4f(1.0f));
@@ -2149,6 +2190,9 @@ void HdCyclesMaterial::UpdateConnections(
                                        upstreamOutputName.GetString();
 
     ShaderOutput *output = FindOutput(srcNodeIt->second.node, outputName);
+    if (outputMapping) {
+      output = outputMapping->channel(shaderGraph, output, upstreamOutputName);
+    }
 
     if (!output) {
       TF_WARN("Ignoring connection from '%s.%s' to '%s.%s', output '%s' was not found",
@@ -2339,6 +2383,9 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
             srcIt->second.mapping ? srcIt->second.mapping->parameterName(output, input) :
                                     output.GetString();
         if (ShaderOutput *link = FindOutput(srcIt->second.node, outputName)) {
+          if (srcIt->second.mapping) {
+            link = srcIt->second.mapping->channel(graph.get(), link, output);
+          }
           graph->connect(link, input);
         }
       }

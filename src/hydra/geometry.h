@@ -100,6 +100,9 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   double _deferredSince = 0.0;
   // Refits for new points since the last BVH rebuild (dynamic BVH only)
   int _refitStreak = 0;
+  // The instances got light linking categories from their instancers, which a later sync without
+  // them needs to remove
+  bool _sentInstanceCategories = false;
 
   void Initialize(PXR_NS::HdRenderParam *renderParam);
 

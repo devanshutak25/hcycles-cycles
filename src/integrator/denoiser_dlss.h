@@ -20,6 +20,13 @@ class DLSSDenoiser : public DenoiserGPU {
   ~DLSSDenoiser();
 
   static bool is_device_supported(const DeviceInfo &device);
+  /* hdCycles: NGX can be initialized for this CUDA/OptiX device (see is_device_supported). */
+  static bool is_ngx_available(Device *device);
+
+  bool is_initialized() const
+  {
+    return ngx_initialized_;
+  }
 
  private:
   bool denoise_create_if_needed(DenoiseContext &context) override;

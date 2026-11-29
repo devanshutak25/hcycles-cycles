@@ -309,21 +309,27 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   /* Material translation warnings (MaterialWarning) of each material for the render stats: the
    * sync of a material replaces its warnings (ClearMaterialWarnings first), its deletion removes
    * them. Keeps 64 messages of all materials (cut to 120 characters) and counts the rest.
+   * The suffix (where, after the message) is kept whole.
    * Returns whether the key is new to the console, printed once until the scene is recreated.
    * Material syncs and the render stats poll call these from different threads. */
   bool AddMaterialWarning(const std::string &material,
                           const std::string &key,
-                          const std::string &message)
+                          const std::string &message,
+                          const std::string &suffix = std::string())
   {
     const std::lock_guard<std::mutex> lock(_materialWarningsMutex);
     MaterialWarnings &warnings = _materialWarnings[material];
     if (!warnings.messages.count(key)) {
       if (_storedMaterialWarnings < 64) {
-        /* Cut in the middle: the kind of warning and the reason stay, a deep path goes. */
+        /* Cut in the middle: the kind of warning and the reason stay, a deep path goes. A long
+         * suffix still leaves 80 characters of the message. */
+        const size_t room = std::max<size_t>(120 - std::min<size_t>(suffix.size(), 120), 80);
         warnings.messages.emplace(key,
-                                  message.size() <= 120 ? message :
-                                                          message.substr(0, 40) + "..." +
-                                                              message.substr(message.size() - 77));
+                                  (message.size() <= room ?
+                                       message :
+                                       message.substr(0, 40) + "..." +
+                                           message.substr(message.size() - (room - 43))) +
+                                      suffix);
         _storedMaterialWarnings++;
       }
       else {

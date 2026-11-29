@@ -12,7 +12,7 @@ blur and exposure. Blender's extra camera settings are on the **Cycles** tab of 
 | Focal Length, Horizontal/Vertical Aperture and Offset | `focalLength`, `horizontalAperture`, ... | Field of view and view window, conformed to the image like Karma |
 | Clipping Range | `clippingRange` | Near and far clipping |
 | F-Stop, Focus Distance | `fStop`, `focusDistance` | Depth of field: aperture size = focal length / (2 F-Stop). F-Stop 0 turns it off, and so does the render setting `disableDepthOfField` (or Karma's `karma:global:enable_dof` off) for every camera (*untested*) |
-| Focal Length, animated | `focalLength` time samples | Zoom blur with motion blur on, and zoom vectors in the Vector pass, like Blender's animated lens. Perspective cameras only (*untested*) |
+| Focal Length, F-Stop, Focus Distance, animated | `focalLength`, `fStop`, `focusDistance` time samples | With motion blur on, sampled over the shutter at the motion steps of the camera transform (so a shutter that is not centred on the frame keeps its timing). An animated focal length gives zoom blur, and zoom vectors in the Vector pass, like Blender's animated lens (perspective cameras only). An animated F-Stop or Focus Distance blurs the depth of field, for example a focus pull. Apertures, their offsets, the clipping range and panorama settings are taken at the frame (*untested*) |
 | Shutter Open, Shutter Close | `shutter:open`, `shutter:close` | Motion blur shutter, see [motion-blur.md](motion-blur.md) |
 | Exposure (and Exposure Time, ISO, F-Stop, Responsivity) | `exposure`, `exposure:time`, `exposure:iso`, `exposure:fStop`, `exposure:responsivity` | Image brightness: 2^exposure x time x ISO / 100 / fStop^2 x responsivity, multiplied with the film Exposure render setting, like Karma |
 

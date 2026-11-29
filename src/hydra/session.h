@@ -308,7 +308,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   }
   /* Material translation warnings (MaterialWarning) of each material for the render stats: the
    * sync of a material replaces its warnings (ClearMaterialWarnings first), its deletion removes
-   * them. Keeps 64 messages of all materials (cut at 120 characters) and counts the rest.
+   * them. Keeps 64 messages of all materials (cut to 120 characters) and counts the rest.
    * Returns whether the key is new to the console, printed once until the scene is recreated.
    * Material syncs and the render stats poll call these from different threads. */
   bool AddMaterialWarning(const std::string &material,
@@ -319,8 +319,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     MaterialWarnings &warnings = _materialWarnings[material];
     if (!warnings.messages.count(key)) {
       if (_storedMaterialWarnings < 64) {
-        warnings.messages.emplace(
-            key, message.size() > 120 ? message.substr(0, 117) + "..." : message);
+        /* Cut in the middle: the kind of warning and the reason stay, a deep path goes. */
+        warnings.messages.emplace(key,
+                                  message.size() <= 120 ? message :
+                                                          message.substr(0, 40) + "..." +
+                                                              message.substr(message.size() - 77));
         _storedMaterialWarnings++;
       }
       else {

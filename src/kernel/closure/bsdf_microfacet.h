@@ -129,13 +129,13 @@ struct MicrofacetBsdf {
   /* Fresnel model to apply, as well as the extra data for it.
    * For NONE and DIELECTRIC, no extra storage is needed, so the pointer is nullptr for them. */
   int fresnel_type;
+  /* Probability of retroreflection, converted to a boolean in bsdf_microfacet_<TYPE>_setup() */
+  /* This must be initialized to 0.0f when unused! */
+  /* Placed after fresnel_type to fill its alignment hole, so ShaderClosure does not grow. */
+  float retroreflectivity;
   ccl_private void *fresnel;
 
   float3 T;
-
-  /* Probability of retroreflection, converted to a boolean in bsdf_microfacet_<TYPE>_setup() */
-  /* This must be initialized to 0.0f when unused! */
-  float retroreflectivity;
 };
 
 static_assert(sizeof(ShaderClosure) >= sizeof(MicrofacetBsdf), "MicrofacetBsdf is too large!");

@@ -60,7 +60,7 @@ Cycles Script node.
 | Option | Purpose |
 |---|---|
 | `WITH_CYCLES_DLSS=ON`, `DLSS_SDK_ROOT` | DLSS viewport denoiser; needs the headers of the NVIDIA DLSS SDK 310.9.1 (only its `include` folder). The DLSS runtime comes with the NVIDIA driver (620 or newer) |
-| `WITH_CYCLES_PATH_GUIDING`, `openpgl_DIR` | Path guiding. The precompiled OpenPGL is static and fails to link next to a static Embree; either turn path guiding off or build OpenPGL as a shared library against Houdini's TBB. Guided renders are currently biased, so the shareable build has it off |
+| `WITH_CYCLES_PATH_GUIDING`, `openpgl_DIR` | Path guiding. The precompiled OpenPGL is static and fails to link next to a static Embree; either turn path guiding off or build OpenPGL as a shared library against Houdini's TBB. On by default since the guiding bias fix (KNOWN_ISSUES #30); CPU renders only |
 
 ### The install step needs Houdini
 
@@ -142,6 +142,7 @@ The repository is Blender's standalone Cycles repository with the Hydra render d
 | `src/rendersettings2ds.py` | `LAYOUT`, `GEOMETRY_LAYOUT` and `LIGHT_LAYOUT`; writes the `HdCyclesPlugin_Global/Viewport/Geometry/Light.ds` dialog scripts |
 | `src/cyclesrendersettings2hda.py` | Builds the Cycles Render Settings LOP from the same layout, plus the Passes folder |
 | `src/script2hda.py`, `src/script_node.py` | The Cycles Script node and its Load Shader logic |
+| `src/node_help.py` | F1 help (wiki markup in each HDA's Help section) for the generated nodes, and the generated shader node reference `doc/houdini/nodes.md`; plain Python except `templates_wiki` |
 
 ## Generated user interface
 
@@ -167,6 +168,9 @@ that differ from the default):
    referencing the top-level parameter), a split-products script and a Configure Layer LOP that
    sets the default render settings prim. It renders a self-test of the authored prims.
 5. `script2hda.py` builds the Cycles Script node.
+6. Every generator stores a help page in its HDAs' Help section with `node_help.py`: shader nodes
+   from their laid out sockets, the LOPs and the Script node from their parameter templates. A
+   failure only logs `No help for ...` and keeps the HDA.
 
 ## Adding a render setting
 
@@ -214,6 +218,9 @@ node type, and `shader2hda.py` makes an HDA for it. To give it Blender's layout:
    `INTERNAL_SOCKETS`.
 3. If the node needs special handling in the delegate (outputs that depend on parameters, like
    the Raycast node, or a pass-through like AOV Output), add it to `material.cpp`.
+4. Regenerate the shader node reference from the build's `shader_nodes.json`:
+   `python src/hydra/houdini/src/node_help.py --json <build>/src/hydra/houdini/shader_nodes.json
+   --layouts src/hydra/houdini/blender_node_layouts.json --markdown doc/houdini/nodes.md`.
 
 Parameter names must stay the Cycles socket names: the delegate matches sockets by identifier or
 UI name, ignoring case, spaces, underscores and dots, and existing scenes rely on the names.

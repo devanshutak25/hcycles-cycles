@@ -103,7 +103,8 @@ Every user-facing Cycles shader node is a VOP node named **Cycles <Blender name>
 `cycles_<cycles name>`). The nodes are laid out like Blender 5.3's shader nodes: the same parameter
 order, labels, menus, collapsible panels, rules for hiding inputs and default values. Parameter
 names are the Cycles socket names, so USD files are portable between Houdini and other Cycles
-hosts.
+hosts. Every node's inputs, defaults, ranges and menu choices are listed in
+[nodes.md](nodes.md), and F1 on a node shows the same list in Houdini's help browser.
 
 The Tab menu groups the nodes like Blender's Add menu:
 

@@ -83,6 +83,21 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((gel, "kma_lfilter_gel"))
     ((barndoor, "kma_lfilter_barndoor"))
     ((blocker, "kma_lfilter_blocker"))
+    ((attenuation, "kma_lfilter_attenuation"))
+    (style)
+    (atten)
+    (poly0)
+    (poly1)
+    (poly2)
+    ((nearEdge, "near"))
+    (nearfalloff)
+    ((farEdge, "far"))
+    (farfalloff)
+    (rampnear)
+    (rampfar)
+    (ramp_keys)
+    (ramp_values)
+    (ramp_basis)
     (shape)
     (radius)
     (width)
@@ -137,8 +152,9 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
 );
 // clang-format on
 
-/* The inputs of Karma's gobo, gel, barndoor and blocker light filters with their schema defaults:
- * only authored inputs reach Hydra. The barndoor's sides and edges default to 0 (FilterFloat). */
+/* The inputs of Karma's gobo, gel, barndoor, blocker and attenuation light filters with their
+ * schema defaults: only authored inputs reach Hydra. The barndoor's sides and edges default to 0
+ * (FilterFloat). */
 static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
 {
   static const std::map<TfToken, VtValue> gel = {
@@ -195,10 +211,30 @@ static const std::map<TfToken, VtValue> &LightFilterDefaults(const TfToken &id)
       {_tokens->diffuse, VtValue(1.0f)},
       {_tokens->specular, VtValue(1.0f)},
   };
-  return id == _tokens->gobo     ? gobo :
-         id == _tokens->barndoor ? barndoor :
-         id == _tokens->blocker  ? blocker :
-                                   gel;
+  /* No diffuse and specular inputs either: 1 keeps the light's ray visibility. */
+  static const std::map<TfToken, VtValue> attenuation = {
+      {_tokens->style, VtValue(TfToken("physical"))},
+      {_tokens->atten, VtValue(1e6f)},
+      {_tokens->poly0, VtValue(0.0f)},
+      {_tokens->poly1, VtValue(0.0f)},
+      {_tokens->poly2, VtValue(1.0f)},
+      {_tokens->nearEdge, VtValue(0.0f)},
+      {_tokens->nearfalloff, VtValue(0.1f)},
+      {_tokens->farEdge, VtValue(1e6f)},
+      {_tokens->farfalloff, VtValue(0.1f)},
+      {_tokens->rampnear, VtValue(1.0f)},
+      {_tokens->rampfar, VtValue(1e6f)},
+      {_tokens->ramp_keys, VtValue(VtFloatArray{0.0f, 1.0f})},
+      {_tokens->ramp_values, VtValue(VtVec3fArray{GfVec3f(0.0f), GfVec3f(1.0f)})},
+      {_tokens->ramp_basis, VtValue(VtTokenArray{TfToken("linear"), TfToken("linear")})},
+      {_tokens->diffuse, VtValue(1.0f)},
+      {_tokens->specular, VtValue(1.0f)},
+  };
+  return id == _tokens->gobo        ? gobo :
+         id == _tokens->barndoor    ? barndoor :
+         id == _tokens->blocker     ? blocker :
+         id == _tokens->attenuation ? attenuation :
+                                      gel;
 }
 
 static float FilterFloat(const HdCyclesLightFilter &filter, const TfToken &name)
@@ -241,8 +277,8 @@ static std::string FilterString(const HdCyclesLightFilter &filter, const TfToken
   return "";
 }
 
-/* The gobo, gel, barndoor and blocker light filters of a light ("light:filters"), in order. Other
- * filters (attenuation, RenderMan's) are warned about and left out. The filter prims are not
+/* The gobo, gel, barndoor, blocker and attenuation light filters of a light ("light:filters"), in
+ * order. Other filters (RenderMan's) are warned about and left out. The filter prims are not
  * synced: they stay in the scene index as "lightFilter" prims, with the filter as the
  * "lightFilter" terminal of their "kma" material network. */
 std::vector<HdCyclesLightFilter> ReadLightFilters(
@@ -278,10 +314,18 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
       filterId = GetTypedValue<TfToken>(node.GetRenderContextNodeIdentifiers(), _tokens->kma);
     }
     if (filterId != _tokens->gobo && filterId != _tokens->gel && filterId != _tokens->barndoor &&
-        filterId != _tokens->blocker)
+        filterId != _tokens->blocker && filterId != _tokens->attenuation)
     {
       warn((filterId.IsEmpty() ? std::string("this light filter") : filterId.GetString()) +
            " is not supported, ignored");
+      continue;
+    }
+    /* Their distance is infinite (dome, distant) or not in the mesh's shader (cylinder). */
+    if (filterId == _tokens->attenuation &&
+        (lightType == HdPrimTypeTokens->domeLight ||
+         lightType == HdPrimTypeTokens->distantLight || cylinder))
+    {
+      warn("an attenuation of a dome, distant or cylinder light is ignored");
       continue;
     }
 
@@ -381,6 +425,14 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
       warn("a barndoor of a dome, distant or cylinder light has no doors: only its tint, "
            "intensity and exposure apply");
     }
+    if (filterId == _tokens->attenuation) {
+      const std::string style = FilterString(filter, _tokens->style);
+      if (style != "physical" && style != "none" && style != "half" && style != "quadratic" &&
+          style != "decay" && style != "ramp")
+      {
+        warn("attenuation style " + style + " is not supported, the light is unchanged");
+      }
+    }
     for (const TfToken &name : {_tokens->diffuse, _tokens->specular}) {
       const float value = FilterFloat(filter, name);
       if (value != 1.0f && (value != 0.0f || cylinder)) {
@@ -421,8 +473,9 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
 float3 ApplyLightFilterColor(float3 light, const std::vector<HdCyclesLightFilter> &filters)
 {
   for (const HdCyclesLightFilter &filter : filters) {
-    /* A blocker's tint, intensity and exposure are the light inside it (BuildBlockerNodes). */
-    if (filter.id == _tokens->blocker) {
+    /* A blocker's tint, intensity and exposure are the light inside it (BuildBlockerNodes), an
+     * attenuation has none (BuildAttenuationNodes). */
+    if (filter.id == _tokens->blocker || filter.id == _tokens->attenuation) {
       continue;
     }
     const auto value = [&](const TfToken &name, const float unlinked) {
@@ -1516,6 +1569,127 @@ static void BuildBlockerNodes(ShaderGraph *graph,
   SpliceColorMultiply(graph, outputNode, factor->output("Vector"));
 }
 
+/* Karma's attenuation light filter (kma_lfilter_attenuation in usd_light.h): the light times
+ * dist^2, which undoes the physical falloff, times f(dist), dist being the distance from the
+ * point on the light to the lit point (Ray Length in a light shader). half: atten / (dist +
+ * atten); quadratic: 1 / (poly0 + poly1 dist + poly2 dist^2); ramp: the ramp at dist from Ramp
+ * Near to Ramp Far (SampleRamp); none: 1. decay keeps the physical falloff and fades the light
+ * in smoothly over Near Falloff after Near and out over Far Falloff before Far. physical, and
+ * ramp with Ramp Near not below Ramp Far, leave the light as it is. */
+static void BuildAttenuationNodes(ShaderGraph *graph,
+                                  const HdCyclesLightFilter &filter,
+                                  ShaderNode *outputNode)
+{
+  const std::string style = FilterString(filter, _tokens->style);
+  const float rampNear = FilterFloat(filter, _tokens->rampnear);
+  const float rampFar = FilterFloat(filter, _tokens->rampfar);
+  if (style != "none" && style != "half" && style != "quadratic" && style != "decay" &&
+      !(style == "ramp" && rampNear < rampFar))
+  {
+    return;
+  }
+  LightPathNode *lightPath = graph->create_node<LightPathNode>();
+  ShaderOutput *dist = lightPath->output("Ray Length");
+  /* Math of a and b, or of a and the constant c when b is null. */
+  const auto math = [&](const NodeMathType type, ShaderOutput *a, ShaderOutput *b, const float c) {
+    MathNode *node = graph->create_node<MathNode>();
+    node->set_math_type(type);
+    node->set_value2(c);
+    graph->connect(a, node->input("Value1"));
+    if (b) {
+      graph->connect(b, node->input("Value2"));
+    }
+    return node->output("Value");
+  };
+
+  if (style == "decay") {
+    /* Smoothstep from `from` to `to`, rising or falling. shortcut: a falloff of 0 steps 1e-6
+     * past the edge (Map Range gives 0 for an empty range). */
+    const auto fade = [&](const float from, const float to, const bool rise) {
+      MapRangeNode *ramp = graph->create_node<MapRangeNode>();
+      ramp->set_range_type(NODE_MAP_RANGE_SMOOTHSTEP);
+      ramp->set_from_min(from);
+      ramp->set_from_max(to);
+      ramp->set_to_min(rise ? 0.0f : 1.0f);
+      ramp->set_to_max(rise ? 1.0f : 0.0f);
+      graph->connect(dist, ramp->input("Value"));
+      return ramp->output("Result");
+    };
+    const float nearEdge = FilterFloat(filter, _tokens->nearEdge);
+    const float farEdge = FilterFloat(filter, _tokens->farEdge);
+    const float nearFalloff = std::max(FilterFloat(filter, _tokens->nearfalloff), 1e-6f);
+    const float farFalloff = std::max(FilterFloat(filter, _tokens->farfalloff), 1e-6f);
+    SpliceColorMultiply(graph,
+                        outputNode,
+                        math(NODE_MATH_MULTIPLY,
+                             fade(nearEdge, nearEdge + nearFalloff, true),
+                             fade(farEdge - farFalloff, farEdge, false),
+                             0.0f));
+    return;
+  }
+
+  ShaderOutput *scale = math(NODE_MATH_MULTIPLY, dist, dist, 0.0f);
+  if (style == "half") {
+    const float atten = FilterFloat(filter, _tokens->atten);
+    scale = math(NODE_MATH_DIVIDE,
+                 math(NODE_MATH_MULTIPLY, scale, nullptr, atten),
+                 math(NODE_MATH_ADD, dist, nullptr, atten),
+                 0.0f);
+  }
+  else if (style == "quadratic") {
+    ShaderOutput *linear = math(
+        NODE_MATH_ADD,
+        math(NODE_MATH_MULTIPLY, dist, nullptr, FilterFloat(filter, _tokens->poly2)),
+        nullptr,
+        FilterFloat(filter, _tokens->poly1));
+    ShaderOutput *polynomial = math(NODE_MATH_ADD,
+                                    math(NODE_MATH_MULTIPLY, linear, dist, 0.0f),
+                                    nullptr,
+                                    FilterFloat(filter, _tokens->poly0));
+    scale = math(NODE_MATH_DIVIDE, scale, polynomial, 0.0f);
+  }
+  else if (style == "ramp") {
+    const auto param = [&](const TfToken &name, const auto &fallback) {
+      using Array = std::decay_t<decltype(fallback)>;
+      const VtValue value = VtValue::Cast<Array>(filter.params.at(name));
+      return value.IsHolding<Array>() ? value.UncheckedGet<Array>() : fallback;
+    };
+    const VtFloatArray keys = param(_tokens->ramp_keys, VtFloatArray());
+    std::vector<float> values;
+    for (const GfVec3f &value : param(_tokens->ramp_values, VtVec3fArray())) {
+      values.insert(values.end(), {value[0], value[1], value[2]});
+    }
+    std::vector<std::string> bases;
+    for (const TfToken &basis : param(_tokens->ramp_basis, VtTokenArray())) {
+      bases.push_back(basis.GetString());
+    }
+    const std::vector<float> table = SampleRamp(
+        std::vector<float>(keys.begin(), keys.end()), values, 3, bases);
+    array<packed_float3> colors(table.size() / 3);
+    array<float> alphas(colors.size());
+    for (size_t i = 0; i < colors.size(); ++i) {
+      colors[i] = make_float3(table[3 * i], table[3 * i + 1], table[3 * i + 2]);
+      alphas[i] = 1.0f;
+    }
+    MapRangeNode *key = graph->create_node<MapRangeNode>();
+    key->set_from_min(rampNear);
+    key->set_from_max(rampFar);
+    key->set_clamp(true);
+    graph->connect(dist, key->input("Value"));
+    RGBRampNode *ramp = graph->create_node<RGBRampNode>();
+    ramp->set_ramp(colors);
+    ramp->set_ramp_alpha(alphas);
+    ramp->set_interpolate(true);
+    graph->connect(key->output("Result"), ramp->input("Fac"));
+    VectorMathNode *multiply = graph->create_node<VectorMathNode>();
+    multiply->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+    graph->connect(ramp->output("Color"), multiply->input("Vector1"));
+    graph->connect(scale, multiply->input("Vector2"));
+    scale = multiply->output("Vector");
+  }
+  SpliceColorMultiply(graph, outputNode, scale);
+}
+
 void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &lightContainer,
                                         HdRenderParam *renderParam)
 {
@@ -1784,6 +1958,10 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
         /* No hasSpatialVarying: the blocker's transform is in the nodes, the light's is not. */
         if (filter.id == _tokens->blocker) {
           BuildBlockerNodes(graph.get(), filter, outputNode);
+        }
+        /* No hasSpatialVarying either: only the distance to the light. */
+        if (filter.id == _tokens->attenuation) {
+          BuildAttenuationNodes(graph.get(), filter, outputNode);
         }
       }
     }

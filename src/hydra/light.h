@@ -71,8 +71,8 @@ struct HdCyclesLightFilter {
   PXR_NS::GfMatrix4d space = PXR_NS::GfMatrix4d(1.0);
 };
 
-/* The gobo, gel, barndoor and blocker light filters of a light of type `lightType`, warning once
- * about the rest. */
+/* The gobo, gel, barndoor, blocker and attenuation light filters of a light of type `lightType`,
+ * warning once about the rest. */
 std::vector<HdCyclesLightFilter> ReadLightFilters(PXR_NS::HdSceneDelegate *sceneDelegate,
                                                   const PXR_NS::HdContainerDataSourceHandle &lightDs,
                                                   const PXR_NS::SdfPath &id,

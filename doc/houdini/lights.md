@@ -156,8 +156,8 @@ Limits:
 
 ## Light filters
 
-Karma's **gobo**, **gel**, **barndoor** and **blocker** light filters (Light Filter Library LOP, or
-the Karma Blocker Light Filter LOP, assigned with the light's Light Filters parameter,
+Karma's **gobo**, **gel**, **barndoor**, **blocker** and **attenuation** light filters (Light
+Filter Library LOP, or the Karma Blocker Light Filter LOP, assigned with the light's Light Filters parameter,
 `light:filters`) are supported on all lights except geometry lights
 (cylinder lights only take the gel and the constant tint, intensity and exposure), matched against
 Karma CPU renders:
@@ -189,11 +189,20 @@ Karma CPU renders:
   Unauthored Intensity and Falloff are 0 and 0.1, as the LOP authors them, and a capsule's Height
   is between the centers of its caps. *Not yet matched against Karma*: the rounded corner (here a
   radius). Moving a Space prim other than the filter does not update the light in the viewport.
+- **Attenuation**: changes how the light falls off with the distance from the light, with
+  Houdini's formulas (`kma_lfilter_attenuation` in `usd_light.h`): Half Distance multiplies the
+  light by D^2 x H / (H + D) (half the light at the Distance H), Quadratic Polynomial by D^2 / (a +
+  b D + c D^2), Ramp by D^2 x the ramp color between Ramp Near and Ramp Far, None by D^2 (no
+  falloff); Decay keeps the physical falloff and fades the light in after Near and out before Far
+  (a smoothstep over Near and Far Falloff). D is the distance from the sampled point of the light.
+  Physically Correct (the default) changes nothing, nor does Ramp with Ramp Near not below Ramp
+  Far. All ramp interpolations are read as for Karma ramps (Bezier and Hermite as Catmull-Rom).
+  *Not yet matched against Karma*. Ignored on dome, distant and cylinder lights.
 - A connected Tint or Intensity (for example a noise or ramp of the **Light Projection** VOP,
   `kma_light_projection`) is translated as MaterialX nodes in the light's shader. The projection
   node gives `uv`, `z` (the distance from the light) and `valid`; Orthographic is not supported.
 
-Limits: attenuation filters and RenderMan's filters are ignored with a warning, and so are
+Limits: RenderMan's filters are ignored with a warning, and so are attenuations and
 blockers of dome, distant and cylinder lights and the connected inputs of blockers. Gobos and
 barndoors of dome, distant and cylinder lights only apply their tint, intensity and exposure, and a Light Projection of a dome or distant light gives uv 0.5, z 1 and valid 1. A gobo
 map that is not found (or a UDIM map) gives no gobo. Diffuse and Specular other than 0 or 1 (other

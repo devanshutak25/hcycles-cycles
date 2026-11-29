@@ -1374,6 +1374,16 @@ void HdCyclesSession::SetTransparentBackground(const std::optional<bool> transpa
   session->scene->light_manager->tag_update(session->scene.get(), LightManager::UPDATE_ALL);
 }
 
+bool HdCyclesSession::AovDenoiseChanged() const
+{
+  const Integrator *const integrator = session->scene->integrator;
+  const bool useDenoise = integrator->get_use_denoise();
+  /* DLSS and the denoiser upscale leave light groups noisy: matters only when one asks. */
+  return useDenoise != _syncedUseDenoise ||
+         (useDenoise && _syncedLightgroupWantsDenoise &&
+          Film::use_lightgroup_denoise(integrator) != _syncedLightgroupDenoise);
+}
+
 bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBindings)
 {
   const auto lock = LockAovBindings();
@@ -1429,6 +1439,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   const bool useDenoise = scene->integrator->get_use_denoise();
   const bool lightgroupDenoise = useDenoise && Film::use_lightgroup_denoise(scene->integrator);
   const std::vector<string> denoiseAovs = GetDenoiseAovs();
+  _syncedUseDenoise = useDenoise;
+  _syncedLightgroupDenoise = Film::use_lightgroup_denoise(scene->integrator);
+  _syncedLightgroupWantsDenoise = false;
 
   std::unordered_map<int, const Pass *> passOfType;
   /* Film gives each light group name one slot: AOVs of the same group read its first pass, a
@@ -1505,6 +1518,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
                  " is written noisy: light groups are not denoised with DLSS or the denoiser "
                  "upscale");
     }
+    _syncedLightgroupWantsDenoise |= denoise && !lightgroup.empty();
     const bool denoiseLightgroup = denoise && !lightgroup.empty() && lightgroupDenoise;
     const string lightgroupKey = denoiseLightgroup ? lightgroup + "\n(denoised)" : lightgroup;
 

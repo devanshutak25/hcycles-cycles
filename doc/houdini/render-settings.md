@@ -95,8 +95,10 @@ render session, and Houdini restarts the viewport render when they change (they 
 
 Motion blur, the camera shutter and Motion Steps change without a restart.
 
-**Threads** only applies to `husk`. In the Houdini viewport, Cycles shares the process with Houdini
-and always uses all cores, because a thread limit would apply to the whole Houdini process.
+**Threads** in the Houdini viewport: Cycles shares the process with Houdini, so it limits only the
+render threads of a CPU device, not the whole Houdini process. With Threads at 0, a viewport CPU
+render leaves two threads free for the Houdini UI (about 6 % less render speed); set Threads to the
+core count to use all of them. GPU devices and `husk` renders are not changed.
 
 ## Reference
 
@@ -352,7 +354,7 @@ a restart. `clay` was checked in renders (CPU and OptiX); a material path is *un
 
 | Setting | USD attribute | Default | Description |
 |---|---|---|---|
-| Threads | `cycles:threads` | 0 | Number of CPU threads to use. 0 uses all cores. **Restarts the render.** |
+| Threads | `cycles:threads` | 0 | Number of CPU threads to use. 0 uses all cores (a viewport CPU render leaves two of them to the Houdini UI). **Restarts the render.** |
 
 ### Performance > Viewport
 

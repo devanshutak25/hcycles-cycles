@@ -50,7 +50,8 @@ Environment variables that help with `husk`:
 | `HD_CYCLES_DEBUG_SKY=1` | Print how each dome light, generic light and Karma sky atmosphere reaches the delegate, and whether it is read as a Karma sky (for Karma Physical Sky bug reports) |
 
 **Threads:** the **Threads** setting (`cycles:threads`, Performance panel) limits the CPU threads
-of a `husk` render; 0 uses all cores.
+of a `husk` render; 0 uses all cores. In the viewport it sets the render threads of a CPU device;
+0 there leaves two threads free for the Houdini UI.
 
 **Render passes:** `husk --pass <name>` renders a USD render pass with its prune, visibility and
 matte collections, see [aovs.md](aovs.md#render-passes).

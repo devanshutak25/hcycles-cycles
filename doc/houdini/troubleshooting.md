@@ -65,8 +65,8 @@ packages; this build's registration fixes it.
 Some settings are only read when the render session is created (Device, Threads, Open Shading
 Language, Curves Shape, Start at Low Resolution, the texture cache settings and Texture Size
 Limit). Houdini restarts the viewport render when they change; if a render does not pick up the
-new value, restart it from the viewport's renderer menu. **Threads** never applies in the viewport,
-only in `husk`.
+new value, restart it from the viewport's renderer menu. In the viewport, **Threads** sets only
+the render threads of a CPU device, and 0 leaves two threads free for the Houdini UI.
 
 ### The install fails because a file is in use
 

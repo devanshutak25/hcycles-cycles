@@ -157,8 +157,8 @@ Limits:
 ## Light filters
 
 Karma's **gobo**, **gel**, **barndoor**, **blocker** and **attenuation** light filters (Light
-Filter Library LOP, or the Karma Blocker Light Filter LOP, assigned with the light's Light Filters parameter,
-`light:filters`) are supported on all lights except geometry lights
+Filter Library LOP, or the Karma Blocker Light Filter LOP, assigned with the light's Light Filters
+parameter, `light:filters`) are supported on all lights except geometry lights
 (cylinder lights only take the gel and the constant tint, intensity and exposure), matched against
 Karma CPU renders:
 
@@ -195,6 +195,9 @@ Karma CPU renders:
   b D + c D^2), Ramp by D^2 x the ramp color between Ramp Near and Ramp Far, None by D^2 (no
   falloff); Decay keeps the physical falloff and fades the light in after Near and out before Far
   (a smoothstep over Near and Far Falloff). D is the distance from the sampled point of the light.
+  Unauthored inputs take the shader's defaults (Ramp Near 0, a white to black ramp). On a light
+  visible to the camera, its visible surface is scaled with D from the camera (*not checked
+  against Karma*). A Quadratic Polynomial that is 0 at D gives black, not infinity.
   Physically Correct (the default) changes nothing, nor does Ramp with Ramp Near not below Ramp
   Far. All ramp interpolations are read as for Karma ramps (Bezier and Hermite as Catmull-Rom).
   *Not yet matched against Karma*. Ignored on dome, distant and cylinder lights.

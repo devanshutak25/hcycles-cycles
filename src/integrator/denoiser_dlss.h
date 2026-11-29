@@ -10,7 +10,6 @@
 #  include "integrator/denoiser_gpu.h"
 
 struct NVSDK_NGX_Handle;
-struct NVSDK_NGX_CUDADevice;
 
 CCL_NAMESPACE_BEGIN
 
@@ -37,7 +36,8 @@ class DLSSDenoiser : public DenoiserGPU {
   bool denoise_run(const DenoiseContext &context, const DenoisePass &pass) override;
 
   NVSDK_NGX_Handle *handle_ = nullptr;
-  NVSDK_NGX_CUDADevice *ngx_device_ = nullptr;
+  /* This denoiser holds a reference on the process-wide NGX init. */
+  bool ngx_initialized_ = false;
 
   struct CUDATexture {
     bool init(Device *device, int width, int height, int num_components);

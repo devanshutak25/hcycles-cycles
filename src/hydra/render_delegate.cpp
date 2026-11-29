@@ -1324,8 +1324,7 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
   if (count) {
     std::string text = std::to_string(count) + (count == 1 ? " warning: " : " warnings: ");
     for (size_t i = 0; i < warnings.size(); i++) {
-      const std::string &warning = warnings[i];
-      text += (i ? " | " : "") + (warning.size() > 120 ? warning.substr(0, 117) + "..." : warning);
+      text += (i ? " | " : "") + warnings[i];
     }
     renderStats["cyclesWarnings"] = VtValue(count > warnings.size() ? text + " | ..." : text);
   }

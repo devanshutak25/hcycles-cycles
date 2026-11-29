@@ -308,35 +308,56 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   }
   /* Material translation warnings (MaterialWarning) of each material for the render stats: the
    * sync of a material replaces its warnings (ClearMaterialWarnings first), its deletion removes
-   * them. Returns whether the key is new to the console, printed once until the scene is
-   * recreated. Material syncs and the render stats poll call these from different threads. */
+   * them. Keeps 64 messages of all materials (cut at 120 characters) and counts the rest.
+   * Returns whether the key is new to the console, printed once until the scene is recreated.
+   * Material syncs and the render stats poll call these from different threads. */
   bool AddMaterialWarning(const std::string &material,
                           const std::string &key,
                           const std::string &message)
   {
     const std::lock_guard<std::mutex> lock(_materialWarningsMutex);
-    _materialWarnings[material].emplace(key, message);
+    MaterialWarnings &warnings = _materialWarnings[material];
+    if (!warnings.messages.count(key)) {
+      if (_storedMaterialWarnings < 64) {
+        warnings.messages.emplace(
+            key, message.size() > 120 ? message.substr(0, 117) + "..." : message);
+        _storedMaterialWarnings++;
+      }
+      else {
+        warnings.more++;
+      }
+    }
+    /* Bounded too: past 1024 keys, warnings print again. */
+    if (_printedMaterialWarnings.size() >= 1024) {
+      _printedMaterialWarnings.clear();
+    }
     return _printedMaterialWarnings.insert(key).second;
   }
   void ClearMaterialWarnings(const std::string &material)
   {
     const std::lock_guard<std::mutex> lock(_materialWarningsMutex);
-    _materialWarnings.erase(material);
+    const auto it = _materialWarnings.find(material);
+    if (it != _materialWarnings.end()) {
+      _storedMaterialWarnings -= it->second.messages.size();
+      _materialWarnings.erase(it);
+    }
   }
-  /* The number of warnings of all materials (a key once), and the first few of them. */
+  /* The number of warnings of all materials (a kept key once), and the first few of them. */
   size_t GetMaterialWarnings(std::vector<std::string> &first) const
   {
     const std::lock_guard<std::mutex> lock(_materialWarningsMutex);
     std::set<std::string> keys;
+    size_t more = 0;
     first.clear();
     for (const auto &[material, warnings] : _materialWarnings) {
-      for (const auto &[key, message] : warnings) {
+      for (const auto &[key, message] : warnings.messages) {
         if (keys.insert(key).second && first.size() < 3) {
           first.push_back(message);
         }
       }
+      more += warnings.more;
     }
-    return keys.size();
+    return keys.size() + more;
   }
   std::atomic<bool> bakeChanged = false;
   /* Whether the bake target is made a shadow catcher: the Shadow Catcher pass is baked. */
@@ -736,8 +757,16 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   mutable std::mutex _materialOverrideMutex;
   std::string _materialOverride;
   mutable std::mutex _materialWarningsMutex;
-  /* Material path to the warnings of its last sync, key to message. */
-  std::map<std::string, std::map<std::string, std::string>> _materialWarnings;
+  /* The warnings of the last sync of a material. */
+  struct MaterialWarnings {
+    std::map<std::string, std::string> messages; /* Key to message. */
+    /* Past the cap: counted, not kept. shortcut: a key repeated past the cap counts again,
+     * keep its keys if the cap is reached in practice. */
+    size_t more = 0;
+  };
+  /* Material path to its warnings. */
+  std::map<std::string, MaterialWarnings> _materialWarnings;
+  size_t _storedMaterialWarnings = 0;
   std::set<std::string> _printedMaterialWarnings;
   float _filmExposure = 1.0f;
   double _framesPerSecond = 0.0;

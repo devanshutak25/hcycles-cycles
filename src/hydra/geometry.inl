@@ -301,13 +301,15 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
           _instanceSettings.push_back(std::move(pv));
         }
       }
-      for (size_t i = 0; i < _instances.size(); ++i) {
+      /* Without light linking there are no categories: no pass over all instances. */
+      for (size_t i = 0; (categories || _sentInstanceCategories) && i < _instances.size(); ++i) {
         static_cast<HdCyclesSession *>(renderParam)
             ->SetInstanceCategories(_instances[i],
                                     categories && i < categories->size() ?
                                         (*categories)[i].GetWithDefault<VtArray<TfToken>>() :
                                         VtArray<TfToken>());
       }
+      _sentInstanceCategories = categories != nullptr;
     }
   }
 

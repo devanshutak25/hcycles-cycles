@@ -1153,9 +1153,6 @@ void LightManager::device_update_tree(Device * /*unused*/,
   /* Update light tree. */
   progress.set_status("Updating Lights", "Computing tree");
 
-  /* At most one old tree waits to be freed. */
-  light_tree_state->free_pool.wait_work();
-
   /* TODO: For now, we'll start with a smaller number of max lights in a node.
    * More benchmarking is needed to determine what number works best. */
   double start = time_dt();
@@ -1260,13 +1257,19 @@ void LightManager::device_update_tree(Device * /*unused*/,
   state.valid = true;
 
   /* Freeing the millions of nodes of a large tree takes about 0.1 s: do it off the update path,
-   * the device arrays above no longer refer to the tree. */
+   * the device arrays above no longer refer to the tree. Inline when there is no other thread. */
   LightTree *old_tree = light_tree_ptr.release();
-  light_tree_state->free_pool.push([old_tree] {
+  auto free_tree = [old_tree] {
     const double free_start = time_dt();
     delete old_tree;
-    LOG_DEBUG << "Light tree freed in " << time_dt() - free_start << " s, off the update path.";
-  });
+    LOG_DEBUG << "Light tree freed in " << time_dt() - free_start << " s.";
+  };
+  if (TaskScheduler::max_concurrency() <= 1) {
+    free_tree();
+  }
+  else {
+    light_tree_state->free_pool.push(free_tree);
+  }
 }
 
 const char *LightManager::light_tree_refit_blocker(Scene *scene) const
@@ -1752,6 +1755,10 @@ void LightManager::device_update(Device *device,
                                  Scene *scene,
                                  Progress &progress)
 {
+  /* An old tree is freed by the next update at the latest, also when the workers were busy
+   * rendering: waiting runs a pending free on this thread. So at most one old tree is alive. */
+  light_tree_state->free_pool.wait_work();
+
   if (!need_update()) {
     return;
   }

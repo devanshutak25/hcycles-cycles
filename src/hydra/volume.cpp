@@ -50,22 +50,31 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
 {
   Scene *const scene = (Scene *)_geom->get_owner();
 
+  const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
+  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+
   /* Motion blur from a velocity field: the kernel moves the density by velocity times
-   * velocity_scale over the shutter, with velocities per second like Blender's default. The
-   * frame rate is the one velocities of points use (HdsiVelocityMotionResolvingSceneIndex). A
-   * deformation, so with the deformation samples. */
+   * velocity_scale over the shutter. Blender's volume Velocity Scale and Unit, with Blender's
+   * defaults (1, Second): velocities per second are scaled by the shutter length in seconds, at
+   * the frame rate velocities of points use (HdsiVelocityMotionResolvingSceneIndex); like
+   * Blender, velocities per frame are not scaled by the shutter length. A deformation, so with
+   * the deformation samples. */
   const std::vector<float> motionTimes = GetObjectMotionTimes(nullptr, true);
   float velocityScale = 0.0f;
-  if (!motionTimes.empty()) {
-    double fps = 24.0;
-    if (HdDoubleDataSourceHandle fpsDs =
-            HdSceneGlobalsSchema::GetFromSceneIndex(
-                sceneDelegate->GetRenderIndex().GetTerminalSceneIndex())
-                .GetTimeCodesPerSecond())
-    {
-      fps = fpsDs->GetTypedValue(0.0f);
+  if (motionTimes.size() > 1) {
+    velocityScale = VtValue::Cast<float>(GetObjectSetting(primvars, "volume_velocity_scale"))
+                        .GetWithDefault(1.0f);
+    if (GetMenuSetting(GetObjectSetting(primvars, "volume_velocity_unit")) != "frame") {
+      double fps = 24.0;
+      if (HdDoubleDataSourceHandle fpsDs =
+              HdSceneGlobalsSchema::GetFromSceneIndex(
+                  sceneDelegate->GetRenderIndex().GetTerminalSceneIndex())
+                  .GetTimeCodesPerSecond())
+      {
+        fps = fpsDs->GetTypedValue(0.0f);
+      }
+      velocityScale *= float((motionTimes.back() - motionTimes.front()) / fps);
     }
-    velocityScale = float((motionTimes.back() - motionTimes.front()) / fps);
   }
   /* The velocity field is only loaded with motion blur. */
   const bool motionChanged = (velocityScale != 0.0f) != (_geom->get_velocity_scale() != 0.0f);
@@ -75,8 +84,6 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
 
   /* Blender's volume Clipping (density below it is empty space) and Precision of the NanoVDB
    * grids of scalar fields (Full 32 bits, Half 16, Variable), with Blender's defaults. */
-  const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
-  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   const float clipping = std::max(
       0.0f,
       VtValue::Cast<float>(GetObjectSetting(primvars, "volume_clipping")).GetWithDefault(0.001f));

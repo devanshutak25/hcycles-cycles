@@ -930,6 +930,10 @@ GEOMETRY_SETTINGS = {
                                                 "enum_values": {"full": "Full",
                                                                 "half": "Half",
                                                                 "variable": "Variable"}},
+    "primvars:cycles:object:volume_velocity_scale": {"type": "float", "default": 1.0},
+    "primvars:cycles:object:volume_velocity_unit": {"type": "menu", "default": "second",
+                                                    "enum_values": {"second": "Second",
+                                                                    "frame": "Frame"}},
 }
 
 # Layout of the per-object settings, following Blender's Cycles object panels.
@@ -1055,6 +1059,12 @@ GEOMETRY_LAYOUT = [
           "Precision of the volume's scalar fields in memory (NanoVDB): Full is 32 bit floats, "
           "Half 16 bit floats, Variable picks the bits per block of voxels (least memory). "
           "Vector fields are always full precision."),
+        S("primvars:cycles:object:volume_velocity_scale", "Velocity Scale",
+          "Factor to control the amount of motion blur from the velocity field. 0 turns it off.",
+          range=(0, 10, True, False)),
+        S("primvars:cycles:object:volume_velocity_unit", "Velocity Unit",
+          "Unit of the velocity field: Second (as Houdini writes them) blurs by the velocity over "
+          "the shutter time, Frame blurs by the velocity over the whole shutter, like Blender."),
     ]),
 ]
 

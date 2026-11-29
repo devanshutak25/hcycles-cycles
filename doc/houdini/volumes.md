@@ -89,6 +89,8 @@ without a material. More bounces brighten dense, bright volumes like clouds.
 | Space | `primvars:cycles:object:volume_space` | Object | Blender's volume Space: Object scales the step size and the density with the object's transform (the USD convention), World keeps them in world units |
 | Clipping | `primvars:cycles:object:volume_clipping` | 0.001 | Blender's volume Clipping: voxels of the fields below this value are empty space, for faster rendering |
 | Precision | `primvars:cycles:object:volume_precision` | Half | Blender's volume Precision of scalar fields in memory (NanoVDB): Full (`full`, 32 bit floats), Half (`half`, 16 bit) or Variable (`variable`, bits per voxel block, least memory). Vector fields (velocity, color) are always full precision. A field read by volumes with different settings is loaded once per setting |
+| Velocity Scale | `primvars:cycles:object:volume_velocity_scale` | 1 | Blender's volume Velocity Scale: factor of the motion blur from the velocity field, 0 turns it off |
+| Velocity Unit | `primvars:cycles:object:volume_velocity_unit` | Second | Blender's volume Velocity Unit: Second (`second`, as Houdini writes velocities) or Frame (`frame`). See [Motion blur](#motion-blur) |
 
 Lights contribute to volumes unless their **Volume Scatter** ray visibility is off, and objects can
 be hidden from volume scattering with their own **Volume Scatter** toggle.
@@ -97,7 +99,10 @@ be hidden from volume scattering with their own **Volume Scatter** toggle.
 
 With Motion Blur on, volumes with a velocity field blur along the velocity over the camera shutter.
 Velocities are in units per second, as Houdini writes them, and the frame rate comes from Houdini.
-The velocity field is only loaded while motion blur is on. Velocity blur is a deformation: it
+The object settings Velocity Scale and Velocity Unit work like Blender's: the blur is scaled by the
+Velocity Scale, and with the unit Frame the density moves by the velocity over the whole shutter,
+whatever its length (Blender does not scale per-frame velocities by the shutter time). The velocity
+field is only loaded while motion blur is on and the Velocity Scale is not 0. Velocity blur is a deformation: it
 follows the object's Deformation Samples, and Deformation Samples 1 turns it off (*untested*). See
 [motion-blur.md](motion-blur.md).
 

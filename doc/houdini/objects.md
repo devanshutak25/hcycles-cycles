@@ -139,6 +139,8 @@ The **Adaptive Subdivision** toggle in the panel header turns the panel on. See
 | Space | `primvars:cycles:object:volume_space` | Object | Space of the Step Size and density, like Blender's volume Space: Object (`object`, the USD convention) scales them with the object's transform, World (`world`) keeps them in world units |
 | Clipping | `primvars:cycles:object:volume_clipping` | 0.001 | Voxels below this value are empty space, like Blender's volume Clipping |
 | Precision | `primvars:cycles:object:volume_precision` | Half | Precision of the scalar fields in memory, like Blender's volume Precision: Full (`full`), Half (`half`) or Variable (`variable`). See [volumes.md](volumes.md#volume-settings) |
+| Velocity Scale | `primvars:cycles:object:volume_velocity_scale` | 1 | Factor of the motion blur from the velocity field, like Blender's volume Velocity Scale. 0 turns it off. See [volumes.md](volumes.md#motion-blur) |
+| Velocity Unit | `primvars:cycles:object:volume_velocity_unit` | Second | Unit of the velocity field, like Blender's volume Velocity Unit: Second (`second`) or Frame (`frame`). See [volumes.md](volumes.md#motion-blur) |
 
 **Instances:** a setting authored on an instanceable prim (or a parent of it) applies to the
 geometry of that native instance, for example a Light Group or Holdout set with a Render Geometry

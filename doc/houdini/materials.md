@@ -455,8 +455,10 @@ it into a Cycles shader graph.
   transmission) and T, as `generalized_schlick_bsdf` T and RT, is its transmission alone
   (straight through, frosted by the roughness). Subsurface and translucent BSDFs are unchanged.
   MaterialX's GLSL and OSL ignore `thin_walled`; Karma's behaviour is not verified.
-- `retroreflective` on `dielectric_bsdf`, `conductor_bsdf` and `generalized_schlick_bsdf` is
-  ignored with a warning: Cycles has no retroreflective lobe (untested).
+- `retroreflective` on `dielectric_bsdf`, `conductor_bsdf` and `generalized_schlick_bsdf` drives
+  the Retroreflectivity input of the Cycles BSDF it maps to (the port of Blender PR 163031): the
+  reflection bounces back toward the incoming direction, the refraction is unchanged. A connected
+  value works too (untested against Karma).
 - `chiang_hair_bsdf`: the TT and TRT roughness follow the R roughness with the default scales (0.5
   and 2), and the average of the three lobe tints weights the whole BSDF. Karma XPU does not render
   this BSDF; Karma CPU does.

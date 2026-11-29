@@ -243,6 +243,17 @@ their end points. Primvars follow the conversion. Use the **Curves Info** node (
 
 Points render as spheres with the radius `widths / 2`. All primvar interpolations work on points.
 
+**Point lifetime:** with motion blur on, points and Gaussian splats with the primvars `age` and
+`life` (seconds, as SOP Import writes Houdini's `age` and `life` point attributes) are born and die
+within the shutter: a point exists from `-age` to `life - age` seconds after the frame, so a point
+born or dying during the shutter is partly transparent, and its shadow too. Per point or constant
+values, any float type. A `life` of 0 or less (or a value that is not finite) means no lifetime:
+the point is always there. The lifetime follows the shutter and the Deformation Samples of the
+object, with the frame rate of the scene; with motion blur off (or Deformation Samples 1), when a
+primvar is missing or its size does not match, or when every point lives over the whole shutter,
+nothing changes and nothing is added. Houdini's `dead` attribute is not read, and points whose ids
+appear or disappear between time samples are not clipped (*untested*).
+
 ## Gaussian splats
 
 `ParticleField3DGaussianSplat` prims (Houdini's SOP Import writes them for splats from the Bake
@@ -262,7 +273,8 @@ captured close to the camera: give the camera a near clipping range below 1 (USD
 
 With motion blur, animated splat positions blur, and so do animated scales, orientations and
 opacities (time samples, like in Karma; *untested*). They follow the Deformation Samples of the
-object. The spherical harmonics are taken at the frame.
+object. The spherical harmonics are taken at the frame. Splats with `age` and `life` primvars
+are born and die within the shutter like [points](#points).
 
 ## Subdivision
 

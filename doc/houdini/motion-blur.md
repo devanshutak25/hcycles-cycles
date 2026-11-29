@@ -30,7 +30,8 @@ too, and so do its older name `instantaneousShutter` and Karma's `karma:global:e
 | Gaussian splats | Positions, and animated scales, orientations and opacities (*untested*) |
 | Point instancers, also nested | Time samples, or `velocities` and `angularVelocities` of the instances |
 | Volumes | A velocity field (`vel`, `v`, `velocity`, or native `vel.x/y/z`), see [volumes.md](volumes.md#motion-blur) |
-| Camera | Time samples of the camera transform; an animated focal length gives zoom blur (*untested*) |
+| Camera | Time samples of the camera transform; an animated focal length gives zoom blur, an animated F-Stop or Focus Distance blurs the depth of field (*untested*) |
+| Particle lifetime | Points and Gaussian splats with `age` and `life` primvars are born and die within the shutter, see [objects.md](objects.md#points) |
 
 Velocities are per second, as Houdini writes them; the delegate uses the scene's frame rate from
 Houdini to turn them into motion over the shutter. Houdini's attribute names (`v`, `accel`) work as
@@ -116,7 +117,7 @@ time each scanline is exposed, as a fraction of the shutter (0.1 by default).
 - Point **widths** are not blurred, only their positions. Curve widths blur when they are animated.
 - Instancers whose number of instances changes within the shutter get no motion blur.
 - A volume field named `vel` or `v` is always used as velocity.
-- Zoom blur: only perspective cameras, and an animated aperture is not sampled.
+- Zoom blur: only perspective cameras, and an animated aperture (or its offset) is not sampled.
 - Karma's Linear Blur motion style is not supported (Cycles always blurs transforms with rotation).
 
 ## The Vector pass

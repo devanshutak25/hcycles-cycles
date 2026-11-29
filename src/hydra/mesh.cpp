@@ -350,12 +350,13 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
         std::ranges::fill(_geom->get_smooth(), _staged.smooth);
         _geom->tag_smooth_modified();
       }
-      if (!_staged.normals.empty()) {
-        std::ranges::copy(_staged.normals,
-                          _geom->attributes
-                              .add(_staged.cornerNormals ? ATTR_STD_CORNER_NORMAL :
-                                                           ATTR_STD_VERTEX_NORMAL)
-                              ->data_for_write<packed_normal>());
+      if (_staged.numNormals != 0) {
+        std::copy_n(_staged.normals.get(),
+                    _staged.numNormals,
+                    _geom->attributes
+                        .add(_staged.cornerNormals ? ATTR_STD_CORNER_NORMAL :
+                                                     ATTR_STD_VERTEX_NORMAL)
+                        ->data_for_write<packed_normal>());
       }
     }
     else {
@@ -537,8 +538,10 @@ bool HdCyclesMesh::Stage(HdSceneDelegate *sceneDelegate, const HdDirtyBits dirty
     const packed_float3 *verts = reinterpret_cast<const packed_float3 *>(center.cdata());
     const auto alloc = [&](const bool corner) {
       staged.cornerNormals = corner;
-      staged.normals.resize(corner ? numCorners : numPoints);
-      return staged.normals.data();
+      staged.numNormals = corner ? numCorners : numPoints;
+      /* Not zero-filled: every element is written. */
+      staged.normals.reset(new packed_normal[staged.numNormals]);
+      return staged.normals.get();
     };
     if (interpolation == HdInterpolationConstant) {
       const float3 constantNormal = make_float3(normals[0][0], normals[0][1], normals[0][2]);

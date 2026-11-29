@@ -25,14 +25,6 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
-/* HD_CYCLES_NARROW_SYNC_LOCK=0: syncs read and convert the points and normals of a points edit
- * with the scene locked, as before Stage. */
-bool NarrowSyncLock()
-{
-  static const bool narrow = TfGetenvBool("HD_CYCLES_NARROW_SYNC_LOCK", true);
-  return narrow;
-}
-
 void RemoveUVTangents(AttributeSet &attributes, const ustring &name)
 {
   for (const char *suffix :
@@ -308,28 +300,8 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
     PopulateTopology(sceneDelegate);
   }
 
-  /* What Stage read before the lock, while this still is the points edit it staged and the mesh
-   * has the topology it staged with (a static BVH clear or a deferred sync's bits change both). */
-  const bool useStaged = std::exchange(_staged.valid, false) && !topologyDirty &&
-                         (dirtyBits & HdChangeTracker::DirtyPoints) &&
-                         !(dirtyBits & HdChangeTracker::DirtyPrimvar) &&
-                         _geom->get_subdivision_type() == Mesh::SUBDIVISION_NONE &&
-                         _geom->num_verts() == size_t(_topology.GetNumPoints()) &&
-                         _geom->num_triangles() == _triangles.size();
-
   if (dirtyBits & HdChangeTracker::DirtyPoints) {
-    if (useStaged) {
-      /* As PopulatePoints of a triangle mesh. */
-      WritePositions(_geom->attributes.add(ATTR_STD_POSITION),
-                     _staged.points,
-                     _topology.GetNumPoints(),
-                     _staged.motionPoints);
-      _geom->attributes.remove(ATTR_STD_POSITION_UNDISPLACED);
-      _geom->attributes.remove(ATTR_STD_NORMAL_UNDISPLACED);
-    }
-    else {
-      PopulatePoints(sceneDelegate);
-    }
+    PopulatePoints(sceneDelegate);
   }
 
   // Must happen after topology update, so that normals attribute size can be calculated. Moved
@@ -339,31 +311,8 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
   if (topologyDirty ||
       (dirtyBits & (HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyPoints)))
   {
-    if (useStaged) {
-      /* As PopulateNormals of a triangle mesh. */
-      _geom->attributes.remove(ATTR_STD_VERTEX_NORMAL);
-      _geom->attributes.remove(ATTR_STD_CORNER_NORMAL);
-      _geom->subd_attributes.remove(ATTR_STD_VERTEX_NORMAL);
-      if (std::ranges::any_of(_geom->get_smooth(),
-                              [&](const bool s) { return s != _staged.smooth; }))
-      {
-        std::ranges::fill(_geom->get_smooth(), _staged.smooth);
-        _geom->tag_smooth_modified();
-      }
-      if (_staged.numNormals != 0) {
-        std::copy_n(_staged.normals.get(),
-                    _staged.numNormals,
-                    _geom->attributes
-                        .add(_staged.cornerNormals ? ATTR_STD_CORNER_NORMAL :
-                                                     ATTR_STD_VERTEX_NORMAL)
-                        ->data_for_write<packed_normal>());
-      }
-    }
-    else {
-      PopulateNormals(sceneDelegate);
-    }
+    PopulateNormals(sceneDelegate);
   }
-  _staged = Staged();
 
   /* Moved points change the pointiness, and shader changes resync the primvars. Before the
    * primvars, which tag an attribute-only update. */
@@ -427,22 +376,19 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
  * viewer and shade black.
  *
  * Where triangles of both windings share a vertex no single normal fits all of them, and the
- * normals are stored per corner instead. `alloc(corner)` returns where to write the normals,
- * numCorners of them per corner, else numVerts. */
-template<typename NormalAt, typename Alloc>
-static void normals_towards_winding(const int *tris,
-                                    const size_t numCorners,
-                                    const packed_float3 *verts,
-                                    const size_t numVerts,
-                                    NormalAt normal_at,
-                                    Alloc alloc)
+ * normals are stored per corner instead. */
+template<typename NormalAt> static void add_normals_towards_winding(Mesh *geom, NormalAt normal_at)
 {
+  const array<int> &tris = geom->get_triangles();
+  const Attribute *attr_P = geom->attributes.find(ATTR_STD_POSITION);
+  const packed_float3 *verts = attr_P ? attr_P->data<packed_float3>() : nullptr;
+
   enum { KEPT = 1, FLIPPED = 2 };
-  std::vector<uint8_t> vert_sides(numVerts, 0);
-  std::vector<bool> corner_flip(numCorners, false);
+  std::vector<uint8_t> vert_sides(geom->num_verts(), 0);
+  std::vector<bool> corner_flip(tris.size(), false);
   bool mixed = false;
 
-  for (size_t t = 0; verts && t + 2 < numCorners; t += 3) {
+  for (size_t t = 0; verts && t + 2 < tris.size(); t += 3) {
     const float3 P0 = float3(verts[tris[t]]);
     const float3 ng = cross(float3(verts[tris[t + 1]]) - P0, float3(verts[tris[t + 2]]) - P0);
     for (size_t corner = t; corner < t + 3; corner++) {
@@ -455,134 +401,21 @@ static void normals_towards_winding(const int *tris,
   }
 
   if (!mixed) {
-    packed_normal *const N = alloc(false);
-    for (size_t i = 0; i < numVerts; ++i) {
+    packed_normal *const N =
+        geom->attributes.add(ATTR_STD_VERTEX_NORMAL)->data_for_write<packed_normal>();
+    for (size_t i = 0; i < geom->num_verts(); ++i) {
       const float3 n = normal_at(i);
       N[i] = packed_normal(vert_sides[i] == FLIPPED ? -n : n);
     }
   }
   else {
-    packed_normal *const N = alloc(true);
-    for (size_t corner = 0; corner < numCorners; ++corner) {
+    packed_normal *const N =
+        geom->attributes.add(ATTR_STD_CORNER_NORMAL)->data_for_write<packed_normal>();
+    for (size_t corner = 0; corner < tris.size(); ++corner) {
       const float3 n = normal_at(tris[corner]);
       N[corner] = packed_normal(corner_flip[corner] ? -n : n);
     }
   }
-}
-
-template<typename NormalAt> static void add_normals_towards_winding(Mesh *geom, NormalAt normal_at)
-{
-  const array<int> &tris = geom->get_triangles();
-  const Attribute *attr_P = geom->attributes.find(ATTR_STD_POSITION);
-  normals_towards_winding(tris.data(),
-                          tris.size(),
-                          attr_P ? attr_P->data<packed_float3>() : nullptr,
-                          geom->num_verts(),
-                          normal_at,
-                          [&](const bool corner) {
-                            return geom->attributes
-                                .add(corner ? ATTR_STD_CORNER_NORMAL : ATTR_STD_VERTEX_NORMAL)
-                                ->data_for_write<packed_normal>();
-                          });
-}
-
-bool HdCyclesMesh::Stage(HdSceneDelegate *sceneDelegate, const HdDirtyBits dirtyBits)
-{
-  _staged = Staged();
-  /* Only a points edit of a triangle mesh: a new topology, subdivision and the primvars (motion
-   * settings, displacement) depend on Cycles state, which only the locked sync may read. */
-  if (!NarrowSyncLock() || !(dirtyBits & HdChangeTracker::DirtyPoints) ||
-      (dirtyBits & HdChangeTracker::DirtyPrimvar) ||
-      HdChangeTracker::IsTopologyDirty(dirtyBits, GetId()) || _triangles.empty())
-  {
-    return false;
-  }
-
-  /* As PopulatePoints and PopulateNormals. Invalid data is left to them, they warn about it. */
-  const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
-  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
-  const size_t numPoints = _topology.GetNumPoints();
-  const VtValue value = ReadPrimvar(primvars, HdTokens->points);
-  if (!value.IsHolding<VtVec3fArray>() || value.GetArraySize() < numPoints) {
-    return false;
-  }
-  Staged staged;
-  staged.points = value.UncheckedGet<VtVec3fArray>();
-  staged.motionPoints = ReadMotionPositions(primvars, staged.points);
-  const VtVec3fArray &center = staged.motionPoints.empty() ?
-                                   staged.points :
-                                   staged.motionPoints[staged.motionPoints.size() / 2];
-
-  const HdInterpolation interpolation = ReadPrimvarInterpolation(primvars, HdTokens->normals);
-  staged.smooth = !_flatShading && interpolation != HdInterpolationUniform;
-  if (interpolation != HdInterpolationCount) {
-    const VtValue normalsValue = ReadPrimvar(primvars, HdTokens->normals);
-    if (!normalsValue.IsHolding<VtVec3fArray>()) {
-      return false;
-    }
-    const VtVec3fArray &normals = normalsValue.UncheckedGet<VtVec3fArray>();
-    size_t expected = 0;
-    if (interpolation == HdInterpolationConstant) {
-      expected = 1;
-    }
-    else if (interpolation == HdInterpolationVertex || interpolation == HdInterpolationVarying) {
-      expected = numPoints;
-    }
-    if (normals.size() < expected) {
-      return false;
-    }
-
-    static_assert(sizeof(GfVec3i) == 3 * sizeof(int));
-    const int *tris = reinterpret_cast<const int *>(_triangles.cdata());
-    const size_t numCorners = _triangles.size() * 3;
-    const packed_float3 *verts = reinterpret_cast<const packed_float3 *>(center.cdata());
-    const auto alloc = [&](const bool corner) {
-      staged.cornerNormals = corner;
-      staged.numNormals = corner ? numCorners : numPoints;
-      /* Not zero-filled: every element is written. */
-      staged.normals.reset(new packed_normal[staged.numNormals]);
-      return staged.normals.get();
-    };
-    if (interpolation == HdInterpolationConstant) {
-      const float3 constantNormal = make_float3(normals[0][0], normals[0][1], normals[0][2]);
-      normals_towards_winding(
-          tris, numCorners, verts, numPoints, [&](const size_t) { return constantNormal; }, alloc);
-    }
-    else if (interpolation == HdInterpolationUniform) {
-      if (normals.size() != size_t(_topology.GetNumFaces())) {
-        return false;
-      }
-    }
-    else if (interpolation == HdInterpolationVertex || interpolation == HdInterpolationVarying) {
-      normals_towards_winding(
-          tris,
-          numCorners,
-          verts,
-          numPoints,
-          [&](const size_t i) { return make_float3(normals[i][0], normals[i][1], normals[i][2]); },
-          alloc);
-    }
-    else if (interpolation == HdInterpolationFaceVarying) {
-      if (normals.size() != size_t(_topology.GetNumFaceVaryings())) {
-        return false;
-      }
-      const VtValue triangulated = ComputeTriangulatedFaceVaryingPrimvar(
-          normalsValue, HdTypeFloatVec3, _util);
-      if (!triangulated.IsHolding<VtVec3fArray>() || triangulated.GetArraySize() != numCorners) {
-        return false;
-      }
-      const auto &cornerNormals = triangulated.UncheckedGet<VtVec3fArray>();
-      packed_normal *const N = alloc(true);
-      for (size_t i = 0; i < cornerNormals.size(); ++i) {
-        N[i] = packed_normal(
-            make_float3(cornerNormals[i][0], cornerNormals[i][1], cornerNormals[i][2]));
-      }
-    }
-  }
-
-  staged.valid = true;
-  _staged = std::move(staged);
-  return true;
 }
 
 void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
@@ -831,7 +664,6 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
 {
   // Clear geometry before populating it again with updated topology
   _geom->clear(true);
-  _triangles = VtVec3iArray();
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdLegacyDisplayStyleSchema displayStyleSchema = HdLegacyDisplayStyleSchema::GetFromParent(
@@ -1021,11 +853,6 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
       geom_indices[i * 3 + 1] = triangle[1];
       geom_indices[i * 3 + 2] = triangle[2];
     }
-    /* Only interactive renders stage (12 B per triangle for the mesh's lifetime): a batch render
-     * never defers a sync, like CanDeferSync, so no render waits for its lock. */
-    if (NarrowSyncLock() && !_session->session->params.background) {
-      _triangles = std::move(triangles);
-    }
 
     int *shader = _geom->get_shader().data();
     for (size_t i = 0; i < _primitiveParams.size(); ++i) {
@@ -1187,8 +1014,6 @@ void HdCyclesMesh::Finalize(PXR_NS::HdRenderParam *renderParam)
 {
   _topology = HdMeshTopology();
   _primitiveParams.clear();
-  _triangles = VtVec3iArray();
-  _staged = Staged();
 
   HdCyclesGeometry<PXR_NS::HdMesh, Mesh>::Finalize(renderParam);
 }

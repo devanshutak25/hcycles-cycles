@@ -42,6 +42,10 @@ class Light : public Geometry {
 
   NODE_SOCKET_API(int, max_bounces)
 
+  /* Multipliers of the light's diffuse and glossy (specular) reflection, 1 is unchanged. */
+  NODE_SOCKET_API(float, diffuse_factor)
+  NODE_SOCKET_API(float, specular_factor)
+
   /* Normalize power by the surface area of the light. */
   NODE_SOCKET_API(bool, normalize)
 

@@ -1634,7 +1634,10 @@ struct KernelLight {
   float max_bounces;
   float strength[3];
   int use_caustics;
-  int pad;
+  /* Multipliers of the light's diffuse and glossy reflection, 1 is unchanged. */
+  float diffuse_fac;
+  float glossy_fac;
+  int pad[3];
   union {
     KernelSpotLight spot;
     KernelAreaLight area;

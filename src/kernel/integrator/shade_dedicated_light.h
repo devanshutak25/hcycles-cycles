@@ -103,6 +103,7 @@ ccl_device bool shadow_linking_shade_light(KernelGlobals kg,
       kg, state, path_visibility, path_flag, isect.prim, isect.object, light_eval.pdf, ray.P);
 
   light_weight = light_eval.eval_fac * mis_weight *
+                 light_path_multiplier(klight, path_visibility, path_flag) *
                  INTEGRATOR_STATE(state, shadow_link, dedicated_light_weight);
   light_group = object_lightgroup(kg, klight->object_id);
   shader_id = klight->shader_id;

@@ -103,6 +103,9 @@ NODE_ABSTRACT_DEFINE(Light)
 
   SOCKET_INT(max_bounces, "Max Bounces", 1024);
 
+  SOCKET_FLOAT(diffuse_factor, "Diffuse Factor", 1.0f);
+  SOCKET_FLOAT(specular_factor, "Specular Factor", 1.0f);
+
   SOCKET_BOOLEAN(is_enabled, "Is Enabled", true);
 
   SOCKET_BOOLEAN(normalize, "Normalize", true);
@@ -481,6 +484,8 @@ void Light::copy_to_kernel(KernelLight *klight,
   klight->max_bounces = max_bounces;
   copy_v3_v3(klight->strength, strength);
   klight->use_caustics = use_caustics;
+  klight->diffuse_fac = max(diffuse_factor, 0.0f);
+  klight->glossy_fac = max(specular_factor, 0.0f);
 }
 
 /* Light Manager */

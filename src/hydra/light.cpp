@@ -761,6 +761,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
      * object (the world's for a dome), instances copy it. */
     _light->set_cast_shadow(GetTypedValue<bool>(lightDs, HdLightTokens->shadowEnable, true));
     _object->set_shadow_color(LightShadowColor(lightDs, id, false));
+    if (_lightType == HdPrimTypeTokens->domeLight && _object->shadow_color_is_modified()) {
+      /* A shadow-colored world samples also with Multiple Importance off, UpdateScene(). */
+      static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
+    }
 
     if (_lightType == HdPrimTypeTokens->domeLight) {
       /* Blender's world Map Resolution, 0 is Auto (from the environment texture). */

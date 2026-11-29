@@ -69,7 +69,7 @@ void MaterialWarning(const std::string &message, const std::string &key)
     first = session->AddMaterialWarning(t_warningScope.second->GetString(), id, message);
   }
   else {
-    /* Outside a material sync (light filters): once per process. */
+    /* Outside a material or light sync (geometry, settings): once per process. */
     static thread_mutex mutex;
     static std::set<std::string> warned;
     const std::lock_guard<thread_mutex> lock(mutex);
@@ -84,6 +84,16 @@ void MaterialWarning(const std::string &message, const std::string &key)
     /* husk hides TF warnings, the Cycles log reaches its output. */
     LOG_WARNING << message;
   }
+}
+
+MaterialWarningScope::MaterialWarningScope(HdCyclesSession *session, const SdfPath &id)
+    : _previous(std::exchange(t_warningScope, std::make_pair(session, &id)))
+{
+}
+
+MaterialWarningScope::~MaterialWarningScope()
+{
+  t_warningScope = _previous;
 }
 
 /* Normalize a material network node name to a full SdfPath. The schema may
@@ -1731,13 +1741,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     /* MaterialWarning() lists the warnings of this sync in the session's render stats, instead
      * of those of the previous sync. */
     session->ClearMaterialWarnings(id.GetString());
-    const struct WarningScope {
-      std::pair<HdCyclesSession *, const SdfPath *> previous;
-      ~WarningScope()
-      {
-        t_warningScope = previous;
-      }
-    } warningScope = {std::exchange(t_warningScope, std::make_pair(session, &id))};
+    const MaterialWarningScope warningScope(session, id);
 
     /* HD_CYCLES_TIMING_MATERIALS: print the translation time of each material sync. */
     static const bool printTiming = TfGetenvBool("HD_CYCLES_TIMING_MATERIALS", false);

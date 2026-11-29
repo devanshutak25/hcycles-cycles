@@ -175,9 +175,15 @@ unsigned int LightMultiplierVisibility(const PXR_NS::HdContainerDataSourceHandle
 
 /* Shadow color of a light for the kernel (Object Shadow Color) from UsdLux shadow:color, black
  * being a regular shadow. With shadow:enable off: white, which is exactly no shadow (also with
- * MIS, unlike Cast Shadow off). Warns once about shadow:distance and shadow:falloff. */
+ * MIS, unlike Cast Shadow off). Warns once about shadow:falloff, and about shadow:distance
+ * unless `withShadowDistance` (the caller maps it with LightShadowDistance). */
 CCL_NS::float3 LightShadowColor(const PXR_NS::HdContainerDataSourceHandle &light,
-                                const PXR_NS::SdfPath &id);
+                                const PXR_NS::SdfPath &id,
+                                bool withShadowDistance = false);
+
+/* Cycles Light Shadow Distance of UsdLux shadow:distance: only blockers this close cast shadows.
+ * FLT_MAX (all blockers) unless 0 or more, Karma's -1 default being no limit. */
+float LightShadowDistance(const PXR_NS::HdContainerDataSourceHandle &light);
 
 /* Paths of the light filters of a light ("light:filters", HdTokens->filters), in order. */
 PXR_NS::SdfPathVector LightFilterPaths(const PXR_NS::HdContainerDataSourceHandle &light);

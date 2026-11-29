@@ -405,21 +405,34 @@ unsigned int LightMultiplierVisibility(const HdContainerDataSourceHandle &light)
   return visibility;
 }
 
-float3 LightShadowColor(const HdContainerDataSourceHandle &light, const SdfPath &id)
+float3 LightShadowColor(const HdContainerDataSourceHandle &light,
+                        const SdfPath &id,
+                        const bool withShadowDistance)
 {
-  /* -1 is no limit (distance) and no falloff. */
-  if (GetTypedValue<float>(light, HdLightTokens->shadowDistance, -1.0f) >= 0.0f ||
-      GetTypedValue<float>(light, HdLightTokens->shadowFalloff, -1.0f) > 0.0f)
-  {
+  if (!withShadowDistance && LightShadowDistance(light) != FLT_MAX) {
     MaterialWarning("Light " + id.GetString() +
-                        ": shadow distance and falloff are not supported, shadows are unlimited",
+                        ": shadow distance is not supported on geometry and cylinder lights, "
+                        "shadows are unlimited",
                     id.GetString() + "\nshadow distance");
+  }
+  /* -1 is no falloff. */
+  if (GetTypedValue<float>(light, HdLightTokens->shadowFalloff, -1.0f) > 0.0f) {
+    MaterialWarning("Light " + id.GetString() +
+                        ": shadow falloff is not supported, shadows do not fade with distance",
+                    id.GetString() + "\nshadow falloff");
   }
   if (!GetTypedValue<bool>(light, HdLightTokens->shadowEnable, true)) {
     return one_float3();
   }
   const GfVec3f color = GetTypedValue<GfVec3f>(light, HdLightTokens->shadowColor, GfVec3f(0.0f));
   return max(make_float3(color[0], color[1], color[2]), zero_float3());
+}
+
+float LightShadowDistance(const HdContainerDataSourceHandle &light)
+{
+  /* -1 is no limit. */
+  const float distance = GetTypedValue<float>(light, HdLightTokens->shadowDistance, -1.0f);
+  return distance >= 0.0f ? distance : FLT_MAX;
 }
 
 SdfPathVector LightFilterPaths(const HdContainerDataSourceHandle &light)

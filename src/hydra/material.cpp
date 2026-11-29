@@ -1189,13 +1189,13 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
   if (!nodes || !terminals) {
     return settings;
   }
-  /* Once per property (and kind of message). */
+  /* Once per material, property and kind of message: the stats count each material. */
   const auto warn = [&](const std::string &key, const TfToken &name, const char *reason) {
     MaterialWarning(string_printf("Material %s: Karma material property %s is ignored (%s)",
                                   id.GetText(),
                                   name.GetText(),
                                   reason),
-                    "karma:" + key);
+                    "karma:" + id.GetString() + ":" + key);
   };
   /* The surface shader's properties win over the volume's and displacement's. */
   TfTokenVector order = terminals.GetNames();

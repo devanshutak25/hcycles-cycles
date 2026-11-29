@@ -407,8 +407,10 @@ ccl_device
   const float bsdf_pdf = surface_shader_bsdf_eval(
       kg, state, sd, ls.D, &bsdf_eval, ls.shader, avg_roughness_squared);
 
-  /* The light's diffuse and glossy multipliers. */
-  if ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) && ls.type != LIGHT_TRIANGLE)
+  /* The light's diffuse and glossy multipliers. Not on an MNEE caustic: its last event before the
+   * light is a refraction through the caster, which is unscaled like the forward path's. */
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) && mnee_vertex_count == 0 &&
+      ls.type != LIGHT_TRIANGLE)
   {
     const ccl_global KernelLight *klight = &kernel_data_fetch(lights, ls.prim);
     if (klight->diffuse_fac != 1.0f || klight->glossy_fac != 1.0f) {

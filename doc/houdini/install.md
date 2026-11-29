@@ -47,6 +47,7 @@ usual while Cycles loads its GPU kernels.
 
 ```json
 {
+  "enable": "(houdini_version >= '22.0') and (houdini_version < '22.1')",
   "env": [
     { "CYCLES_ROOT": { "value": "$HOUDINI_PACKAGE_PATH/hdCycles/houdini", "method": "replace" } },
     { "CYCLES_ICON": { "value": "$CYCLES_ROOT/icons/cycles.png", "method": "replace" } },
@@ -55,6 +56,9 @@ usual while Cycles loads its GPU kernels.
   "hpath": "$CYCLES_ROOT"
 }
 ```
+
+`enable` turns the package off in other Houdini versions (21, 22.5, ...), which cannot load this
+build: they start without Cycles instead of failing to load the plugin.
 
 Houdini sets `$HOUDINI_PACKAGE_PATH` to the folder that contains the package file while it reads
 it, so `CYCLES_ROOT` always points to the `hdCycles\houdini` folder next to `cycles.json`.

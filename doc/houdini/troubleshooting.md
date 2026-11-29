@@ -11,8 +11,8 @@ exec(open(hou.text.expandString("$CYCLES_ROOT/../test/check_install.py")).read()
 command-line version). To see what Cycles is doing, start Houdini or `husk` with the environment
 variable `CYCLES_LOGGING=1` (and `CYCLES_LOGGING_LEVEL=debug` for more detail); warnings from the
 delegate are printed to the console either way. Material translation warnings are also counted in
-the viewport's render stats and the EXR metadata (`cyclesWarnings`, see
-[rendering.md](rendering.md#render-stats)).
+the viewport's render stats and the EXR metadata (`cyclesWarningCount`, `cyclesWarnings`,
+see [rendering.md](rendering.md#render-stats)).
 
 ## Common problems
 

@@ -1316,9 +1316,12 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
                               {"renderProgressAnnotation", VtValue(status)}};
 
   /* Material translation warnings (MaterialWarning) for the viewport overlay and the image
-   * metadata, which artists see rather than the console: the count and the first messages. */
+   * metadata, which artists see rather than the console: the count (always, the overlay row) and,
+   * when there are any, the count and the first messages (metadata, too long for the overlay). */
   std::vector<std::string> warnings;
-  if (const size_t count = _renderParam->GetMaterialWarnings(warnings)) {
+  const size_t count = _renderParam->GetMaterialWarnings(warnings);
+  renderStats["cyclesWarningCount"] = VtValue(int(count));
+  if (count) {
     std::string text = std::to_string(count) + (count == 1 ? " warning: " : " warnings: ");
     for (size_t i = 0; i < warnings.size(); i++) {
       const std::string &warning = warnings[i];

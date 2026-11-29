@@ -96,6 +96,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
     _deferredBits |= *dirtyBits;
     *dirtyBits = HdChangeTracker::Clean;
+    if (staged) {
+      /* Free the staged points and normals until the next sync: Stage with no bits stages none. */
+      Stage(sceneDelegate, HdChangeTracker::Clean);
+    }
     session->DeferSync(id, TfToken());
     return;
   }

@@ -66,9 +66,11 @@ The delegate converts the USD light attributes so that lights match Karma, both 
 - **Shadows** can be turned off with `shadow:enable`.
 - **Visibility:** an invisible light (USD visibility `invisible`) is switched off.
 
-- **Diffuse and specular multipliers:** Cycles lights have no multipliers. A `diffuse` or
-  `specular` of 0 turns off the light's diffuse or glossy contribution (like the ray visibility
-  settings below); other values are ignored.
+- **Diffuse and specular multipliers:** `diffuse` and `specular` (times those of the light
+  filters) scale the light's diffuse and glossy reflection. 0 turns the contribution off (like
+  the ray visibility settings below). Refraction and volumes are not scaled. On a material with
+  both diffuse and glossy lobes, light reached by a bounce (not by light sampling) takes the
+  multiplier of the sampled lobe, a small approximation. Dome lights only take 0 or 1.
 
 Not read: shadow color, IES angle scale and normalization, and most Karma-specific light
 attributes (see [Karma light settings](#karma-light-settings)). Use the Cycles ray visibility

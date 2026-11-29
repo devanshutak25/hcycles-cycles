@@ -16,6 +16,7 @@ CCL_NAMESPACE_BEGIN
 
 class Device;
 class DeviceScene;
+class Integrator;
 class Scene;
 
 enum FilterType {

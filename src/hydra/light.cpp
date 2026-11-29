@@ -523,9 +523,6 @@ static Transform DomeRotation(const Object *object,
  * Houdini fork (Apache-2.0) on its own rig: the two are not in the same units. Hosek-Wilkie needs
  * no factor for Karma's sky dome. */
 static constexpr float kKarmaAtmosphereScale = 0.0041f;
-/* shortcut: Karma's computed ground color (computegroundcolor 1) is not documented: this times the
- * ground albedo times the sky at the horizon away from the sun. Calibrate by test/sky_s41 D4. */
-static constexpr float kKarmaGroundScale = 1.0f;
 
 HdCyclesLight::HdCyclesLight(const SdfPath &sprimId, const TfToken &lightType)
     : HdLight(sprimId), _lightType(lightType)
@@ -801,7 +798,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
         static_cast<HdCyclesSession *>(renderParam)
             ->SetSun(GetId(),
                      safe_normalize(transform_direction(&tfm, make_float3(0.0f, 0.0f, 1.0f))),
-                     strength);
+                     /* Irradiance: strength is the disc radiance here. */
+                     strength * area);
       }
     }
     _light->set_is_enabled(visible);
@@ -2010,11 +2008,7 @@ void HdCyclesLight::ReadSky(const HdContainerDataSourceHandle &lightDs, HdRender
     warn("turbidity", "turbidity is clamped to Cycles' range 1 to 10");
   }
   _sky.horizonBlur = GetTypedValue<float>(lightDs, _tokens->horizon_blur, 0.5f);
-  _sky.computeGroundColor = GetTypedValue<int>(lightDs,
-                                               _tokens->computegroundcolor,
-                                               GetTypedValue<bool>(
-                                                   lightDs, _tokens->computegroundcolor, true)) !=
-                            0;
+  /* Karma renders ground_color only: the Physical Sky LOP bakes its computed ground into it. */
   _sky.groundAlbedo = color(_tokens->ground_albedo, GfVec3f(0.5f));
   _sky.groundColor = color(_tokens->ground_color, GfVec3f(0.0f));
   if (!GetTypedValue<VtArray<SdfPath>>(lightDs, _tokens->portals, VtArray<SdfPath>()).empty()) {
@@ -2099,28 +2093,7 @@ ShaderOutput *HdCyclesLight::SkyColor(ShaderGraph *graph, const HdCyclesSession 
   mix->set_blend_type(NODE_MIX_BLEND);
   graph->connect(blend->output("Result"), mix->input("Factor"));
   graph->connect(scale->output("Vector"), mix->input("B"));
-  if (_sky.computeGroundColor) {
-    /* The sky at the horizon away from the sun (kKarmaGroundScale). A Vector Transform is not
-     * constant folded, so the sky reads this direction, not its default coordinates. */
-    float3 away = make_float3(-sunSky.x, -sunSky.y, 0.0f);
-    away = len(away) > 1e-6f ? normalize(away) : make_float3(1.0f, 0.0f, 0.0f);
-    VectorTransformNode *direction = graph->create_node<VectorTransformNode>();
-    direction->set_transform_type(NODE_VECTOR_TRANSFORM_TYPE_VECTOR);
-    direction->set_convert_from(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
-    direction->set_convert_to(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
-    direction->set_vector(away);
-    SkyTextureNode *horizon = graph->create_node<SkyTextureNode>();
-    hosek(horizon);
-    graph->connect(direction->output("Vector"), horizon->input("Vector"));
-    VectorMathNode *ground = graph->create_node<VectorMathNode>();
-    ground->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
-    ground->set_vector2(_sky.groundAlbedo * _domeStrength * kKarmaGroundScale);
-    graph->connect(horizon->output("Color"), ground->input("Vector1"));
-    graph->connect(ground->output("Vector"), mix->input("A"));
-  }
-  else {
-    mix->set_a(_sky.groundColor * _domeStrength);
-  }
+  mix->set_a(_sky.groundColor * _domeStrength);
   return mix->output("Result");
 }
 

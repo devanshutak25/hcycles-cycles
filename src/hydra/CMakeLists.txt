@@ -312,8 +312,12 @@ if(WITH_CYCLES_HYDRA_RENDER_DELEGATE)
   if(HOUDINI_FOUND)
     delayed_install("${CMAKE_CURRENT_BINARY_DIR}/resources" "plugInfo.json" "${CYCLES_HYDRA_INSTALL_PATH}/usd_plugins/${HdCyclesPluginName}/resources")
     delayed_install("${CMAKE_CURRENT_BINARY_DIR}/imaging/resources" "plugInfo.json" "${CYCLES_HYDRA_INSTALL_PATH}/usd_plugins/${HdCyclesImagingName}/resources")
-    # Houdini package, renderer registration and shader nodes.
-    add_subdirectory(houdini)
+    # Houdini package, renderer registration and shader nodes live in the hcycles plugin
+    # (https://projects.blender.org/cjhosken/hcycles), which passes its houdini folder here.
+    if(CYCLES_HYDRA_HOUDINI_DIR)
+      set(CYCLES_HYDRA_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+      add_subdirectory(${CYCLES_HYDRA_HOUDINI_DIR} houdini)
+    endif()
   else()
     delayed_install("${CMAKE_CURRENT_BINARY_DIR}/resources" "plugInfo.json" "${CYCLES_HYDRA_INSTALL_PATH}/${HdCyclesPluginName}/resources")
     delayed_install("${CMAKE_CURRENT_BINARY_DIR}/imaging/resources" "plugInfo.json" "${CYCLES_HYDRA_INSTALL_PATH}/${HdCyclesImagingName}/resources")

@@ -152,8 +152,12 @@ Render Settings LOP, the Cycles tab of the Render Settings LOP and the viewport 
 Blender's Cycles render properties. Cycles shader nodes are available in the Material Library LOP through the
 USD Cycles Material Builder, laid out like Blender's shader nodes and with Blender's default values.
 
-The shader node layouts come from `src/hydra/houdini/blender_node_layouts.json`. To update it for a new
-Blender version, run `src/hydra/houdini/src/blender_node_layouts.py` in that Blender version, with
+The Houdini package, shader nodes and render settings user interface come from the `houdini` folder of the
+hcycles plugin (https://projects.blender.org/cjhosken/hcycles, branch `houdini-22`), which builds this
+repository as a submodule and passes that folder as `CYCLES_HYDRA_HOUDINI_DIR`.
+
+The shader node layouts come from the plugin's `houdini/blender_node_layouts.json`. To update it for a new
+Blender version, run the plugin's `houdini/src/blender_node_layouts.py` in that Blender version, with
 `source/blender/nodes/shader/nodes` from the Blender source of the same commit for the socket ranges (see the
 script).
 

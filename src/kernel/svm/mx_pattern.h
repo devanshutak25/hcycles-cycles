@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2009-2010 Sony Pictures Imageworks Inc., et al. All Rights Reserved.
  * SPDX-FileCopyrightText: Contributors to the MaterialX Project
  * SPDX-FileCopyrightText: 2022 mmikk
- * SPDX-FileCopyrightText: 2026 Blender Foundation
+ * SPDX-FileCopyrightText: 2026 Devanshu Tak
  *
  * SPDX-License-Identifier: Apache-2.0 AND BSD-3-Clause AND MIT */
 

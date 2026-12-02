@@ -960,7 +960,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     if (auto ds = HdVisibilitySchema::GetFromParent(primDs).GetVisibility()) {
       visible = ds->GetTypedValue(0.0f);
     }
-    visible &= !_instances.IsEmpty() && !_sky.off;
+    /* Override Lighting turns every light source off, domes too (UpdateScene). */
+    visible &= !_instances.IsEmpty() && !_sky.off &&
+               static_cast<HdCyclesSession *>(renderParam)->GetOverrideLighting() == 0;
     /* Disable invisible lights by zeroing the strength
     So 'LightManager::test_enabled_lights' updates the enabled flag correctly */
     if (!visible) {

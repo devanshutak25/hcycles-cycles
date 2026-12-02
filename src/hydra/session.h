@@ -635,7 +635,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   /* Whether a viewport sync of an existing prim may skip it while the session thread holds the
    * scene lock, and sync it again later (DeferSync), like Blender's viewport sync: not in batch
-   * renders, not with HD_CYCLES_DEFER_SYNC=0, and not once deferred for 2 s already (since
+   * renders, not with HD_CYCLES_DEFER_SYNC=0, not before the resync scene index was found
+   * (resyncSceneIndexFound), and not once deferred for 2 s already (since
    * `deferredSince`, the time_dt() of the first deferral or 0), so edits do not retry forever. */
   bool CanDeferSync(double deferredSince) const;
   // Sync a prim again that skipped its sync (CanDeferSync), by SendResync(): an rprim for an
@@ -691,6 +692,13 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<int64_t> lockWaitMaxUs = 0;
   // The OS thread id of the longest wait (NativeThreadId)
   std::atomic<unsigned long> lockWaitMaxThread = 0;
+  // HD_CYCLES_TIMING_LOCK: syncs that found the scene locked and were deferred (SceneLock), and
+  // syncs of deferred prims that ran again (CanDeferSync), since the last CommitResources
+  std::atomic<int> deferredSyncs = 0;
+  mutable std::atomic<int> deferredRetries = 0;
+  // HdCyclesDelegate::GetResyncSceneIndex() found the resync scene index, so a deferred sync can
+  // be sent again (CanDeferSync). Without it a deferred prim would wait for its next edit.
+  std::atomic<bool> resyncSceneIndexFound = false;
   // HD_CYCLES_TIMING_LOCK: how long geometry syncs held the scene lock since the last
   // CommitResources, indexed by CCL_NS::Geometry::Type (mesh, hair, volume, pointcloud), and how
   // many of them staged their arrays before taking it (HD_CYCLES_NARROW_SYNC_LOCK)

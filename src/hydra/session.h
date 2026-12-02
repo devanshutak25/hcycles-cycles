@@ -163,6 +163,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // priority, as in Karma, unless the cycles:integrator:dielectric_default_priority render setting
   // is authored. Called with the scene locked.
   void SetKarmaDielectricPriority(const PXR_NS::SdfPath &id, bool used);
+  // Karma trace sets (rm38b) work on the CPU and OptiX with SVM: a warning, once per process, when
+  // an object uses them on another device or with OSL, where they are ignored
+  void WarnIfTraceSetsIgnored() const;
   void SetDielectricDefaultAuthored(bool authored);
 
   double GetStageMetersPerUnit() const

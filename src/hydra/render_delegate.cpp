@@ -2681,9 +2681,14 @@ std::string HdCyclesDelegate::GetCheckpointSettings() const
    * shortcut: render settings only, a stage edit is not seen (Karma's limit too). */
   std::map<std::string, std::string> settings;
   for (const auto &[key, value] : _settingsMap) {
+    /* husk's per run values: a re-exported or moved USD file, or other husk arguments. */
+    const std::string &name = key.GetString();
+    if (name == "batchCommandLine" || name == "usdFilename" || name == "usdFileTimeStamp") {
+      continue;
+    }
     const std::string text = TfStringify(value);
     if (key != _tokens->delegateRenderProducts && text.find("' @ ") == std::string::npos) {
-      settings[key.GetString()] = text;
+      settings[name] = text;
     }
   }
   std::string result;

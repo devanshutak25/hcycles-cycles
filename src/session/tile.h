@@ -101,11 +101,27 @@ class TileManager {
   }
 
   /* Read full frame render buffer from tiles file on disk.
+   * The optional `host_data` receives the string given to write_full_buffer_to_disk().
    *
    * Returns true on success. */
-  bool read_full_buffer_from_disk(string_view filename,
-                                  RenderBuffers *buffers,
-                                  DenoiseParams *denoise_params);
+  static bool read_full_buffer_from_disk(string_view filename,
+                                         RenderBuffers *buffers,
+                                         DenoiseParams *denoise_params,
+                                         string *host_data = nullptr);
+
+  /* Write full frame render buffer to a file on disk which read_full_buffer_from_disk() can read,
+   * for example a checkpoint of a render in progress. The file is an EXR whatever the extension.
+   * `host_data` is stored as is, for the
+   * software to validate the file when reading it.
+   *
+   * The file is written next to the given name and renamed over it at the end, so an interrupted
+   * write never replaces an existing file with a broken one.
+   *
+   * Returns true on success. */
+  static bool write_full_buffer_to_disk(string_view filename,
+                                        const RenderBuffers &buffers,
+                                        const DenoiseParams &denoise_params,
+                                        string_view host_data = "");
 
   /* Compute valid tile size compatible with image saving. */
   int compute_render_tile_size(const int suggested_tile_size) const;

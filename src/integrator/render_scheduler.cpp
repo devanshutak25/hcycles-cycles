@@ -197,6 +197,12 @@ void RenderScheduler::reset_for_next_tile()
   reset(buffer_params_);
 }
 
+void RenderScheduler::resume(const int num_rendered_samples)
+{
+  state_.num_rendered_samples = num_rendered_samples;
+  state_.total_rendered_samples = num_rendered_samples;
+}
+
 bool RenderScheduler::render_work_reschedule_on_converge(RenderWork &render_work)
 {
   /* Move to the next resolution divider. Assume adaptive filtering is not needed during

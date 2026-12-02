@@ -184,6 +184,11 @@ class RenderScheduler {
    * and allow schedule renders works from the beginning of the new tile. */
   void reset_for_next_tile();
 
+  /* Continue rendering into render buffers which already contain the given number of samples,
+   * for example a checkpoint of an interrupted render. Call after reset(): the next work starts
+   * at the sample offset plus this number and does not initialize the render buffers. */
+  void resume(const int num_rendered_samples);
+
   /* Reschedule adaptive sampling work when all pixels did converge.
    * If there is nothing else to be done for the adaptive sampling (pixels did converge to the
    * final threshold) then false is returned and the render scheduler will stop scheduling path

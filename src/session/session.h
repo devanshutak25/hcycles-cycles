@@ -242,7 +242,8 @@ class Session {
   void update_buffers_for_params();
 
   void resume_if_requested();
-  void checkpoint_if_needed();
+  /* Host copy of the render buffers when a checkpoint is due, otherwise null. */
+  unique_ptr<RenderBuffers> copy_checkpoint_if_needed();
 
   int2 get_effective_tile_size() const;
 

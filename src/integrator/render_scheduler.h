@@ -171,6 +171,12 @@ class RenderScheduler {
    * requested for work to render the scheduler considers the work done. */
   int get_num_rendered_samples() const;
 
+  /* Check whether all work has been scheduled and time limit was not exceeded.
+   *
+   * NOTE: Tricky bit: if the time limit was reached the done() is considered to be true, but some
+   * extra work needs to be scheduled to denoise and write final result. */
+  bool done() const;
+
   /* Get total number of samples rendered since the last scheduling reset, including all rendered
    * samples across frames with an active real-time denoiser. */
   int get_total_rendered_samples() const;
@@ -236,12 +242,6 @@ class RenderScheduler {
   void set_limit_samples_per_update(const int limit_samples);
 
  protected:
-  /* Check whether all work has been scheduled and time limit was not exceeded.
-   *
-   * NOTE: Tricky bit: if the time limit was reached the done() is considered to be true, but some
-   * extra work needs to be scheduled to denoise and write final result. */
-  bool done() const;
-
   /* Update scheduling state for a newly scheduled work.
    * Takes care of things like checking whether work was ever denoised, tile was written and states
    * like that. */

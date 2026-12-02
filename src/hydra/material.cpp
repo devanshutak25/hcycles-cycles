@@ -1846,8 +1846,8 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     const Transform *const worldRotation = world ? &world->rotation : nullptr;
 
     /* The cycles:material_override render setting: surfaces render as clay or as another
-     * material, like Blender's View Layer Material Override. World materials and materials
-     * without a surface (volumes) keep theirs. */
+     * material, like Blender's View Layer Material Override. World and light materials and
+     * materials without a surface (volumes) keep theirs. */
     const std::string materialOverride = session->GetMaterialOverride();
     if (materialOverride == id.GetString()) {
       /* The other materials build this graph: rebuild them when it changed (a sync without a
@@ -1866,7 +1866,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     }
     ShaderInput *const surface = graph->output()->input("Surface");
     if (!materialOverride.empty() && materialOverride != id.GetString() && !worldRotation &&
-        surface->link)
+        surface->link && !session->IsLightMaterial(id.GetString()))
     {
       if (materialOverride == "clay") {
         /* Only the surface: displacement and volumes keep the shapes of the beauty render. */
@@ -1911,6 +1911,8 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       if (worldRotation) {
         static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
       }
+      /* Other lights take the shader in their sync. */
+      session->DeferSyncLightsOf(id.GetString());
     }
 
     const AttributeRequestSet attributes = _shader->attributes;

@@ -15,6 +15,7 @@
 #endif
 #include "hydra/session.h"
 #include "hydra/util.h"
+#include "kernel/svm/math_util.h"
 #include "kernel/types.h"
 #include "scene/background.h"
 #include "scene/light.h"
@@ -532,9 +533,10 @@ static std::string LightTextureColorSpace(const HdContainerDataSourceHandle &pri
 }
 
 /* A material bound to the light (Assign Material) with a Cycles network, empty for none. Others
- * are skipped, so a material assigned to the whole stage does not become the world. */
-static std::string BoundWorldMaterial(HdSceneDelegate *sceneDelegate,
-                                      const HdContainerDataSourceHandle &primDs)
+ * are skipped, so a material assigned to the whole stage does not become the world or replace the
+ * shader of every light. */
+static std::string BoundCyclesMaterial(HdSceneDelegate *sceneDelegate,
+                                       const HdContainerDataSourceHandle &primDs)
 {
   const HdMaterialBindingsSchema bindings = HdMaterialBindingsSchema::GetFromParent(primDs);
   HdMaterialBindingSchema binding = bindings.GetMaterialBinding(HdTokens->full);
@@ -552,6 +554,56 @@ static std::string BoundWorldMaterial(HdSceneDelegate *sceneDelegate,
     return "";
   }
   return path.GetString();
+}
+
+/* The inputs of a light that build its own shader (PopulateShaderGraph), which a bound material
+ * replaces like Blender's light node tree: one warning lists the authored ones. */
+static void WarnMaterialReplacesShading(const HdContainerDataSourceHandle &lightDs,
+                                        const std::vector<HdCyclesLightFilter> &filters,
+                                        const SdfPath &id)
+{
+  std::vector<std::string> ignored;
+  const auto hasAsset = [&](const TfToken &name) {
+    const auto ds = GetTypedDataSource<SdfAssetPath>(lightDs, name);
+    return ds && !ds->GetTypedValue(0.0f).GetAssetPath().empty();
+  };
+  if (hasAsset(HdLightTokens->textureFile)) {
+    ignored.push_back("texture");
+  }
+  if (hasAsset(HdLightTokens->shapingIesFile)) {
+    ignored.push_back("IES profile");
+  }
+  if (GetTypedValue<float>(lightDs, HdLightTokens->shapingConeAngle, 90.0f) < 90.0f ||
+      GetTypedValue<float>(lightDs, HdLightTokens->shapingConeSoftness, 0.0f) > 0.0f)
+  {
+    ignored.push_back("cone");
+  }
+  if (GetTypedValue<float>(lightDs, HdLightTokens->shapingFocus, 0.0f) > 0.0f) {
+    ignored.push_back("focus");
+  }
+  for (const char *side : {"left", "right", "top", "bottom"}) {
+    if (GetTypedValue<float>(lightDs, TfToken(std::string("barndoor") + side), 0.0f) > 1e-5f) {
+      ignored.push_back("barn doors");
+      break;
+    }
+  }
+  if (!GetTypedValue<std::string>(lightDs, _tokens->falloff, "").empty()) {
+    ignored.push_back("falloff");
+  }
+  for (const HdCyclesLightFilter &filter : filters) {
+    if (filter.id == _tokens->gobo || filter.id == _tokens->barndoor ||
+        filter.id == _tokens->blocker || filter.id == _tokens->attenuation ||
+        !filter.links.empty())
+    {
+      ignored.push_back("light filter " + filter.path.GetString());
+    }
+  }
+  if (!ignored.empty()) {
+    MaterialWarning("Light " + id.GetString() + ": a Cycles material is bound, its " +
+                        TfStringJoin(ignored, ", ") +
+                        " are ignored (build them as nodes in the material)",
+                    id.GetString() + "\nmaterial");
+  }
 }
 
 /* The rotation of a dome light's world: its transform without scale and translation, then the
@@ -638,11 +690,28 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                         GetTypedValue<TfToken>(lightDs, HdTokens->shadowLink, TfToken()));
   }
 
+  /* A material bound to the light with a Cycles network, like in Blender: the world of a dome
+   * light (the World Material setting wins), the shader of the other lights. Its shader is
+   * nullptr until the material's first sync, which syncs the light again (DeferSyncLightsOf). */
+  std::string material;
+  Shader *materialShader = nullptr;
+
   /* Normalization depends on the light size in world space. */
   if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyTransform)) {
     _filters = ReadLightFilters(sceneDelegate, lightDs, id, _lightType);
     if (_lightType == HdPrimTypeTokens->domeLight) {
       ReadSky(lightDs, renderParam);
+      material = GetTypedValue<std::string>(lightDs, _tokens->worldMaterial, "");
+    }
+    if (material.empty()) {
+      material = BoundCyclesMaterial(sceneDelegate, primDs);
+    }
+    if (!SdfPath::IsValidPathString(material)) {
+      material.clear();
+    }
+    if (_lightType != HdPrimTypeTokens->domeLight && !material.empty()) {
+      materialShader = static_cast<HdCyclesSession *>(renderParam)->FindMaterialShader(material);
+      WarnMaterialReplacesShading(lightDs, _filters, id);
     }
 
     float3 strength = make_float3(1.0f, 1.0f, 1.0f);
@@ -655,6 +724,18 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
 
     strength *= exp2(GetTypedValue<float>(lightDs, HdLightTokens->exposure, 0.0f));
     strength *= GetTypedValue<float>(lightDs, HdLightTokens->intensity, 1.0f);
+    /* The light's own shader has the color temperature as a Blackbody node, a material does not:
+     * in the strength, like Blender's light temperature with a node tree. */
+    if (materialShader &&
+        GetTypedValue<bool>(lightDs, HdLightTokens->enableColorTemperature, false))
+    {
+      const float temperature = GetTypedValue<float>(
+          lightDs, HdLightTokens->colorTemperature, 6500.0f);
+      /* As BlackbodyNode::constant_fold. */
+      strength *= max(lock.scene->shader_manager->rec709_to_scene_linear(
+                          svm_math_blackbody_color_rec709(temperature)),
+                      zero_float3());
+    }
     strength = ApplyLightFilterColor(strength, _filters);
 
     if (_lightType != HdPrimTypeTokens->domeLight && _lightType != HdPrimTypeTokens->distantLight)
@@ -898,23 +979,30 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     PopulateShaderGraph(lightDs, renderParam);
   }
 
-  if (_lightType == HdPrimTypeTokens->domeLight &&
-      (*dirtyBits & (DirtyBits::DirtyTransform | DirtyBits::DirtyParams)))
-  {
-    /* A material as the world, like in Blender: its surface is the background, its volume fills
-     * the scene. Sky and environment textures follow the light's rotation. The World Material
-     * setting wins over a material bound to the light. */
-    std::string material = GetTypedValue<std::string>(lightDs, _tokens->worldMaterial, "");
-    if (material.empty()) {
-      material = BoundWorldMaterial(sceneDelegate, primDs);
+  if (*dirtyBits & (DirtyBits::DirtyTransform | DirtyBits::DirtyParams)) {
+    HdCyclesSession *const session = static_cast<HdCyclesSession *>(renderParam);
+    if (_lightType == HdPrimTypeTokens->domeLight) {
+      /* A material as the world, like in Blender: its surface is the background, its volume
+       * fills the scene. Sky and environment textures follow the light's rotation. */
+      session->SetWorldMaterial(_light,
+                                {material,
+                                 DomeRotation(_object, _worldRotation),
+                                 _shader,
+                                 _worldExposure,
+                                 _worldSaturation});
     }
-    static_cast<HdCyclesSession *>(renderParam)
-        ->SetWorldMaterial(_light,
-                           {SdfPath::IsValidPathString(material) ? material : "",
-                            DomeRotation(_object, _worldRotation),
-                            _shader,
-                            _worldExposure,
-                            _worldSaturation});
+    else {
+      /* The material's shader as the light's, like Blender's light node tree: the light's color,
+       * intensity and size still scale it. Before the instances copy the light's shaders. */
+      if (material.empty()) {
+        session->RemoveWorldMaterial(_light);
+      }
+      else {
+        session->SetWorldMaterial(
+            _light, {material, transform_identity(), _shader, 0.0f, 1.0f, false, _lightType});
+      }
+      session->SetLightShader(_light, materialShader ? materialShader : _shader);
+    }
   }
 
   if (_light->is_modified()) {

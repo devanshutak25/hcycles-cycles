@@ -7,6 +7,7 @@
 
 #include "hydra/bake.h"
 #include "hydra/config.h"
+#include "device/denoise.h"
 #include "scene/pass.h"
 #include "util/boundbox.h"
 #include "util/set.h"
@@ -641,6 +642,21 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
    * it does not wait for the output driver's final write. */
   void MarkConverged(unsigned int resets);
 
+  /* A checkpoint render product (husk's delegateRenderProducts): final renders save themselves
+   * to `path` every `interval` seconds (0: never), and with `resume` continue from a file whose
+   * render settings match. No path: off. */
+  struct Checkpoint {
+    std::string path;
+    double interval = 0.0;
+    bool resume = false;
+  };
+  void SetCheckpoint(const Checkpoint &checkpoint);
+  /* At each reset of a final render, before Session::reset, with the scene locked: `settings`
+   * (HdCyclesDelegate::GetCheckpointSettings) go into the checkpoints and must match to resume. */
+  void UpdateCheckpoint(const std::string &settings);
+  // After a final render finished: its checkpoint is no longer needed (Karma deletes it too)
+  void RemoveCheckpoint();
+
   // With scene indices, Hydra only syncs a prim again when the scene changes it, not when the
   // render delegate marks it dirty. Changes only the delegate knows about request a sync here,
   // sent by HdCyclesDelegate::SendResync() outside of syncs, for the next sync: materials are
@@ -879,6 +895,13 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   mutable std::recursive_mutex _aovBindingsMutex;
   // Guards _aovBindings, _displayAovBinding and _convergedResets (see LockAovBindings)
   mutable std::mutex _aovBindingsReadMutex;
+  // The checkpoint, also read by the session thread (Session::checkpoint_cb)
+  std::mutex _checkpointMutex;
+  Checkpoint _checkpoint;
+  std::string _checkpointSettings;
+  CCL_NS::DenoiseParams _checkpointDenoise;
+  // This render wrote its own checkpoint: no longer resume from the file
+  bool _checkpointWritten = false;
   unsigned int _convergedResets = 0;
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
   std::unordered_map<PXR_NS::TfToken, std::string, PXR_NS::TfToken::HashFunctor> _passNames;

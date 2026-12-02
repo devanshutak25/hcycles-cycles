@@ -22,7 +22,9 @@
 #include "scene/shader_nodes.h"
 
 #include "hydra/dome_texture.h"
+#include "session/buffers.h"
 #include "session/session.h"
+#include "session/tile.h"
 #include "util/log.h"
 #include "util/path.h"
 #include "util/string.h"
@@ -419,6 +421,24 @@ void HdCyclesSession::CreateSession(const SessionParams &params, const ScenePara
     const string path(filename);
     session->process_full_buffer_from_disk(path);
     path_remove(path);
+  };
+  /* Checkpoints of final renders (SetCheckpoint), from the session thread between works. */
+  session->checkpoint_cb = [this](const RenderBuffers &buffers) {
+    const std::lock_guard<std::mutex> lock(_checkpointMutex);
+    if (_checkpoint.path.empty()) {
+      return;
+    }
+    path_create_directories(_checkpoint.path);
+    if (TileManager::write_full_buffer_to_disk(
+            _checkpoint.path, buffers, _checkpointDenoise, _checkpointSettings))
+    {
+      _checkpointWritten = true;
+      LOG_INFO << "Wrote checkpoint " << _checkpoint.path << " at sample "
+               << buffers.params.samples;
+    }
+    else {
+      LOG_WARNING << "Could not write checkpoint " << _checkpoint.path;
+    }
   };
 
   Scene *const scene = session->scene.get();
@@ -1592,6 +1612,10 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   }
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     const string sourceName = GetSourceName(aovBinding).GetString();
+    // Karma's checkpoint product names a dummy render var: no pass, no warning
+    if (sourceName == "ignored_checkpoint") {
+      continue;
+    }
     CryptomatteType cryptomatteType;
     int index;
     if (ParseCryptomatte(sourceName, cryptomatteType, index)) {
@@ -1966,6 +1990,55 @@ void HdCyclesSession::MarkConverged(const unsigned int resets)
     if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
       renderBuffer->SetConverged(true);
     }
+  }
+}
+
+void HdCyclesSession::SetCheckpoint(const Checkpoint &checkpoint)
+{
+  const std::lock_guard<std::mutex> lock(_checkpointMutex);
+  if (checkpoint.path != _checkpoint.path) {
+    _checkpointWritten = false;
+  }
+  _checkpoint = checkpoint;
+}
+
+void HdCyclesSession::UpdateCheckpoint(const std::string &settings)
+{
+  const std::lock_guard<std::mutex> lock(_checkpointMutex);
+  const bool use = session->params.background && !_checkpoint.path.empty();
+  session->params.checkpoint_interval = use ? _checkpoint.interval : 0.0;
+  if (!use) {
+    return;
+  }
+  _checkpointSettings = settings;
+  _checkpointDenoise = session->scene->integrator->get_denoise_params();
+  /* At each reset until this render wrote a checkpoint: a husk frame can reset more than once
+   * before its first one. Session::resume() still checks the size, passes and samples. */
+  if (!_checkpoint.resume || _checkpointWritten || !path_exists(_checkpoint.path)) {
+    return;
+  }
+  unique_ptr<RenderBuffers> buffers = make_unique<RenderBuffers>(session->device.get());
+  DenoiseParams denoise;
+  string fileSettings;
+  if (!TileManager::read_full_buffer_from_disk(
+          _checkpoint.path, buffers.get(), &denoise, &fileSettings) ||
+      fileSettings != settings)
+  {
+    LOG_WARNING << "Checkpoint rejected, not read or other render settings: " << _checkpoint.path;
+    LOG_DEBUG << "Checkpoint settings:\n" << fileSettings << "\nRender settings:\n" << settings;
+    return;
+  }
+  LOG_INFO << "Resuming from checkpoint " << _checkpoint.path << " at sample "
+           << buffers->params.samples;
+  session->resume(std::move(buffers));
+}
+
+void HdCyclesSession::RemoveCheckpoint()
+{
+  const std::lock_guard<std::mutex> lock(_checkpointMutex);
+  if (session->params.background && !_checkpoint.path.empty()) {
+    path_remove(_checkpoint.path);
+    _checkpointWritten = false;
   }
 }
 

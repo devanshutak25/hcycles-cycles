@@ -180,6 +180,9 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
 
   PXR_NS::VtValue GetRenderSetting(const PXR_NS::TfToken &key) const override;
 
+  // The render settings as text, which a checkpoint must match to resume (HdCyclesSession)
+  std::string GetCheckpointSettings() const;
+
   PXR_NS::HdCommandDescriptors GetCommandDescriptors() const override;
   bool InvokeCommand(const PXR_NS::TfToken &command, const PXR_NS::HdCommandArgs &args) override;
 

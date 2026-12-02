@@ -78,6 +78,11 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (houdiniFieldAsset)
     (reloadTextures)
     ((houdiniCopTextureChanged, "houdini:cop_texture_changed"))
+    (delegateRenderProducts)
+    (productName)
+    (productType)
+    (saveFrequency)
+    (resume)
 );
 // clang-format on
 
@@ -124,6 +129,54 @@ std::string GetStringSetting(const VtValue &value, const std::string &defaultVal
     return value.UncheckedGet<TfToken>().GetString();
   }
   return VtValue::Cast<std::string>(value).GetWithDefault(defaultValue);
+}
+
+/* husk's delegateRenderProducts setting: the products it does not write itself, each a map of
+ * the product's properties (productName with $F expanded, productType, orderedVars, then the
+ * others). Logged at the Cycles debug log level.
+ * shortcut: the layout is from Arnold's fixture (rm45 M0), not a husk dump; an array of
+ * dictionaries is taken too. Drop that once a dump confirms the type. */
+std::vector<HdAovSettingsMap> GetDelegateRenderProducts(const VtValue &value)
+{
+  std::vector<HdAovSettingsMap> products;
+  if (value.IsHolding<VtArray<HdAovSettingsMap>>()) {
+    const auto &array = value.UncheckedGet<VtArray<HdAovSettingsMap>>();
+    products.assign(array.begin(), array.end());
+  }
+  else if (value.IsHolding<VtArray<VtDictionary>>()) {
+    for (const VtDictionary &dict : value.UncheckedGet<VtArray<VtDictionary>>()) {
+      HdAovSettingsMap &product = products.emplace_back();
+      for (const auto &[key, item] : dict) {
+        product[TfToken(key)] = item;
+      }
+    }
+  }
+  else if (!value.IsEmpty()) {
+    LOG_WARNING << "delegateRenderProducts of unknown type " << value.GetTypeName();
+  }
+  for (size_t i = 0; i < products.size(); ++i) {
+    for (const auto &[key, item] : products[i]) {
+      LOG_DEBUG << "delegateRenderProducts[" << i << "] " << key << " (" << item.GetTypeName()
+                << ") = " << TfStringify(item);
+    }
+  }
+  return products;
+}
+
+/* A product property as authored, else by its name without namespaces in any case. */
+VtValue GetProductValue(const HdAovSettingsMap &product, const TfToken &key)
+{
+  const auto it = product.find(key);
+  if (it != product.end()) {
+    return it->second;
+  }
+  for (const auto &[name, value] : product) {
+    const std::string &text = name.GetString();
+    if (TfStringToLower(text.substr(text.rfind(':') + 1)) == TfStringToLower(key.GetString())) {
+      return value;
+    }
+  }
+  return VtValue();
 }
 
 /* The cycles:override_lighting tokens, by HdCyclesSession::OverrideLighting mode, Karma's order. */
@@ -1953,6 +2006,33 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     _renderParam->SetShutterSetting(key == HdCyclesRenderSettingsTokens->shutterClose,
                                     float(VtValue::Cast<double>(value).GetWithDefault(0.0)));
   }
+  else if (key == _tokens->delegateRenderProducts) {
+    /* Karma's checkpoint product, or ours (rm38d). Off unless one is authored. Karma's defaults
+     * for missing properties; a save frequency <= 0 writes none but still resumes. */
+    HdCyclesSession::Checkpoint checkpoint;
+    for (const HdAovSettingsMap &product : GetDelegateRenderProducts(value)) {
+      const std::string type = GetStringSetting(GetProductValue(product, _tokens->productType),
+                                                "");
+      if (type != "cycles:checkpoint" && type != "karma:checkpoint") {
+        continue;
+      }
+      if (!checkpoint.path.empty()) {
+        static std::once_flag warned;
+        std::call_once(warned, [] {
+          LOG_WARNING << "Several checkpoint render products, using the first one";
+        });
+        break;
+      }
+      checkpoint.path = GetStringSetting(GetProductValue(product, _tokens->productName), "");
+      checkpoint.interval = std::max(
+          0.0,
+          VtValue::Cast<double>(GetProductValue(product, _tokens->saveFrequency))
+              .GetWithDefault(60.0));
+      checkpoint.resume = VtValue::Cast<bool>(GetProductValue(product, _tokens->resume))
+                              .GetWithDefault(true);
+    }
+    _renderParam->SetCheckpoint(checkpoint);
+  }
   else if (key == HdCyclesRenderSettingsTokens->transparentBackground) {
     _renderParam->SetTransparentBackground(
         value.IsEmpty() ? std::nullopt :
@@ -2466,6 +2546,25 @@ bool HdCyclesDelegate::UpdateSampling()
              << scrambling << ", seed " << seed;
   }
   return changed || adaptiveChanged;
+}
+
+std::string HdCyclesDelegate::GetCheckpointSettings() const
+{
+  /* Sorted, the map's order changes between runs. Not the products (their file names), nor values
+   * without a text form: VtValue prints their address, which changes too. Includes the frame.
+   * shortcut: render settings only, a stage edit is not seen (Karma's limit too). */
+  std::map<std::string, std::string> settings;
+  for (const auto &[key, value] : _settingsMap) {
+    const std::string text = TfStringify(value);
+    if (key != _tokens->delegateRenderProducts && text.find("' @ ") == std::string::npos) {
+      settings[key.GetString()] = text;
+    }
+  }
+  std::string result;
+  for (const auto &[key, text] : settings) {
+    result += key + " = " + text + "\n";
+  }
+  return result;
 }
 
 VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const

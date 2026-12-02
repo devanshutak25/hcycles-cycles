@@ -411,6 +411,24 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     return _materialOverride;
   }
 
+  /* Karma's Override Lighting (cycles:override_lighting): 0 Off, 1 Emissive Objects (no light
+   * sources, a black world), 2 Headlight (also a distant light from the camera), 3 Dome Light (a
+   * white world instead). Light syncs read it, UpdateScene() sets the world and the headlight. */
+  int GetOverrideLighting() const
+  {
+    return _overrideLighting;
+  }
+  void SetOverrideLighting(const int mode)
+  {
+    if (_overrideLighting.exchange(mode) != mode) {
+      const SceneLock lock(this);
+      lightsChanged = true;
+    }
+  }
+  // Points the headlight along the render camera. Called with the scene locked after the render
+  // pass set the camera.
+  void UpdateHeadlight(CCL_NS::Scene *scene);
+
   /* Blender's Camera Culling and Distance Culling: the ray visibility of a geometry instance and
    * whether it may be culled (its use_camera_cull / use_distance_cull object settings).
    * CullObjects() hides the culled ones for the render camera, after every sync. Lights are never
@@ -779,6 +797,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::map<CCL_NS::Light *, WorldMaterial> _worldMaterials;
   CCL_NS::Shader *GetWorldShader(CCL_NS::Light *light) const;
   CCL_NS::Shader *UpdateCombinedWorld(const std::vector<CCL_NS::Light *> &domes);
+  // Creates or deletes the Override Lighting headlight. Scene locked.
+  void UpdateHeadlightNode(CCL_NS::Scene *scene, bool enable);
 
   struct WorldSource {
     std::shared_ptr<CCL_NS::ShaderGraph> graph;
@@ -838,6 +858,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<bool> _bakeShadowCatcher = false;
   mutable std::mutex _materialOverrideMutex;
   std::string _materialOverride;
+  std::atomic<int> _overrideLighting = 0;
+  // The session's distant light of Override Lighting Headlight, nullptr in the other modes
+  CCL_NS::Object *_headlight = nullptr;
   mutable std::mutex _materialWarningsMutex;
   /* The warnings of the last sync of a material. */
   struct MaterialWarnings {

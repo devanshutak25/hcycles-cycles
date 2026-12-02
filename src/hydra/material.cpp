@@ -725,10 +725,61 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
     {
       image->set_extension(GetFileWrap(ResolvePackagedFile(file)));
     }
+    if (image->get_extension() == EXTENSION_CLIP) {
+      clipOutside(graph, image);
+    }
 
     /* Karma's colors have associated alpha, straight files premultiplied per texel in linear
      * space, also when the alpha is used. The scale and bias apply to these colors. */
     image->set_alpha_type(IMAGE_ALPHA_AUTO_SCENE_LINEAR);
+  }
+
+  /* Black outside 0..1, the black wrap (also unauthored or useMetadata without file metadata), as
+   * Karma: Cycles' clip extension also blends black into the outer half texel inside 0..1. So the
+   * image clamps and its linked outputs are multiplied by 1 where 0 <= u, v <= 1, else 0. Runs
+   * after scaleBias(), the relink puts the mask between the image and it. */
+  static void clipOutside(ShaderGraph *graph, ImageTextureNode *image)
+  {
+    image->set_extension(EXTENSION_EXTEND);
+    ShaderOutput *color = image->output("Color");
+    ShaderOutput *alpha = image->output("Alpha");
+    if (color->links.empty() && alpha->links.empty()) {
+      return;
+    }
+    ShaderInput *vector = image->input("Vector");
+    ShaderOutput *uv = vector->link;
+    if (!uv) {
+      /* The default an unlinked image vector uses. */
+      uv = graph->create_node<TextureCoordinateNode>()->output("UV");
+      graph->connect(uv, vector);
+    }
+    SeparateXYZNode *separate = graph->create_node<SeparateXYZNode>();
+    graph->connect(uv, separate->input("Vector"));
+    MathNode *mask = graph->create_node<MathNode>();
+    mask->set_math_type(NODE_MATH_MULTIPLY);
+    for (const char *axis : {"X", "Y"}) {
+      /* |u - 0.5| <= 0.5 */
+      MathNode *inside = graph->create_node<MathNode>();
+      inside->set_math_type(NODE_MATH_COMPARE);
+      inside->set_value2(0.5f);
+      inside->set_value3(0.5f);
+      graph->connect(separate->output(axis), inside->input("Value1"));
+      graph->connect(inside->output("Value"), mask->input(axis[0] == 'X' ? "Value1" : "Value2"));
+    }
+    if (!color->links.empty()) {
+      VectorMathNode *masked = graph->create_node<VectorMathNode>();
+      masked->set_math_type(NODE_VECTOR_MATH_SCALE);
+      graph->relink(color, masked->output("Vector"));
+      graph->connect(color, masked->input("Vector1"));
+      graph->connect(mask->output("Value"), masked->input("Scale"));
+    }
+    if (!alpha->links.empty()) {
+      MathNode *masked = graph->create_node<MathNode>();
+      masked->set_math_type(NODE_MATH_MULTIPLY);
+      graph->relink(alpha, masked->output("Value"));
+      graph->connect(alpha, masked->input("Value1"));
+      graph->connect(mask->output("Value"), masked->input("Value2"));
+    }
   }
 
   /* The outputs are the texture values times scale plus bias, e.g. to unpack normal maps, also

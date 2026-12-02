@@ -57,10 +57,15 @@ class HdCyclesCurves final : public HdCyclesGeometry<PXR_NS::HdBasisCurves, CCL_
 
   void PopulateTopology(PXR_NS::HdSceneDelegate *sceneDelegate);
 
+  /* 3D curves or ribbons: the object's Cycles or Karma setting, else the scene's. */
+  bool UseThickCurves(const PXR_NS::HdPrimvarsSchema &primvars) const;
+
   HdCyclesCurveKeyMap _vertexMap;
   HdCyclesCurveKeyMap _varyingMap;
   size_t _numControlPoints = 0;
   bool _pointsCollapsed = false;
+  /* Karma's Width Scale of the radii. */
+  float _widthScale = 1.0f;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

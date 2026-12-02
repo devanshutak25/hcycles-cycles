@@ -214,6 +214,21 @@ CCL_NS::ustring UsdImageColorSpace(const std::string &colorSpace);
  * -1 when empty or unknown. */
 int VelocityBlurMode(const PXR_NS::VtValue &value);
 
+/* Cycles curve shape (CurveShapeType) of Karma's Render Curves As (karma:object:curve_style),
+ * from the menu index or its label like VelocityBlurMode: Flat Ribbons are ribbons, Rounded
+ * Curves, Oriented Ribbons (warned once, Cycles has no oriented ribbons) and USD Default
+ * Behaviour are 3D curves. -1 when empty or unknown. */
+int KarmaCurveShape(const PXR_NS::VtValue &value);
+
+/* Karma's Width Scale of point and curve widths (constant "karma:object:width_scale"), 1 when
+ * not authored, at least 0. */
+float KarmaWidthScale(const PXR_NS::HdPrimvarsSchema &primvars);
+
+/* Warns once for each Karma object setting without a Cycles counterpart, when it is not at
+ * Karma's default: Render Points As (karma:object:point_style) discs, Cycles points being
+ * spheres, and Cull Backface (karma:object:cull_backface). Other settings are ignored. */
+void WarnUnsupportedKarmaSetting(const PXR_NS::TfToken &name, const PXR_NS::VtValue &value);
+
 /* Diffuse, glossy, transmission and volume scatter ray visibility of a light from Karma's light
  * Contributions ("inputs:karma:light:contribs", components diffuse, reflect, coat, refract,
  * volume, sss in a Render Visibility pattern). All of them when it is not authored. */

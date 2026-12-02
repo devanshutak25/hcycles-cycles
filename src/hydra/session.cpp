@@ -1955,7 +1955,7 @@ void HdCyclesSession::UpdateDefaultSurface(unique_ptr<ShaderGraph> graph)
     }
   }
 
-  HdCyclesMaterial::AddOutline(graph.get(), GetOutlines());
+  HdCyclesMaterial::AddOutline(graph.get(), GetOutlines(), scene);
   HdCyclesMaterial::AddIdAOVs(graph.get());
   HdCyclesMaterial::AddPrimvarAOVs(graph.get(), _primvarAovs);
   const AttributeRequestSet attributes = scene->default_surface->attributes;

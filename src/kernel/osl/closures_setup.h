@@ -582,6 +582,9 @@ ccl_device void osl_closure_generalized_schlick_bsdf_setup(
     adjust_thin_film_ior_at_backface(fresnel->thin_film.ior, bsdf->ior);
   }
   bsdf_microfacet_setup_fresnel_generalized_schlick(kg, bsdf, sd->wi, fresnel, preserve_energy);
+  if (backfacing) {
+    microfacet_split_glass_inside_sample_weight(bsdf, sd->wi, fresnel);
+  }
 
   if (layer_albedo != nullptr) {
     if (has_reflection && !has_transmission) {

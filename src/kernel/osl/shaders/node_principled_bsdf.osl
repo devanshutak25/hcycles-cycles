@@ -190,8 +190,7 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
       }
       else {
         /* Reflection and refraction with their own roughness: one closure per lobe, the other
-         * lobe masked by its tint. The refraction is "ggx": OSL has no multiple scattering
-         * energy compensation for a refraction only closure. */
+         * lobe masked by its tint. */
         TransmissionBSDF = generalized_schlick_bsdf(Normal,
                                                     T,
                                                     color(1.0),
@@ -219,7 +218,7 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
                                                     F0,
                                                     F90,
                                                     -eta,
-                                                    "ggx",
+                                                    distribution,
                                                     "thinfilm_thickness",
                                                     ThinFilmThickness,
                                                     "thinfilm_ior",

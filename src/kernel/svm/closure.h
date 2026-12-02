@@ -183,6 +183,7 @@ ccl_device_inline void principled_bsdf_glass_setup(KernelGlobals kg,
                                                    const FresnelThinFilm thinfilm,
                                                    const float retroreflectivity,
                                                    const bool split,
+                                                   const float2 reflection_alpha,
                                                    const bool is_multiggx)
 {
   ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
@@ -222,6 +223,44 @@ ccl_device_inline void principled_bsdf_glass_setup(KernelGlobals kg,
       kg, bsdf, sd->wi, fresnel, is_multiggx && !glass_energy);
   if (is_multiggx && glass_energy) {
     microfacet_ggx_preserve_energy(kg, bsdf, sd->wi, transmission_tint);
+  }
+
+  if (!split) {
+    return;
+  }
+  if (backfacing) {
+    microfacet_split_glass_inside_sample_weight(bsdf, sd->wi, fresnel);
+  }
+  else if (refractive && bsdf->ior > 1.0f) {
+    /* Each lobe is compensated as a whole glass at its own roughness, but the Fresnel splits the
+     * energy differently at each roughness. The refraction takes what the reflection leaves:
+     * 1 - F at the reflection roughness instead of 1 - F at its own, the reflectance F averaged
+     * over the microfacets from the albedo estimate's LUT. Inside (IOR < 1) there is no LUT. */
+    const float y = mu_to_y_index(dot(bsdf->N, sd->wi));
+    const float z = ior_to_z_index(bsdf->ior);
+    const float s_reflection = lookup_table_read_3D(
+        kg,
+        alpha_to_roughness_index(reflection_alpha.x, reflection_alpha.y),
+        y,
+        z,
+        kernel_data.tables.ggx_gen_schlick_ior_s,
+        GGX_GEN_SCHLICK_IOR_S_RES_ROUGH,
+        GGX_GEN_SCHLICK_IOR_S_RES_MU,
+        GGX_GEN_SCHLICK_IOR_S_RES_IOR);
+    const float s_refraction = lookup_table_read_3D(
+        kg,
+        alpha_to_roughness_index(bsdf->alpha_x, bsdf->alpha_y),
+        y,
+        z,
+        kernel_data.tables.ggx_gen_schlick_ior_s,
+        GGX_GEN_SCHLICK_IOR_S_RES_ROUGH,
+        GGX_GEN_SCHLICK_IOR_S_RES_MU,
+        GGX_GEN_SCHLICK_IOR_S_RES_IOR);
+    const float scale = safe_divide(
+        1.0f - average(mix(fresnel->f0, fresnel->f90, s_reflection)),
+        1.0f - average(mix(fresnel->f0, fresnel->f90, s_refraction)));
+    bsdf->weight *= scale;
+    bsdf->sample_weight *= scale;
   }
 }
 
@@ -525,6 +564,7 @@ ccl_device
                                           thinfilm,
                                           retroreflectivity,
                                           false,
+                                          zero_float2(),
                                           is_multiggx);
             }
             else {
@@ -545,6 +585,7 @@ ccl_device
                                           thinfilm,
                                           retroreflectivity,
                                           true,
+                                          zero_float2(),
                                           is_multiggx);
               principled_bsdf_glass_setup(kg,
                                           sd,
@@ -562,6 +603,7 @@ ccl_device
                                           thinfilm,
                                           0.0f,
                                           true,
+                                          make_float2(alpha_x, alpha_y),
                                           is_multiggx);
             }
           }

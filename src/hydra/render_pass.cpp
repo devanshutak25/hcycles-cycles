@@ -44,6 +44,7 @@
 #include <pxr/imaging/hd/renderPassState.h>
 #include <pxr/imaging/hd/utils.h>
 
+#include <algorithm>
 #include <cstring>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -298,15 +299,21 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       /* The display driver draws the first requested color AOV into an OpenGL texture. Houdini
        * draws the environment map of a dome light over AOVs given as textures (its viewport
        * shows only the dome then), so with a dome light the output driver writes that AOV
-       * like the others, as Houdini expects from Karma. */
+       * like the others, as Houdini expects from Karma. Houdini also composites a color texture
+       * without the depth AOV (light guides and the grid drawn over the render), so with depth
+       * bound the output driver writes both. */
       // From the render index: the scene's light state lags one reset behind
       const bool hasDomeLight = !GetRenderIndex()
                                      ->GetSprimSubtree(HdPrimTypeTokens->domeLight,
                                                        SdfPath::AbsoluteRootPath())
                                      .empty();
+      const bool hasDepthAov = std::any_of(
+          aovBindings.begin(), aovBindings.end(), [](const HdRenderPassAovBinding &aovBinding) {
+            return aovBinding.aovName == HdAovTokens->depth && aovBinding.renderBuffer;
+          });
       HdRenderPassAovBinding displayAovBinding;
       if (!aovBindings.empty() && aovBindings.front().aovName == HdAovTokens->color &&
-          aovBindings.front().renderBuffer && !hasDomeLight)
+          aovBindings.front().renderBuffer && !hasDomeLight && !hasDepthAov)
       {
         displayAovBinding = aovBindings.front();
       }

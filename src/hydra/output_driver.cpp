@@ -229,7 +229,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
   const auto *const displayBuffer = static_cast<HdCyclesRenderBuffer *>(
       displayAovBinding.renderBuffer);
   const bool skipDisplayAov = !final && displayBuffer && displayBuffer->HasResource();
-  /* With a dome light the shown color AOV comes here instead of the display driver
+  /* With a dome light or a depth AOV the shown color AOV comes here instead of the display driver
    * (HdCyclesRenderPass::_Execute): it is written on every update, and depth too, which Houdini
    * may draw a buffer render with (its dome, handles and grid). The others as below. */
   const HdRenderPassAovBindingVector &aovBindings = _renderParam->GetAovBindings();

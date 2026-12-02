@@ -3282,6 +3282,8 @@ NODE_DEFINE(PrincipledBsdfNode)
   SOCKET_IN_NORMAL(tangent, "Tangent", zero_float3(), SocketType::LINK_TANGENT);
 
   SOCKET_IN_FLOAT(transmission_weight, "Transmission Weight", 0.0f);
+  /* Negative: the refraction takes the Roughness of the reflection. */
+  SOCKET_IN_FLOAT(transmission_roughness, "Transmission Roughness", -1.0f);
   SOCKET_IN_FLOAT(transmission_dispersion_scale, "Transmission Dispersion Scale", 0.0f);
   SOCKET_IN_FLOAT(
       transmission_dispersion_abbe_number, "Transmission Dispersion Abbe Number", 20.0f);
@@ -3361,6 +3363,7 @@ void PrincipledBsdfNode::simplify_settings(Scene * /* scene */)
   }
 
   if (!is_possibly_nonnegligible("Transmission Weight")) {
+    disconnect_unused_input("Transmission Roughness");
     disconnect_unused_input("Transmission Dispersion Scale");
     disconnect_unused_input("Transmission Dispersion Abbe Number");
   }
@@ -3374,11 +3377,14 @@ bool PrincipledBsdfNode::has_surface_transparent()
 
   /* Smooth thin glass are treated as transparent for non-camera rays. */
   if (is_possibly_positive("Thin Wall") && is_possibly_nonnegligible("Transmission Weight")) {
-    if (input("Roughness")->link || input("IOR")->link) {
+    if (input("Roughness")->link || input("Transmission Roughness")->link || input("IOR")->link) {
       return true;
     }
 
-    const float transmission_alpha = bsdf_thin_glass_transmission_alpha(sqr(roughness), ior);
+    const float refraction_roughness = (transmission_roughness < 0.0f) ? roughness :
+                                                                         transmission_roughness;
+    const float transmission_alpha = bsdf_thin_glass_transmission_alpha(sqr(refraction_roughness),
+                                                                        ior);
     return alpha_is_almost_specular(transmission_alpha, transmission_alpha);
   }
 
@@ -3472,6 +3478,7 @@ void PrincipledBsdfNode::compile(SVMCompiler &compiler)
           .anisotropic_rotation = compiler.input_float("Anisotropic Rotation"),
           .retroreflectivity = compiler.input_float("Retroreflectivity"),
           /* Transmission. */
+          .transmission_roughness = compiler.input_float("Transmission Roughness"),
           .transmission_dispersion_scale = compiler.input_float("Transmission Dispersion Scale"),
           .transmission_dispersion_abbe_number = compiler.input_float(
               "Transmission Dispersion Abbe Number"),

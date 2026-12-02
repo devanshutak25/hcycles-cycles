@@ -164,6 +164,67 @@ principled_bsdf_emission(KernelGlobals kg,
   return weight;
 }
 
+/* Glass closure of the Principled BSDF. When reflection and refraction have their own roughness
+ * (`split`), it is set up once per lobe, the other lobe masked by its Fresnel tint: the Fresnel
+ * still divides the energy between the two lobes. */
+ccl_device_inline void principled_bsdf_glass_setup(KernelGlobals kg,
+                                                   ccl_private ShaderData *sd,
+                                                   const Spectrum weight,
+                                                   const float3 N,
+                                                   const float3 T,
+                                                   const float alpha_x,
+                                                   const float alpha_y,
+                                                   const float ior,
+                                                   const float inv_abbe,
+                                                   const bool reflective,
+                                                   const bool refractive,
+                                                   const Spectrum reflection_tint,
+                                                   const Spectrum transmission_tint,
+                                                   const FresnelThinFilm thinfilm,
+                                                   const float retroreflectivity,
+                                                   const bool split,
+                                                   const bool is_multiggx)
+{
+  ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
+      sd, sizeof(MicrofacetBsdf), weight);
+  ccl_private FresnelGeneralizedSchlick *fresnel =
+      (bsdf != nullptr) ? (ccl_private FresnelGeneralizedSchlick *)closure_alloc_extra(
+                              sd, sizeof(FresnelGeneralizedSchlick)) :
+                          nullptr;
+
+  if (!bsdf || !fresnel) {
+    return;
+  }
+
+  const bool backfacing = (sd->runtime_flag & SR_BACKFACING);
+  bsdf->N = N;
+  bsdf->T = T;
+  bsdf->alpha_x = alpha_x;
+  bsdf->alpha_y = alpha_y;
+  bsdf->retroreflectivity = retroreflectivity;
+
+  bsdf->ior = backfacing ? 1.0f / ior : ior;
+  bsdf->ior = bsdf_glass_ior(sd, bsdf->ior, inv_abbe);
+  *fresnel = generalized_schlick_setup(
+      ior, reflective, refractive, reflection_tint, transmission_tint, thinfilm);
+
+  if (backfacing) {
+    adjust_thin_film_ior_at_backface(fresnel->thin_film.ior, bsdf->ior);
+  }
+
+  /* setup bsdf */
+  sd->runtime_flag |= bsdf_microfacet_ggx_glass_setup(bsdf, sd);
+
+  /* The reflection lobe of a split glass compensates the energy as the whole glass does, where
+   * the transmission tint makes up most of the color. */
+  const bool glass_energy = split && !refractive && !is_zero(transmission_tint);
+  bsdf_microfacet_setup_fresnel_generalized_schlick(
+      kg, bsdf, sd->wi, fresnel, is_multiggx && !glass_energy);
+  if (is_multiggx && glass_energy) {
+    microfacet_ggx_preserve_energy(kg, bsdf, sd->wi, transmission_tint);
+  }
+}
+
 /* Nested dielectrics: the OpenPBR coat reflects against the medium outside, as the Principled
  * BSDF's coat (and OSL's coat closure). At most as dense: the coat reflects nothing then. */
 ccl_device_inline void openpbr_nested_coat_ior(const ccl_private ShaderData *sd,
@@ -347,10 +408,11 @@ ccl_device
 
       float alpha_x = sqr(roughness);
       float alpha_y = sqr(roughness);
+      float aspect = 1.0f;
       float3 T = zero_float3();
       if (anisotropic > 0.0f && stack_valid(data.tangent_offset)) {
         T = stack_load_float3(stack, data.tangent_offset);
-        const float aspect = sqrtf(1.0f - anisotropic * 0.9f);
+        aspect = sqrtf(1.0f - anisotropic * 0.9f);
         alpha_x /= aspect;
         alpha_y *= aspect;
         const float anisotropic_rotation = stack_load(stack, data.anisotropic_rotation);
@@ -408,6 +470,11 @@ ccl_device
       const float transmission_weight = saturatef(stack_load(stack, data.transmission_weight));
       if (transmission_weight > CLOSURE_WEIGHT_CUTOFF) {
         if (reflective_caustics || refractive_caustics) {
+          /* A negative Transmission Roughness takes the Roughness. */
+          const float transmission_roughness_in = stack_load(stack, data.transmission_roughness);
+          const float transmission_roughness = (transmission_roughness_in < 0.0f) ?
+                                                   roughness :
+                                                   saturatef(transmission_roughness_in);
           if (thin_wall) {
             bsdf_thin_glass_setup(kg,
                                   sd,
@@ -418,6 +485,7 @@ ccl_device
                                   transmission_weight * weight,
                                   valid_reflection_N,
                                   sqr(roughness),
+                                  sqr(transmission_roughness),
                                   ior,
                                   retroreflectivity,
                                   thinfilm,
@@ -425,45 +493,76 @@ ccl_device
                                   path_flag);
           }
           else {
-            ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
-                sd, sizeof(MicrofacetBsdf), transmission_weight * weight);
-            ccl_private FresnelGeneralizedSchlick *fresnel =
-                (bsdf != nullptr) ? (ccl_private FresnelGeneralizedSchlick *)closure_alloc_extra(
-                                        sd, sizeof(FresnelGeneralizedSchlick)) :
-                                    nullptr;
+            const float dispersion_scale = saturatef(
+                stack_load(stack, data.transmission_dispersion_scale));
+            const float abbe_number = fmaxf(
+                stack_load(stack, data.transmission_dispersion_abbe_number), 0.0f);
+            const float inv_abbe = safe_divide(dispersion_scale, abbe_number);
+            const float transmission_alpha_x = sqr(transmission_roughness) / aspect;
+            const float transmission_alpha_y = sqr(transmission_roughness) * aspect;
+            const Spectrum transmission_tint = sqrt(clamped_base_color);
+            const Spectrum glass_weight = transmission_weight * weight;
+            const bool is_multiggx = (distribution == CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID);
 
-            if (bsdf && fresnel) {
-              const bool backfacing = (sd->runtime_flag & SR_BACKFACING);
-              bsdf->N = valid_reflection_N;
-              bsdf->T = T;
-              bsdf->alpha_x = alpha_x;
-              bsdf->alpha_y = alpha_y;
-              bsdf->retroreflectivity = retroreflectivity;
-
-              const float dispersion_scale = saturatef(
-                  stack_load(stack, data.transmission_dispersion_scale));
-              const float abbe_number = fmaxf(
-                  stack_load(stack, data.transmission_dispersion_abbe_number), 0.0f);
-              const float inv_abbe = safe_divide(dispersion_scale, abbe_number);
-              bsdf->ior = backfacing ? 1.0f / ior : ior;
-              bsdf->ior = bsdf_glass_ior(sd, bsdf->ior, inv_abbe);
-              *fresnel = generalized_schlick_setup(ior,
-                                                   reflective_caustics,
-                                                   refractive_caustics,
-                                                   specular_tint,
-                                                   sqrt(clamped_base_color),
-                                                   thinfilm);
-
-              if (backfacing) {
-                adjust_thin_film_ior_at_backface(fresnel->thin_film.ior, bsdf->ior);
-              }
-
-              /* setup bsdf */
-              sd->runtime_flag |= bsdf_microfacet_ggx_glass_setup(bsdf, sd);
-              const bool is_multiggx = (distribution ==
-                                        CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID);
-              bsdf_microfacet_setup_fresnel_generalized_schlick(
-                  kg, bsdf, sd->wi, fresnel, is_multiggx);
+            if (transmission_roughness == roughness || !reflective_caustics ||
+                !refractive_caustics)
+            {
+              /* One closure for both lobes. Without reflective caustics only the refraction is
+               * left, with its own roughness. */
+              principled_bsdf_glass_setup(kg,
+                                          sd,
+                                          glass_weight,
+                                          valid_reflection_N,
+                                          T,
+                                          reflective_caustics ? alpha_x : transmission_alpha_x,
+                                          reflective_caustics ? alpha_y : transmission_alpha_y,
+                                          ior,
+                                          inv_abbe,
+                                          reflective_caustics,
+                                          refractive_caustics,
+                                          specular_tint,
+                                          transmission_tint,
+                                          thinfilm,
+                                          retroreflectivity,
+                                          false,
+                                          is_multiggx);
+            }
+            else {
+              /* Reflection and refraction with their own roughness: one closure per lobe. */
+              principled_bsdf_glass_setup(kg,
+                                          sd,
+                                          glass_weight,
+                                          valid_reflection_N,
+                                          T,
+                                          alpha_x,
+                                          alpha_y,
+                                          ior,
+                                          inv_abbe,
+                                          true,
+                                          false,
+                                          specular_tint,
+                                          transmission_tint,
+                                          thinfilm,
+                                          retroreflectivity,
+                                          true,
+                                          is_multiggx);
+              principled_bsdf_glass_setup(kg,
+                                          sd,
+                                          glass_weight,
+                                          valid_reflection_N,
+                                          T,
+                                          transmission_alpha_x,
+                                          transmission_alpha_y,
+                                          ior,
+                                          inv_abbe,
+                                          false,
+                                          true,
+                                          specular_tint,
+                                          transmission_tint,
+                                          thinfilm,
+                                          0.0f,
+                                          true,
+                                          is_multiggx);
             }
           }
         }
@@ -664,6 +763,7 @@ ccl_device
                                   {specular.color, transmission_color},
                                   transmission.weight * weight,
                                   valid_reflection_N,
+                                  sqr(specular.roughness),
                                   sqr(specular.roughness),
                                   specular.ior,
                                   0.0f,

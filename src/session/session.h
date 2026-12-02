@@ -64,6 +64,10 @@ class SessionParams {
    * Zero lets the interval grow with the render time. */
   double max_display_update_interval;
 
+  /* Shortest time in seconds between checkpoints of an offline render, see
+   * `Session::checkpoint_cb`. Zero disables checkpoints. */
+  double checkpoint_interval;
+
   bool use_profiling;
 
   bool use_auto_tile;
@@ -89,6 +93,7 @@ class SessionParams {
     threads = 0;
     time_limit = 0.0;
     max_display_update_interval = 0.0;
+    checkpoint_interval = 0.0;
 
     use_profiling = false;
 
@@ -135,6 +140,13 @@ class Session {
    * transferring the information when it needs to re-create session during rendering. */
   std::function<void(string_view)> full_buffer_written_cb;
 
+  /* Checkpoint of an offline render in progress, for example to write it to disk with
+   * `TileManager::write_full_buffer_to_disk()`. Invoked from the session thread between render
+   * works, at most every `SessionParams::checkpoint_interval` seconds, with a host copy of the
+   * render buffers whose `params.samples` is the number of samples rendered into them.
+   * Not invoked for renders split into tiles, nor once all samples are rendered. */
+  std::function<void(const RenderBuffers &buffers)> checkpoint_cb;
+
   explicit Session(const SessionParams &params, const SceneParams &scene_params);
   ~Session();
 
@@ -176,6 +188,13 @@ class Session {
   /* Read given full-frame file from disk, perform needed processing and write it to the software
    * via the write callback. */
   void process_full_buffer_from_disk(string_view filename);
+
+  /* Continue the next offline render from the given buffers, for example a checkpoint read with
+   * `TileManager::read_full_buffer_from_disk()`, instead of from sample zero. Rendering continues
+   * at sample `buffers->params.samples`.
+   * Applied at the next reset of the render buffers when the render is not split into tiles, and
+   * the size, passes and sample count fit. Otherwise the buffers are ignored with a warning. */
+  void resume(unique_ptr<RenderBuffers> buffers);
 
  protected:
   struct DelayedReset {
@@ -222,6 +241,9 @@ class Session {
   bool delayed_reset_buffer_params();
   void update_buffers_for_params();
 
+  void resume_if_requested();
+  void checkpoint_if_needed();
+
   int2 get_effective_tile_size() const;
 
   /* Get device used for denoising, may be the same as render device. */
@@ -252,6 +274,11 @@ class Session {
 
   TileManager tile_manager_;
   BufferParams buffer_params_;
+
+  /* Buffers given to resume(), guarded by the delayed reset mutex. */
+  unique_ptr<RenderBuffers> resume_buffers_;
+  /* Time of the last checkpoint, or of the start of the render. */
+  double checkpoint_time_ = 0.0;
 
   /* Manages when image cache eviction happens. */
   CacheEvictionManager eviction_manager_;

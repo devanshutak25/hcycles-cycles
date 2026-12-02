@@ -819,10 +819,27 @@ void HdCyclesSession::ReleaseWorldShader(Shader *shader)
     scene->background->tag_update(scene);
     lightsChanged = true;
   }
+  std::map<std::string, Shader *> lightShaders;
   for (const auto &[light, world] : _worldMaterials) {
     if (light->get_shader() == shader) {
       SetLightShader(light, world.lightShader);
+      lightShaders[light->name.string()] = world.lightShader;
       lightsChanged = true;
+      if (!world.world) {
+        /* Its strength holds the color temperature of the material's lights (HdCyclesLight). */
+        DeferSync(SdfPath(light->name.string()), world.sprimType);
+      }
+    }
+  }
+  /* Scaled instances of a light have their own Light (HdCyclesLightInstances) with a copy of its
+   * shaders, by the light's name: they must not keep the deleted shader until the light syncs. */
+  if (!lightShaders.empty()) {
+    for (Geometry *geom : scene->geometry) {
+      if (geom->is_light() && static_cast<Light *>(geom)->get_shader() == shader) {
+        const auto it = lightShaders.find(geom->name.string());
+        SetLightShader(static_cast<Light *>(geom),
+                       it != lightShaders.end() ? it->second : scene->default_light);
+      }
     }
   }
 }
@@ -843,8 +860,37 @@ const HdCyclesSession::WorldMaterial *HdCyclesSession::GetWorldOf(
     const std::string &material) const
 {
   for (const auto &[light, world] : _worldMaterials) {
-    if (world.material == material) {
+    if (world.world && world.material == material) {
       return &world;
+    }
+  }
+  return nullptr;
+}
+
+bool HdCyclesSession::IsLightMaterial(const std::string &material) const
+{
+  for (const auto &[light, world] : _worldMaterials) {
+    if (!world.world && world.material == material) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void HdCyclesSession::DeferSyncLightsOf(const std::string &material)
+{
+  for (const auto &[light, world] : _worldMaterials) {
+    if (!world.world && world.material == material) {
+      DeferSync(SdfPath(light->name.string()), world.sprimType);
+    }
+  }
+}
+
+Shader *HdCyclesSession::FindMaterialShader(const std::string &material) const
+{
+  for (Shader *shader : session->scene->shaders) {
+    if (shader->name == material) {
+      return shader;
     }
   }
   return nullptr;
@@ -1072,14 +1118,11 @@ Shader *HdCyclesSession::GetWorldShader(Light *light) const
   if (world == _worldMaterials.end()) {
     return light->get_shader();
   }
-  if (!world->second.material.empty()) {
-    for (Shader *material : session->scene->shaders) {
-      if (material != world->second.lightShader && material->name == world->second.material) {
-        return material;
-      }
-    }
-  }
-  return world->second.lightShader;
+  Shader *const material = world->second.material.empty() ?
+                               nullptr :
+                               FindMaterialShader(world->second.material);
+  return material && material != world->second.lightShader ? material :
+                                                              world->second.lightShader;
 }
 
 Shader *HdCyclesSession::UpdateCombinedWorld(const std::vector<Light *> &domes)

@@ -336,11 +336,10 @@ void HdCyclesResyncSceneIndex::_PrimsDirtied(
       mapped->emplace_back(entries[i].primPath.GetParentPath(),
                            HdMaterialBindingsSchema::GetDefaultLocator());
     }
-    /* Nor material bindings of lights: dirty a dome light's parameters for a material bound to
-     * it as the world (HdCyclesLight::Sync). */
+    /* Nor material bindings of lights: dirty a light's parameters for a material bound to it as
+     * the world or the light's shader (HdCyclesLight::Sync). */
     if (locators.Intersects(HdMaterialBindingsSchema::GetDefaultLocator()) &&
-        _GetInputSceneIndex()->GetPrim(entries[i].primPath).primType ==
-            HdPrimTypeTokens->domeLight)
+        HdPrimTypeIsLight(_GetInputSceneIndex()->GetPrim(entries[i].primPath).primType))
     {
       if (!mapped) {
         mapped = entries;

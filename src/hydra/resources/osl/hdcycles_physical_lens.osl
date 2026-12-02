@@ -2,32 +2,34 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-/* Karma Physical Lens (Houdini's kma_physicallens VOP) as a Cycles custom (OSL) camera, for the
- * perspective projection. hdCycles sets it on cameras with a Karma lens shader or lens material,
- * with the lens parameters under their kma_physicallens names and the camera values below.
+/* Cycles custom (OSL) camera for the perspective projection of Houdini's Karma Physical Lens
+ * (kma_physicallens). hdCycles (camera.cpp, MapKarmaPhysicalLens) binds the lens parameters
+ * under their kma_physicallens names plus the camera values listed first below.
  *
- * Same model as karma_lens_physicalcore and its helpers in $HFS/houdini/vex/include/lens.h:
- * - x, y: the sample on the aperture (sensor) in Karma's screen coordinates, -1..1 over the
- *   horizontal and the vertical aperture, centered on the lens axis (aperture offsets included);
- *   aspect = horizontal / vertical aperture (the image aspect ratio, square pixels).
- * - OpenCV distortion (karma_lens_opencv_distort): radial k1..k6 (rational) and tangential
- *   p1, p2 applied to x, y. A lens material (Karma's built-in code) measures y in units of the
- *   horizontal half aperture (opencv_aspect 1); the cached code of the Lens Shader VOP uses x, y
- *   as they are (opencv_aspect 0, elliptical on non-square images).
- * - Curvature (karma_lens_quadraticdistort / cubicdistort): moves the image plane along the axis.
- * - Perspective: direction (x * Hap / 2 + shift, y * Vap / 2 + shift) / focal, depth 1 - offset;
- *   tilt rescales the focus distance per ray; depth of field focuses the direction at the focus
- *   distance from a point on the aperture (Cycles' aperture: radius focal / (2 f-stop), blades);
- *   vignetting is cos^4 of the ray angle; tint, intensity and exposure weight the ray.
- * Cycles' camera space looks along +Z, Karma's along -Z (isRHS): z is mirrored. */
+ * Written from public sources only:
+ * - SideFX Houdini help, "Karma Physical Lens" (nodes/vop/kma_physicallens): meaning and range of
+ *   every parameter; "Karma Physical Lens Core" (nodes/vop/kma_physicallenscore): the curvature
+ *   offset is subtracted from the ray direction's z (1 = sideways, 0 = unchanged); "Creating a
+ *   lens shader for Karma" (solaris/support/karma_lens_shader): screen coordinates, the standard
+ *   perspective direction and focusing a ray from a point on the aperture.
+ * - OpenCV calib3d documentation, "Camera Calibration and 3D Reconstruction": the rational radial
+ *   (k1..k6) and tangential (p1, p2) distortion model.
+ * - Pixar USD, UsdGeomCamera: focal length and apertures are in tenths of a scene unit.
+ * - Scheimpflug principle (H. M. Merklinger, "Focusing the View Camera", 1993): a tilted lens
+ *   puts the plane of sharp focus at an angle to the image plane.
+ * - Natural vignetting, the cosine-fourth law (E. Hecht, "Optics", 4th ed., 5.7; D. A. Kerr,
+ *   "Derivation of the Cosine Fourth Law for Falloff of Illuminance Across a Camera Image", 2007).
+ * - Cycles' own OSL camera interface (src/kernel/osl: camera_shader_raster_position, cam:*).
+ * Design note: notes/session51/lens_rewrite.md in the hdCycles workspace. */
 
 shader hdcycles_physical_lens(
-    /* The camera's: focal length in the unit of the aperture (USD lens unit, tenths of a scene
-     * unit), aperture offsets in that unit. */
+    /* Camera values: focal length and aperture offsets in USD lens units (tenths of a scene
+     * unit), the same unit as cam:sensor_size. */
     float focal_length = 50.0,
     float aperture_offset_x = 0.0,
     float aperture_offset_y = 0.0,
-    /* kma_physicallens parameters. */
+    /* kma_physicallens parameters. opencv_aspect is set by hdCycles: 1 for a lens material
+     * (distortion is round on any image), 0 for a Lens Shader VOP (round on square images only). */
     int opencv_enabled = 0,
     int opencv_aspect = 1,
     float opencv_k1 = 0.0,
@@ -42,7 +44,7 @@ shader hdcycles_physical_lens(
     float curvature = 0.0,
     float tiltx = 0.0,
     float tilty = 0.0,
-    /* In scene units, like Karma's (relative to the focal length in scene units). */
+    /* Lens shift in scene units (the help: "Houdini world units"). */
     float shiftx = 0.0,
     float shifty = 0.0,
     color addtint = 1.0,
@@ -53,78 +55,97 @@ shader hdcycles_physical_lens(
     output vector direction = 0.0,
     output color throughput = 1.0)
 {
-  vector sensor_size;
-  getattribute("cam:sensor_size", sensor_size);
-  if (sensor_size[0] <= 0.0 || sensor_size[1] <= 0.0 || focal_length <= 0.0) {
+  /* Film (sensor) size in lens units. */
+  vector film = 0.0;
+  getattribute("cam:sensor_size", film);
+  float film_w = film[0];
+  float film_h = film[1];
+  if (!(film_w > 0.0 && film_h > 0.0 && focal_length > 0.0)) {
     throughput = 0.0;
     return;
   }
-  float aspect = sensor_size[0] / sensor_size[1];
+  float image_aspect = film_w / film_h;
 
-  /* Raster position 0..1 over the image to Karma's screen coordinates. */
-  point raster = camera_shader_raster_position();
-  float x = ((raster[0] - 0.5) * sensor_size[0] + aperture_offset_x) / (0.5 * sensor_size[0]);
-  float y = ((raster[1] - 0.5) * sensor_size[1] + aperture_offset_y) / (0.5 * sensor_size[1]);
+  /* Screen coordinates (s, t): -1..1 across the width and the height of the film, measured from
+   * the lens axis, so the film offset moves the window off-centre. */
+  point ndc = camera_shader_raster_position();
+  float s = 2.0 * ndc[0] - 1.0 + 2.0 * aperture_offset_x / film_w;
+  float t = 2.0 * ndc[1] - 1.0 + 2.0 * aperture_offset_y / film_h;
 
-  if (opencv_enabled) {
-    float ys = opencv_aspect ? y / aspect : y;
-    float r2 = x * x + ys * ys;
-    float r4 = r2 * r2;
-    float r6 = r4 * r2;
-    float rc = (1.0 + opencv_k1 * r2 + opencv_k2 * r4 + opencv_k3 * r6) /
-               (1.0 + opencv_k4 * r2 + opencv_k5 * r4 + opencv_k6 * r6);
-    float xd = rc * x + 2.0 * opencv_p1 * x * ys + opencv_p2 * (r2 + 2.0 * x * x);
-    float yd = rc * ys + opencv_p1 * (r2 + 2.0 * ys * ys) + 2.0 * opencv_p2 * x * ys;
-    x = xd;
-    y = opencv_aspect ? yd * aspect : yd;
+  /* OpenCV distortion of the normalised point (u, v). With opencv_aspect both axes are in units
+   * of half the film width, so the model is isotropic on the image. */
+  if (opencv_enabled != 0) {
+    float v_unit = (opencv_aspect != 0) ? 1.0 / image_aspect : 1.0;
+    float u = s;
+    float v = t * v_unit;
+    float rr = u * u + v * v;
+    float radial = (1.0 + rr * (opencv_k1 + rr * (opencv_k2 + rr * opencv_k3))) /
+                   (1.0 + rr * (opencv_k4 + rr * (opencv_k5 + rr * opencv_k6)));
+    float uv2 = 2.0 * u * v;
+    float u_d = u * radial + opencv_p1 * uv2 + opencv_p2 * (rr + 2.0 * u * u);
+    float v_d = v * radial + opencv_p1 * (rr + 2.0 * v * v) + opencv_p2 * uv2;
+    s = u_d;
+    t = v_d / v_unit;
   }
 
-  float offset = 0.0;
-  float ux = x * aspect;
-  if (curv_type == "quadratic") {
-    offset = (2.0 * (ux * ux + y * y) - 1.0) * curvature;
-  }
-  else if (curv_type == "cubic") {
-    offset = (2.0 * (fabs(ux * ux * ux) + fabs(y * y * y)) - 1.0) * curvature;
+  /* Lens curvature: a height profile h over the lens face, scaled to the documented -1..1 range
+   * (h = 2 q - 1 for a profile q that is 0 on the axis and 1 at the top and bottom edge of the
+   * film), times the curvature amount; it pulls the ray's z in. Both axes are in units of half
+   * the film height so the profile is round on the image. */
+  float sag = 0.0;
+  if (curv_type == "quadratic" || curv_type == "cubic") {
+    float a = fabs(s * image_aspect);
+    float b = fabs(t);
+    float q = (curv_type == "cubic") ? a * a * a + b * b * b : a * a + b * b;
+    sag = curvature * (2.0 * q - 1.0);
   }
 
-  /* Shift: scene units over the focal length in scene units (the lens unit is a tenth). */
-  vector R = vector((x * 0.5 * sensor_size[0] + shiftx * 10.0) / focal_length,
-                    (y * 0.5 * sensor_size[1] + shifty * 10.0) / focal_length,
-                    1.0 - offset);
-  if (R[2] <= 0.0) {
+  /* Pinhole (chief ray) direction: film point over the focal length, the lens shift added in
+   * lens units (10 per scene unit). Cycles looks along +z. */
+  vector chief = vector((0.5 * film_w * s + 10.0 * shiftx) / focal_length,
+                        (0.5 * film_h * t + 10.0 * shifty) / focal_length,
+                        1.0 - sag);
+  if (chief[2] <= 0.0) {
     throughput = 0.0;
     return;
   }
 
-  float aperture_size = 0.0;
-  getattribute("cam:aperture_size", aperture_size);
-  if (aperture_size > 0.0) {
+  /* Depth of field: start the ray on the aperture and aim it at the chief ray's point of sharp
+   * focus. A tilted lens turns the focus plane: tiltx about the camera's y axis, tilty about its
+   * x axis (right-hand rule in Karma's right-handed camera space, which looks along -z; Cycles
+   * mirrors z). The plane through the focus point on the axis then has the depth
+   * focus * (1 + tan(tiltx) * x / z - tan(tilty) * y / z) along a ray of slope (x / z, y / z);
+   * scaling the focus distance by 1 / (1 - those terms) keeps the field curvature. */
+  vector ray = chief;
+  float lens_size = 0.0;
+  getattribute("cam:aperture_size", lens_size);
+  if (lens_size > 0.0) {
     float focus = 1.0;
     getattribute("cam:focal_distance", focus);
-    if (tiltx != 0.0 || tilty != 0.0) {
-      /* Karma's focus plane normal, z mirrored. */
-      float tx = radians(tiltx);
-      float ty = radians(tilty);
-      vector n = vector(sin(tx) * cos(ty), -sin(ty), -cos(tx) * cos(ty));
-      float t = n[2] / dot(n, R);
-      focus = t < 0.0 ? 1e10 : focus * t;
-    }
-    getattribute("cam:aperture_position", position);
-    position[2] = 0.0;
-    R = R * focus - position;
-    if (R[2] <= 0.0) {
+    float lean = tan(radians(tiltx)) * chief[0] / chief[2] -
+                 tan(radians(tilty)) * chief[1] / chief[2];
+    /* Rays that never meet the tilted plane in front of the camera focus at infinity. */
+    float reach = (lean < 1.0) ? focus / (1.0 - lean) : 1e10;
+
+    vector lens_point = 0.0;
+    getattribute("cam:aperture_position", lens_point);
+    position = point(lens_point[0], lens_point[1], 0.0);
+    ray = chief * reach - vector(position);
+    if (ray[2] <= 0.0) {
       throughput = 0.0;
       return;
     }
   }
 
-  color tint = addtint;
+  /* Natural vignetting: cos^4 of the field angle, the angle's tangent scaled by the amount. */
+  color weight = addtint * intensity * exp2(exposure);
   if (vignetting > 0.0) {
-    float r = sqrt(R[0] * R[0] + R[1] * R[1]) * vignetting;
-    float cosr = cos(atan(r / R[2]));
-    tint *= cosr * cosr * cosr * cosr;
+    float k = vignetting * vignetting * (chief[0] * chief[0] + chief[1] * chief[1]) /
+              (chief[2] * chief[2]);
+    float cos2 = 1.0 / (1.0 + k);
+    weight *= cos2 * cos2;
   }
-  throughput = tint * intensity * pow(2.0, exposure);
-  direction = normalize(R);
+
+  throughput = weight;
+  direction = normalize(ray);
 }

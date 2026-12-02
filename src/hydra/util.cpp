@@ -579,16 +579,27 @@ int VelocityBlurMode(const VtValue &value)
   return KarmaMenuIndex(value, {"No Velocity Blur", "Velocity Blur", "Acceleration Blur"});
 }
 
-int KarmaCurveShape(const VtValue &value)
+/* Once per prim and setting (MaterialWarning keys), or once per process without a prim. */
+static void KarmaObjectWarning(const SdfPath &id, const char *setting, const std::string &message)
+{
+  if (id.IsEmpty()) {
+    MaterialWarning(message);
+  }
+  else {
+    MaterialWarning("Object " + id.GetString() + ": " + message,
+                    id.GetString() + "\n" + setting);
+  }
+}
+
+int KarmaCurveShape(const VtValue &value, const SdfPath &id)
 {
   const int style = KarmaMenuIndex(
       value, {"Flat Ribbons", "Rounded Curves", "Oriented Ribbons", "USD Default Behaviour"});
   if (style == 2) {
-    static std::once_flag warned;
-    std::call_once(warned, [] {
-      TF_WARN("Karma Render Curves As Oriented Ribbons is not supported: rendered as round "
-              "curves");
-    });
+    KarmaObjectWarning(id,
+                       "curve_style",
+                       "Karma Render Curves As Oriented Ribbons is not supported: rendered as "
+                       "round curves");
   }
   return style == 0 ? CURVE_RIBBON : style > 0 ? CURVE_THICK : -1;
 }
@@ -600,24 +611,23 @@ float KarmaWidthScale(const HdPrimvarsSchema &primvars)
       VtValue::Cast<float>(ReadPrimvar(primvars, widthScale)).GetWithDefault(1.0f), 0.0f);
 }
 
-void WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value)
+void WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value, const SdfPath &id)
 {
   static const TfToken pointStyle("karma:object:point_style");
   static const TfToken cullBackface("karma:object:cull_backface");
   if (name == pointStyle) {
     const int style = KarmaMenuIndex(value, {"Discs", "Spheres", "Oriented Discs"});
-    static std::once_flag warned;
     if (style == 0 || style == 2) {
-      std::call_once(warned, [] {
-        TF_WARN("Karma Render Points As discs is not supported: points render as spheres");
-      });
+      KarmaObjectWarning(id,
+                         "point_style",
+                         "Karma Render Points As discs is not supported: points render as "
+                         "spheres");
     }
   }
   else if (name == cullBackface &&
            KarmaMenuIndex(value, {"Off", "Cull Backface", "Cull Frontface"}) > 0)
   {
-    static std::once_flag warned;
-    std::call_once(warned, [] { TF_WARN("Karma Cull Backface is not supported: ignored"); });
+    KarmaObjectWarning(id, "cull_backface", "Karma Cull Backface is not supported: ignored");
   }
 }
 

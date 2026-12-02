@@ -1689,6 +1689,10 @@ class FakeCausticsTint {
   {
     ShaderInput *weight = node->input("Transmission Weight");
     ShaderOutput *base = node->input("Base Color")->link;
+    /* The mix's vector result reaches the color input through a vector to color convert node. */
+    if (base && base->parent->special_type == SHADER_SPECIAL_TYPE_AUTOCONVERT) {
+      base = base->parent->inputs[0]->link;
+    }
     if (base && base->parent->type->name == "mix_vector") {
       ShaderNode *mix = base->parent;
       ShaderInput *fac = mix->input("Factor");

@@ -3852,6 +3852,7 @@ NODE_DEFINE(AmbientOcclusionNode)
 
   SOCKET_BOOLEAN(inside, "Inside", false);
   SOCKET_BOOLEAN(only_local, "Only Local", false);
+  SOCKET_UINT(trace_set_mask, "Trace Set Mask", 0);
 
   SOCKET_OUT_COLOR(color, "Color");
   SOCKET_OUT_FLOAT(ao, "AO");
@@ -8791,6 +8792,7 @@ NODE_DEFINE(BevelNode)
   NodeType *type = NodeType::add("bevel", create, NodeType::SHADER);
 
   SOCKET_INT(samples, "Samples", 4);
+  SOCKET_UINT(trace_set_mask, "Trace Set Mask", 0);
 
   SOCKET_IN_FLOAT(radius, "Radius", 0.05f);
   SOCKET_IN_NORMAL(normal, "Normal", zero_float3(), SocketType::LINK_NORMAL);
@@ -9020,6 +9022,7 @@ NODE_DEFINE(RaycastNode)
   SOCKET_OUT_NORMAL(hit_normal, "Hit Normal");
 
   SOCKET_BOOLEAN(only_local, "Only Local", false);
+  SOCKET_UINT(trace_set_mask, "Trace Set Mask", 0);
 
   return type;
 }
@@ -9031,7 +9034,8 @@ RaycastNode::RaycastNode(const RaycastNode &other)
       position(other.position),
       direction(other.direction),
       length(other.length),
-      only_local(other.only_local)
+      only_local(other.only_local),
+      trace_set_mask(other.trace_set_mask)
 {
   for (const AttributeOutput &other_attribute_output : other.attribute_outputs_) {
     /* The ShaderNode() is expected to only take care of sockets that are part of the node type. */

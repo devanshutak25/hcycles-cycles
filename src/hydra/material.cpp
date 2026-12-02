@@ -1518,11 +1518,6 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
   return settings;
 }
 
-/* Uncalibrated (no Karma measurement yet; the rm41 M0 probes P2 and P10 set it): the exponent of
- * the BSDF tint per shadow-ray hit. 1 applies the tint the BSDF gives each interface, so a ray
- * through a solid (two hits) gets the full color; 0.5 would apply it once per solid. */
-static constexpr float kFakeCausticsTintExponent = 1.0f;
-
 namespace {
 
 /* The fake caustics values of a material as node inputs: constants, or links to the attributes
@@ -1534,10 +1529,10 @@ struct FakeCausticsInputs {
   Value fresnelDarken = 0.0f;
 };
 
-/* The transmittance of a surface closure for shadow rays as fake caustics, per hit, as nodes. The
- * form is uncalibrated (rm41 M0 probes P2-P6, P10), Karma does not document it: the BSDF's own
- * transmission color at each interface times its transmission weight and 1 - darken * Fresnel;
- * white without fakecausticsbsdfenable, the weight still counting. */
+/* The transmittance of a surface closure for shadow rays as fake caustics, per hit, as nodes. Fit
+ * to Karma (rm41 M0 probes, notes/session52/f5_calib.py): the transmission color at each
+ * interface times the transmission weight and Karma's Fresnel loss; white without
+ * fakecausticsbsdfenable (weight and loss too); darkened by fakecausticsfresneldarken. */
 class FakeCausticsTint {
  public:
   FakeCausticsTint(ShaderGraph *graph, const FakeCausticsInputs &fc) : graph(graph), fc(fc) {}
@@ -1569,8 +1564,13 @@ class FakeCausticsTint {
     if (type == "transparent_bsdf") {
       return Input(node, "Color");
     }
-    if (type == "glass_bsdf" || type == "refraction_bsdf") {
-      return Lobe(node, Input(node, "Color"), 1.0f, "IOR", "Normal");
+    if (type == "glass_bsdf") {
+      return Lobe(node, Input(node, "Color"), 1.0f, kSolidLoss, "IOR", "Normal");
+    }
+    if (type == "refraction_bsdf") {
+      /* Without reflection: under a reflection layer (MaterialX dielectric_bsdf T), which lets
+       * through 1 - F, as Lama's dielectric. */
+      return Lobe(node, Input(node, "Color"), 1.0f, kSolidLoss - 1.0f, "IOR", "Normal");
     }
     if (type == "principled_bsdf") {
       /* Solid: sqrt(base color) per interface, see svm_node_closure_bsdf(). */
@@ -1578,12 +1578,13 @@ class FakeCausticsTint {
       ShaderOutput *lobe = nullptr;
       if (node->input("Transmission Weight")->link || principled->get_transmission_weight() > 0.0f)
       {
-        lobe = Math(NODE_VECTOR_MATH_MULTIPLY,
-                    Lobe(node,
-                         Input(node, "Base Color"),
-                         principled->is_thin_wall() ? 1.0f : 0.5f,
-                         "IOR",
-                         "Normal"),
+        const bool thin = principled->is_thin_wall();
+        lobe = Lobe(node,
+                    TransmissionColor(node),
+                    thin ? 1.0f : 0.5f,
+                    thin ? kThinLoss : kSolidLoss,
+                    "IOR",
+                    "Normal",
                     Weight(node, "Transmission Weight", "Metallic"));
       }
       return Opacity(node, "Alpha", lobe);
@@ -1595,14 +1596,15 @@ class FakeCausticsTint {
           node->get_float(node->input("Transmission Weight")->socket_type) > 0.0f)
       {
         ShaderInput *depth = node->input("Transmission Depth");
-        lobe = Math(NODE_VECTOR_MATH_MULTIPLY,
-                    Lobe(node,
-                         depth->link || node->get_float(depth->socket_type) > 0.0f ?
-                             Constant(one_float3()) :
-                             Input(node, "Transmission Color"),
-                         1.0f,
-                         "Specular IOR",
-                         "Geometry Normal"),
+        lobe = Lobe(node,
+                    depth->link || node->get_float(depth->socket_type) > 0.0f ?
+                        Constant(one_float3()) :
+                        Input(node, "Transmission Color"),
+                    1.0f,
+                    node->get_int(node->input("Geometry Thin Walled")->socket_type) ? kThinLoss :
+                                                                                     kSolidLoss,
+                    "Specular IOR",
+                    "Geometry Normal",
                     Weight(node, "Transmission Weight", "Base Metalness"));
       }
       return Opacity(node, "Geometry Opacity", lobe);
@@ -1674,20 +1676,81 @@ class FakeCausticsTint {
     return Mix(Input(node, opacity), Constant(one_float3()), lobe);
   }
 
-  /* A refractive lobe: its tint (white without fakecausticsbsdfenable), to the power `exponent`
-   * per interface, times 1 - darken * Fresnel. */
+  /* Karma's loss per interface, a power of 1 - F (F the Fresnel reflectance at the hit), fit to
+   * M0 P1 / P10: a sphere at IOR 1.5 lets through 0.884 = 0.96^3 solid and 0.849 = 0.96^4 with
+   * a thin wall, for every node type. */
+  static constexpr float kSolidLoss = 1.5f;
+  static constexpr float kThinLoss = 2.0f;
+
+  /* The Principled BSDF's transmission color. MaterialX standard_surface and OpenPBR mix it into
+   * the base color by the transmission weight (materialx.cpp BaseColor()): Karma weights the
+   * transmission color alone, so take it from that mix. */
+  ShaderOutput *TransmissionColor(ShaderNode *node)
+  {
+    ShaderInput *weight = node->input("Transmission Weight");
+    ShaderOutput *base = node->input("Base Color")->link;
+    if (base && base->parent->type->name == "mix_vector") {
+      ShaderNode *mix = base->parent;
+      ShaderInput *fac = mix->input("Factor");
+      if (fac->link ? fac->link == weight->link :
+                      !weight->link && mix->get_float(fac->socket_type) ==
+                                           node->get_float(weight->socket_type))
+      {
+        return Input(mix, "B");
+      }
+    }
+    return Input(node, "Base Color");
+  }
+
+  /* The link of a float input, else its value. */
+  static Value Float(ShaderNode *node, const char *name)
+  {
+    ShaderInput *input = node->input(name);
+    return input->link ? Value(input->link) : Value(node->get_float(input->socket_type));
+  }
+
+  /* A refractive lobe: its tint to the power `exponent` per interface, times `weight` and
+   * (1 - F)^loss, all white without fakecausticsbsdfenable; then fakecausticsfresneldarken d as
+   * Schlick's bias of cos(theta) by 1 - d: 1 at d 0, cos(theta) at 0.5, black at 1 (M0 P4). */
   ShaderOutput *Lobe(ShaderNode *node,
                      ShaderOutput *tint,
                      const float exponent,
+                     const float loss,
                      const char *ior,
-                     const char *normal)
+                     const char *normal,
+                     ShaderOutput *weight = nullptr)
   {
     refractive = true;
-    const float power = exponent * kFakeCausticsTintExponent;
-    ShaderOutput *result = power == 1.0f ? tint :
-                                           Math(NODE_VECTOR_MATH_POWER,
-                                                tint,
-                                                Constant(make_float3(power)));
+    ShaderOutput *const normalLink = node->input(normal)->link;
+    ShaderOutput *result = exponent == 1.0f ? tint :
+                                              Math(NODE_VECTOR_MATH_POWER,
+                                                   tint,
+                                                   Constant(make_float3(exponent)));
+    if (weight) {
+      result = Math(NODE_VECTOR_MATH_MULTIPLY, result, weight);
+    }
+    if (loss > 0.0f) {
+      /* Karma has no total internal reflection for shadow rays: F as entering on the way out
+       * too. The Fresnel node inverts the IOR on back faces, so invert it there first. */
+      GeometryNode *geometry = graph->create_node<GeometryNode>();
+      FresnelNode *fresnel = graph->create_node<FresnelNode>();
+      graph->connect(
+          math(graph,
+               NODE_MATH_POWER,
+               Float(node, ior),
+               math(graph, NODE_MATH_MULTIPLY_ADD, geometry->output("Backfacing"), -2.0f, 1.0f)),
+          fresnel->input("IOR"));
+      if (normalLink) {
+        graph->connect(normalLink, fresnel->input("Normal"));
+      }
+      result = Math(
+          NODE_VECTOR_MATH_MULTIPLY,
+          result,
+          math(graph,
+               NODE_MATH_POWER,
+               math(graph, NODE_MATH_SUBTRACT, 1.0f, fresnel->output("Fac")),
+               loss));
+    }
     if (fc.bsdf.link) {
       result = Mix(fc.bsdf.link, Constant(one_float3()), result);
     }
@@ -1695,18 +1758,28 @@ class FakeCausticsTint {
       result = Constant(one_float3());
     }
     if (fc.fresnelDarken.link || fc.fresnelDarken.value.x > 0.0f) {
-      FresnelNode *fresnel = graph->create_node<FresnelNode>();
-      graph->connect(Input(node, ior), fresnel->input("IOR"));
-      if (ShaderOutput *link = node->input(normal)->link) {
-        graph->connect(link, fresnel->input("Normal"));
+      /* x (1 - d) / ((2d - 1)(1 - x) + 1 - d), x = cos(theta); the safe divide gives 0 at d 1. */
+      LayerWeightNode *layer = graph->create_node<LayerWeightNode>();
+      if (normalLink) {
+        graph->connect(normalLink, layer->input("Normal"));
       }
-      result = Math(NODE_VECTOR_MATH_MULTIPLY,
-                    result,
-                    Math(NODE_VECTOR_MATH_SUBTRACT,
-                         Constant(one_float3()),
-                         Math(NODE_VECTOR_MATH_MULTIPLY,
-                              Output(fc.fresnelDarken),
-                              fresnel->output("Fac"))));
+      ShaderOutput *const facing = layer->output("Facing"); /* 1 - x */
+      const Value &darken = fc.fresnelDarken;
+      ShaderOutput *const keep = math(graph, NODE_MATH_SUBTRACT, 1.0f, darken);
+      result = Math(
+          NODE_VECTOR_MATH_MULTIPLY,
+          result,
+          math(graph,
+               NODE_MATH_DIVIDE,
+               math(graph,
+                    NODE_MATH_MULTIPLY,
+                    math(graph, NODE_MATH_SUBTRACT, 1.0f, facing),
+                    keep),
+               math(graph,
+                    NODE_MATH_MULTIPLY_ADD,
+                    math(graph, NODE_MATH_MULTIPLY_ADD, darken, 2.0f, -1.0f),
+                    facing,
+                    keep)));
     }
     return result;
   }
@@ -1717,8 +1790,8 @@ class FakeCausticsTint {
 
 }  // namespace
 
-/* Karma's fake caustics (rm41): shadow rays see a refractive surface as a Transparent BSDF tinted
- * 1 - opacity * (1 - color * T), with T its transmittance (FakeCausticsTint). The material's
+/* Karma's fake caustics (rm41): shadow rays, and rays after a diffuse bounce, see a refractive
+ * surface as a Transparent BSDF tinted 1 - opacity * (1 - color * T), with T its transmittance (FakeCausticsTint). The material's
  * values (`material`) win over the render settings' (`settings`). With the cycles:fake_caustics
  * mode Karma Properties Only (rm41 Q1, the default), only materials with a fake caustics property
  * authored on them or in the render settings, so scenes without any keep their look; with On,
@@ -1790,8 +1863,9 @@ static void AddFakeCaustics(ShaderGraph *graph,
                            tint.Math(NODE_VECTOR_MATH_MAXIMUM, shadow, zero),
                            one),
                  transparent->input("Color"));
-  /* Shadow rays only. Rays after a diffuse bounce still see the BSDF (real caustics, counted too
-   * unless the render settings turn refractive caustics off): rm41 Q2 waits for M0 probe P9. */
+  /* Shadow rays and every ray after a diffuse bounce (rm41 Q2): those would add the path traced
+   * caustic on top of the fake one, for every light. Camera, glossy and refracted paths before
+   * any diffuse bounce still see the real BSDF. */
   LightPathNode *lightPath = graph->create_node<LightPathNode>();
   /* Per object: no fake caustics where the attribute is 1, the material's where it is -1. */
   ShaderOutput *const state = attribute(KarmaFakeCaustics::objectAttribute,
@@ -1805,11 +1879,15 @@ static void AddFakeCaustics(ShaderGraph *graph,
   MixClosureNode *mix = graph->create_node<MixClosureNode>();
   ShaderOutput *const closure = surface->link;
   graph->disconnect(surface);
-  graph->connect(math(graph,
-                      NODE_MATH_MULTIPLY,
-                      lightPath->output("Is Shadow Ray"),
-                      math(graph, NODE_MATH_SUBTRACT, 1.0f, objectOff)),
-                 mix->input("Fac"));
+  graph->connect(
+      math(graph,
+           NODE_MATH_MULTIPLY,
+           math(graph,
+                NODE_MATH_MAXIMUM,
+                lightPath->output("Is Shadow Ray"),
+                math(graph, NODE_MATH_GREATER_THAN, lightPath->output("Diffuse Depth"), 0.5f)),
+           math(graph, NODE_MATH_SUBTRACT, 1.0f, objectOff)),
+      mix->input("Fac"));
   graph->connect(closure, mix->input("Closure1"));
   graph->connect(transparent->output("BSDF"), mix->input("Closure2"));
   graph->connect(mix->output("Closure"), surface);

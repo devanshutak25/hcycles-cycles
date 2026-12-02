@@ -140,7 +140,8 @@ class AreaLight : public Light {
                       const Object *object) const override;
   bool is_traceable() const override
   {
-    return sizeu * sizev > 0.0f;
+    /* A negative size mirrors the light's UV (Hydra light materials). */
+    return sizeu * sizev != 0.0f;
   };
 
   bool is_portal_light() const override

@@ -914,16 +914,19 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
           180.0f)));
       area_light->set_is_portal(GetTypedValue<bool>(lightDs, _tokens->isPortal, false));
 
+      /* A bound material's UV and Parametric map like texture:file and Karma, mirrored in U from
+       * Blender's lamp UV: a negative size flips the U axis, the light's shape and normal stay. */
+      const float mirrorU = materialShader ? -1.0f : 1.0f;
       if (_lightType == HdPrimTypeTokens->diskLight) {
         const float radius = GetTypedValue<float>(lightDs, HdLightTokens->radius, 0.5f);
         const float size = radius * 2.0f;
-        area_light->set_sizeu(size);
+        area_light->set_sizeu(mirrorU * size);
         area_light->set_sizev(size);
       }
       else {
         const float width = GetTypedValue<float>(lightDs, HdLightTokens->width, 1.0f);
         const float height = GetTypedValue<float>(lightDs, HdLightTokens->height, 1.0f);
-        area_light->set_sizeu(width);
+        area_light->set_sizeu(mirrorU * width);
         area_light->set_sizev(height);
       }
 

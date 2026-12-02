@@ -163,7 +163,8 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     if (auto ds = HdVisibilitySchema::GetFromParent(primDs).GetVisibility()) {
       visible = ds->GetTypedValue(0.0f);
     }
-    visible &= !_instances.IsEmpty();
+    /* Override Lighting turns every light source off. */
+    visible &= !_instances.IsEmpty() && session->GetOverrideLighting() == 0;
 
     unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
     EmissionNode *emission = graph->create_node<EmissionNode>();

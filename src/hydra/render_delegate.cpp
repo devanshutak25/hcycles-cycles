@@ -126,6 +126,9 @@ std::string GetStringSetting(const VtValue &value, const std::string &defaultVal
   return VtValue::Cast<std::string>(value).GetWithDefault(defaultValue);
 }
 
+/* The cycles:override_lighting tokens, by HdCyclesSession::OverrideLighting mode, Karma's order. */
+const char *const OverrideLightingModes[] = {"off", "emissive", "headlight", "dome"};
+
 /* An image of a true displacement shader read again (Reload Textures, a changed COP): sync its
  * material again, whose displacement hash includes the image files
  * (ShaderGraph::compute_displacement_hash), so a changed image displaces the meshes again from
@@ -874,6 +877,19 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
        {TfToken("karma:global:bake_trace_max"), TfToken("karma:global:bake_trace_max_opt")},
        [=](const Settings &settings, const VtValue &first) {
          return KarmaTraceDistance(settings, first, "karma:global:bake_trace_max_opt");
+       }},
+      /* Karma's Override Lighting, an index (the LOP's int) or a label: the mode's token. */
+      {HdCyclesRenderSettingsTokens->overrideLighting,
+       {TfToken("karma:global:override_lighting")},
+       [](const Settings &, const VtValue &first) {
+         static const std::string labels[] = {
+             "Off", "Emissive Objects", "Headlight", "Dome Light"};
+         const auto it = std::find(
+             std::begin(labels), std::end(labels), GetStringSetting(first, ""));
+         const int mode = it != std::end(labels) ? int(it - std::begin(labels)) :
+                                                   VtValue::Cast<int>(first).GetWithDefault(-1);
+         return mode >= 0 && mode < 4 ? VtValue(TfToken(OverrideLightingModes[mode])) :
+                                        VtValue();
        }},
   };
   return fallbacks;
@@ -1840,6 +1856,31 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   else if (key == HdCyclesRenderSettingsTokens->materialOverride) {
     _renderParam->SetMaterialOverride(GetStringSetting(value, ""));
+  }
+  else if (key == HdCyclesRenderSettingsTokens->overrideLighting) {
+    const auto it = std::find(std::begin(OverrideLightingModes),
+                              std::end(OverrideLightingModes),
+                              GetStringSetting(value, "off"));
+    const int mode = it != std::end(OverrideLightingModes) ?
+                         int(it - std::begin(OverrideLightingModes)) :
+                         0;
+    const bool wasOff = _renderParam->GetOverrideLighting() == 0;
+    _renderParam->SetOverrideLighting(mode);
+    /* The lights read the mode in their sync (zero strength while overridden). */
+    if (_renderIndex && wasOff != (mode == 0)) {
+      for (const TfToken &type : {HdPrimTypeTokens->cylinderLight,
+                                  HdPrimTypeTokens->diskLight,
+                                  HdPrimTypeTokens->distantLight,
+                                  HdPrimTypeTokens->domeLight,
+                                  HdPrimTypeTokens->rectLight,
+                                  HdPrimTypeTokens->sphereLight})
+      {
+        for (const SdfPath &id : _renderIndex->GetSprimSubtree(type, SdfPath::AbsoluteRootPath()))
+        {
+          _renderParam->DeferSync(id, type);
+        }
+      }
+    }
   }
   else if (key == HdCyclesRenderSettingsTokens->bakeObject ||
            key == HdCyclesRenderSettingsTokens->bakeInstance ||

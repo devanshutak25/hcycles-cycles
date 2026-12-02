@@ -812,7 +812,7 @@ ccl_device bool osl_shared_texture(KernelGlobals kg,
       if (nchannels >= 3 && state != nullptr) {
         const int num_samples = int(s);
         const float radius = t;
-        const float3 N = svm_bevel(kg, state, sd, radius, num_samples);
+        const float3 N = svm_bevel(kg, state, sd, radius, num_samples, 0);
         result[0] = N.x;
         result[1] = N.y;
         result[2] = N.z;
@@ -846,7 +846,7 @@ ccl_device bool osl_shared_texture(KernelGlobals kg,
         if (opt->tblur) {
           flags |= NODE_AO_GLOBAL_RADIUS;
         }
-        result[0] = svm_ao(kg, state, sd, N, radius, num_samples, flags);
+        result[0] = svm_ao(kg, state, sd, N, radius, num_samples, flags, 0);
         status = true;
       }
 #else

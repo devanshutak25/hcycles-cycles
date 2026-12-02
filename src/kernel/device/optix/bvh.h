@@ -118,14 +118,26 @@ extern "C" __global__ void __anyhit__kernel_optix_local_hit()
 
 #ifdef __BVH_LOCAL__
   const int object = get_object_id();
-  if (object != optixGetPayload_4() /* local_object */) {
+  /* local_object, or with bit 31 set the trace set mask (see scene_intersect_local). */
+  const uint local_object_or_mask = optixGetPayload_4();
+  const bool use_trace_sets = (local_object_or_mask & 0x80000000u) != 0;
+  if (use_trace_sets) {
+    /* Only intersect with members of the trace sets. */
+    if (!(kernel_data_fetch(object_trace_sets, object).x & local_object_or_mask & 0x7fffffffu)) {
+      return optixIgnoreIntersection();
+    }
+  }
+  else if (object != local_object_or_mask) {
     /* Only intersect with matching object. */
     return optixIgnoreIntersection();
   }
 
   const int prim = optixGetPrimitiveIndex();
   ccl_private Ray *const ray = get_payload_ptr_6<Ray>();
-  if (intersection_skip_self_local(ray->self, prim)) {
+  /* Instances of one mesh share primitive indices, so trace sets also compare the object. */
+  if (use_trace_sets ? intersection_skip_self(ray->self, object, prim) :
+                       intersection_skip_self_local(ray->self, prim))
+  {
     return optixIgnoreIntersection();
   }
 
@@ -500,8 +512,17 @@ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
                                                 ccl_private LocalIntersection *local_isect,
                                                 const int local_object,
                                                 ccl_private uint *lcg_state,
-                                                const int max_hits)
+                                                const int max_hits,
+                                                const uint trace_set_mask = 0)
 {
+  if (local_isect) {
+    local_isect->num_hits = 0; /* Initialize hit count to zero. */
+  }
+  if (trace_set_mask && !kernel_data.bvh.have_trace_sets) {
+    /* No object is in a trace set (object_trace_sets is empty). */
+    return false;
+  }
+
   /* Note: some registers have hardcoded meaning.
    * Be careful when changing the values here. See the note at the top of this file for more
    * details. */
@@ -509,16 +530,13 @@ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
   uint p1 = pointer_pack_to_uint_1(lcg_state);
   uint p2 = pointer_pack_to_uint_0(local_isect);
   uint p3 = pointer_pack_to_uint_1(local_isect);
-  uint p4 = local_object;
+  /* No payload register is free: bit 31 tells the any-hit that p4 is a trace set mask. */
+  uint p4 = trace_set_mask ? (0x80000000u | trace_set_mask) : uint(local_object);
   uint p6 = pointer_pack_to_uint_0(ray);
   uint p7 = pointer_pack_to_uint_1(ray);
 
   /* Is set to zero on miss or if ray is aborted, so can be used as return value. */
   uint p5 = max_hits;
-
-  if (local_isect) {
-    local_isect->num_hits = 0; /* Initialize hit count to zero. */
-  }
   optixTraverse(intersection_ray_valid(ray) ? kernel_data.device_bvh : 0,
                 ray->P,
                 ray->D,

@@ -172,6 +172,11 @@ CCL_NAMESPACE_BEGIN
 #    undef __SVM__
 #  endif
 #endif
+/* Trace sets widen local intersection to a group of objects. Only Embree (CPU) and OptiX filter
+ * by set; elsewhere the masks are not passed and local queries keep their old behavior. */
+#if !defined(__KERNEL_GPU__) || defined(__KERNEL_OPTIX__)
+#  define __TRACE_SETS__
+#endif
 #ifndef __KERNEL_GPU__
 #  if defined(WITH_PATH_GUIDING)
 #    define __PATH_GUIDING__

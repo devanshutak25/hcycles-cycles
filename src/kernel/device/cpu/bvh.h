@@ -84,6 +84,8 @@ struct CCLLocalContext : public RTCRayQueryContext {
   const Ray *ray;
   numhit_t max_hits;
   int local_object_id;
+  /* Non-zero: hit members of these trace sets instead of local_object_id. */
+  uint trace_set_mask;
   LocalIntersection *local_isect;
   uint *lcg_state;
   bool is_sss;
@@ -506,6 +508,19 @@ ccl_device_forceinline void kernel_embree_filter_occluded_local_func_impl(
   if (ctx->is_sss) {
     kernel_embree_convert_sss_hit(kg, ray, hit, &current_isect, ctx->local_object_id);
   }
+  else if (ctx->trace_set_mask) {
+    kernel_embree_convert_hit(kg, ray, hit, &current_isect);
+    /* Members of the trace sets only, and triangles only like OptiX. Instances of one mesh share
+     * primitive indices, so the self test also compares the object. */
+    if (!(current_isect.type & PRIMITIVE_TRIANGLE) ||
+        !(kernel_data_fetch(object_trace_sets, current_isect.object).x & ctx->trace_set_mask) ||
+        intersection_skip_self(cray->self, current_isect.object, current_isect.prim))
+    {
+      /* This tells Embree to continue tracing. */
+      *args->valid = 0;
+      return;
+    }
+  }
   else {
     kernel_embree_convert_hit(kg, ray, hit, &current_isect);
     if (ctx->local_object_id != current_isect.object) {
@@ -522,7 +537,7 @@ ccl_device_forceinline void kernel_embree_filter_occluded_local_func_impl(
     return;
   }
 #endif
-  if (intersection_skip_self_local(cray->self, current_isect.prim)) {
+  if (!ctx->trace_set_mask && intersection_skip_self_local(cray->self, current_isect.prim)) {
     *args->valid = 0;
     return;
   }
@@ -778,10 +793,19 @@ ccl_device_intersect bool kernel_embree_intersect_local(KernelGlobals kg,
                                                         ccl_private LocalIntersection *local_isect,
                                                         const int local_object,
                                                         ccl_private uint *lcg_state,
-                                                        const int max_hits)
+                                                        const int max_hits,
+                                                        const uint trace_set_mask = 0)
 {
-  const bool has_bvh = !(kernel_data_fetch(object_flag, local_object) &
-                         SD_OBJECT_TRANSFORM_APPLIED);
+  if (trace_set_mask && !kernel_data.bvh.have_trace_sets) {
+    /* No object is in a trace set (object_trace_sets is empty). */
+    if (local_isect) {
+      local_isect->num_hits = 0;
+    }
+    return false;
+  }
+  /* Trace sets span objects, so they trace the top level scene in world space. */
+  const bool has_bvh = !trace_set_mask && !(kernel_data_fetch(object_flag, local_object) &
+                                            SD_OBJECT_TRANSFORM_APPLIED);
   CCLLocalContext ctx;
   rtcInitRayQueryContext(&ctx);
 #  ifdef __KERNEL_ONEAPI__
@@ -802,6 +826,7 @@ ccl_device_intersect bool kernel_embree_intersect_local(KernelGlobals kg,
     local_isect->num_hits = 0;
   }
   ctx.local_object_id = local_object;
+  ctx.trace_set_mask = trace_set_mask;
   RTCRay rtc_ray;
   kernel_embree_setup_ray(*ray, rtc_ray, PATH_RAY_VISIBILITY_OBJECT_ALL);
 

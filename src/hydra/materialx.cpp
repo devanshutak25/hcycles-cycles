@@ -3274,20 +3274,29 @@ class Translator {
     const bool udim = file.str.find("<UDIM>") != std::string::npos ||
                       file.str.find("<UVTILE>") != std::string::npos;
     const std::string address = udim ? "clamp" : input("uaddressmode").str;
+    /* constant (black outside 0..1) clamps and masks below: Cycles' black extension also blends
+     * black into the outer half texel inside 0..1, Karma does not. */
     SetEnum(image,
             "extension",
-            address == "constant" ? "black" :
-            address == "clamp"    ? "clamp" :
-            address == "mirror"   ? "mirror" :
-                                    "periodic");
+            address == "clamp" || address == "constant" ? "clamp" :
+            address == "mirror"                         ? "mirror" :
+                                                          "periodic");
     const std::string filter = input("filtertype").str;
     SetEnum(image,
             "interpolation",
             filter == "closest" ? "closest" :
             filter == "cubic"   ? "cubic" :
                                   "linear");
-    Link(input("texcoord"), In(image, "Vector"));
-    const Val color = ImageColor(image);
+    const Val texcoord = input("texcoord");
+    Link(texcoord, In(image, "Vector"));
+    Val color = ImageColor(image);
+    if (address == "constant") {
+      /* 1 where |u - 0.5| <= 0.5 and |v - 0.5| <= 0.5, else 0. */
+      const auto inside = [&](const int i) {
+        return Math("compare", Component(texcoord, i), Const(0.5f), Const(0.5f));
+      };
+      color = Mul(Kind::Vec4, color, Math("multiply", inside(0), inside(1)));
+    }
     switch (kind) {
       case Kind::Float:
         return Component(color, 0);

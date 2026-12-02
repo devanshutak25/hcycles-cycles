@@ -1965,8 +1965,8 @@ class BevelNode : public ShaderNode {
   NODE_SOCKET_API(float, radius)
   NODE_SOCKET_API(float3, normal)
   NODE_SOCKET_API(int, samples)
-  /* Trace sets (Object::trace_set_membership) to round with (CPU and OptiX), 0 for the object
-   * itself. */
+  /* Trace sets (Object::trace_set_membership) to round with as well as the object itself (CPU and
+   * OptiX), 0 for the object itself only. */
   NODE_SOCKET_API(uint, trace_set_mask)
 };
 

@@ -68,10 +68,19 @@ ccl_device bool svm_raycast(KernelGlobals kg,
   ray.dD = differential_zero_compact();
 
   Intersection isect;
-  /* A trace set mask makes the query local to the members of the sets. */
+  /* A trace set mask makes the query local to the members of the sets; the object itself is hit
+   * only if it is a member (OBJECT_NONE).
+   * shortcut: local queries ignore PATH_RAY_VISIBILITY_RAYCAST and curves/points, as only_local
+   * does; pass the visibility to scene_intersect_local if a set must honour them. */
   if (only_local || trace_set_mask) {
     LocalIntersection local_isect;
-    scene_intersect_local(kg, &ray, &local_isect, sd->object, nullptr, 1, trace_set_mask);
+    scene_intersect_local(kg,
+                          &ray,
+                          &local_isect,
+                          trace_set_mask ? OBJECT_NONE : sd->object,
+                          nullptr,
+                          1,
+                          trace_set_mask);
     if (local_isect.num_hits == 0) {
       return false;
     }
@@ -138,7 +147,7 @@ ccl_device_noinline
                     distance,
                     node.only_local,
 #  ifdef __TRACE_SETS__
-                    node.trace_set_mask,
+                    bvh_trace_set_mask(kg, node.trace_set_mask),
 #  else
                     0,
 #  endif

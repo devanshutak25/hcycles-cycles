@@ -1221,6 +1221,8 @@ struct VolumeStack {
 /* Struct to gather multiple nearby intersections. */
 struct LocalIntersection {
   int num_hits;
+  /* OptiX trace set queries: the local object, hit as well as the set members. */
+  int local_object;
   Intersection hits[LOCAL_MAX_HITS];
   float3 Ng[LOCAL_MAX_HITS];
 };

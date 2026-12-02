@@ -87,9 +87,10 @@ class Object : public Node {
   NODE_SOCKET_API(uint64_t, shadow_set_membership)
 
   /* Trace sets (Karma): bit i set = member of set i, bit 31 reserved. Local queries with a trace
-   * set mask (AO, Bevel, Raycast) see the members of the set, and random walk subsurface the
-   * members of the object's SSS trace set, instead of only the object itself. 0 = none.
-   * Only the CPU (Embree) and OptiX kernels use them; other devices keep the old local queries. */
+   * set mask (AO, Raycast) see the members of the set instead of only the object itself; Bevel,
+   * and random walk subsurface with the object's SSS trace set, see the members as well as the
+   * object itself. 0 = none. Only the CPU (Embree) and OptiX kernels use them; other devices and
+   * a CPU on BVH2 keep the old local queries. */
   NODE_SOCKET_API(uint, trace_set_membership)
   NODE_SOCKET_API(uint, sss_trace_set)
 

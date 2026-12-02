@@ -81,9 +81,17 @@ ccl_device float svm_ao(
     ray.dP = differential_zero_compact();
     ray.dD = differential_zero_compact();
 
-    /* A trace set mask makes the query local to the members of the sets. */
+    /* A trace set mask makes the query local to the members of the sets; the object itself
+     * occludes only if it is a member (OBJECT_NONE). */
     if ((flags & NODE_AO_ONLY_LOCAL) || trace_set_mask) {
-      if (!scene_intersect_local(kg, &ray, nullptr, sd->object, nullptr, 0, trace_set_mask)) {
+      if (!scene_intersect_local(kg,
+                                 &ray,
+                                 nullptr,
+                                 trace_set_mask ? OBJECT_NONE : sd->object,
+                                 nullptr,
+                                 0,
+                                 trace_set_mask))
+      {
         unoccluded++;
       }
     }
@@ -116,7 +124,7 @@ ccl_device_noinline
     float3 normal = stack_load_float3_default(stack, node.normal_offset, sd->N);
     normal = safe_normalize(normal);
 #  ifdef __TRACE_SETS__
-    const uint trace_set_mask = node.trace_set_mask;
+    const uint trace_set_mask = bvh_trace_set_mask(kg, node.trace_set_mask);
 #  else
     const uint trace_set_mask = 0;
 #  endif

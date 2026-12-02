@@ -173,7 +173,8 @@ CCL_NAMESPACE_BEGIN
 #  endif
 #endif
 /* Trace sets widen local intersection to a group of objects. Only Embree (CPU) and OptiX filter
- * by set; elsewhere the masks are not passed and local queries keep their old behavior. */
+ * by set; elsewhere the masks are not passed (a CPU on BVH2: dropped at run time, see
+ * bvh_trace_set_mask) and local queries keep their old behavior. */
 #if !defined(__KERNEL_GPU__) || defined(__KERNEL_OPTIX__)
 #  define __TRACE_SETS__
 #endif

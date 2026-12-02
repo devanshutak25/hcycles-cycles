@@ -84,7 +84,7 @@ struct CCLLocalContext : public RTCRayQueryContext {
   const Ray *ray;
   numhit_t max_hits;
   int local_object_id;
-  /* Non-zero: hit members of these trace sets instead of local_object_id. */
+  /* Non-zero: hit members of these trace sets as well as local_object_id. */
   uint trace_set_mask;
   LocalIntersection *local_isect;
   uint *lcg_state;
@@ -510,10 +510,12 @@ ccl_device_forceinline void kernel_embree_filter_occluded_local_func_impl(
   }
   else if (ctx->trace_set_mask) {
     kernel_embree_convert_hit(kg, ray, hit, &current_isect);
-    /* Members of the trace sets only, and triangles only like OptiX. Instances of one mesh share
-     * primitive indices, so the self test also compares the object. */
+    /* Members of the trace sets and the local object (OBJECT_NONE for members only), and
+     * triangles only like OptiX. Instances of one mesh share primitive indices, so the self test
+     * also compares the object. */
     if (!(current_isect.type & PRIMITIVE_TRIANGLE) ||
-        !(kernel_data_fetch(object_trace_sets, current_isect.object).x & ctx->trace_set_mask) ||
+        (current_isect.object != ctx->local_object_id &&
+         !(kernel_data_fetch(object_trace_sets, current_isect.object).x & ctx->trace_set_mask)) ||
         intersection_skip_self(cray->self, current_isect.object, current_isect.prim))
     {
       /* This tells Embree to continue tracing. */

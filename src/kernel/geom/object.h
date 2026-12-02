@@ -220,12 +220,36 @@ ccl_device_inline bool object_negative_scale_applied(const uint object_flag)
   return ((object_flag & SD_OBJECT_NEGATIVE_SCALE) && (object_flag & SD_OBJECT_TRANSFORM_APPLIED));
 }
 
-/* SSS trace set mask: subsurface sees the members of these sets, 0 = only the object itself. */
+#ifdef __TRACE_SETS__
+/* Trace set mask for a local query, 0 where the BVH cannot filter by set: a CPU device on BVH2
+ * (with CUDA/HIP, the BVH2 debug layout or no Embree) keeps the old local queries, as the GPUs
+ * without trace sets do, so the halves of a multi-device render agree. */
+
+ccl_device_inline uint bvh_trace_set_mask(KernelGlobals kg, const uint trace_set_mask)
+{
+#  ifdef __KERNEL_OPTIX__
+  (void)kg;
+  return trace_set_mask;
+#  elif defined(__EMBREE__)
+  /* Same test as scene_intersect_local's choice between Embree and BVH2. */
+  return kernel_data.device_bvh ? trace_set_mask : 0u;
+#  else
+  (void)kg;
+  (void)trace_set_mask;
+  return 0u;
+#  endif
+}
+#endif
+
+/* SSS trace set mask: subsurface sees the members of these sets and the object itself,
+ * 0 = only the object itself. */
 
 ccl_device_inline uint object_sss_trace_set(KernelGlobals kg, const int object)
 {
 #ifdef __TRACE_SETS__
-  return kernel_data.bvh.have_trace_sets ? kernel_data_fetch(object_trace_sets, object).y : 0u;
+  return kernel_data.bvh.have_trace_sets ?
+             bvh_trace_set_mask(kg, kernel_data_fetch(object_trace_sets, object).y) :
+             0u;
 #else
   (void)kg;
   (void)object;

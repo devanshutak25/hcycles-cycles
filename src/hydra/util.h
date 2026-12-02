@@ -232,6 +232,12 @@ void WarnUnsupportedKarmaSetting(const PXR_NS::TfToken &name,
                                  const PXR_NS::VtValue &value,
                                  const PXR_NS::SdfPath &id = PXR_NS::SdfPath());
 
+/* Cycles trace set bits (Object::trace_set_membership, trace_set_mask of the AO, Bevel and Raycast
+ * nodes) of Karma trace set names: a string, token or array of them, each a list separated by
+ * spaces or commas. Each new name takes the next bit, "*" and no name are 0 (no set). Past 31
+ * names the others are ignored, warned once. */
+unsigned int KarmaTraceSetBits(const PXR_NS::VtValue &names);
+
 /* Diffuse, glossy, transmission and volume scatter ray visibility of a light from Karma's light
  * Contributions ("inputs:karma:light:contribs", components diffuse, reflect, coat, refract,
  * volume, sss in a Render Visibility pattern). All of them when it is not authored. */

@@ -579,6 +579,21 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   {
     values.emplace_back(Object::get_node_type()->find_input(ustring("lightgroup")), lpeTag);
   }
+  /* Karma's trace sets: the object is a member of its custom sets and of its SSS set, which
+   * random walk subsurface traces against. Set always, so a removed primvar clears them.
+   * Instances take the prototype's, as in Karma (no per-instance trace sets). */
+  static const TfToken karmaTraceSets[] = {TfToken("karma:object:custom_tracesets"),
+                                           TfToken("karma:object:tracesets")};
+  static const TfToken karmaSssTraceSet("karma:object:sss_traceset");
+  const uint sssTraceSet = KarmaTraceSetBits(ReadPrimvar(primvars, karmaSssTraceSet));
+  uint traceSets = sssTraceSet;
+  for (const TfToken &name : karmaTraceSets) {
+    traceSets |= KarmaTraceSetBits(ReadPrimvar(primvars, name));
+  }
+  values.emplace_back(Object::get_node_type()->find_input(ustring("trace_set_membership")),
+                      VtValue(traceSets));
+  values.emplace_back(Object::get_node_type()->find_input(ustring("sss_trace_set")),
+                      VtValue(sssTraceSet));
 
   /* Selected to Active, like Blender: the bake target (the baked instance) and the cage are
    * hidden from all rays, so they do not shadow or occlude the sources. The kernel shades the

@@ -2118,13 +2118,10 @@ class Translator {
       if (karma) {
         SetInt(ao, "samples", int(input("samples").c.x));
         LinkGeom(input("nN"), In(ao, "Normal"));
-        /* Karma's trace set; until the kernel traces sets, all objects occlude. */
-        const std::string traceSet = input("traceset").str;
+        /* Karma's trace set: only its members occlude ("*" = all objects). CPU and OptiX only;
+         * other devices let all objects occlude. */
         static_cast<AmbientOcclusionNode *>(ao)->set_trace_set_mask(
-            KarmaTraceSetBits(VtValue(traceSet)));
-        if (traceSet != "*") {
-          Warn("kma_ao trace set is not supported: all objects occlude");
-        }
+            KarmaTraceSetBits(VtValue(input("traceset").str)));
       }
       Link(input("maxdistance"), In(ao, "Distance"));
       const Val coneAngle = input("coneangle");
@@ -2142,8 +2139,8 @@ class Translator {
       if (int(input("mode").c.x) != 0) {
         Warn("kma_roundededge concave or convex mode is not supported: both edges are rounded");
       }
-      /* Karma's object scope, "scope:self" for the object itself, else a trace set; until the
-       * kernel traces sets, only the object itself is rounded.
+      /* Karma's object scope, "scope:self" for the object itself, else a trace set whose members
+       * are rounded together. CPU and OptiX only; other devices round the object itself.
        * shortcut: the "scope:<set>" format is a guess (Karma hides the parameter); check a Karma
        * scene that sets it. */
       const std::string scope = TfStringStartsWith(input("scope").str, "scope:") ?
@@ -2151,7 +2148,6 @@ class Translator {
                                     input("scope").str;
       if (scope != "self") {
         static_cast<BevelNode *>(bevel)->set_trace_set_mask(KarmaTraceSetBits(VtValue(scope)));
-        Warn("kma_roundededge scope is not supported: only the object itself is rounded");
       }
       const Val rounded = Of(Out(bevel, "Normal"), Kind::Vec3);
       if (output != "roundMask") {
@@ -2340,11 +2336,12 @@ class Translator {
         Warn("kma_distance traces one ray along the normal: samples, cone angle and mode are "
              "ignored");
       }
-      if (int(input("objectspace").c.x) != 0 || input("traceset").str != "*") {
-        Warn("kma_distance object space and trace set are not supported");
+      if (int(input("objectspace").c.x) != 0) {
+        Warn("kma_distance object space is not supported");
       }
       ShaderNode *raycast = Create("raycast");
-      /* Karma's trace set; until the kernel traces sets, all objects are hit. */
+      /* Karma's trace set: only its members are hit ("*" = all objects). CPU and OptiX only;
+       * other devices hit all objects. */
       static_cast<RaycastNode *>(raycast)->set_trace_set_mask(
           KarmaTraceSetBits(VtValue(input("traceset").str)));
       LinkGeom(normal, In(raycast, "Direction"));

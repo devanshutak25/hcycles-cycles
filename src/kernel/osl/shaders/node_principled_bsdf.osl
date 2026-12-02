@@ -168,13 +168,15 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
       float abbe_number = max(TransmissionDispersionAbbeNumber, 0.0);
       float inv_abbe = safe_divide(dispersion_scale, abbe_number);
       closure color TransmissionBSDF = 0;
-      if (rt2 == r2) {
+      if (rt2 == r2 || is_backfacing) {
+        /* One closure for both lobes. Inside, both take the transmission roughness: the lobes of
+         * a split glass have no Fresnel LUT to share the energy there (as SVM). */
         TransmissionBSDF = generalized_schlick_bsdf(Normal,
                                                     T,
                                                     color(1.0),
                                                     sqrt(clamped_base_color),
-                                                    alpha_x,
-                                                    alpha_y,
+                                                    rt2 / aspect,
+                                                    rt2 * aspect,
                                                     F0,
                                                     F90,
                                                     -eta,
@@ -190,7 +192,8 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
       }
       else {
         /* Reflection and refraction with their own roughness: one closure per lobe, the other
-         * lobe masked by its tint. */
+         * lobe masked by its tint. The refraction is scaled to what the reflection at its roughness
+         * leaves (reflection_alpha, above 0 even for a smooth reflection). */
         TransmissionBSDF = generalized_schlick_bsdf(Normal,
                                                     T,
                                                     color(1.0),
@@ -224,7 +227,9 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
                                                     "thinfilm_ior",
                                                     ThinFilmIOR,
                                                     "inv_abbe",
-                                                    inv_abbe);
+                                                    inv_abbe,
+                                                    "reflection_alpha",
+                                                    max(r2, 1e-8));
       }
       BSDF = mix(TransmissionBSDF, BSDF, 1.0 - transmission);
     }

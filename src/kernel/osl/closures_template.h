@@ -117,6 +117,8 @@ OSL_CLOSURE_STRUCT_BEGIN(GeneralizedSchlickBSDF, generalized_schlick_bsdf)
   OSL_CLOSURE_STRUCT_MEMBER(GeneralizedSchlickBSDF, FLOAT, float, inv_abbe, "inv_abbe")
   OSL_CLOSURE_STRUCT_MEMBER(
       GeneralizedSchlickBSDF, FLOAT, float, retroreflectivity, "retroreflectivity")
+  OSL_CLOSURE_STRUCT_MEMBER(
+      GeneralizedSchlickBSDF, FLOAT, float, reflection_alpha, "reflection_alpha")
 OSL_CLOSURE_STRUCT_END(GeneralizedSchlickBSDF, generalized_schlick_bsdf)
 
 OSL_CLOSURE_STRUCT_BEGIN(ThinGlass, thin_glass)

@@ -1215,27 +1215,62 @@ ccl_device void bsdf_microfacet_setup_fresnel_generalized_schlick(
   }
 }
 
-/* Sample weight of a dielectric generalized Schlick closure with one lobe of a glass (the glass
- * split into a reflection and a refraction closure) at a backface. The albedo estimate's LUT only
- * covers IOR > 1 and misses the total internal reflection, so the reflection lobe was rarely
- * sampled where it reflects everything: fireflies, clamped into a dark glass. Sample by the smooth
- * Fresnel instead, each lobe at least 10 % so that a rough lobe is never skipped. */
-ccl_device_inline void microfacet_split_glass_inside_sample_weight(
-    ccl_private MicrofacetBsdf *bsdf,
-    const float3 wi,
+/* Reflection share of the albedo of a whole GGX glass (IOR > 1, generalized Schlick with the real
+ * Fresnel): the Fresnel averaged over the microfacets, times the reflection's albedo, over the
+ * glass albedo. */
+ccl_device_inline float microfacet_glass_reflection_share(
+    KernelGlobals kg,
+    const float rough,
+    const float mu,
+    const float ior,
     const ccl_private FresnelGeneralizedSchlick *fresnel)
 {
-  const bool reflection = is_zero(fresnel->tint.transmittance);
-  if (bsdf->ior >= 1.0f || fresnel->exponent >= 0.0f ||
-      reflection == is_zero(fresnel->tint.reflectance))
-  {
+  const float y = mu_to_y_index(mu);
+  const float z = ior_to_z_index(ior);
+  const float s = lookup_table_read_3D(kg,
+                                       rough,
+                                       y,
+                                       z,
+                                       kernel_data.tables.ggx_gen_schlick_ior_s,
+                                       GGX_GEN_SCHLICK_IOR_S_RES_ROUGH,
+                                       GGX_GEN_SCHLICK_IOR_S_RES_MU,
+                                       GGX_GEN_SCHLICK_IOR_S_RES_IOR);
+  const float E_reflection = lookup_table_read_2D(
+      kg, rough, y, kernel_data.tables.ggx_E, GGX_E_RES_ROUGH, GGX_E_RES_MU);
+  const float E_glass = lookup_table_read_3D(kg,
+                                             rough,
+                                             y,
+                                             z,
+                                             kernel_data.tables.ggx_glass_E,
+                                             GGX_GLASS_E_RES_ROUGH,
+                                             GGX_GLASS_E_RES_MU,
+                                             GGX_GLASS_E_RES_IOR);
+  return saturatef(
+      safe_divide(average(mix(fresnel->f0, fresnel->f90, s)) * E_reflection, E_glass));
+}
+
+/* Refraction closure of a glass split into a reflection and a refraction closure with their own
+ * roughness (Principled BSDF Transmission Roughness). Each lobe is compensated as a whole glass at
+ * its own roughness, but the Fresnel shares the energy differently at each roughness: the
+ * refraction takes what the reflection leaves. Outside only, there is no Fresnel LUT for IOR < 1:
+ * the split glass is one closure at a backface. */
+ccl_device_inline void microfacet_split_glass_refraction_scale(
+    KernelGlobals kg,
+    ccl_private MicrofacetBsdf *bsdf,
+    const float3 wi,
+    const ccl_private FresnelGeneralizedSchlick *fresnel,
+    const float reflection_rough)
+{
+  if (bsdf->ior <= 1.0f) {
     return;
   }
-  const float F = fresnel_dielectric(dot(bsdf->N, wi), bsdf->ior, nullptr);
-  bsdf->sample_weight = fabsf(average(
-                            bsdf->weight *
-                            (reflection ? fresnel->tint.reflectance : fresnel->tint.transmittance))) *
-                        fmaxf(reflection ? F : 1.0f - F, 0.1f);
+  const float mu = dot(bsdf->N, wi);
+  const float scale = safe_divide(
+      1.0f - microfacet_glass_reflection_share(kg, reflection_rough, mu, bsdf->ior, fresnel),
+      1.0f - microfacet_glass_reflection_share(
+                 kg, alpha_to_roughness_index(bsdf->alpha_x, bsdf->alpha_y), mu, bsdf->ior, fresnel));
+  bsdf->weight *= scale;
+  bsdf->sample_weight *= scale;
 }
 
 ccl_device void bsdf_microfacet_setup_fresnel_f82_tint(KernelGlobals kg,

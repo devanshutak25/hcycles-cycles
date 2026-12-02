@@ -225,42 +225,13 @@ ccl_device_inline void principled_bsdf_glass_setup(KernelGlobals kg,
     microfacet_ggx_preserve_energy(kg, bsdf, sd->wi, transmission_tint);
   }
 
-  if (!split) {
-    return;
-  }
-  if (backfacing) {
-    microfacet_split_glass_inside_sample_weight(bsdf, sd->wi, fresnel);
-  }
-  else if (refractive && bsdf->ior > 1.0f) {
-    /* Each lobe is compensated as a whole glass at its own roughness, but the Fresnel splits the
-     * energy differently at each roughness. The refraction takes what the reflection leaves:
-     * 1 - F at the reflection roughness instead of 1 - F at its own, the reflectance F averaged
-     * over the microfacets from the albedo estimate's LUT. Inside (IOR < 1) there is no LUT. */
-    const float y = mu_to_y_index(dot(bsdf->N, sd->wi));
-    const float z = ior_to_z_index(bsdf->ior);
-    const float s_reflection = lookup_table_read_3D(
+  if (split && refractive) {
+    microfacet_split_glass_refraction_scale(
         kg,
-        alpha_to_roughness_index(reflection_alpha.x, reflection_alpha.y),
-        y,
-        z,
-        kernel_data.tables.ggx_gen_schlick_ior_s,
-        GGX_GEN_SCHLICK_IOR_S_RES_ROUGH,
-        GGX_GEN_SCHLICK_IOR_S_RES_MU,
-        GGX_GEN_SCHLICK_IOR_S_RES_IOR);
-    const float s_refraction = lookup_table_read_3D(
-        kg,
-        alpha_to_roughness_index(bsdf->alpha_x, bsdf->alpha_y),
-        y,
-        z,
-        kernel_data.tables.ggx_gen_schlick_ior_s,
-        GGX_GEN_SCHLICK_IOR_S_RES_ROUGH,
-        GGX_GEN_SCHLICK_IOR_S_RES_MU,
-        GGX_GEN_SCHLICK_IOR_S_RES_IOR);
-    const float scale = safe_divide(
-        1.0f - average(mix(fresnel->f0, fresnel->f90, s_reflection)),
-        1.0f - average(mix(fresnel->f0, fresnel->f90, s_refraction)));
-    bsdf->weight *= scale;
-    bsdf->sample_weight *= scale;
+        bsdf,
+        sd->wi,
+        fresnel,
+        alpha_to_roughness_index(reflection_alpha.x, reflection_alpha.y));
   }
 }
 
@@ -543,18 +514,24 @@ ccl_device
             const Spectrum glass_weight = transmission_weight * weight;
             const bool is_multiggx = (distribution == CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID);
 
+            /* Inside, the lobes of a split glass have no Fresnel LUT to share the energy (IOR < 1,
+             * total internal reflection): a smooth reflection next to a rough refraction gained up
+             * to 40 % per hit near the critical angle. */
+            const bool backfacing = (sd->runtime_flag & SR_BACKFACING);
+            const bool transmission_alpha = refractive_caustics &&
+                                            (!reflective_caustics || backfacing);
             if (transmission_roughness == roughness || !reflective_caustics ||
-                !refractive_caustics)
+                !refractive_caustics || backfacing)
             {
               /* One closure for both lobes. Without reflective caustics only the refraction is
-               * left, with its own roughness. */
+               * left, with its own roughness; inside, both take the transmission roughness. */
               principled_bsdf_glass_setup(kg,
                                           sd,
                                           glass_weight,
                                           valid_reflection_N,
                                           T,
-                                          reflective_caustics ? alpha_x : transmission_alpha_x,
-                                          reflective_caustics ? alpha_y : transmission_alpha_y,
+                                          transmission_alpha ? transmission_alpha_x : alpha_x,
+                                          transmission_alpha ? transmission_alpha_y : alpha_y,
                                           ior,
                                           inv_abbe,
                                           reflective_caustics,

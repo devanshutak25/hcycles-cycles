@@ -46,6 +46,11 @@ struct KarmaFakeCaustics {
   std::optional<CCL_NS::float3> opacity; /* fakecausticsopacity: lightens. */
   std::optional<float> fresnelDarken;    /* fakecausticsfresneldarken */
 
+  /* The object attribute that tells shaders whether an object has fake caustics: 0 yes, 1 no
+   * (real caustics), -1 as the material's causticsenable; none (the default) as the material.
+   * Set by the object settings, read by AddFakeCaustics (material.cpp). */
+  static constexpr const char *objectAttribute = "hdcycles:fake_caustics";
+
   /* Karma's Render Settings LOP always authors causticsenable (its default 0): leave it out to
    * know whether the fake caustics values were authored. */
   bool Authored(const bool withCaustics = true) const
@@ -448,6 +453,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
      * look), 2 On (every refractive surface, Karma's default). */
     int mode = 1;
     KarmaFakeCaustics global;
+    /* Whether an rprim authors Karma's fake caustics primvars (GetFakeCaustics). */
+    bool objects = false;
     bool operator==(const FakeCausticsSettings &other) const = default;
   };
   void SetFakeCaustics(const FakeCausticsSettings &settings)
@@ -461,10 +468,24 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     }
     RequestResync(true, false);
   }
+  /* With the scene locked. */
   FakeCausticsSettings GetFakeCaustics() const
   {
     const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
-    return _fakeCaustics;
+    FakeCausticsSettings settings = _fakeCaustics;
+    settings.objects = !_fakeCausticsPrims.empty();
+    return settings;
+  }
+  /* Whether an rprim authors Karma's fake caustics primvars (karma:object:causticsenable, ...).
+   * While any does, the shaders with fake caustics read them, and materials without fake caustics
+   * properties get them where an object authors them. Called with the scene locked. */
+  void SetKarmaFakeCaustics(const PXR_NS::SdfPath &id, const bool authored)
+  {
+    if (authored ? _fakeCausticsPrims.insert(id).second && _fakeCausticsPrims.size() == 1 :
+                   _fakeCausticsPrims.erase(id) != 0 && _fakeCausticsPrims.empty())
+    {
+      RequestResync(true, false);
+    }
   }
 
   /* Karma's Override Lighting (cycles:override_lighting): 0 Off, 1 Emissive Objects (no light
@@ -930,6 +951,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   mutable std::mutex _materialOverrideMutex;
   std::string _materialOverride;
   FakeCausticsSettings _fakeCaustics;
+  std::set<PXR_NS::SdfPath> _fakeCausticsPrims;
   std::atomic<int> _overrideLighting = 0;
   // The session's distant light of Override Lighting Headlight, nullptr in the other modes
   CCL_NS::Object *_headlight = nullptr;

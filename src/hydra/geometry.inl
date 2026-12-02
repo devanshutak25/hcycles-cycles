@@ -402,6 +402,32 @@ void HdCyclesGeometry<Base, CyclesBase>::SetRenderTagVisible(Scene *scene, const
   }
 }
 
+/* The object attribute KarmaFakeCaustics::objectAttribute, removed when unset. */
+inline void SetFakeCausticsAttribute(Scene *scene,
+                                     Object *instance,
+                                     const std::optional<float> value)
+{
+  static const ustring name(KarmaFakeCaustics::objectAttribute);
+  const auto it = std::find_if(
+      instance->attributes.begin() + 2,
+      instance->attributes.end(),
+      [&](const ParamValue &attribute) { return attribute.name() == name; });
+  const std::optional<float> old = it != instance->attributes.end() ?
+                                       std::optional(*static_cast<const float *>(it->data())) :
+                                       std::nullopt;
+  if (value == old) {
+    return;
+  }
+  if (value) {
+    SetObjectAttribute(instance, name, 1, &*value);
+  }
+  else {
+    instance->attributes.erase(it);
+  }
+  /* Object attributes are no sockets: upload them again. */
+  scene->object_manager->tag_update(scene, ObjectManager::OBJECT_MODIFIED);
+}
+
 template<typename Base, typename CyclesBase>
 void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
     const HdContainerDataSourceHandle &primDs)
@@ -594,6 +620,29 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
                       VtValue(traceSets));
   values.emplace_back(Object::get_node_type()->find_input(ustring("sss_trace_set")),
                       VtValue(sssTraceSet));
+  /* Karma's fake caustics of the object (rm41 M3): shaders read its values as attributes of the
+   * karma:object:* primvars, and whether it has them from KarmaFakeCaustics::objectAttribute. A
+   * Cycles MNEE caustics caster has none unless causticsenable is authored (rm41 Q5): MNEE
+   * already casts its shadow caustics, fake caustics would add the light again.
+   * shortcut: per-instance caster settings of native instances are not read, only the prim's. */
+  static const TfToken karmaCaustics("karma:object:causticsenable");
+  static const TfToken karmaFakeCaustics[] = {TfToken("karma:object:fakecausticsbsdfenable"),
+                                              TfToken("karma:object:fakecausticscolor"),
+                                              TfToken("karma:object:fakecausticsopacity"),
+                                              TfToken("karma:object:fakecausticsfresneldarken")};
+  const VtValue causticsEnable = VtValue::Cast<int>(ReadPrimvar(primvars, karmaCaustics));
+  bool fakeCausticsAuthored = !causticsEnable.IsEmpty();
+  for (const TfToken &name : karmaFakeCaustics) {
+    fakeCausticsAuthored |= !ReadPrimvar(primvars, name).IsEmpty();
+  }
+  const bool causticsCaster = VtValue::Cast<bool>(GetObjectSetting(primvars, "is_caustics_caster"))
+                                  .GetWithDefault(false);
+  const std::optional<float> fakeCaustics =
+      !causticsEnable.IsEmpty() ? std::optional(causticsEnable.UncheckedGet<int>() ? 1.0f : 0.0f) :
+      causticsCaster            ? std::optional(1.0f) :
+      fakeCausticsAuthored      ? std::optional(-1.0f) :
+                                  std::nullopt;
+  _session->SetKarmaFakeCaustics(Base::GetId(), fakeCausticsAuthored);
 
   /* Selected to Active, like Blender: the bake target (the baked instance) and the cage are
    * hidden from all rays, so they do not shadow or occlude the sources. The kernel shades the
@@ -657,6 +706,7 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
         SetNodeValue(instance, *setting.socket, value);
       }
     }
+    SetFakeCausticsAttribute(_session->session->scene.get(), instance, fakeCaustics);
     if (int(i) == bakeHidden) {
       _instanceVisibility[i] = 0;
     }
@@ -736,7 +786,14 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
       instance->set_alpha((alpha && alpha->width == 1) ? alpha->values[i] : 1.0f);
     }
 
-    instance->attributes.resize(2); /* Keep the instanceId and primId. */
+    /* Keep the instanceId, the primId and the fake caustics state (UpdateObjectSettings). */
+    instance->attributes.erase(std::remove_if(instance->attributes.begin() + 2,
+                                              instance->attributes.end(),
+                                              [](const ParamValue &attribute) {
+                                                return attribute.name() !=
+                                                       KarmaFakeCaustics::objectAttribute;
+                                              }),
+                               instance->attributes.end());
     for (const auto &[name, pv] : attributes) {
       SetObjectAttribute(instance, name, pv->width, &pv->values[i * pv->width]);
     }
@@ -902,6 +959,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Finalize(HdRenderParam *renderParam)
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
   static_cast<HdCyclesSession *>(renderParam)->RemoveLinking(Base::GetId().GetString());
   static_cast<HdCyclesSession *>(renderParam)->SetKarmaDielectricPriority(Base::GetId(), false);
+  static_cast<HdCyclesSession *>(renderParam)->SetKarmaFakeCaustics(Base::GetId(), false);
   _light.Finalize(static_cast<HdCyclesSession *>(renderParam), keep_nodes);
 
   if (!keep_nodes) {

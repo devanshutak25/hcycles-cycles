@@ -49,10 +49,12 @@
 #include <pxr/usd/ar/resolver.h>
 
 #include <OpenImageIO/filesystem.h>
+#include <OpenImageIO/imageio.h>
 
 #include <algorithm>
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <set>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -574,6 +576,52 @@ class UsdToCyclesMapping {
   ParamMap _paramMap;
 };
 
+/* The wrap mode stored in a texture file, for UsdUVTexture's useMetadata, like Karma's
+ * teximport("texture:swrap"): OIIO's "wrapmodes" of .tx, .exr and .tif textures (maketx,
+ * imaketx --wrap), the "swrap" texture option of a .rat. Black for files without it. Only the
+ * header is read, once per file (again when it changes). One extension for both directions, the
+ * s mode. */
+static ExtensionType GetFileWrap(const std::string &filename)
+{
+  if (filename.empty()) {
+    return EXTENSION_CLIP;
+  }
+  static std::mutex mutex;
+  static std::map<std::string, ExtensionType> cache;
+  std::error_code ec;
+  const std::string key = filename + "|" +
+                          std::to_string(std::filesystem::last_write_time(filename, ec)
+                                             .time_since_epoch()
+                                             .count());
+  {
+    const std::lock_guard<std::mutex> lock(mutex);
+    if (const auto it = cache.find(key); it != cache.end()) {
+      return it->second;
+    }
+  }
+  std::string wrap;
+#ifdef WITH_HOUDINI_IMAGES
+  wrap = HdCycles::HoudiniImageWrap(filename);
+#endif
+  if (wrap.empty()) {
+    if (const auto in = OIIO::ImageInput::open(filename)) {
+      wrap = in->spec().get_string_attribute("wrapmodes");
+    }
+    else {
+      OIIO::geterror();
+    }
+  }
+  /* "s,t" or one mode for both. */
+  wrap = wrap.substr(0, wrap.find(','));
+  const ExtensionType extension = wrap == "clamp"    ? EXTENSION_EXTEND :
+                                  wrap == "periodic" ? EXTENSION_REPEAT :
+                                  wrap == "mirror"   ? EXTENSION_MIRROR :
+                                                       EXTENSION_CLIP;
+  const std::lock_guard<std::mutex> lock(mutex);
+  cache[key] = extension;
+  return extension;
+}
+
 class UsdToCyclesTexture : public UsdToCyclesMapping {
  public:
   using UsdToCyclesMapping::UsdToCyclesMapping;
@@ -598,8 +646,7 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
         if (valueString == "repeat") {
           *value = VtValue(CyclesMaterialTokens->periodic);
         }
-        /* shortcut: the wrap metadata of the file (OIIO "wrapmodes" of .tx/.exr, .rat) is not
-         * read, black like Karma for files without it; read it when an asset needs it. */
+        /* Black until finalize() reads the file's wrap metadata. */
         else if (valueString == "useMetadata") {
           *value = VtValue(CyclesMaterialTokens->black);
         }
@@ -666,6 +713,15 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
     const std::string file = image->get_filename().string();
     if (file.find("<UDIM>") != std::string::npos || file.find("<UVTILE>") != std::string::npos) {
       image->set_extension(EXTENSION_EXTEND);
+    }
+    /* useMetadata (or unauthored) in both directions: the wrap stored in the file, like Karma.
+     * An authored mode in either direction wins, as Cycles has one extension per node. */
+    else if (GetParameter(params, CyclesMaterialTokens->wrapS, std::string("useMetadata")) ==
+                 "useMetadata" &&
+             GetParameter(params, CyclesMaterialTokens->wrapT, std::string("useMetadata")) ==
+                 "useMetadata")
+    {
+      image->set_extension(GetFileWrap(ResolvePackagedFile(file)));
     }
 
     /* Karma's colors have associated alpha, straight files premultiplied per texel in linear

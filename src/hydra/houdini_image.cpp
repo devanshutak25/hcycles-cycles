@@ -259,6 +259,15 @@ std::string ResolveHoudiniImage(const std::string &filename)
   return resolved;
 }
 
+std::string HoudiniImageWrap(const std::string &filename)
+{
+  if (!IsHoudiniOnlyFormat(filename) || filename.find("<UDIM>") != std::string::npos) {
+    return std::string();
+  }
+  const IMG_FilePtr file = IMG_File::open(filename.c_str());
+  return file ? file->getFileOption("swrap").toStdString() : std::string();
+}
+
 namespace {
 
 std::string ResolveSource(const std::string &filename)

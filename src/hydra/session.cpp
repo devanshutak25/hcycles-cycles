@@ -827,7 +827,7 @@ void HdCyclesSession::UpdateHeadlightNode(Scene *scene, const bool enable)
     return;
   }
 
-  /* A UsdLux distant light's defaults: intensity 1, angle 0.53 degrees. */
+  /* A UsdLux distant light's default angle, 0.53 degrees; the strength is calibrated below. */
   unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
   EmissionNode *emission = graph->create_node<EmissionNode>();
   emission->set_color(one_float3());
@@ -841,7 +841,9 @@ void HdCyclesSession::UpdateHeadlightNode(Scene *scene, const bool enable)
   SunLight *light = scene->create_node<SunLight>();
   light->name = shader->name;
   light->set_angle(0.53f * M_PI_F / 180.0f);
-  light->set_strength(one_float3());
+  /* shortcut: Karma's headlight is 1.91-1.98x a distant light of intensity 1 (T1 B4, no
+   * documented value), measured factor; replace if Karma's headlight intensity is found. */
+  light->set_strength(make_float3(1.95f));
   light->set_use_mis(true);
   array<Node *> usedShaders;
   usedShaders.push_back_slow(shader);

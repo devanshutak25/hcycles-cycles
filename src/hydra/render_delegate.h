@@ -98,6 +98,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((abortNoGpu, "cycles:abort_no_gpu")) \
     ((abortMissingTexture, "cycles:abort_missing_texture")) \
     ((materialOverride, "cycles:material_override")) \
+    ((fakeCaustics, "cycles:fake_caustics")) \
     ((overrideLighting, "cycles:override_lighting")) \
     ((shutterOpen, "shutter:open")) \
     ((shutterClose, "shutter:close"))

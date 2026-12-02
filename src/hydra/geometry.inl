@@ -440,6 +440,7 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
       "volume_space",
       "use_camera_cull",
       "use_distance_cull",
+      "curve_shape",
   };
   static const std::string prefix = "cycles:object:";
 
@@ -544,6 +545,20 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   else if (holdout == 2 && !authored("is_shadow_catcher")) {
     values.emplace_back(Object::get_node_type()->find_input(ustring("is_shadow_catcher")),
                         VtValue(true));
+  }
+  /* Karma's Fix Shadow Terminator off: no geometry offset. On is Cycles' default offset. */
+  static const TfToken karmaSmoothP("karma:object:smoothp");
+  if (!VtValue::Cast<bool>(ReadPrimvar(primvars, karmaSmoothP)).GetWithDefault(true) &&
+      !authored("shadow_terminator_geometry_offset"))
+  {
+    values.emplace_back(
+        Object::get_node_type()->find_input(ustring("shadow_terminator_geometry_offset")),
+        VtValue(0.0f));
+  }
+  static const TfToken karmaUnsupported[] = {TfToken("karma:object:point_style"),
+                                             TfToken("karma:object:cull_backface")};
+  for (const TfToken &name : karmaUnsupported) {
+    WarnUnsupportedKarmaSetting(name, ReadPrimvar(primvars, name));
   }
   /* Karma's Dielectric Priority (nested dielectrics). It beats the one of Karma Material
    * Properties, as in Karma. While Karma priorities are used, dielectrics without one take Karma's

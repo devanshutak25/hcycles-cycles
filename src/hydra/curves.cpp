@@ -125,6 +125,22 @@ HdDirtyBits HdCyclesCurves::_PropagateDirtyBits(HdDirtyBits bits) const
 
 void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
 {
+  /* The curve shape and Karma's Width Scale are constant primvars, whose edits only dirty the
+   * primvars: a new shape builds the curves again, a new scale the radii. */
+  if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
+    const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(
+        GetPrim(sceneDelegate, GetId()).dataSource);
+    if (UseThickCurves(primvars) != (_geom->curve_shape != CURVE_RIBBON)) {
+      dirtyBits |= HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPoints |
+                   HdChangeTracker::DirtyWidths;
+    }
+    const float widthScale = KarmaWidthScale(primvars);
+    if (widthScale != _widthScale) {
+      _widthScale = widthScale;
+      dirtyBits |= HdChangeTracker::DirtyWidths;
+    }
+  }
+
   if (HdChangeTracker::IsTopologyDirty(dirtyBits, GetId())) {
     PopulateTopology(sceneDelegate);
   }
@@ -261,11 +277,13 @@ void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
       TF_WARN("Invalid widths data for %s", GetId().GetText());
     }
     attr_R->remove_motion();
-    std::fill_n(_geom->get_radius_for_write(), _geom->num_keys(), 0.5f);
+    std::fill_n(_geom->get_radius_for_write(), _geom->num_keys(), 0.5f * _widthScale);
     return;
   }
 
-  /* Radii at the keys: vertex widths follow the curve basis, varying ones are linear. */
+  /* Radii at the keys: vertex widths follow the curve basis, varying ones are linear. Times
+   * Karma's Width Scale. */
+  const float halfScale = 0.5f * _widthScale;
   const auto setRadius = [&](const VtValue &widthsValue, float *radius) {
     if (!widthsValue.IsHolding<VtFloatArray>()) {
       return false;
@@ -279,7 +297,7 @@ void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
     const auto &widths = keyValue.UncheckedGet<VtFloatArray>();
 
     if (interpolation == HdInterpolationConstant && !widths.empty()) {
-      std::fill_n(radius, _geom->num_keys(), widths[0] * 0.5f);
+      std::fill_n(radius, _geom->num_keys(), widths[0] * halfScale);
     }
     else if (interpolation == HdInterpolationUniform) {
       if (widths.size() != _geom->num_curves()) {
@@ -287,12 +305,12 @@ void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
       }
       for (size_t curve = 0; curve < _geom->num_curves(); ++curve) {
         const Hair::Curve c = _geom->get_curve(curve);
-        std::fill_n(radius + c.first_key, c.num_keys, widths[curve] * 0.5f);
+        std::fill_n(radius + c.first_key, c.num_keys, widths[curve] * halfScale);
       }
     }
     else if (widths.size() == _geom->num_keys()) {
       for (size_t i = 0; i < _geom->num_keys(); ++i) {
-        radius[i] = widths[i] * 0.5f;
+        radius[i] = widths[i] * halfScale;
       }
     }
     else {
@@ -411,10 +429,10 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
   // Clear geometry before populating it again with updated topology
   _geom->clear(true);
 
-  // Ribbons or 3D curves for the whole scene, like Blender's Curves Shape setting
-  _geom->curve_shape = static_cast<const Scene *>(_geom->get_owner())->params.hair_shape;
-
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
+  _geom->curve_shape = UseThickCurves(HdPrimvarsSchema::GetFromParent(prim.dataSource)) ?
+                           CURVE_THICK :
+                           CURVE_RIBBON;
   const HdBasisCurvesTopologySchema topoSchema =
       HdBasisCurvesSchema::GetFromParent(prim.dataSource).GetTopology();
 
@@ -585,6 +603,25 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
 
   _geom->tag_curve_first_key_modified();
   _geom->tag_curve_shader_modified();
+}
+
+bool HdCyclesCurves::UseThickCurves(const HdPrimvarsSchema &primvars) const
+{
+  // Blender's Curves Shape for this object ("ribbon" or "thick")
+  const VtValue cycles = GetObjectSetting(primvars, "curve_shape");
+  const std::string shape = cycles.IsHolding<TfToken>() ?
+                                cycles.UncheckedGet<TfToken>().GetString() :
+                                VtValue::Cast<std::string>(cycles).GetWithDefault(std::string());
+  if (shape == "ribbon" || shape == "thick") {
+    return shape == "thick";
+  }
+  /* Karma's Render Curves As, else the scene's shape (also from Karma's, GetSceneParams). */
+  static const TfToken karmaCurveStyle("karma:object:curve_style");
+  const int karma = KarmaCurveShape(ReadPrimvar(primvars, karmaCurveStyle));
+  if (karma >= 0) {
+    return karma == CURVE_THICK;
+  }
+  return static_cast<const Scene *>(_geom->get_owner())->params.hair_shape == CURVE_THICK;
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

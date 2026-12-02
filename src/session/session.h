@@ -192,8 +192,9 @@ class Session {
   /* Continue the next offline render from the given buffers, for example a checkpoint read with
    * `TileManager::read_full_buffer_from_disk()`, instead of from sample zero. Rendering continues
    * at sample `buffers->params.samples`.
-   * Applied at the next reset of the render buffers when the render is not split into tiles, and
-   * the size, passes and sample count fit. Otherwise the buffers are ignored with a warning. */
+   * Given to the next reset(), and applied when that reset is, if the render is not split into
+   * tiles and the size, passes and sample count fit. Otherwise the buffers are ignored with a
+   * warning. A reset without buffers discards those of an earlier reset not applied yet. */
   void resume(unique_ptr<RenderBuffers> buffers);
 
  protected:
@@ -202,6 +203,8 @@ class Session {
     bool do_reset;
     SessionParams session_params;
     BufferParams buffer_params;
+    /* Buffers to resume from, given to resume() before this reset. */
+    unique_ptr<RenderBuffers> resume_buffers;
   } delayed_reset_;
 
   void thread_run();
@@ -276,7 +279,7 @@ class Session {
   TileManager tile_manager_;
   BufferParams buffer_params_;
 
-  /* Buffers given to resume(), guarded by the delayed reset mutex. */
+  /* Buffers given to resume() for the next reset(), guarded by the delayed reset mutex. */
   unique_ptr<RenderBuffers> resume_buffers_;
   /* Time of the last checkpoint, or of the start of the render. */
   double checkpoint_time_ = 0.0;

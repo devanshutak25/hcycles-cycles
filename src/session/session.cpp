@@ -105,6 +105,9 @@ Session::~Session()
    * TODO(sergey): Convert device to be unique_ptr, and rely on C++ to destruct objects in the
    * pre-defined order. */
   path_trace_.reset();
+  /* Resume buffers not applied yet (canceled during kernel load) also free on the device. */
+  resume_buffers_.reset();
+  delayed_reset_.resume_buffers.reset();
 
   /* Destroy scene and device. */
   scene.reset();
@@ -627,7 +630,12 @@ void Session::resume_if_requested()
   unique_ptr<RenderBuffers> buffers;
   {
     const thread_scoped_lock reset_lock(delayed_reset_.mutex);
-    buffers = std::move(resume_buffers_);
+    /* A newer reset came in since the one being applied: it carries its own buffers (a host can
+     * reset again while kernels load), apply them with it. */
+    if (delayed_reset_.do_reset) {
+      return;
+    }
+    buffers = std::move(delayed_reset_.resume_buffers);
   }
   if (!buffers) {
     return;
@@ -688,6 +696,7 @@ void Session::reset(const SessionParams &session_params, const BufferParams &buf
     delayed_reset_.do_reset = true;
     delayed_reset_.session_params = session_params;
     delayed_reset_.buffer_params = buffer_params;
+    delayed_reset_.resume_buffers = std::move(resume_buffers_);
 
     scene->scene_updated_while_loading_kernels = true;
 

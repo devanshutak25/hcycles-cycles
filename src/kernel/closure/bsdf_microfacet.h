@@ -655,7 +655,11 @@ ccl_device_inline void microfacet_ggx_preserve_energy(KernelGlobals kg,
         kg, rough, y, kernel_data.tables.ggx_E, GGX_E_RES_ROUGH, GGX_E_RES_MU);
     E_avg = lookup_table_read(kg, rough, kernel_data.tables.ggx_Eavg, GGX_E_RES_ROUGH);
   }
-  else if (bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID) {
+  else if (bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID ||
+           bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID)
+  {
+    /* A refraction-only closure is the refraction lobe of a glass (the Principled glass split by
+     * its transmission roughness): compensate it as the whole glass. */
     int ofs = kernel_data.tables.ggx_glass_E;
     int avg_ofs = kernel_data.tables.ggx_glass_Eavg;
     float ior = bsdf->ior;
@@ -671,7 +675,6 @@ ccl_device_inline void microfacet_ggx_preserve_energy(KernelGlobals kg,
         kg, rough, z, avg_ofs, GGX_GLASS_E_RES_ROUGH, GGX_GLASS_E_RES_IOR);
   }
   else {
-    /* TODO(OpenPBR): use add LUT for CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID`. */
     kernel_assert(false);
     E = 1.0f;
     E_avg = 1.0f;
@@ -1210,6 +1213,29 @@ ccl_device void bsdf_microfacet_setup_fresnel_generalized_schlick(
 
     microfacet_ggx_preserve_energy(kg, bsdf, wi, Fss);
   }
+}
+
+/* Sample weight of a dielectric generalized Schlick closure with one lobe of a glass (the glass
+ * split into a reflection and a refraction closure) at a backface. The albedo estimate's LUT only
+ * covers IOR > 1 and misses the total internal reflection, so the reflection lobe was rarely
+ * sampled where it reflects everything: fireflies, clamped into a dark glass. Sample by the smooth
+ * Fresnel instead, each lobe at least 10 % so that a rough lobe is never skipped. */
+ccl_device_inline void microfacet_split_glass_inside_sample_weight(
+    ccl_private MicrofacetBsdf *bsdf,
+    const float3 wi,
+    const ccl_private FresnelGeneralizedSchlick *fresnel)
+{
+  const bool reflection = is_zero(fresnel->tint.transmittance);
+  if (bsdf->ior >= 1.0f || fresnel->exponent >= 0.0f ||
+      reflection == is_zero(fresnel->tint.reflectance))
+  {
+    return;
+  }
+  const float F = fresnel_dielectric(dot(bsdf->N, wi), bsdf->ior, nullptr);
+  bsdf->sample_weight = fabsf(average(
+                            bsdf->weight *
+                            (reflection ? fresnel->tint.reflectance : fresnel->tint.transmittance))) *
+                        fmaxf(reflection ? F : 1.0f - F, 0.1f);
 }
 
 ccl_device void bsdf_microfacet_setup_fresnel_f82_tint(KernelGlobals kg,

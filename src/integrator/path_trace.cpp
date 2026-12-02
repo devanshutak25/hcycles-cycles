@@ -177,7 +177,7 @@ void PathTrace::render(const RenderWork &render_work)
    * on. */
   {
     const thread_scoped_lock lock(render_cancel_.mutex);
-    render_cancel_.last_work_canceled = render_cancel_.is_requested;
+    render_cancel_.last_work_canceled |= render_cancel_.is_requested;
     render_cancel_.is_rendering = false;
     render_cancel_.condition.notify_one();
   }
@@ -453,6 +453,8 @@ void PathTrace::init_render_buffers(const RenderWork &render_work)
         resume_buffers->params.pass_stride == params.pass_stride)
     {
       copy_from_render_buffers(resume_buffers.get());
+      const thread_scoped_lock lock(render_cancel_.mutex);
+      render_cancel_.last_work_canceled = false;
       return;
     }
     LOG_ERROR << "Render buffers to resume from do not match the render tile, ignoring them.";
@@ -464,6 +466,10 @@ void PathTrace::init_render_buffers(const RenderWork &render_work)
     parallel_for_each(path_trace_works_, [&](unique_ptr<PathTraceWork> &path_trace_work) {
       path_trace_work->zero_render_buffers();
     });
+    {
+      const thread_scoped_lock lock(render_cancel_.mutex);
+      render_cancel_.last_work_canceled = false;
+    }
 
     tile_buffer_read();
   }

@@ -135,8 +135,9 @@ class PathTrace {
   void copy_from_render_buffers(RenderBuffers *render_buffers);
 
   /* Host copy of the render buffers of the current big tile, with the number of samples rendered
-   * into them in `params.samples`, as in a full-frame file. Returns null when the last render work
-   * was canceled, as its pixels might then have different numbers of samples. */
+   * into them in `params.samples`, as in a full-frame file. Returns null when a render work was
+   * canceled since the buffers were initialized, as their pixels can have different numbers of
+   * samples. */
   unique_ptr<RenderBuffers> copy_render_tile_to_host();
 
   /* Upload these buffers to the devices at the next render work instead of zeroing the render
@@ -367,7 +368,8 @@ class PathTrace {
 
     /* Indicates whether rendering is requested to be canceled by `cancel()`. */
     bool is_requested = false;
-    /* The last render work was canceled before it finished. */
+    /* A render work was canceled before it finished since the render buffers were zeroed or
+     * resumed. Works after it (like the tile write after a cancel) do not make them whole. */
     bool last_work_canceled = false;
 
     /* Synchronization between thread which does `render_samples()` and thread which does

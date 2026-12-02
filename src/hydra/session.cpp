@@ -479,6 +479,7 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
   _cullObjects.clear();
   _cullBounds.clear();
   _instanceCategories.clear();
+  _headlight = nullptr; /* UpdateScene() makes it again in the new scene. */
   {
     /* The new scene prints its warnings again. Its materials are all deleted (IsSessionUnused),
      * which removed their warnings already. */
@@ -676,6 +677,9 @@ void HdCyclesSession::UpdateScene()
   // Update background depending on presence of a background light. The session thread may have
   // cleared the light manager's tags since a light was added or removed.
   if (std::exchange(lightsChanged, false) || scene->light_manager->need_update()) {
+    const int overrideLighting = _overrideLighting;
+    UpdateHeadlightNode(scene, overrideLighting == 2);
+
     /* Cycles has one world: several dome lights are added into it, like Karma adds them. The
      * first dome light in scene order samples it and gives its light settings (ray visibility,
      * Multiple Importance, light group) to the whole world. */
@@ -708,7 +712,8 @@ void HdCyclesSession::UpdateScene()
         domes.push_back(static_cast<Light *>(object->get_geometry()));
       }
     }
-    Light *background_light = domes.empty() ? nullptr : domes.front();
+    /* Override Lighting: no dome lights, the default world (which the domes' MIS stops using). */
+    Light *background_light = domes.empty() || overrideLighting != 0 ? nullptr : domes.front();
     /* Like Blender (session.cpp bake), always bake with a transparent background: with an opaque
      * one the approximate shadow catcher adds a Background pass, which init_from_bake takes for
      * an Environment bake, so every pixel baked the world (no surface, no Shadow pass) as soon
@@ -737,16 +742,23 @@ void HdCyclesSession::UpdateScene()
 
     if (!background_light) {
       scene->background->set_shader(scene->default_background);
-      scene->background->set_transparent(_transparentBackground.value_or(true) || baking);
+      /* Override Lighting Dome Light is a white dome: opaque like a scene with a dome light. */
+      const bool domeOverride = overrideLighting == 3;
+      scene->background->set_transparent(_transparentBackground.value_or(!domeOverride) ||
+                                         baking);
       scene->background->set_visibility(PATH_RAY_VISIBILITY_ALL);
       scene->background->set_lightgroup(ustring());
 
       /* Set background color depending to non-zero value if there are no
-       * lights in the scene, to match behavior of other renderers. */
+       * lights in the scene, to match behavior of other renderers. Override Lighting: black but
+       * for its Dome Light (white, strength 1). */
+      const float3 color = domeOverride                       ? one_float3() :
+                           (have_lights || overrideLighting) ? zero_float3() :
+                                                                make_float3(0.5f);
       for (ShaderNode *node : scene->default_background->graph->nodes) {
         if (node->is_a(BackgroundNode::get_node_type())) {
           BackgroundNode *bgNode = static_cast<BackgroundNode *>(node);
-          bgNode->set_color((have_lights) ? zero_float3() : make_float3(0.5f));
+          bgNode->set_color(color);
         }
       }
       /* Recompile: the shader kept its color from before (white world light after removing a
@@ -778,6 +790,66 @@ void HdCyclesSession::UpdateScene()
   }
 
   UpdateLightLinking();
+}
+
+void HdCyclesSession::UpdateHeadlightNode(Scene *scene, const bool enable)
+{
+  if (enable == (_headlight != nullptr)) {
+    return;
+  }
+  if (!enable) {
+    Light *light = static_cast<Light *>(_headlight->get_geometry());
+    Shader *shader = static_cast<Shader *>(light->get_used_shaders()[0]);
+    scene->delete_node(_headlight);
+    scene->delete_node(light);
+    scene->delete_node(shader);
+    _headlight = nullptr;
+    return;
+  }
+
+  /* A UsdLux distant light's defaults: intensity 1, angle 0.53 degrees. */
+  unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+  EmissionNode *emission = graph->create_node<EmissionNode>();
+  emission->set_color(one_float3());
+  emission->set_strength(1.0f);
+  graph->connect(emission->output("Emission"), graph->output()->input("Surface"));
+  Shader *shader = scene->create_node<Shader>();
+  shader->name = "Override Lighting Headlight";
+  shader->set_graph(std::move(graph));
+  shader->tag_update(scene);
+
+  SunLight *light = scene->create_node<SunLight>();
+  light->name = shader->name;
+  light->set_angle(0.53f * M_PI_F / 180.0f);
+  light->set_strength(one_float3());
+  light->set_use_mis(true);
+  array<Node *> usedShaders;
+  usedShaders.push_back_slow(shader);
+  light->set_used_shaders(usedShaders);
+  light->tag_update(scene);
+
+  _headlight = scene->create_node<Object>();
+  _headlight->name = shader->name;
+  _headlight->set_geometry(light);
+  /* Like the lights (HdCyclesLight::Initialize). */
+  _headlight->set_visibility(PATH_RAY_VISIBILITY_ALL & ~PATH_RAY_VISIBILITY_CAMERA);
+  _headlight->set_is_shadow_catcher(true);
+  UpdateHeadlight(scene);
+  _headlight->tag_update(scene);
+}
+
+void HdCyclesSession::UpdateHeadlight(Scene *scene)
+{
+  if (!_headlight) {
+    return;
+  }
+  /* A distant light shines along its -Z, a Cycles camera looks along its +Z.
+   * shortcut: panoramic cameras get the same flip, not their view centre; fix if lookdev needs
+   * them. */
+  _headlight->set_tfm(scene->camera->get_matrix() * transform_scale(1.0f, 1.0f, -1.0f));
+  if (_headlight->is_modified()) {
+    _headlight->tag_update(scene);
+  }
 }
 
 void HdCyclesSession::SetWorldMaterial(Light *light, const WorldMaterial &world)

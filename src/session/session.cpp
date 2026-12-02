@@ -170,6 +170,7 @@ void Session::run_main_render_loop()
 
   while (true) {
     RenderWork render_work = run_update_for_next_iteration();
+    unique_ptr<RenderBuffers> checkpoint;
 
     const bool did_cancel = progress.get_cancel();
 
@@ -232,7 +233,13 @@ void Session::run_main_render_loop()
         break;
       }
 
-      checkpoint_if_needed();
+      checkpoint = copy_checkpoint_if_needed();
+    }
+
+    /* Write the checkpoint without the buffers lock, so it does not stall a reset or a draw. */
+    if (checkpoint) {
+      checkpoint_cb(*checkpoint);
+      checkpoint_time_ = time_dt();
     }
 
     progress.set_update();
@@ -626,10 +633,14 @@ void Session::resume_if_requested()
     return;
   }
 
-  /* Viewport renders restart at a lower resolution, and tiles each start at sample zero. */
+  /* Viewport renders restart at a lower resolution, and tiles each start at sample zero.
+   * A denoiser that upscales renders a smaller tile than the checkpoint of a full resolution
+   * render, and the scheduler would continue at the stored sample count with zeroed buffers. */
+  const DenoiseParams denoise_params = scene->integrator->get_denoise_params();
   const BufferParams &resume_params = buffers->params;
   const int num_samples = resume_params.samples;
   if (!params.background || tile_manager_.has_multiple_tiles() ||
+      (denoise_params.use && denoise_params.upscale_factor != 1.0f) ||
       resume_params.width != buffer_params_.width ||
       resume_params.height != buffer_params_.height ||
       resume_params.full_x != buffer_params_.full_x ||
@@ -652,23 +663,20 @@ void Session::resume_if_requested()
                        num_samples);
 }
 
-void Session::checkpoint_if_needed()
+unique_ptr<RenderBuffers> Session::copy_checkpoint_if_needed()
 {
+  /* Never once the render is done (all samples, adaptive convergence or time limit) or canceled:
+   * the last works post-process the buffers (cryptomatte) and write the result, after which the
+   * host removes its checkpoint, so a new one would resume a finished render. */
   if (!checkpoint_cb || params.checkpoint_interval <= 0.0 || !params.background ||
-      tile_manager_.has_multiple_tiles() ||
+      tile_manager_.has_multiple_tiles() || render_scheduler_.done() || progress.get_cancel() ||
       render_scheduler_.get_num_rendered_samples() >= render_scheduler_.get_num_samples() ||
       time_dt() - checkpoint_time_ < params.checkpoint_interval)
   {
-    return;
+    return nullptr;
   }
 
-  const unique_ptr<RenderBuffers> buffers = path_trace_->copy_render_tile_to_host();
-  if (!buffers) {
-    return;
-  }
-
-  checkpoint_cb(*buffers);
-  checkpoint_time_ = time_dt();
+  return path_trace_->copy_render_tile_to_host();
 }
 
 void Session::reset(const SessionParams &session_params, const BufferParams &buffer_params)

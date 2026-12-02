@@ -119,6 +119,9 @@ NODE_DEFINE(Object)
   SOCKET_UINT(blocker_shadow_set, "Shadow Set Index", 0);
   SOCKET_UINT64(shadow_set_membership, "Shadow Set Membership", LIGHT_LINK_MASK_ALL);
 
+  SOCKET_UINT(trace_set_membership, "Trace Set Membership", 0);
+  SOCKET_UINT(sss_trace_set, "SSS Trace Set", 0);
+
   return type;
 }
 

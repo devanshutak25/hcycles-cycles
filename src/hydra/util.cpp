@@ -631,6 +631,52 @@ void WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value, cons
   }
 }
 
+unsigned int KarmaTraceSetBits(const VtValue &names)
+{
+  std::vector<std::string> lists;
+  if (names.IsHolding<std::string>()) {
+    lists.push_back(names.UncheckedGet<std::string>());
+  }
+  else if (names.IsHolding<TfToken>()) {
+    lists.push_back(names.UncheckedGet<TfToken>().GetString());
+  }
+  else if (names.IsHolding<VtStringArray>()) {
+    lists.assign(names.UncheckedGet<VtStringArray>().begin(),
+                 names.UncheckedGet<VtStringArray>().end());
+  }
+  else if (names.IsHolding<VtTokenArray>()) {
+    for (const TfToken &list : names.UncheckedGet<VtTokenArray>()) {
+      lists.push_back(list.GetString());
+    }
+  }
+
+  /* Material and rprim syncs run in parallel. The bits of a name stay the same for the process,
+   * so shaders and objects agree whatever syncs first.
+   * shortcut: names are never freed, 31 for the process; free them per session if users run out. */
+  static std::mutex mutex;
+  static std::unordered_map<std::string, unsigned int> bits;
+  unsigned int mask = 0;
+  for (const std::string &list : lists) {
+    for (const std::string &name : TfStringTokenize(list, " \t,")) {
+      if (name == "*") {
+        continue;
+      }
+      const std::lock_guard lock(mutex);
+      auto it = bits.find(name);
+      if (it == bits.end()) {
+        if (bits.size() >= 31) {
+          MaterialWarning("More than 31 Karma trace sets: " + name + " and later sets are ignored",
+                          "karma trace sets");
+          continue;
+        }
+        it = bits.emplace(name, 1u << bits.size()).first;
+      }
+      mask |= it->second;
+    }
+  }
+  return mask;
+}
+
 unsigned int KarmaLightContributions(const HdContainerDataSourceHandle &light)
 {
   static const TfToken contribs("inputs:karma:light:contribs");

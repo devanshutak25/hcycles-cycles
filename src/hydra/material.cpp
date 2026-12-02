@@ -1764,6 +1764,98 @@ static void AddFakeCaustics(ShaderGraph *graph,
   graph->connect(mix->output("Closure"), surface);
 }
 
+void HdCyclesMaterial::AddOutline(ShaderGraph *graph, const OutlineSettings &settings)
+{
+  ShaderInput *const surface = graph->output()->input("Surface");
+  if (!settings.enable || !surface->link) {
+    return; /* Volumes only: no surface to draw on. */
+  }
+  /* Karma's per-object outline properties (Render Geometry Settings), Karma's defaults without. */
+  const auto object = [&](const char *name, const float missing) {
+    AttributeNode *node = graph->create_node<AttributeNode>();
+    node->set_attribute(ustring(std::string("karma:object:outline_") + name));
+    node->set_missing(make_float3(missing));
+    return node->output("Fac");
+  };
+  OutlineNode *outline = graph->create_node<OutlineNode>();
+  outline->set_samples(settings.primarySamples);
+  outline->set_stencils(settings.primaryStencils);
+  outline->set_secondary_samples(settings.secondarySamples);
+  outline->set_primary(settings.primary);
+  outline->set_secondary(settings.secondary);
+  outline->set_random(settings.random);
+  outline->set_depth_blend(settings.depthBlend);
+  graph->connect(math(graph, NODE_MATH_MULTIPLY, object("radius", 0.002f), settings.radius),
+                 outline->input("Radius"));
+  graph->connect(math(graph,
+                      NODE_MATH_MULTIPLY,
+                      object("depththreshold", 0.5f),
+                      settings.depthThreshold),
+                 outline->input("Depth Threshold"));
+  graph->connect(object("creasethreshold", 0.1f), outline->input("Crease Threshold"));
+
+  /* The line types the object draws, the object's enable, then Karma's Fit and Intensity. */
+  ShaderOutput *contour = math(
+      graph, NODE_MATH_MULTIPLY, outline->output("Contour"), object("contour", 1.0f));
+  ShaderOutput *crease = math(
+      graph, NODE_MATH_MULTIPLY, outline->output("Crease"), object("crease", 1.0f));
+  ShaderOutput *depth = math(
+      graph, NODE_MATH_MULTIPLY, outline->output("Depth"), object("depth", 1.0f));
+  ShaderOutput *line = math(graph,
+                            NODE_MATH_MULTIPLY,
+                            math(graph,
+                                 NODE_MATH_MAXIMUM,
+                                 contour,
+                                 math(graph, NODE_MATH_MAXIMUM, crease, depth)),
+                            object("enable", 1.0f));
+  line = math(graph,
+              NODE_MATH_DIVIDE,
+              math(graph, NODE_MATH_SUBTRACT, line, settings.fitMin),
+              std::max(settings.fitMax - settings.fitMin, 1e-6f));
+  static_cast<MathNode *>(line->parent)->set_use_clamp(true);
+  line = math(graph, NODE_MATH_MULTIPLY, line, settings.intensity);
+
+  const auto aov = [&](const char *name, ShaderOutput *value, const bool color) {
+    OutputAOVNode *node = graph->create_node<OutputAOVNode>();
+    node->set_name(ustring(name));
+    graph->connect(value, node->input("Value"));
+    if (color) {
+      graph->connect(vector_math(graph,
+                                 NODE_VECTOR_MATH_SCALE,
+                                 settings.color,
+                                 0.0f,
+                                 0.0f,
+                                 value),
+                     node->input("Color"));
+    }
+    else {
+      graph->connect(value, node->input("Color"));
+    }
+  };
+  aov("outline", line, true);
+  if (settings.linesAovs) {
+    aov("outline_contour", contour, false);
+    aov("outline_crease", crease, false);
+    aov("outline_depth", depth, false);
+  }
+
+  if (settings.apply) {
+    /* Karma composites the line color over the beauty: an emission of it, mixed by the line. */
+    EmissionNode *emission = graph->create_node<EmissionNode>();
+    emission->set_color(settings.color);
+    emission->set_strength(1.0f);
+    MixClosureNode *mix = graph->create_node<MixClosureNode>();
+    ShaderOutput *const closure = surface->link;
+    graph->disconnect(surface);
+    graph->connect(line, mix->input("Fac"));
+    graph->connect(closure, mix->input("Closure1"));
+    graph->connect(emission->output("Emission"), mix->input("Closure2"));
+    graph->connect(mix->output("Closure"), surface);
+  }
+  /* The graph's own Outline nodes were expanded when it was built. */
+  expand_outline(graph);
+}
+
 /* Settings like Blender's Material Properties > Settings, from "config:cycles:<socket>"
  * attributes of the material prim (Houdini's Cycles Material Builder authors them), else from
  * Karma Material Properties. Unset settings get the Cycles defaults, which are Blender's, except
@@ -2333,6 +2425,9 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         id, network, fakeCaustics);
     if (!worldRotation) {
       AddFakeCaustics(graph.get(), session->GetFakeCaustics(), fakeCaustics);
+      if (!session->IsLightMaterial(id.GetString())) {
+        AddOutline(graph.get(), session->GetOutlines());
+      }
     }
 
     const bool existed = _shader != nullptr;

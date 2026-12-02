@@ -29,6 +29,7 @@ set(SRC_HD_CYCLES_HEADERS
   file_reader.h
   geometry.h
   geometry.inl
+  graph_util.h
   implicit_mesh.h
   instancer.h
   bake.h
@@ -40,6 +41,7 @@ set(SRC_HD_CYCLES_HEADERS
   mesh_attributes.h
   mesh_light.h
   node_util.h
+  outline.h
   output_driver.h
   parallax_occlusion.h
   pointcloud.h
@@ -70,6 +72,7 @@ set(SRC_HD_CYCLES
   mesh.cpp
   mesh_light.cpp
   node_util.cpp
+  outline.cpp
   output_driver.cpp
   parallax_occlusion.cpp
   pointcloud.cpp

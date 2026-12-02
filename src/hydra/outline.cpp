@@ -1,0 +1,278 @@
+/* SPDX-FileCopyrightText: 2026 Devanshu Tak
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include "hydra/outline.h"
+#include "hydra/graph_util.h"
+
+CCL_NAMESPACE_BEGIN
+
+NODE_DEFINE(OutlineNode)
+{
+  NodeType *type = NodeType::add("outline", create, NodeType::SHADER);
+
+  /* Tangent of the stencil cone angle, Karma's object outline radius. */
+  SOCKET_IN_FLOAT(radius, "Radius", 0.002f);
+  /* Depth change relative to the distance, and normal change (1 - cosine), that make a line. */
+  SOCKET_IN_FLOAT(depth_threshold, "Depth Threshold", 0.5f);
+  SOCKET_IN_FLOAT(crease_threshold, "Crease Threshold", 0.1f);
+  /* 0 keeps the line width on screen, 1 makes it a width in scene units, thinner when far. */
+  SOCKET_IN_FLOAT(depth_blend, "Depth Blend", 0.0f);
+  /* Rays of the first ring; each further stencil ring has twice as many. */
+  SOCKET_INT(samples, "Samples", 4);
+  SOCKET_INT(stencils, "Stencils", 1);
+  SOCKET_INT(secondary_samples, "Secondary Samples", 4);
+  /* Lines on camera rays, and on glossy reflection and refraction rays. */
+  SOCKET_BOOLEAN(primary, "Primary", true);
+  SOCKET_BOOLEAN(secondary, "Secondary", true);
+  /* Rings rotated randomly per shading point instead of a fixed pattern. */
+  SOCKET_BOOLEAN(random, "Random", false);
+
+  SOCKET_OUT_FLOAT(line, "Line");
+  SOCKET_OUT_FLOAT(contour, "Contour");
+  SOCKET_OUT_FLOAT(crease, "Crease");
+  SOCKET_OUT_FLOAT(depth, "Depth");
+
+  return type;
+}
+
+OutlineNode::OutlineNode() : ShaderNode(get_node_type()) {}
+
+/* Never compiled: expand_outline() replaces the node. */
+void OutlineNode::compile(SVMCompiler & /*compiler*/) {}
+
+void OutlineNode::compile(OSLCompiler & /*compiler*/) {}
+
+namespace {
+
+/* Position of ray i in the stencil rings, in units of the radius: ring k has samples * 2^k rays,
+ * at radius (k + 1) / stencils, rotated by half a step from the previous ring. */
+float2 stencil_offset(int i, const int samples, const int stencils)
+{
+  int ring = 0;
+  while (i >= samples << ring) {
+    i -= samples << ring;
+    ring++;
+  }
+  const float angle = M_2PI_F * (i + 0.5f * ring) / float(samples << ring);
+  return make_float2(cosf(angle), sinf(angle)) * (float(ring + 1) / float(stencils));
+}
+
+void expand(ShaderGraph *graph, OutlineNode *outline)
+{
+  ShaderOutput *outputs[] = {outline->output("Line"),
+                             outline->output("Contour"),
+                             outline->output("Crease"),
+                             outline->output("Depth")};
+  bool linked = false;
+  for (ShaderOutput *out : outputs) {
+    linked |= !out->links.empty();
+  }
+  if (!linked) {
+    return;
+  }
+  const auto in = [&](const char *name, const float value) -> Value {
+    ShaderInput *input = outline->input(name);
+    return input->link ? Value(input->link) : Value(value);
+  };
+  /* Rays per shading point are graph constants. */
+  const int stencils = clamp(outline->get_stencils(), 1, 4);
+  const int rings = (1 << stencils) - 1;
+  const int samples = clamp(outline->get_samples(), 1, 64);
+  const int secondarySamples = clamp(outline->get_secondary_samples(), 1, 64);
+  const int primaryRays = outline->get_primary() ? samples * rings : 0;
+  const int secondaryRays = outline->get_secondary() ? secondarySamples * rings : 0;
+
+  GeometryNode *geometry = graph->create_node<GeometryNode>();
+  LightPathNode *lightPath = graph->create_node<LightPathNode>();
+  ShaderOutput *position = geometry->output("Position");
+  ShaderOutput *normal = geometry->output("Normal");
+  ShaderOutput *incoming = geometry->output("Incoming");
+  ShaderOutput *length = lightPath->output("Ray Length");
+  ShaderOutput *camera = lightPath->output("Is Camera Ray");
+  const auto dot = [&](const Value &a, const Value &b) {
+    return vector_math(graph, NODE_VECTOR_MATH_DOT_PRODUCT, a, b, 0.0f, 1.0f, "Value");
+  };
+
+  /* 1 where the rays of each kind are traced, else 0, which skips them. */
+  ShaderOutput *primary = math(graph, NODE_MATH_MULTIPLY, camera, primaryRays ? 1.0f : 0.0f);
+  ShaderOutput *secondary = math(graph,
+                                 NODE_MATH_MULTIPLY,
+                                 math(graph,
+                                      NODE_MATH_MULTIPLY,
+                                      lightPath->output("Is Glossy Ray"),
+                                      math(graph, NODE_MATH_SUBTRACT, 1.0f, camera)),
+                                 secondaryRays ? 1.0f : 0.0f);
+  constexpr float maxDistance = 1e10f;
+  ShaderOutput *lengthBoth = math(
+      graph, NODE_MATH_MULTIPLY, math(graph, NODE_MATH_ADD, primary, secondary), maxDistance);
+  ShaderOutput *lengthPrimary = math(graph, NODE_MATH_MULTIPLY, primary, maxDistance);
+  ShaderOutput *lengthSecondary = math(graph, NODE_MATH_MULTIPLY, secondary, maxDistance);
+  ShaderOutput *halfCount = math(graph,
+                                 NODE_MATH_MULTIPLY_ADD,
+                                 primary,
+                                 0.5f * primaryRays,
+                                 math(graph, NODE_MATH_MULTIPLY, secondary, 0.5f * secondaryRays));
+
+  /* The stencil rays start at the origin of the incoming ray, the camera or the reflecting point,
+   * moved a little towards the shading point to not hit the surface they start from. */
+  ShaderOutput *toPosition = vector_math(graph,
+                                         NODE_VECTOR_MATH_SCALE,
+                                         incoming,
+                                         0.0f,
+                                         0.0f,
+                                         math(graph, NODE_MATH_MULTIPLY, length, -0.999f));
+  ShaderOutput *origin = vector_math(graph, NODE_VECTOR_MATH_SUBTRACT, position, toPosition);
+  ShaderOutput *planeDistance = dot(toPosition, normal);
+
+  /* Basis of the plane perpendicular to the incoming direction. */
+  ShaderOutput *steep = math(
+      graph,
+      NODE_MATH_GREATER_THAN,
+      math(graph, NODE_MATH_ABSOLUTE, dot(incoming, make_float3(0.0f, 0.0f, 1.0f)), 0.0f),
+      0.9f);
+  ShaderOutput *up = vector_math(graph,
+                                 NODE_VECTOR_MATH_MULTIPLY_ADD,
+                                 steep,
+                                 make_float3(0.0f, 1.0f, -1.0f),
+                                 make_float3(0.0f, 0.0f, 1.0f));
+  ShaderOutput *tangent = vector_math(
+      graph,
+      NODE_VECTOR_MATH_NORMALIZE,
+      vector_math(graph, NODE_VECTOR_MATH_CROSS_PRODUCT, incoming, up),
+      0.0f);
+  if (outline->get_random()) {
+    WhiteNoiseTextureNode *noise = graph->create_node<WhiteNoiseTextureNode>();
+    graph->connect(position, noise->input("Vector"));
+    ShaderOutput *angle = math(graph, NODE_MATH_MULTIPLY, noise->output("Value"), M_2PI_F);
+    ShaderOutput *bitangent = vector_math(
+        graph, NODE_VECTOR_MATH_CROSS_PRODUCT, incoming, tangent);
+    tangent = vector_math(graph,
+                          NODE_VECTOR_MATH_MULTIPLY_ADD,
+                          tangent,
+                          math(graph, NODE_MATH_COSINE, angle, 0.0f),
+                          vector_math(graph,
+                                      NODE_VECTOR_MATH_SCALE,
+                                      bitangent,
+                                      0.0f,
+                                      0.0f,
+                                      math(graph, NODE_MATH_SINE, angle, 0.0f)));
+  }
+  ShaderOutput *bitangent = vector_math(graph, NODE_VECTOR_MATH_CROSS_PRODUCT, incoming, tangent);
+  /* Distance from the shading point to the rings: a cone angle, or with Depth Blend a length. */
+  ShaderOutput *radius = math(graph,
+                              NODE_MATH_MULTIPLY,
+                              in("Radius", outline->get_radius()),
+                              math(graph,
+                                   NODE_MATH_MULTIPLY_ADD,
+                                   in("Depth Blend", outline->get_depth_blend()),
+                                   math(graph, NODE_MATH_SUBTRACT, 1.0f, length),
+                                   length));
+  ShaderOutput *radiusTangent = vector_math(
+      graph, NODE_VECTOR_MATH_SCALE, tangent, 0.0f, 0.0f, radius);
+  ShaderOutput *radiusBitangent = vector_math(
+      graph, NODE_VECTOR_MATH_SCALE, bitangent, 0.0f, 0.0f, radius);
+  const Value depthThreshold = in("Depth Threshold", outline->get_depth_threshold());
+  ShaderOutput *creaseCosine = math(
+      graph, NODE_MATH_SUBTRACT, 1.0f, in("Crease Threshold", outline->get_crease_threshold()));
+
+  /* Per stencil ray: 1 for a hit on the same object, and for those hits whether they are off the
+   * tangent plane of the shading point or have another normal. Missed rays return 0. */
+  Value selfHits = 0.0f;
+  Value depthHits = 0.0f;
+  Value creaseHits = 0.0f;
+  for (int i = 0; i < max(primaryRays, secondaryRays); ++i) {
+    const bool isPrimary = i < primaryRays;
+    const bool isSecondary = i < secondaryRays;
+    const float2 offsetSecondary = isSecondary ? stencil_offset(i, secondarySamples, stencils) :
+                                                 zero_float2();
+    const float2 offsetPrimary = isPrimary ? stencil_offset(i, samples, stencils) :
+                                             offsetSecondary;
+    /* Camera rays and secondary rays use their own ring patterns. */
+    const auto coordinate = [&](const float forPrimary, const float forSecondary) -> Value {
+      if (!isSecondary || forPrimary == forSecondary) {
+        return forPrimary;
+      }
+      return math(graph, NODE_MATH_MULTIPLY_ADD, camera, forPrimary - forSecondary, forSecondary);
+    };
+    ShaderOutput *direction = vector_math(
+        graph,
+        NODE_VECTOR_MATH_NORMALIZE,
+        vector_math(graph,
+                    NODE_VECTOR_MATH_MULTIPLY_ADD,
+                    radiusBitangent,
+                    coordinate(offsetPrimary.y, offsetSecondary.y),
+                    vector_math(graph,
+                                NODE_VECTOR_MATH_MULTIPLY_ADD,
+                                radiusTangent,
+                                coordinate(offsetPrimary.x, offsetSecondary.x),
+                                toPosition)),
+        0.0f);
+
+    RaycastNode *ray = graph->create_node<RaycastNode>();
+    graph->connect(origin, ray->input("Position"));
+    graph->connect(direction, ray->input("Direction"));
+    graph->connect(isPrimary ? (isSecondary ? lengthBoth : lengthPrimary) : lengthSecondary,
+                   ray->input("Length"));
+    ShaderOutput *selfHit = ray->output("Self Hit");
+
+    /* Distance along the ray to the tangent plane of the shading point. */
+    ShaderOutput *plane = math(graph, NODE_MATH_DIVIDE, planeDistance, dot(direction, normal));
+    ShaderOutput *depthEdge = math(
+        graph,
+        NODE_MATH_GREATER_THAN,
+        math(graph,
+             NODE_MATH_ABSOLUTE,
+             math(graph, NODE_MATH_SUBTRACT, ray->output("Hit Distance"), plane),
+             0.0f),
+        math(graph, NODE_MATH_MULTIPLY, depthThreshold, plane));
+    ShaderOutput *creaseEdge = math(
+        graph, NODE_MATH_LESS_THAN, dot(ray->output("Hit Normal"), normal), creaseCosine);
+
+    selfHits = math(graph, NODE_MATH_ADD, selfHits, selfHit);
+    depthHits = math(graph, NODE_MATH_MULTIPLY_ADD, selfHit, depthEdge, depthHits);
+    creaseHits = math(graph, NODE_MATH_MULTIPLY_ADD, selfHit, creaseEdge, creaseHits);
+  }
+
+  /* Full line where half of the rays traced find an edge, so lines are on the near side of it.
+   * Where no rays are traced, the count is 0 and so are the lines. */
+  const auto coverage = [&](const Value &hits) {
+    ShaderOutput *out = math(graph, NODE_MATH_DIVIDE, hits, halfCount);
+    static_cast<MathNode *>(out->parent)->set_use_clamp(true);
+    return out;
+  };
+  ShaderOutput *contour = coverage(
+      math(graph, NODE_MATH_SUBTRACT, math(graph, NODE_MATH_MULTIPLY, halfCount, 2.0f), selfHits));
+  ShaderOutput *crease = coverage(creaseHits);
+  ShaderOutput *depth = coverage(depthHits);
+  ShaderOutput *results[] = {
+      math(graph, NODE_MATH_MAXIMUM, contour, math(graph, NODE_MATH_MAXIMUM, crease, depth)),
+      contour,
+      crease,
+      depth};
+
+  for (int i = 0; i < 4; ++i) {
+    const vector<ShaderInput *> links = outputs[i]->links;
+    for (ShaderInput *to : links) {
+      graph->disconnect(to);
+      graph->connect(results[i], to);
+    }
+  }
+}
+
+}  // namespace
+
+void expand_outline(ShaderGraph *graph)
+{
+  vector<OutlineNode *> nodes;
+  for (ShaderNode *node : graph->nodes) {
+    if (node->type == OutlineNode::get_node_type()) {
+      nodes.push_back(static_cast<OutlineNode *>(node));
+    }
+  }
+  for (OutlineNode *node : nodes) {
+    expand(graph, node);
+  }
+}
+
+CCL_NAMESPACE_END

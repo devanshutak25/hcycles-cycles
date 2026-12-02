@@ -220,6 +220,19 @@ ccl_device_inline bool object_negative_scale_applied(const uint object_flag)
   return ((object_flag & SD_OBJECT_NEGATIVE_SCALE) && (object_flag & SD_OBJECT_TRANSFORM_APPLIED));
 }
 
+/* SSS trace set mask: subsurface sees the members of these sets, 0 = only the object itself. */
+
+ccl_device_inline uint object_sss_trace_set(KernelGlobals kg, const int object)
+{
+#ifdef __TRACE_SETS__
+  return kernel_data.bvh.have_trace_sets ? kernel_data_fetch(object_trace_sets, object).y : 0u;
+#else
+  (void)kg;
+  (void)object;
+  return 0u;
+#endif
+}
+
 /* Transform direction vector from object to world space */
 
 ccl_device_inline void object_dir_transform(KernelGlobals kg,

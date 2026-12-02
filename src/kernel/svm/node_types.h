@@ -1307,6 +1307,7 @@ struct SVMNodeBevel {
   SVMStackOffset normal_offset;
   SVMStackOffset out_offset;
   uint8_t _pad[1];
+  uint trace_set_mask;
 };
 static_assert(alignof(SVMNodeBevel) <= alignof(uint));
 static_assert(sizeof(SVMNodeBevel) % sizeof(uint) == 0);
@@ -1321,6 +1322,7 @@ struct SVMNodeAmbientOcclusion {
   SVMStackOffset out_ao_offset;
   SVMStackOffset out_color_offset;
   uint8_t _pad[3];
+  uint trace_set_mask;
 };
 static_assert(alignof(SVMNodeAmbientOcclusion) <= alignof(uint));
 static_assert(sizeof(SVMNodeAmbientOcclusion) % sizeof(uint) == 0);
@@ -1338,6 +1340,7 @@ struct SVMNodeRaycast {
   SVMStackOffset hit_distance_offset;
   SVMStackOffset hit_position_offset;
   SVMStackOffset hit_normal_offset;
+  uint trace_set_mask;
 };
 static_assert(alignof(SVMNodeRaycast) <= alignof(uint));
 static_assert(sizeof(SVMNodeRaycast) % sizeof(uint) == 0);

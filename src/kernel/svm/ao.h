@@ -30,7 +30,8 @@ ccl_device float svm_ao(
     float3 N,
     float max_dist,
     const int num_samples,
-    const int flags)
+    const int flags,
+    const uint trace_set_mask)
 {
   if (flags & NODE_AO_GLOBAL_RADIUS) {
     max_dist = kernel_data.integrator.ao_bounces_distance;
@@ -80,8 +81,9 @@ ccl_device float svm_ao(
     ray.dP = differential_zero_compact();
     ray.dD = differential_zero_compact();
 
-    if (flags & NODE_AO_ONLY_LOCAL) {
-      if (!scene_intersect_local(kg, &ray, nullptr, sd->object, nullptr, 0)) {
+    /* A trace set mask makes the query local to the members of the sets. */
+    if ((flags & NODE_AO_ONLY_LOCAL) || trace_set_mask) {
+      if (!scene_intersect_local(kg, &ray, nullptr, sd->object, nullptr, 0, trace_set_mask)) {
         unoccluded++;
       }
     }
@@ -113,11 +115,17 @@ ccl_device_noinline
     float dist = stack_load(stack, node.dist);
     float3 normal = stack_load_float3_default(stack, node.normal_offset, sd->N);
     normal = safe_normalize(normal);
+#  ifdef __TRACE_SETS__
+    const uint trace_set_mask = node.trace_set_mask;
+#  else
+    const uint trace_set_mask = 0;
+#  endif
 
 #  ifdef __KERNEL_OPTIX__
-    ao = optixDirectCall<float>(0, kg, state, sd, normal, dist, node.samples, node.flags);
+    ao = optixDirectCall<float>(
+        0, kg, state, sd, normal, dist, node.samples, node.flags, trace_set_mask);
 #  else
-    ao = svm_ao(kg, state, sd, normal, dist, node.samples, node.flags);
+    ao = svm_ao(kg, state, sd, normal, dist, node.samples, node.flags, trace_set_mask);
 #  endif
   }
 

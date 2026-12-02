@@ -28,6 +28,7 @@ ccl_device bool svm_raycast(KernelGlobals kg,
                             const float3 direction,
                             const float distance,
                             const bool only_local,
+                            const uint trace_set_mask,
                             const float bump_filter_width,
                             ccl_private ShaderData &hit_sd)
 {
@@ -67,9 +68,10 @@ ccl_device bool svm_raycast(KernelGlobals kg,
   ray.dD = differential_zero_compact();
 
   Intersection isect;
-  if (only_local) {
+  /* A trace set mask makes the query local to the members of the sets. */
+  if (only_local || trace_set_mask) {
     LocalIntersection local_isect;
-    scene_intersect_local(kg, &ray, &local_isect, sd->object, nullptr, 1);
+    scene_intersect_local(kg, &ray, &local_isect, sd->object, nullptr, 1, trace_set_mask);
     if (local_isect.num_hits == 0) {
       return false;
     }
@@ -135,6 +137,11 @@ ccl_device_noinline
                     direction,
                     distance,
                     node.only_local,
+#  ifdef __TRACE_SETS__
+                    node.trace_set_mask,
+#  else
+                    0,
+#  endif
                     node.bump_filter_width,
                     hit_sd))
     {

@@ -69,6 +69,28 @@ struct KarmaFakeCaustics {
   bool operator==(const KarmaFakeCaustics &other) const = default;
 };
 
+/* Outlines on every surface (rm40 M2), like Karma's: the cycles:outline:* render settings, with
+ * Karma's karma:global:outline_* settings as fallbacks. */
+struct OutlineSettings {
+  bool enable = false;
+  bool apply = true;     /* Draw the lines in the beauty, else only in the outline AOV. */
+  bool linesAovs = false; /* Also the outline_contour, outline_crease and outline_depth AOVs. */
+  float radius = 1.0f;   /* Scale of the objects' radius (karma:object:outline_radius). */
+  bool primary = true;
+  int primarySamples = 4;
+  int primaryStencils = 1;
+  bool secondary = true;
+  int secondarySamples = 4;
+  bool random = false; /* Karma's Random mode, else Determined. */
+  float intensity = 1.0f;
+  float fitMin = 0.0f;
+  float fitMax = 1.0f;
+  float depthBlend = 0.0f;
+  float depthThreshold = 1.0f; /* Scale of the objects' depth threshold. */
+  CCL_NS::float3 color = CCL_NS::zero_float3();
+  bool operator==(const OutlineSettings &other) const = default;
+};
+
 /* The OS id of the calling thread (Windows' GetCurrentThreadId, Python's
  * threading.get_native_id), for the HD_CYCLES_TIMING_LOCK lines. */
 unsigned long NativeThreadId();
@@ -468,6 +490,29 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     }
     RequestResync(true, false);
   }
+  /* Outlines on every surface (OutlineSettings). Set outside of syncs, read by material syncs
+   * and the default surface. */
+  void SetOutlines(const OutlineSettings &settings)
+  {
+    {
+      const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
+      if (settings == _outlines) {
+        return;
+      }
+      _outlines = settings;
+    }
+    {
+      const SceneLock lock(this);
+      UpdateDefaultSurface();
+    }
+    RequestResync(true, false);
+  }
+  OutlineSettings GetOutlines() const
+  {
+    const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
+    return _outlines;
+  }
+
   /* With the scene locked. */
   FakeCausticsSettings GetFakeCaustics() const
   {
@@ -951,6 +996,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   mutable std::mutex _materialOverrideMutex;
   std::string _materialOverride;
   FakeCausticsSettings _fakeCaustics;
+  OutlineSettings _outlines;
   std::set<PXR_NS::SdfPath> _fakeCausticsPrims;
   std::atomic<int> _overrideLighting = 0;
   // The session's distant light of Override Lighting Headlight, nullptr in the other modes

@@ -21,6 +21,7 @@
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 class HdCyclesSession;
+struct OutlineSettings;
 
 /* A material translation warning (MaterialX, Karma, UsdPreviewSurface, light filters, value
  * conversions): TF_WARN and the Cycles log (which husk prints), once per key (the message by
@@ -73,6 +74,11 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
   static void AddPrimvarAOVs(CCL_NS::ShaderGraph *graph,
                              const std::vector<std::pair<std::string, std::string>> &aovs,
                              bool world = false);
+
+  /* Outlines on every surface (rm40 M2): an Outline node expanded into the graph, its line in
+   * the outline AOVs and, unless only for the AOVs, over the surface as an emission of the line
+   * color. Not for world and light materials. */
+  static void AddOutline(CCL_NS::ShaderGraph *graph, const OutlineSettings &settings);
 
   /* Karma's ray:hitNg, ray:hitP_camera, ... render var sources, which shaders can compute. */
   static bool IsGeometryAOV(const std::string &sourceName);

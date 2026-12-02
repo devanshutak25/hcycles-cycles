@@ -1899,7 +1899,9 @@ static void AddFakeCaustics(ShaderGraph *graph,
   graph->connect(mix->output("Closure"), surface);
 }
 
-void HdCyclesMaterial::AddOutline(ShaderGraph *graph, const OutlineSettings &settings)
+void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
+                                  const OutlineSettings &settings,
+                                  const Scene *scene)
 {
   ShaderInput *const surface = graph->output()->input("Surface");
   if (!settings.enable || !surface->link) {
@@ -1988,7 +1990,7 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph, const OutlineSettings &set
     graph->connect(mix->output("Closure"), surface);
   }
   /* The graph's own Outline nodes were expanded when it was built. */
-  expand_outline(graph);
+  expand_outline(graph, scene);
 }
 
 /* Settings like Blender's Material Properties > Settings, from "config:cycles:<socket>"
@@ -2561,7 +2563,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     if (!worldRotation) {
       AddFakeCaustics(graph.get(), session->GetFakeCaustics(), fakeCaustics);
       if (!session->IsLightMaterial(id.GetString())) {
-        AddOutline(graph.get(), session->GetOutlines());
+        AddOutline(graph.get(), session->GetOutlines(), lock.scene);
       }
     }
 
@@ -3268,7 +3270,7 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
   }
 
   expand_parallax_occlusion(graph.get());
-  expand_outline(graph.get());
+  expand_outline(graph.get(), scene);
 
   /* Return no graph if nothing got successfully linked due unsupported nodes,
    * avoids the surface becoming transparent then. */

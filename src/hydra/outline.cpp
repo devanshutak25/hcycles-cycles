@@ -5,6 +5,12 @@
 #include "hydra/outline.h"
 #include "hydra/graph_util.h"
 
+#include "device/device.h"
+#include "scene/scene.h"
+#include "scene/shader.h"
+
+#include <algorithm>
+
 CCL_NAMESPACE_BEGIN
 
 NODE_DEFINE(OutlineNode)
@@ -58,7 +64,21 @@ float2 stencil_offset(int i, const int samples, const int stencils)
   return make_float2(cosf(angle), sinf(angle)) * (float(ring + 1) / float(stencils));
 }
 
-void expand(ShaderGraph *graph, OutlineNode *outline)
+/* OSL on the GPU (OptiX) traces no rays (rs_trace is a stub), and the ray chains exceed OptiX's
+ * OSL group data limit, which fails the whole render. */
+bool can_raycast(const Scene *scene)
+{
+  if (!scene->shader_manager->use_osl()) {
+    return true;
+  }
+  const DeviceInfo &info = scene->device->info;
+  const auto cpu = [](const DeviceInfo &device) { return device.type == DEVICE_CPU; };
+  return info.multi_devices.empty() ?
+             cpu(info) :
+             std::all_of(info.multi_devices.begin(), info.multi_devices.end(), cpu);
+}
+
+void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
 {
   ShaderOutput *outputs[] = {outline->output("Line"),
                              outline->output("Contour"),
@@ -69,6 +89,17 @@ void expand(ShaderGraph *graph, OutlineNode *outline)
     linked |= !out->links.empty();
   }
   if (!linked) {
+    return;
+  }
+  if (!raycast) {
+    /* No lines: every output is 0. */
+    for (ShaderOutput *out : outputs) {
+      const vector<ShaderInput *> links = out->links;
+      for (ShaderInput *to : links) {
+        graph->disconnect(to);
+        set_input(graph, to, 0.0f);
+      }
+    }
     return;
   }
   const auto in = [&](const char *name, const float value) -> Value {
@@ -262,8 +293,9 @@ void expand(ShaderGraph *graph, OutlineNode *outline)
 
 }  // namespace
 
-void expand_outline(ShaderGraph *graph)
+void expand_outline(ShaderGraph *graph, const Scene *scene)
 {
+  const bool raycast = can_raycast(scene);
   vector<OutlineNode *> nodes;
   for (ShaderNode *node : graph->nodes) {
     if (node->type == OutlineNode::get_node_type()) {
@@ -271,7 +303,7 @@ void expand_outline(ShaderGraph *graph)
     }
   }
   for (OutlineNode *node : nodes) {
-    expand(graph, node);
+    expand(graph, node, raycast);
   }
 }
 

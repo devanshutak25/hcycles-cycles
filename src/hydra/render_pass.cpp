@@ -489,6 +489,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
        * may move objects or change their visibility. Culling only changes when the camera, the
        * objects or the settings did, which all reset. */
       _renderParam->CullObjects(scene);
+      /* Override Lighting Headlight: along this camera, which moved or changed (reset). */
+      _renderParam->UpdateHeadlight(scene);
 
       // Reset convergence state of all render buffers
       _renderParam->ResetConverged();

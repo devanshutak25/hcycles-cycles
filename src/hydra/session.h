@@ -36,6 +36,34 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 class HdCyclesLight;
 class HdCyclesSession;
 
+/* Karma's fake caustics properties (rm41): refractive surfaces cast tinted see-through shadows
+ * instead of real caustics. Unset values come from the next level: the object's primvars, then
+ * the material's Karma Material Properties, then the render settings, then Karma's defaults. */
+struct KarmaFakeCaustics {
+  std::optional<bool> caustics;          /* causticsenable: real caustics, as Cycles renders. */
+  std::optional<bool> bsdf;              /* fakecausticsbsdfenable: the BSDF tints the shadow. */
+  std::optional<CCL_NS::float3> color;   /* fakecausticscolor: darkens. */
+  std::optional<CCL_NS::float3> opacity; /* fakecausticsopacity: lightens. */
+  std::optional<float> fresnelDarken;    /* fakecausticsfresneldarken */
+
+  /* Karma's Render Settings LOP always authors causticsenable (its default 0): leave it out to
+   * know whether the fake caustics values were authored. */
+  bool Authored(const bool withCaustics = true) const
+  {
+    return (withCaustics && caustics) || bsdf || color || opacity || fresnelDarken;
+  }
+  /* These values, unset ones from `fallback`. */
+  KarmaFakeCaustics Over(const KarmaFakeCaustics &fallback) const
+  {
+    return {caustics ? caustics : fallback.caustics,
+            bsdf ? bsdf : fallback.bsdf,
+            color ? color : fallback.color,
+            opacity ? opacity : fallback.opacity,
+            fresnelDarken ? fresnelDarken : fallback.fresnelDarken};
+  }
+  bool operator==(const KarmaFakeCaustics &other) const = default;
+};
+
 /* The OS id of the calling thread (Windows' GetCurrentThreadId, Python's
  * threading.get_native_id), for the HD_CYCLES_TIMING_LOCK lines. */
 unsigned long NativeThreadId();
@@ -410,6 +438,33 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   {
     const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
     return _materialOverride;
+  }
+
+  /* Fake caustics render settings (rm41): the cycles:fake_caustics mode and Karma's fake
+   * caustics properties of the render settings (karma:object:causticsenable, ...). Set outside
+   * of syncs, read by material syncs. */
+  struct FakeCausticsSettings {
+    /* 0 Off, 1 Karma properties only (where one is authored, so scenes without them keep their
+     * look), 2 On (every refractive surface, Karma's default). */
+    int mode = 1;
+    KarmaFakeCaustics global;
+    bool operator==(const FakeCausticsSettings &other) const = default;
+  };
+  void SetFakeCaustics(const FakeCausticsSettings &settings)
+  {
+    {
+      const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
+      if (settings == _fakeCaustics) {
+        return;
+      }
+      _fakeCaustics = settings;
+    }
+    RequestResync(true, false);
+  }
+  FakeCausticsSettings GetFakeCaustics() const
+  {
+    const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
+    return _fakeCaustics;
   }
 
   /* Karma's Override Lighting (cycles:override_lighting): 0 Off, 1 Emissive Objects (no light
@@ -874,6 +929,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<bool> _bakeShadowCatcher = false;
   mutable std::mutex _materialOverrideMutex;
   std::string _materialOverride;
+  FakeCausticsSettings _fakeCaustics;
   std::atomic<int> _overrideLighting = 0;
   // The session's distant light of Override Lighting Headlight, nullptr in the other modes
   CCL_NS::Object *_headlight = nullptr;

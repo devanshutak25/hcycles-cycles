@@ -182,6 +182,59 @@ VtValue GetProductValue(const HdAovSettingsMap &product, const TfToken &key)
 /* The cycles:override_lighting tokens, by HdCyclesSession::OverrideLighting mode, Karma's order. */
 const char *const OverrideLightingModes[] = {"off", "emissive", "headlight", "dome"};
 
+/* The cycles:fake_caustics tokens, by HdCyclesSession::FakeCausticsSettings mode. */
+const char *const FakeCausticsModes[] = {"off", "karma", "on"};
+
+/* Karma's fake caustics properties of the render settings (KarmaRenderSettingsAPI). */
+bool IsKarmaFakeCausticsSetting(const TfToken &key)
+{
+  return key.GetString() == "karma:object:causticsenable" ||
+         TfStringStartsWith(key.GetString(), "karma:object:fakecaustics");
+}
+
+/* The fake caustics mode and Karma's fake caustics properties of the render settings, each unset
+ * unless authored with a usable value. */
+HdCyclesSession::FakeCausticsSettings GetFakeCausticsSettings(const HdRenderSettingsMap &settings)
+{
+  const auto find = [&](const char *name) {
+    const auto it = settings.find(TfToken(name));
+    return it == settings.end() ? VtValue() : it->second;
+  };
+  HdCyclesSession::FakeCausticsSettings result;
+  const auto mode = std::find(std::begin(FakeCausticsModes),
+                              std::end(FakeCausticsModes),
+                              GetStringSetting(find("cycles:fake_caustics"), "karma"));
+  result.mode = mode != std::end(FakeCausticsModes) ? int(mode - std::begin(FakeCausticsModes)) :
+                                                      1;
+  KarmaFakeCaustics &global = result.global;
+  for (const auto &[name, flag] : {std::pair("karma:object:causticsenable", &global.caustics),
+                                   std::pair("karma:object:fakecausticsbsdfenable", &global.bsdf)})
+  {
+    const VtValue value = VtValue::Cast<int>(find(name));
+    if (!value.IsEmpty()) {
+      *flag = value.UncheckedGet<int>() != 0;
+    }
+  }
+  for (const auto &[name, color] :
+       {std::pair("karma:object:fakecausticscolor", &global.color),
+        std::pair("karma:object:fakecausticsopacity", &global.opacity)})
+  {
+    const VtValue value = find(name);
+    if (value.CanCast<GfVec3f>()) {
+      const GfVec3f v = VtValue::Cast<GfVec3f>(value).UncheckedGet<GfVec3f>();
+      *color = make_float3(v[0], v[1], v[2]);
+    }
+    else if (value.CanCast<float>()) {
+      *color = make_float3(VtValue::Cast<float>(value).UncheckedGet<float>());
+    }
+  }
+  const VtValue darken = VtValue::Cast<float>(find("karma:object:fakecausticsfresneldarken"));
+  if (!darken.IsEmpty()) {
+    global.fresnelDarken = darken.UncheckedGet<float>();
+  }
+  return result;
+}
+
 /* An image of a true displacement shader read again (Reload Textures, a changed COP): sync its
  * material again, whose displacement hash includes the image files
  * (ShaderGraph::compute_displacement_hash), so a changed image displaces the meshes again from
@@ -1748,6 +1801,10 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       _renderParam->SetDenoiseAovs(DenoiseFilterAovs(GetStringSetting(value, "")));
     }
     WarnUnsupportedKarmaSetting(key, value);
+    if (IsKarmaFakeCausticsSetting(key)) {
+      _renderParam->SetFakeCaustics(GetFakeCausticsSettings(_settingsMap));
+      SendResync();
+    }
     ApplyKarmaFallbacks(key);
     return;
   }
@@ -1909,6 +1966,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   else if (key == HdCyclesRenderSettingsTokens->materialOverride) {
     _renderParam->SetMaterialOverride(GetStringSetting(value, ""));
+  }
+  else if (key == HdCyclesRenderSettingsTokens->fakeCaustics) {
+    _renderParam->SetFakeCaustics(GetFakeCausticsSettings(_settingsMap));
   }
   else if (key == HdCyclesRenderSettingsTokens->overrideLighting) {
     const auto it = std::find(std::begin(OverrideLightingModes),

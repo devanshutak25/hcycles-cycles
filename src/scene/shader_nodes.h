@@ -955,6 +955,8 @@ class AmbientOcclusionNode : public ShaderNode {
 
   NODE_SOCKET_API(bool, only_local)
   NODE_SOCKET_API(bool, inside)
+  /* Trace sets (Object::trace_set_membership) to occlude with, 0 for all objects. */
+  NODE_SOCKET_API(uint, trace_set_mask)
 };
 
 class VolumeNode : public ShaderNode {
@@ -1962,6 +1964,8 @@ class BevelNode : public ShaderNode {
   NODE_SOCKET_API(float, radius)
   NODE_SOCKET_API(float3, normal)
   NODE_SOCKET_API(int, samples)
+  /* Trace sets (Object::trace_set_membership) to round with, 0 for the object itself. */
+  NODE_SOCKET_API(uint, trace_set_mask)
 };
 
 class DisplacementNode : public ShaderNode {
@@ -2040,6 +2044,8 @@ class RaycastNode : public ShaderNode {
   NODE_SOCKET_API(float, length)
 
   NODE_SOCKET_API(bool, only_local)
+  /* Trace sets (Object::trace_set_membership) to hit, 0 for all objects. */
+  NODE_SOCKET_API(uint, trace_set_mask)
 
   /* Nodes with different attribute outputs are not the same, which the inputs do not tell. */
   bool equals(const ShaderNode &other) override

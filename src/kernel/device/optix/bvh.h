@@ -122,9 +122,13 @@ extern "C" __global__ void __anyhit__kernel_optix_local_hit()
   const uint local_object_or_mask = optixGetPayload_4();
   const bool use_trace_sets = (local_object_or_mask & 0x80000000u) != 0;
   if (use_trace_sets) {
-    /* Only intersect with members of the trace sets. */
+    /* Only intersect with members of the trace sets, and the local object, which p4 cannot hold
+     * as well, so scene_intersect_local stores it in the hit record. */
     if (!(kernel_data_fetch(object_trace_sets, object).x & local_object_or_mask & 0x7fffffffu)) {
-      return optixIgnoreIntersection();
+      const LocalIntersection *const local_isect_self = get_payload_ptr_2<LocalIntersection>();
+      if (local_isect_self == nullptr || object != local_isect_self->local_object) {
+        return optixIgnoreIntersection();
+      }
     }
   }
   else if (object != local_object_or_mask) {
@@ -517,6 +521,9 @@ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
 {
   if (local_isect) {
     local_isect->num_hits = 0; /* Initialize hit count to zero. */
+    /* Trace sets: the any-hit also accepts this object. Without local_isect (no hit records),
+     * a trace set query hits the members only, so callers pass OBJECT_NONE there. */
+    local_isect->local_object = local_object;
   }
   if (trace_set_mask && !kernel_data.bvh.have_trace_sets) {
     /* No object is in a trace set (object_trace_sets is empty). */

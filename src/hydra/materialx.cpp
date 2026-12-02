@@ -4090,31 +4090,15 @@ class Translator {
     p.thinWall = thinWall;
     p.normal = input("normal");
     p.tangent = input("tangent");
+    const Val bsdf = CreatePrincipled(p);
     const Val extraRoughness = input("transmission_extra_roughness");
-    if (IsZero(transmission) || IsZero(extraRoughness)) {
-      return CreatePrincipled(p);
+    if (!IsZero(transmission) && !IsZero(extraRoughness)) {
+      /* Only the refraction is rougher: the Principled Transmission Roughness (the default, < 0,
+       * takes the Roughness). */
+      Link(underCoat(saturate(Math("add", input("specular_roughness"), extraRoughness))),
+           In(bsdf.out->parent, "Transmission Roughness"));
     }
-    /* The Principled glass has one roughness for its reflection and refraction: split it off
-     * into a second Principled with the transmission roughness, also on its reflection (exact
-     * after a kernel split). The mix is exact for the lobe weights, linear in metallic and
-     * transmission (svm/closure.h): the glass weight is f = t (1 - m), the rest keeps the metal
-     * weight m with metallic m / (1 - f), 0 / 0 = 0 at f = 1. Coat, sheen and emission are in
-     * both, weighted 1 - f and f. The metal is then no longer tinted by transmission_color. */
-    const Val f = Math("multiply",
-                       saturate(transmission),
-                       Math("subtract", Const(1.0f), saturate(metalness)));
-    Principled glass = p;
-    glass.baseColor = transmissionTint;
-    glass.metallic = Const(0.0f);
-    glass.transmissionWeight = Const(1.0f);
-    glass.subsurfaceWeight = Const(0.0f);
-    glass.roughness = underCoat(saturate(
-        Math("add", input("specular_roughness"), extraRoughness)));
-    Principled rest = p;
-    rest.baseColor = opaqueColor;
-    rest.metallic = Math("divide", saturate(metalness), Math("subtract", Const(1.0f), f));
-    rest.transmissionWeight = Const(0.0f);
-    return Mix(Kind::Closure, f, CreatePrincipled(rest), CreatePrincipled(glass));
+    return bsdf;
   }
 
   template<typename InputFn> Val OpenPbrSurface(const InputFn &input)

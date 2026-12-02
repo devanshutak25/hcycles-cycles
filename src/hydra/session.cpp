@@ -1351,6 +1351,32 @@ void HdCyclesSession::SetKarmaDielectricPriority(const SdfPath &id, const bool u
   }
 }
 
+void HdCyclesSession::WarnIfTraceSetsIgnored() const
+{
+  /* The kernel's __TRACE_SETS__: CPU and OptiX. OSL's AO and Bevel pass no trace set. */
+  const DeviceInfo &info = session->device->info;
+  const auto supported = [](const DeviceInfo &device) {
+    return device.type == DEVICE_CPU || device.type == DEVICE_OPTIX;
+  };
+  const bool deviceSupported = info.multi_devices.empty() ?
+                                   supported(info) :
+                                   std::all_of(info.multi_devices.begin(),
+                                               info.multi_devices.end(),
+                                               supported);
+  if (!deviceSupported) {
+    MaterialWarning("Karma trace sets are ignored on " + info.description +
+                        ": only the CPU and OptiX support them (AO, Rounded Edge and Distance "
+                        "see every object, SSS only its own object)",
+                    "karma trace sets device");
+  }
+  else if (session->params.shadingsystem == SHADINGSYSTEM_OSL) {
+    MaterialWarning(
+        "Karma trace sets of AO and Rounded Edge are ignored with OSL shading (SSS trace sets "
+        "work)",
+        "karma trace sets osl");
+  }
+}
+
 void HdCyclesSession::SetDielectricDefaultAuthored(const bool authored)
 {
   /* From SetRenderSetting, which Houdini can call during a sync: the Karma prims change under the

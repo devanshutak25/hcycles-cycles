@@ -618,6 +618,9 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   }
   values.emplace_back(Object::get_node_type()->find_input(ustring("trace_set_membership")),
                       VtValue(traceSets));
+  if (traceSets) {
+    _session->WarnIfTraceSetsIgnored();
+  }
   values.emplace_back(Object::get_node_type()->find_input(ustring("sss_trace_set")),
                       VtValue(sssTraceSet));
   /* Karma's fake caustics of the object (rm41 M3): shaders read its values as attributes of the

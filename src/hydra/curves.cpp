@@ -617,7 +617,7 @@ bool HdCyclesCurves::UseThickCurves(const HdPrimvarsSchema &primvars) const
   }
   /* Karma's Render Curves As, else the scene's shape (also from Karma's, GetSceneParams). */
   static const TfToken karmaCurveStyle("karma:object:curve_style");
-  const int karma = KarmaCurveShape(ReadPrimvar(primvars, karmaCurveStyle));
+  const int karma = KarmaCurveShape(ReadPrimvar(primvars, karmaCurveStyle), GetId());
   if (karma >= 0) {
     return karma == CURVE_THICK;
   }

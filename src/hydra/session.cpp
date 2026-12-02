@@ -344,6 +344,9 @@ SceneLock::SceneLock(const HdRenderParam *renderParam, const bool tryLock)
   const double start = timeLock ? time_dt() : 0.0;
   if (tryLock) {
     if (!sceneLock.try_lock()) {
+      if (timeLock) {
+        ++session->deferredSyncs;
+      }
       return;
     }
   }
@@ -1931,10 +1934,16 @@ bool HdCyclesSession::CanDeferSync(const double deferredSince) const
 {
   /* HD_CYCLES_DEFER_SYNC=0: viewport syncs wait for the scene lock, like batch renders. */
   static const bool deferSync = TfGetenvBool("HD_CYCLES_DEFER_SYNC", true);
+  /* HD_CYCLES_TIMING_LOCK: count the syncs of deferred prims, which SendResync() asked for. */
+  static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
+  if (timeLock && deferredSince != 0.0) {
+    ++deferredRetries;
+  }
   /* 2 s: longer than a heavy scene update (a light tree of 1M emitters takes 0.6 s), which a
    * shorter cap would wait out on the UI thread. No starvation: the session thread only locks
-   * for updates that syncs started, and deferred prims start none. */
-  return deferSync && !session->params.background && _resyncEnabled &&
+   * for updates that syncs started, and deferred prims start none. Without the resync scene
+   * index a deferred prim would not sync again before its next edit: wait instead. */
+  return deferSync && !session->params.background && _resyncEnabled && resyncSceneIndexFound &&
          (deferredSince == 0.0 || time_dt() - deferredSince < 2.0);
 }
 

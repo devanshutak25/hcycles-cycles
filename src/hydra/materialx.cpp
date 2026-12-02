@@ -2118,7 +2118,11 @@ class Translator {
       if (karma) {
         SetInt(ao, "samples", int(input("samples").c.x));
         LinkGeom(input("nN"), In(ao, "Normal"));
-        if (input("traceset").str != "*") {
+        /* Karma's trace set; until the kernel traces sets, all objects occlude. */
+        const std::string traceSet = input("traceset").str;
+        static_cast<AmbientOcclusionNode *>(ao)->set_trace_set_mask(
+            KarmaTraceSetBits(VtValue(traceSet)));
+        if (traceSet != "*") {
           Warn("kma_ao trace set is not supported: all objects occlude");
         }
       }
@@ -2138,7 +2142,15 @@ class Translator {
       if (int(input("mode").c.x) != 0) {
         Warn("kma_roundededge concave or convex mode is not supported: both edges are rounded");
       }
-      if (input("scope").str != "scope:self") {
+      /* Karma's object scope, "scope:self" for the object itself, else a trace set; until the
+       * kernel traces sets, only the object itself is rounded.
+       * shortcut: the "scope:<set>" format is a guess (Karma hides the parameter); check a Karma
+       * scene that sets it. */
+      const std::string scope = TfStringStartsWith(input("scope").str, "scope:") ?
+                                    input("scope").str.substr(6) :
+                                    input("scope").str;
+      if (scope != "self") {
+        static_cast<BevelNode *>(bevel)->set_trace_set_mask(KarmaTraceSetBits(VtValue(scope)));
         Warn("kma_roundededge scope is not supported: only the object itself is rounded");
       }
       const Val rounded = Of(Out(bevel, "Normal"), Kind::Vec3);
@@ -2332,6 +2344,9 @@ class Translator {
         Warn("kma_distance object space and trace set are not supported");
       }
       ShaderNode *raycast = Create("raycast");
+      /* Karma's trace set; until the kernel traces sets, all objects are hit. */
+      static_cast<RaycastNode *>(raycast)->set_trace_set_mask(
+          KarmaTraceSetBits(VtValue(input("traceset").str)));
       LinkGeom(normal, In(raycast, "Direction"));
       const Val maxDistance = input("maxdistance");
       Link(maxDistance, In(raycast, "Length"));

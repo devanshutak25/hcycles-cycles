@@ -40,6 +40,8 @@ class HdCyclesPoints final : public HdCyclesGeometry<PXR_NS::HdPoints, CCL_NS::P
   CCL_NS::Shader *GetDefaultShader(CCL_NS::Scene *scene) const override;
 
   bool _gaussianSplats = false;
+  /* Karma's Width Scale of the radii. */
+  float _widthScale = 1.0f;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

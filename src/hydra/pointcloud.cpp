@@ -149,6 +149,16 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     return;
   }
 
+  /* Karma's Width Scale is a constant primvar, whose edits only dirty the primvars. */
+  if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
+    const float widthScale = KarmaWidthScale(
+        HdPrimvarsSchema::GetFromParent(GetPrim(sceneDelegate, GetId()).dataSource));
+    if (widthScale != _widthScale) {
+      _widthScale = widthScale;
+      dirtyBits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths;
+    }
+  }
+
   if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)) {
     const size_t numPoints = _geom->num_points();
 
@@ -302,12 +312,14 @@ void HdCyclesPoints::PopulateWidths(HdSceneDelegate *sceneDelegate)
   const VtValue value = ReadPrimvar(primvars, HdTokens->widths);
   const HdInterpolation interpolation = ReadPrimvarInterpolation(primvars, HdTokens->widths);
 
+  /* Times Karma's Width Scale. */
+  const float halfScale = 0.5f * _widthScale;
   if (!value.IsHolding<VtFloatArray>()) {
     /* Without widths, width 1 like Karma and Storm. */
     if (!value.IsEmpty()) {
       TF_WARN("Invalid widths data for %s", GetId().GetText());
     }
-    std::fill_n(_geom->get_radius_for_write(), _geom->num_points(), 0.5f);
+    std::fill_n(_geom->get_radius_for_write(), _geom->num_points(), halfScale);
     return;
   }
 
@@ -315,7 +327,7 @@ void HdCyclesPoints::PopulateWidths(HdSceneDelegate *sceneDelegate)
   float *radius = _geom->get_radius_for_write();
 
   if (interpolation == HdInterpolationConstant && !widths.empty()) {
-    const float constantRadius = widths[0] * 0.5f;
+    const float constantRadius = widths[0] * halfScale;
 
     for (size_t i = 0; i < _geom->num_points(); ++i) {
       radius[i] = constantRadius;
@@ -324,12 +336,12 @@ void HdCyclesPoints::PopulateWidths(HdSceneDelegate *sceneDelegate)
   else if (widths.size() == _geom->num_points()) {
     /* Vertex, or varying which is the same for points. */
     for (size_t i = 0; i < _geom->num_points(); ++i) {
-      radius[i] = widths[i] * 0.5f;
+      radius[i] = widths[i] * halfScale;
     }
   }
   else {
     TF_WARN("Invalid widths data for %s", GetId().GetText());
-    std::fill_n(radius, _geom->num_points(), 0.5f);
+    std::fill_n(radius, _geom->num_points(), halfScale);
   }
 }
 

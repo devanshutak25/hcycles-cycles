@@ -63,6 +63,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (visibleInPrimaryRay)
     ((karmaRenderLightGeo, "inputs:karma:light:renderlightgeo"))
     ((karmaSpread, "inputs:karma:light:spread"))
+    ((karmaSingleSided, "inputs:karma:light:singlesided"))
+    ((karmaGeoCastsShadow, "inputs:karma:light:lightgeocastsshadow"))
     (falloff)
     ((visibleCamera, "inputs:cycles:light:visible_camera"))
     ((useMis, "inputs:cycles:light:use_mis"))
@@ -803,6 +805,22 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                           ": diffuse and specular multipliers other than 0 or 1 are not "
                           "supported on a dome light: they are 1",
                       id.GetString() + "\nmultiplier");
+    }
+    /* Karma light settings without a Cycles counterpart, when not at Karma's default. */
+    if (!dome && GetTypedValue<bool>(lightDs, _tokens->karmaGeoCastsShadow, false)) {
+      MaterialWarning("Light " + id.GetString() +
+                          ": Karma Light Geometry Casts Shadow is not supported: Cycles lights "
+                          "cast no shadows",
+                      id.GetString() + "\nlightgeocastsshadow");
+    }
+    if ((_lightType == HdPrimTypeTokens->rectLight ||
+         _lightType == HdPrimTypeTokens->diskLight) &&
+        !GetTypedValue<bool>(lightDs, _tokens->karmaSingleSided, true))
+    {
+      MaterialWarning("Light " + id.GetString() +
+                          ": Karma Single Sided off is not supported: Cycles area lights emit "
+                          "from their front only",
+                      id.GetString() + "\nsinglesided");
     }
     if (dome || (diffuse == 0.0f && specular == 0.0f)) {
       if (diffuse == 0.0f) {

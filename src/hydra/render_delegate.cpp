@@ -24,6 +24,7 @@
 #include "hydra/render_pass.h"
 #include "hydra/render_settings.h"
 #include "hydra/session.h"
+#include "hydra/util.h"
 #include "hydra/volume.h"
 #include "integrator/denoiser.h"
 #include "scene/background.h"
@@ -399,9 +400,16 @@ SceneParams GetSceneParams(const HdRenderSettingsMap &settings, const SessionPar
     params.bvh_type = bvhType == "static" ? BVH_TYPE_STATIC : BVH_TYPE_DYNAMIC;
   }
 
-  // Curve shape is fixed when the scene is created, like the shading system
+  // Curve shape is fixed when the scene is created, like the shading system. Without a Cycles
+  // one, Karma's Render Curves As (also its fallback, so the session is not created twice).
   auto it = settings.find(HdCyclesRenderSettingsTokens->curveShape);
   if (it != settings.end() && GetStringSetting(it->second, "ribbon") == "thick") {
+    params.hair_shape = CURVE_THICK;
+  }
+  else if (it == settings.end() &&
+           (it = settings.find(TfToken("karma:object:curve_style"))) != settings.end() &&
+           KarmaCurveShape(it->second) == CURVE_THICK)
+  {
     params.hair_shape = CURVE_THICK;
   }
 
@@ -744,6 +752,14 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
        {TfToken("karma:global:light_sampling_mode")},
        [](const Settings &, const VtValue &first) {
          return first.IsEmpty() ? VtValue() : VtValue(GetStringSetting(first, "") != "Uniform");
+       }},
+      /* Karma's Render Curves As, round by default: the scene's curve shape (GetSceneParams). */
+      {HdCyclesRenderSettingsTokens->curveShape,
+       {TfToken("karma:object:curve_style")},
+       [](const Settings &, const VtValue &first) {
+         const int shape = KarmaCurveShape(first);
+         return shape < 0 ? VtValue() :
+                            VtValue(TfToken(shape == CURVE_THICK ? "thick" : "ribbon"));
        }},
       {TfToken("cycles:integrator:seed"),
        {TfToken("karma:global:randomseed")},
@@ -1662,6 +1678,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       _renderParam->holdoutShadowAlpha = HasHoldoutShadowFilter(GetStringSetting(value, ""));
       _renderParam->SetDenoiseAovs(DenoiseFilterAovs(GetStringSetting(value, "")));
     }
+    WarnUnsupportedKarmaSetting(key, value);
     ApplyKarmaFallbacks(key);
     return;
   }

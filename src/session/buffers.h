@@ -46,11 +46,13 @@ class BufferPass : public Node {
 
   PassInfo get_info() const;
 
+  /* Compare the strings: an empty name or light group can be `ustring()` or `ustring("")`
+   * (auto passes, passes read back from disk), which compare unequal as `ustring`. */
   bool operator==(const BufferPass &other) const
   {
-    return type == other.type && mode == other.mode && name == other.name &&
-           include_albedo == other.include_albedo && lightgroup == other.lightgroup &&
-           offset == other.offset;
+    return type == other.type && mode == other.mode && name.string() == other.name.string() &&
+           include_albedo == other.include_albedo &&
+           lightgroup.string() == other.lightgroup.string() && offset == other.offset;
   }
   bool operator!=(const BufferPass &other) const
   {

@@ -11,6 +11,7 @@
 #  include "hydra/houdini_image.h"
 #endif
 #include "hydra/dome_texture.h"
+#include "hydra/graph_util.h"
 #include "hydra/node_util.h"
 #include "hydra/outline.h"
 #include "hydra/parallax_occlusion.h"
@@ -1329,17 +1330,6 @@ static ShaderOutput *FindOutput(ShaderNode *node, const std::string &name)
 
 }  // namespace
 
-/* Karma's fake caustics properties of a material: refractive surfaces cast tinted see-through
- * shadows instead of real caustics. The defaults are Karma's. */
-struct KarmaFakeCaustics {
-  bool authored = false;         /* Any of the properties below. */
-  bool caustics = false;         /* causticsenable: real caustics, as Cycles renders them. */
-  bool bsdf = true;              /* fakecausticsbsdfenable: the BSDF tints the shadow. */
-  float3 color = one_float3();   /* fakecausticscolor: darkens. */
-  float3 opacity = one_float3(); /* fakecausticsopacity: lightens. */
-  float fresnelDarken = 0.0f;    /* fakecausticsfresneldarken */
-};
-
 /* Karma Material Properties (kma_material_properties): Houdini's Material Library LOP authors them
  * as "karma:<property>" inputs on the shaders of the terminals. Returns the Cycles material
  * settings of those that have one, used when the setting is not authored, and the fake caustics
@@ -1413,8 +1403,9 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
           fakeCaustics.fresnelDarken = VtValue::Cast<float>(value).UncheckedGet<float>();
         }
         else {
-          float3 &color = property == "fakecausticscolor" ? fakeCaustics.color :
-                                                            fakeCaustics.opacity;
+          std::optional<float3> &color = property == "fakecausticscolor" ?
+                                             fakeCaustics.color :
+                                             fakeCaustics.opacity;
           if (value.CanCast<GfVec3f>()) {
             const GfVec3f v = VtValue::Cast<GfVec3f>(value).UncheckedGet<GfVec3f>();
             color = make_float3(v[0], v[1], v[2]);
@@ -1427,7 +1418,6 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
             continue;
           }
         }
-        fakeCaustics.authored = true;
         continue;
       }
       if (property == "treat_as_lightsource") {
@@ -1484,13 +1474,22 @@ static constexpr float kFakeCausticsTintExponent = 1.0f;
 
 namespace {
 
+/* The fake caustics values of a material as node inputs: constants, or links to the attributes
+ * of per-object values. */
+struct FakeCausticsInputs {
+  Value bsdf = 1.0f; /* 1 tints with the BSDF, 0 not. */
+  Value color = one_float3();
+  Value opacity = one_float3();
+  Value fresnelDarken = 0.0f;
+};
+
 /* The transmittance of a surface closure for shadow rays as fake caustics, per hit, as nodes. The
  * form is uncalibrated (rm41 M0 probes P2-P6, P10), Karma does not document it: the BSDF's own
  * transmission color at each interface times its transmission weight and 1 - darken * Fresnel;
  * white without fakecausticsbsdfenable, the weight still counting. */
 class FakeCausticsTint {
  public:
-  FakeCausticsTint(ShaderGraph *graph, const KarmaFakeCaustics &fc) : graph(graph), fc(fc) {}
+  FakeCausticsTint(ShaderGraph *graph, const FakeCausticsInputs &fc) : graph(graph), fc(fc) {}
 
   /* A refractive lobe was found: only those graphs are rewritten. */
   bool refractive = false;
@@ -1567,6 +1566,12 @@ class FakeCausticsTint {
     return node->output("Color");
   }
 
+  /* The link of a value, else a node holding it. */
+  ShaderOutput *Output(const Value &value)
+  {
+    return value.link ? value.link : Constant(value.value);
+  }
+
   ShaderOutput *Math(const NodeVectorMathType type, ShaderOutput *a, ShaderOutput *b)
   {
     VectorMathNode *node = graph->create_node<VectorMathNode>();
@@ -1628,12 +1633,17 @@ class FakeCausticsTint {
   {
     refractive = true;
     const float power = exponent * kFakeCausticsTintExponent;
-    ShaderOutput *result = !fc.bsdf      ? Constant(one_float3()) :
-                           power == 1.0f ? tint :
+    ShaderOutput *result = power == 1.0f ? tint :
                                            Math(NODE_VECTOR_MATH_POWER,
                                                 tint,
                                                 Constant(make_float3(power)));
-    if (fc.fresnelDarken > 0.0f) {
+    if (fc.bsdf.link) {
+      result = Mix(fc.bsdf.link, Constant(one_float3()), result);
+    }
+    else if (fc.bsdf.value.x == 0.0f) {
+      result = Constant(one_float3());
+    }
+    if (fc.fresnelDarken.link || fc.fresnelDarken.value.x > 0.0f) {
       FresnelNode *fresnel = graph->create_node<FresnelNode>();
       graph->connect(Input(node, ior), fresnel->input("IOR"));
       if (ShaderOutput *link = node->input(normal)->link) {
@@ -1644,31 +1654,45 @@ class FakeCausticsTint {
                     Math(NODE_VECTOR_MATH_SUBTRACT,
                          Constant(one_float3()),
                          Math(NODE_VECTOR_MATH_MULTIPLY,
-                              Constant(make_float3(fc.fresnelDarken)),
+                              Output(fc.fresnelDarken),
                               fresnel->output("Fac"))));
     }
     return result;
   }
 
   ShaderGraph *graph;
-  const KarmaFakeCaustics &fc;
+  const FakeCausticsInputs &fc;
 };
 
 }  // namespace
 
 /* Karma's fake caustics (rm41): shadow rays see a refractive surface as a Transparent BSDF tinted
- * 1 - opacity * (1 - color * T), with T its transmittance (FakeCausticsTint). Only for materials
- * with authored fake caustics properties, and not with real caustics (causticsenable 1). Opaque
- * and plain transparent surfaces keep their graph. The Transparent BSDF gives the shader
- * transparent shadows, unless the material sets use_transparent_shadow off. */
-static void AddFakeCaustics(ShaderGraph *graph, const KarmaFakeCaustics &fc)
+ * 1 - opacity * (1 - color * T), with T its transmittance (FakeCausticsTint). The material's
+ * values (`material`) win over the render settings' (`settings`). With the cycles:fake_caustics
+ * mode Karma Properties Only (rm41 Q1, the default), only materials with a fake caustics property
+ * authored on them or in the render settings, so scenes without any keep their look; with On,
+ * every material, as in Karma. Not with real caustics (causticsenable 1). Opaque and plain
+ * transparent surfaces keep their graph. The Transparent BSDF gives the shader transparent
+ * shadows, unless the material sets use_transparent_shadow off. */
+static void AddFakeCaustics(ShaderGraph *graph,
+                            const HdCyclesSession::FakeCausticsSettings &settings,
+                            const KarmaFakeCaustics &material)
 {
   ShaderInput *const surface = graph->output()->input("Surface");
-  if (!fc.authored || fc.caustics || !surface->link) {
+  const KarmaFakeCaustics fc = material.Over(settings.global);
+  const bool active = settings.mode == 2 ||
+                      (settings.mode == 1 &&
+                       (material.Authored() || settings.global.Authored(false)));
+  if (!active || fc.caustics.value_or(false) || !surface->link) {
     return;
   }
+  FakeCausticsInputs inputs;
+  inputs.bsdf = fc.bsdf.value_or(true) ? 1.0f : 0.0f;
+  inputs.color = fc.color.value_or(one_float3());
+  inputs.opacity = fc.opacity.value_or(one_float3());
+  inputs.fresnelDarken = fc.fresnelDarken.value_or(0.0f);
   /* Nodes made for an opaque surface are unused, ShaderGraph::clean() removes them. */
-  FakeCausticsTint tint(graph, fc);
+  FakeCausticsTint tint(graph, inputs);
   ShaderOutput *const transmittance = tint.Closure(surface->link);
   if (!tint.refractive || !transmittance) {
     return;
@@ -1678,11 +1702,11 @@ static void AddFakeCaustics(ShaderGraph *graph, const KarmaFakeCaustics &fc)
       NODE_VECTOR_MATH_SUBTRACT,
       one,
       tint.Math(NODE_VECTOR_MATH_MULTIPLY,
-                tint.Constant(fc.opacity),
+                tint.Output(inputs.opacity),
                 tint.Math(NODE_VECTOR_MATH_SUBTRACT,
                           one,
                           tint.Math(NODE_VECTOR_MATH_MULTIPLY,
-                                    tint.Constant(fc.color),
+                                    tint.Output(inputs.color),
                                     transmittance))));
   /* Opacity or color above 1 must not make the shadow negative or brighter than no occluder. */
   TransparentBsdfNode *transparent = graph->create_node<TransparentBsdfNode>();
@@ -2271,7 +2295,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     const std::map<std::string, VtValue> karma = GetKarmaMaterialSettings(
         id, network, fakeCaustics);
     if (!worldRotation) {
-      AddFakeCaustics(graph.get(), fakeCaustics);
+      AddFakeCaustics(graph.get(), session->GetFakeCaustics(), fakeCaustics);
     }
 
     const bool existed = _shader != nullptr;

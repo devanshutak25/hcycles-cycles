@@ -12,6 +12,7 @@
 #endif
 #include "hydra/dome_texture.h"
 #include "hydra/node_util.h"
+#include "hydra/outline.h"
 #include "hydra/parallax_occlusion.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
@@ -2612,6 +2613,7 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
   unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
   /* Register the delegate's node types for NodeType::find. */
   ParallaxOcclusionNode::get_node_type();
+  OutlineNode::get_node_type();
   DomeTextureNode::get_node_type();
   MxNoiseNode::get_node_type();
   MxFlakeNode::get_node_type();
@@ -2975,6 +2977,7 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
   }
 
   expand_parallax_occlusion(graph.get());
+  expand_outline(graph.get());
 
   /* Return no graph if nothing got successfully linked due unsupported nodes,
    * avoids the surface becoming transparent then. */

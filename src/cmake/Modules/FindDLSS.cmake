@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Blender Authors
+# SPDX-FileCopyrightText: 2026 Devanshu Tak
 #
 # SPDX-License-Identifier: BSD-3-Clause
 

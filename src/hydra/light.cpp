@@ -550,9 +550,15 @@ static std::string BoundCyclesMaterial(HdSceneDelegate *sceneDelegate,
     return "";
   }
   const SdfPath path = pathDs->GetTypedValue(0.0f);
-  const HdSceneIndexPrim material = path.IsPrimPath() ? GetPrim(sceneDelegate, path) :
-                                                        HdSceneIndexPrim();
-  if (!HdMaterialSchema::GetFromParent(material.dataSource).GetMaterialNetwork(_tokens->cycles)) {
+  if (!path.IsPrimPath()) {
+    return "";
+  }
+  /* A missing material (deactivated, not loaded yet) keeps the binding: the light then renders its
+   * own shader, and the material's first sync finds the light again (DeferSyncLightsOf). */
+  const HdSceneIndexPrim material = GetPrim(sceneDelegate, path);
+  if (material.dataSource &&
+      !HdMaterialSchema::GetFromParent(material.dataSource).GetMaterialNetwork(_tokens->cycles))
+  {
     return "";
   }
   return path.GetString();

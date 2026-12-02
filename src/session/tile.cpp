@@ -166,10 +166,14 @@ static bool node_socket_from_image_spec_atttributes(Node *node,
       return true;
     }
 
-    case SocketType::STRING:
+    case SocketType::STRING: {
       /* TODO(sergey): Avoid construction of `ustring` by using `string_view` in the Node API. */
-      node->set(socket, ustring(image_spec.get_string_attribute(attr_name, "")));
+      /* Empty strings are not stored. Read them back as the default `ustring()`: `ustring("")`
+       * compares unequal to it, so resumed passes would never match the render passes. */
+      const string value = image_spec.get_string_attribute(attr_name, "");
+      node->set(socket, value.empty() ? ustring() : ustring(value));
       return true;
+    }
 
     case SocketType::INT:
       node->set(socket, image_spec.get_int_attribute(attr_name, 0));

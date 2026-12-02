@@ -29,7 +29,8 @@ class OutlineNode : public ShaderNode {
 
 /* Replace every Outline node of the graph by rings of stencil rays around the shading point, cast
  * from the origin of the incoming ray: a ray that misses the object gives a contour line, a hit
- * off the tangent plane a depth line and a hit with another normal a crease line. */
-void expand_outline(ShaderGraph *graph);
+ * off the tangent plane a depth line and a hit with another normal a crease line. With OSL on the
+ * GPU, which traces no rays, the outputs are 0 instead. */
+void expand_outline(ShaderGraph *graph, const Scene *scene);
 
 CCL_NAMESPACE_END

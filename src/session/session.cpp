@@ -231,6 +231,8 @@ void Session::run_main_render_loop()
         progress.set_error(device->error_message());
         break;
       }
+
+      checkpoint_if_needed();
     }
 
     progress.set_update();
@@ -343,6 +345,7 @@ RenderWork Session::run_update_for_next_iteration()
 
   if (reset_buffers) {
     update_buffers_for_params();
+    resume_if_requested();
 
     /* After reset make sure the tile manager is at the first big tile. */
     have_tiles = tile_manager_.next();
@@ -602,6 +605,70 @@ void Session::update_buffers_for_params()
   const double time_limit = params.time_limit * ((double)tile_manager_.get_num_tiles());
   progress.set_render_start_time();
   progress.set_time_limit(time_limit);
+
+  checkpoint_time_ = time_dt();
+}
+
+void Session::resume(unique_ptr<RenderBuffers> buffers)
+{
+  const thread_scoped_lock reset_lock(delayed_reset_.mutex);
+  resume_buffers_ = std::move(buffers);
+}
+
+void Session::resume_if_requested()
+{
+  unique_ptr<RenderBuffers> buffers;
+  {
+    const thread_scoped_lock reset_lock(delayed_reset_.mutex);
+    buffers = std::move(resume_buffers_);
+  }
+  if (!buffers) {
+    return;
+  }
+
+  /* Viewport renders restart at a lower resolution, and tiles each start at sample zero. */
+  const BufferParams &resume_params = buffers->params;
+  const int num_samples = resume_params.samples;
+  if (!params.background || tile_manager_.has_multiple_tiles() ||
+      resume_params.width != buffer_params_.width ||
+      resume_params.height != buffer_params_.height ||
+      resume_params.full_x != buffer_params_.full_x ||
+      resume_params.full_y != buffer_params_.full_y ||
+      resume_params.full_width != buffer_params_.full_width ||
+      resume_params.full_height != buffer_params_.full_height ||
+      resume_params.passes != buffer_params_.passes || num_samples <= 0 ||
+      num_samples > render_scheduler_.get_num_samples())
+  {
+    LOG_WARNING << "Render buffers to resume from do not match the render, rendering from the "
+                   "first sample.";
+    return;
+  }
+
+  LOG_INFO << "Resuming render at sample " << num_samples << ".";
+
+  render_scheduler_.resume(num_samples);
+  path_trace_->set_resume_render_buffers(std::move(buffers));
+  progress.add_samples(uint64_t(buffer_params_.width) * buffer_params_.height * num_samples,
+                       num_samples);
+}
+
+void Session::checkpoint_if_needed()
+{
+  if (!checkpoint_cb || params.checkpoint_interval <= 0.0 || !params.background ||
+      tile_manager_.has_multiple_tiles() ||
+      render_scheduler_.get_num_rendered_samples() >= render_scheduler_.get_num_samples() ||
+      time_dt() - checkpoint_time_ < params.checkpoint_interval)
+  {
+    return;
+  }
+
+  const unique_ptr<RenderBuffers> buffers = path_trace_->copy_render_tile_to_host();
+  if (!buffers) {
+    return;
+  }
+
+  checkpoint_cb(*buffers);
+  checkpoint_time_ = time_dt();
 }
 
 void Session::reset(const SessionParams &session_params, const BufferParams &buffer_params)

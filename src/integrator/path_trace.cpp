@@ -165,6 +165,7 @@ void PathTrace::render(const RenderWork &render_work)
   {
     const thread_scoped_lock lock(render_cancel_.mutex);
     if (render_cancel_.is_requested) {
+      render_cancel_.last_work_canceled = true;
       return;
     }
     render_cancel_.is_rendering = true;
@@ -176,6 +177,7 @@ void PathTrace::render(const RenderWork &render_work)
    * on. */
   {
     const thread_scoped_lock lock(render_cancel_.mutex);
+    render_cancel_.last_work_canceled = render_cancel_.is_requested;
     render_cancel_.is_rendering = false;
     render_cancel_.condition.notify_one();
   }
@@ -439,8 +441,26 @@ void PathTrace::init_render_buffers(const RenderWork &render_work)
 {
   update_work_buffer_params_if_needed(render_work);
 
+  bool zero_render_buffers = render_work.init_render_buffers;
+
+  /* Continue from the buffers of set_resume_render_buffers(), unless the render was reset since:
+   * then the scheduler initializes the buffers again. */
+  const unique_ptr<RenderBuffers> resume_buffers = std::move(resume_render_buffers_);
+  if (resume_buffers && !render_work.init_render_buffers) {
+    const BufferParams &params = render_state_.effective_big_tile_params;
+    if (resume_buffers->params.width == params.width &&
+        resume_buffers->params.height == params.height &&
+        resume_buffers->params.pass_stride == params.pass_stride)
+    {
+      copy_from_render_buffers(resume_buffers.get());
+      return;
+    }
+    LOG_ERROR << "Render buffers to resume from do not match the render tile, ignoring them.";
+    zero_render_buffers = true;
+  }
+
   /* Handle initialization scheduled by the render scheduler. */
-  if (render_work.init_render_buffers) {
+  if (zero_render_buffers) {
     parallel_for_each(path_trace_works_, [&](unique_ptr<PathTraceWork> &path_trace_work) {
       path_trace_work->zero_render_buffers();
     });
@@ -1094,6 +1114,27 @@ void PathTrace::progress_set_status(const string &status, const string &substatu
   if (progress_ != nullptr) {
     progress_->set_status(status, substatus);
   }
+}
+
+unique_ptr<RenderBuffers> PathTrace::copy_render_tile_to_host()
+{
+  {
+    const thread_scoped_lock lock(render_cancel_.mutex);
+    if (render_cancel_.last_work_canceled) {
+      return nullptr;
+    }
+  }
+
+  unique_ptr<RenderBuffers> buffers = make_unique<RenderBuffers>(cpu_device_.get());
+  buffers->reset(render_state_.effective_big_tile_params);
+  copy_to_render_buffers(buffers.get());
+  buffers->params.samples = render_scheduler_.get_num_rendered_samples();
+  return buffers;
+}
+
+void PathTrace::set_resume_render_buffers(unique_ptr<RenderBuffers> buffers)
+{
+  resume_render_buffers_ = std::move(buffers);
 }
 
 void PathTrace::copy_to_render_buffers(RenderBuffers *render_buffers)

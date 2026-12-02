@@ -516,6 +516,10 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       buffer_params.width = buffer_params.window_width;
       buffer_params.height = buffer_params.window_height;
 
+      // A checkpoint product's interval, and the file to resume from, before the reset applies them
+      if (session->params.background) {
+        _renderParam->UpdateCheckpoint(renderDelegate->GetCheckpointSettings());
+      }
       session->reset(session->params, buffer_params);
       // Background sessions do not restart the clock at a reset (total time per husk frame)
       if (session->params.background) {

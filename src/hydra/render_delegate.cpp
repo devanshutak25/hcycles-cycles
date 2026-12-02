@@ -185,6 +185,41 @@ const char *const OverrideLightingModes[] = {"off", "emissive", "headlight", "do
 /* The cycles:fake_caustics tokens, by HdCyclesSession::FakeCausticsSettings mode. */
 const char *const FakeCausticsModes[] = {"off", "karma", "on"};
 
+/* The cycles:outline:* render settings (rm40 M2), unset ones at their defaults. Values from
+ * Karma's outline settings come as Karma authors them (bools, ints, floats, a color). */
+OutlineSettings GetOutlineSettings(const HdRenderSettingsMap &settings)
+{
+  const auto find = [&](const char *name) {
+    const auto it = settings.find(TfToken(std::string("cycles:outline:") + name));
+    return it == settings.end() ? VtValue() : it->second;
+  };
+  const auto get = [&](const char *name, const auto fallback) {
+    return VtValue::Cast<decltype(fallback)>(find(name)).GetWithDefault(fallback);
+  };
+  OutlineSettings s;
+  s.enable = get("enable", s.enable);
+  s.apply = get("apply", s.apply);
+  s.linesAovs = get("lines_aovs", s.linesAovs);
+  s.radius = get("radius", s.radius);
+  s.primary = get("primary", s.primary);
+  s.primarySamples = get("primary_samples", s.primarySamples);
+  s.primaryStencils = get("primary_stencils", s.primaryStencils);
+  s.secondary = get("secondary", s.secondary);
+  s.secondarySamples = get("secondary_samples", s.secondarySamples);
+  s.intensity = get("intensity", s.intensity);
+  s.fitMin = get("fit_min", s.fitMin);
+  s.fitMax = get("fit_max", s.fitMax);
+  s.depthBlend = get("depth_blend", s.depthBlend);
+  s.depthThreshold = get("depth_threshold", s.depthThreshold);
+  /* The menu token, or Karma's index (0 Determined, 1 Random). */
+  const VtValue mode = find("mode");
+  s.random = GetStringSetting(mode, "") == "random" ||
+             VtValue::Cast<int>(mode).GetWithDefault(0) == 1;
+  const GfVec3f color = get("color", GfVec3f(0.0f));
+  s.color = make_float3(color[0], color[1], color[2]);
+  return s;
+}
+
 /* Karma's fake caustics properties of the render settings (KarmaRenderSettingsAPI). */
 bool IsKarmaFakeCausticsSetting(const TfToken &key)
 {
@@ -786,7 +821,31 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
     return filters.substr(begin, filters.find('"', begin) - begin);
   };
 
+  /* Karma's Outlines, karma:global:outline_<karma> for cycles:outline:<cycles>, as authored
+   * (GetOutlineSettings converts them). */
+  const auto outline = [](const char *cycles, const char *karma) {
+    return KarmaFallback{TfToken(std::string("cycles:outline:") + cycles),
+                         {TfToken(std::string("karma:global:outline_") + karma)},
+                         [](const Settings &, const VtValue &first) { return first; }};
+  };
+
   static const std::vector<KarmaFallback> fallbacks = {
+      outline("enable", "enable"),
+      outline("apply", "apply"),
+      outline("lines_aovs", "linesaovs"),
+      outline("radius", "radius"),
+      outline("primary", "primary"),
+      outline("primary_samples", "primary_samples"),
+      outline("primary_stencils", "primary_stencils"),
+      outline("secondary", "secondary"),
+      outline("secondary_samples", "secondary_samples"),
+      outline("mode", "mode"),
+      outline("intensity", "intensity"),
+      outline("fit_min", "fitmin"),
+      outline("fit_max", "fitmax"),
+      outline("depth_blend", "depthblend"),
+      outline("depth_threshold", "depththreshold"),
+      outline("color", "color"),
       /* Path Traced Samples: Cycles is a path tracer (one indirect ray per bounce). */
       {HdCyclesRenderSettingsTokens->samples,
        {TfToken("karma:global:pathtracedsamples")},
@@ -1973,6 +2032,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   else if (key == HdCyclesRenderSettingsTokens->fakeCaustics) {
     _renderParam->SetFakeCaustics(GetFakeCausticsSettings(_settingsMap));
+  }
+  else if (TfStringStartsWith(key.GetString(), "cycles:outline:")) {
+    _renderParam->SetOutlines(GetOutlineSettings(_settingsMap));
   }
   else if (key == HdCyclesRenderSettingsTokens->overrideLighting) {
     const auto it = std::find(std::begin(OverrideLightingModes),

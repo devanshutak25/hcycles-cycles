@@ -1142,6 +1142,15 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
             double(hold.stagedUs.exchange(0)) / 1000.0);
       }
     }
+    /* Viewport syncs that skipped their prim (CanDeferSync), and syncs of deferred prims that
+     * SendResync() asked for, which then synced or were deferred again. */
+    const int deferred = _renderParam->deferredSyncs.exchange(0);
+    const int retried = _renderParam->deferredRetries.exchange(0);
+    if (deferred > 0 || retried > 0) {
+      printf("hdCycles timing: %d syncs deferred (scene locked), %d deferred syncs ran again\n",
+             deferred,
+             retried);
+    }
   }
 
   /* The locked work below only applies what prims and settings changed under a SceneLock (they
@@ -1170,6 +1179,11 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
       CommitLocked(lock);
       /* Cleared locked, so that a SceneLock waiting for this one sets it again. */
       _renderParam->lockedSinceCommit = false;
+    }
+    else if (timeLock) {
+      printf("hdCycles timing: commit deferred (scene locked)\n");
+      /* Its own try lock is not a sync. */
+      --_renderParam->deferredSyncs;
     }
     _renderParam->commitDeferred = !lock.OwnsLock();
   }
@@ -1303,12 +1317,40 @@ void HdCyclesDelegate::SendResync()
   /* Prims whose sync found the scene locked (DeferSync). They keep their dirty bits themselves:
    * any locator syncs them again. Skips prims removed since. */
   const HdDataSourceLocatorSet deferredLocators = {HdXformSchema::GetDefaultLocator()};
+  /* HD_CYCLES_TIMING_LOCK: which deferred prims and materials are sent to sync again (the
+   * first few), to tell a lost edit from one that was never deferred. */
+  static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
+  std::string sentIds;
+  int listed = 0;
+  const auto listId = [&](const std::string &id) {
+    if (++listed <= 8) {
+      sentIds += " " + id;
+    }
+  };
+  int sentDeferred = 0;
   for (const auto &[id, sprimType] : deferred) {
     if (sprimType.IsEmpty() ? _renderIndex->GetRprim(id) != nullptr :
                               _renderIndex->GetSprim(sprimType, id) != nullptr)
     {
       entries.emplace_back(id, deferredLocators);
+      ++sentDeferred;
+      if (timeLock) {
+        listId(id.GetString());
+      }
     }
+  }
+  if (timeLock && !(deferred.empty() && materialIds.empty())) {
+    for (const std::string &material : materialIds) {
+      listId(material);
+    }
+    printf(
+        "hdCycles timing: resync sent for %d deferred prims (%d removed), %d material requests:"
+        "%s%s\n",
+        sentDeferred,
+        int(deferred.size()) - sentDeferred,
+        int(materialIds.size()),
+        sentIds.c_str(),
+        listed > 8 ? " ..." : "");
   }
   resyncSceneIndex->Resync(entries);
   /* One restart per round for the resync requests, none for deferred prims only. */
@@ -1325,6 +1367,8 @@ HdCyclesResyncSceneIndexPtr HdCyclesDelegate::GetResyncSceneIndex()
   if (!_resyncSceneIndex && _renderIndex) {
     _resyncSceneIndex = FindResyncSceneIndex(_renderIndex->GetTerminalSceneIndex());
   }
+  /* Deferred syncs need it to be sent again (CanDeferSync). */
+  _renderParam->resyncSceneIndexFound = bool(_resyncSceneIndex);
   return _resyncSceneIndex;
 }
 

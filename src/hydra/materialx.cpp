@@ -3947,9 +3947,9 @@ class Translator {
    * object transmits the color squared, as Karma renders it. The Principled BSDF tints each
    * interface by the square root of its base color: square the color, except for a thin wall,
    * which Cycles tints by the base color once, as the graph does. With a transmission depth > 0
-   * (OpenPBR only; a connected depth counts as > 0) the graph leaves the interfaces untinted and
+   * (OpenPBR and standard_surface; a connected depth counts as > 0) the surface is untinted and
    * absorbs in the volume: with the interior volume the surface is untinted where the depth is
-   * > 0 (also inside the medium of an earlier OpenPBR of the mix). Without it (a mixed Cycles
+   * > 0 (also inside the medium of an earlier surface of the mix). Without it (a mixed Cycles
    * network) the color tints as the Principled BSDF does. A thin wall has no volume and ignores
    * the depth: tinted once per wall, as Karma renders it. */
   Val TransmissionColor(const Val &color,
@@ -3982,23 +3982,85 @@ class Translator {
   template<typename InputFn> Val StandardSurface(const InputFn &input)
   {
     Principled p;
-    p.baseColor = BaseColor(Mul(Kind::Vec3, input("base_color"), input("base")),
-                            input("subsurface"),
-                            input("subsurface_color"),
-                            input("transmission"),
-                            input("transmission_color"),
-                            input("thin_walled"),
-                            /* Houdini's standard_surface graph ignores transmission_depth. */
-                            Const(0.0f));
-    p.metallic = input("metalness");
+    const auto saturate = [&](const Val &v) {
+      return Math("minimum", Math("maximum", v, Const(0.0f)), Const(1.0f));
+    };
+    const Val coat = input("coat"), metalness = input("metalness");
+    Val diffuseColor = input("base_color"), subsurfaceColor = input("subsurface_color");
+    const Val affectColor = input("coat_affect_color");
+    if (!IsZero(coat) && !IsZero(affectColor)) {
+      /* Coat gamma of the graph: the diffuse and subsurface colors to the power
+       * 1 + saturate(coat) coat_affect_color. Not the metal F0, which shares the Principled base
+       * color: fade the exponent by the metalness, exact at metalness 0 and 1. */
+      const Val gamma = Math("multiply_add",
+                             Math("multiply", saturate(coat), affectColor),
+                             Math("subtract", Const(1.0f), saturate(metalness)),
+                             Const(1.0f));
+      diffuseColor = VMath("power", VMath("maximum", diffuseColor, Const(0.0f)), gamma);
+      subsurfaceColor = VMath("power", VMath("maximum", subsurfaceColor, Const(0.0f)), gamma);
+    }
+    const Val opaqueColor = BaseColor(Mul(Kind::Vec3, diffuseColor, input("base")),
+                                      input("subsurface"),
+                                      subsurfaceColor,
+                                      Const(0.0f),
+                                      Val(),
+                                      Val(),
+                                      Val());
+    /* The interior of a closed transmissive surface with a depth > 0 is a Beer's law medium
+     * (Autodesk spec, Karma), with transmission_scatter as in Houdini's standard_surface to
+     * open_pbr_surface translation (Karma ignores the scatter), as for OpenPBR. */
+    const Val transmission = input("transmission"), thinWall = input("thin_walled");
+    const Val depth = input("transmission_depth"), transmissionColor = input("transmission_color"),
+              transmissionScatter = input("transmission_scatter");
+    const bool wantsInterior = interiorVolume && !IsZero(transmission) &&
+                               !(depth.isConstant() && depth.c.x <= 0.0f) &&
+                               !(thinWall.isConstant() && thinWall.c.x == 1.0f);
+    const bool clear = IsWhite(transmissionColor) && IsZero(transmissionScatter) &&
+                       transmissionScatter.c.y == 0.0f && transmissionScatter.c.z == 0.0f;
+    const bool interior = wantsInterior &&
+                          (clear ||
+                           InteriorVolume(transmissionColor,
+                                          depth,
+                                          transmissionScatter,
+                                          input("transmission_scatter_anisotropy")) ||
+                           _interior.kind != Kind::None);
+    const Val transmissionTint = IsZero(transmission) ?
+                                     Val() :
+                                     TransmissionColor(
+                                         transmissionColor, thinWall, depth, interior);
+    p.baseColor = IsZero(transmission) ?
+                      opaqueColor :
+                      Mix(Kind::Vec3, transmission, opaqueColor, transmissionTint);
+    if (!IsZero(coat) && !IsZero(input("coat_anisotropy"))) {
+      Warn(
+          "standard_surface coat_anisotropy is not supported: the coat is isotropic "
+          "(coat_rotation is ignored)");
+    }
+    /* coat_affect_roughness roughens everything under the coat: specular, metal, transmission. */
+    const Val affectRoughness = input("coat_affect_roughness");
+    const bool roughened = !IsZero(coat) && !IsZero(affectRoughness);
+    const Val roughening = roughened ? Math("multiply",
+                                            Math("multiply", affectRoughness, coat),
+                                            input("coat_roughness")) :
+                                       Val();
+    const auto underCoat = [&](const Val &roughness) {
+      return roughened ? Mix(Kind::Float, roughening, roughness, Const(1.0f)) : roughness;
+    };
+    p.metallic = metalness;
     p.diffuseRoughness = input("diffuse_roughness");
-    p.roughness = input("specular_roughness");
+    p.roughness = underCoat(input("specular_roughness"));
     p.ior = input("specular_IOR");
     p.specularLevel = Math("multiply", input("specular"), Const(0.5f));
     p.specularTint = input("specular_color");
     p.anisotropic = input("specular_anisotropy");
     p.anisotropicRotation = input("specular_rotation");
-    p.transmissionWeight = input("transmission");
+    p.transmissionWeight = transmission;
+    /* An Abbe number, 0 for none, as in Karma. A constant 0 sets the scale to 0, so that the
+     * shader does not render with wavelengths. Thin walls have no dispersion in Cycles either. */
+    const Val dispersion = input("transmission_dispersion");
+    const bool noDispersion = dispersion.isConstant() && dispersion.c.x <= 0.0f;
+    p.transmissionDispersionScale = Const(noDispersion ? 0.0f : 1.0f);
+    p.transmissionDispersionAbbe = dispersion;
     p.subsurfaceWeight = input("subsurface");
     p.subsurfaceRadius = input("subsurface_radius");
     p.subsurfaceScale = input("subsurface_scale");
@@ -4015,11 +4077,44 @@ class Translator {
     p.emissionColor = input("emission_color");
     p.thinFilmThickness = input("thin_film_thickness");
     p.thinFilmIor = input("thin_film_IOR");
-    p.alpha = Average(input("opacity"));
-    p.thinWall = input("thin_walled");
+    /* The graph's luminance, with Houdini's default lumacoeffs. Grey stays exact (no
+     * transparency from rounding at an opacity of 1). */
+    const Val opacity = input("opacity");
+    p.alpha = opacity.isConstant() && opacity.c.x == opacity.c.y && opacity.c.y == opacity.c.z ?
+                  Const(opacity.c.x) :
+                  VMath("dot_product",
+                        opacity,
+                        Const(0.2722287f, 0.6740818f, 0.0536895f),
+                        Const(0.0f),
+                        true);
+    p.thinWall = thinWall;
     p.normal = input("normal");
     p.tangent = input("tangent");
-    return CreatePrincipled(p);
+    const Val extraRoughness = input("transmission_extra_roughness");
+    if (IsZero(transmission) || IsZero(extraRoughness)) {
+      return CreatePrincipled(p);
+    }
+    /* The Principled glass has one roughness for its reflection and refraction: split it off
+     * into a second Principled with the transmission roughness, also on its reflection (exact
+     * after a kernel split). The mix is exact for the lobe weights, linear in metallic and
+     * transmission (svm/closure.h): the glass weight is f = t (1 - m), the rest keeps the metal
+     * weight m with metallic m / (1 - f), 0 / 0 = 0 at f = 1. Coat, sheen and emission are in
+     * both, weighted 1 - f and f. The metal is then no longer tinted by transmission_color. */
+    const Val f = Math("multiply",
+                       saturate(transmission),
+                       Math("subtract", Const(1.0f), saturate(metalness)));
+    Principled glass = p;
+    glass.baseColor = transmissionTint;
+    glass.metallic = Const(0.0f);
+    glass.transmissionWeight = Const(1.0f);
+    glass.subsurfaceWeight = Const(0.0f);
+    glass.roughness = underCoat(saturate(
+        Math("add", input("specular_roughness"), extraRoughness)));
+    Principled rest = p;
+    rest.baseColor = opaqueColor;
+    rest.metallic = Math("divide", saturate(metalness), Math("subtract", Const(1.0f), f));
+    rest.transmissionWeight = Const(0.0f);
+    return Mix(Kind::Closure, f, CreatePrincipled(rest), CreatePrincipled(glass));
   }
 
   template<typename InputFn> Val OpenPbrSurface(const InputFn &input)

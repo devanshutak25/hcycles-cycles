@@ -1328,12 +1328,24 @@ static ShaderOutput *FindOutput(ShaderNode *node, const std::string &name)
 
 }  // namespace
 
+/* Karma's fake caustics properties of a material: refractive surfaces cast tinted see-through
+ * shadows instead of real caustics. The defaults are Karma's. */
+struct KarmaFakeCaustics {
+  bool authored = false;         /* Any of the properties below. */
+  bool caustics = false;         /* causticsenable: real caustics, as Cycles renders them. */
+  bool bsdf = true;              /* fakecausticsbsdfenable: the BSDF tints the shadow. */
+  float3 color = one_float3();   /* fakecausticscolor: darkens. */
+  float3 opacity = one_float3(); /* fakecausticsopacity: lightens. */
+  float fresnelDarken = 0.0f;    /* fakecausticsfresneldarken */
+};
+
 /* Karma Material Properties (kma_material_properties): Houdini's Material Library LOP authors them
  * as "karma:<property>" inputs on the shaders of the terminals. Returns the Cycles material
- * settings of those that have one, used when the setting is not authored; the others are ignored
- * with a warning, once per property. */
+ * settings of those that have one, used when the setting is not authored, and the fake caustics
+ * properties of the surface shader in `fakeCaustics`; the others are ignored with a warning, once
+ * per property. */
 static std::map<std::string, VtValue> GetKarmaMaterialSettings(
-    const SdfPath &id, const HdMaterialNetworkSchema &network)
+    const SdfPath &id, const HdMaterialNetworkSchema &network, KarmaFakeCaustics &fakeCaustics)
 {
   std::map<std::string, VtValue> settings;
   const HdMaterialNodeContainerSchema nodes = network.GetNodes();
@@ -1369,10 +1381,52 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
       const HdSampledDataSourceHandle ds = params.Get(name).GetValue();
       const VtValue value = ds ? ds->GetValue(0.0f) : VtValue();
       const std::string property = name.GetString().substr(6);
+      const bool fakeCausticsProperty = property == "causticsenable" ||
+                                        property == "fakecausticsbsdfenable" ||
+                                        property == "fakecausticscolor" ||
+                                        property == "fakecausticsopacity" ||
+                                        property == "fakecausticsfresneldarken";
       if (value.IsEmpty() && (property == "treat_as_lightsource" || property == "volumesteprate" ||
-                              property == "dielectricpriority"))
+                              property == "dielectricpriority" || fakeCausticsProperty))
       {
         warn(property + ":connected", name, "a connection is not supported");
+        continue;
+      }
+      if (fakeCausticsProperty) {
+        if (terminal != HdMaterialTerminalTokens->surface) {
+          continue;
+        }
+        if (property == "causticsenable" || property == "fakecausticsbsdfenable") {
+          if (!value.CanCast<int>()) {
+            warn(property + ":invalid", name, "not an integer");
+            continue;
+          }
+          (property == "causticsenable" ? fakeCaustics.caustics : fakeCaustics.bsdf) =
+              VtValue::Cast<int>(value).UncheckedGet<int>() != 0;
+        }
+        else if (property == "fakecausticsfresneldarken") {
+          if (!value.CanCast<float>()) {
+            warn(property + ":invalid", name, "not a number");
+            continue;
+          }
+          fakeCaustics.fresnelDarken = VtValue::Cast<float>(value).UncheckedGet<float>();
+        }
+        else {
+          float3 &color = property == "fakecausticscolor" ? fakeCaustics.color :
+                                                            fakeCaustics.opacity;
+          if (value.CanCast<GfVec3f>()) {
+            const GfVec3f v = VtValue::Cast<GfVec3f>(value).UncheckedGet<GfVec3f>();
+            color = make_float3(v[0], v[1], v[2]);
+          }
+          else if (value.CanCast<float>()) {
+            color = make_float3(VtValue::Cast<float>(value).UncheckedGet<float>());
+          }
+          else {
+            warn(property + ":invalid", name, "not a color");
+            continue;
+          }
+        }
+        fakeCaustics.authored = true;
         continue;
       }
       if (property == "treat_as_lightsource") {
@@ -1422,18 +1476,245 @@ static std::map<std::string, VtValue> GetKarmaMaterialSettings(
   return settings;
 }
 
+/* Uncalibrated (no Karma measurement yet; the rm41 M0 probes P2 and P10 set it): the exponent of
+ * the BSDF tint per shadow-ray hit. 1 applies the tint the BSDF gives each interface, so a ray
+ * through a solid (two hits) gets the full color; 0.5 would apply it once per solid. */
+static constexpr float kFakeCausticsTintExponent = 1.0f;
+
+namespace {
+
+/* The transmittance of a surface closure for shadow rays as fake caustics, per hit, as nodes. The
+ * form is uncalibrated (rm41 M0 probes P2-P6, P10), Karma does not document it: the BSDF's own
+ * transmission color at each interface times its transmission weight and 1 - darken * Fresnel;
+ * white without fakecausticsbsdfenable, the weight still counting. */
+class FakeCausticsTint {
+ public:
+  FakeCausticsTint(ShaderGraph *graph, const KarmaFakeCaustics &fc) : graph(graph), fc(fc) {}
+
+  /* A refractive lobe was found: only those graphs are rewritten. */
+  bool refractive = false;
+
+  /* nullptr when opaque for shadow rays (diffuse, glossy, emission, OSL scripts, ...). */
+  ShaderOutput *Closure(ShaderOutput *closure)
+  {
+    if (!closure) {
+      return nullptr;
+    }
+    ShaderNode *node = closure->parent;
+    const ustring &type = node->type->name;
+    if (type == "mix_closure") {
+      ShaderOutput *a = Closure(node->input("Closure1")->link);
+      ShaderOutput *b = Closure(node->input("Closure2")->link);
+      return a || b ? Mix(Input(node, "Fac"), a, b) : nullptr;
+    }
+    if (type == "add_closure") {
+      ShaderOutput *a = Closure(node->input("Closure1")->link);
+      ShaderOutput *b = Closure(node->input("Closure2")->link);
+      return a && b ? Math(NODE_VECTOR_MATH_MINIMUM,
+                           Math(NODE_VECTOR_MATH_ADD, a, b),
+                           Constant(one_float3())) :
+                      (a ? a : b);
+    }
+    if (type == "transparent_bsdf") {
+      return Input(node, "Color");
+    }
+    if (type == "glass_bsdf" || type == "refraction_bsdf") {
+      return Lobe(node, Input(node, "Color"), 1.0f, "IOR", "Normal");
+    }
+    if (type == "principled_bsdf") {
+      /* Solid: sqrt(base color) per interface, see svm_node_closure_bsdf(). */
+      PrincipledBsdfNode *principled = static_cast<PrincipledBsdfNode *>(node);
+      ShaderOutput *lobe = nullptr;
+      if (node->input("Transmission Weight")->link || principled->get_transmission_weight() > 0.0f)
+      {
+        lobe = Math(NODE_VECTOR_MATH_MULTIPLY,
+                    Lobe(node,
+                         Input(node, "Base Color"),
+                         principled->is_thin_wall() ? 1.0f : 0.5f,
+                         "IOR",
+                         "Normal"),
+                    Weight(node, "Transmission Weight", "Metallic"));
+      }
+      return Opacity(node, "Alpha", lobe);
+    }
+    if (type == "open_pbr_bsdf") {
+      /* With a transmission depth the interior volume tints. */
+      ShaderOutput *lobe = nullptr;
+      if (node->input("Transmission Weight")->link ||
+          node->get_float(node->input("Transmission Weight")->socket_type) > 0.0f)
+      {
+        ShaderInput *depth = node->input("Transmission Depth");
+        lobe = Math(NODE_VECTOR_MATH_MULTIPLY,
+                    Lobe(node,
+                         depth->link || node->get_float(depth->socket_type) > 0.0f ?
+                             Constant(one_float3()) :
+                             Input(node, "Transmission Color"),
+                         1.0f,
+                         "Specular IOR",
+                         "Geometry Normal"),
+                    Weight(node, "Transmission Weight", "Base Metalness"));
+      }
+      return Opacity(node, "Geometry Opacity", lobe);
+    }
+    return nullptr;
+  }
+
+  ShaderOutput *Constant(const float3 value)
+  {
+    ColorNode *node = graph->create_node<ColorNode>();
+    node->set_value(value);
+    return node->output("Color");
+  }
+
+  ShaderOutput *Math(const NodeVectorMathType type, ShaderOutput *a, ShaderOutput *b)
+  {
+    VectorMathNode *node = graph->create_node<VectorMathNode>();
+    node->set_math_type(type);
+    graph->connect(a, node->input("Vector1"));
+    graph->connect(b, node->input("Vector2"));
+    return node->output("Vector");
+  }
+
+ private:
+  /* The link of a float or color input, else its value. */
+  ShaderOutput *Input(ShaderNode *node, const char *name)
+  {
+    ShaderInput *input = node->input(name);
+    if (input->link) {
+      return input->link;
+    }
+    return Constant(input->type() == SocketType::FLOAT ?
+                        make_float3(node->get_float(input->socket_type)) :
+                        node->get_float3(input->socket_type));
+  }
+
+  /* mix(a, b, fac) like a Mix Shader, nullptr as black. */
+  ShaderOutput *Mix(ShaderOutput *fac, ShaderOutput *a, ShaderOutput *b)
+  {
+    MixColorNode *mix = graph->create_node<MixColorNode>();
+    graph->connect(fac, mix->input("Factor"));
+    graph->connect(a ? a : Constant(zero_float3()), mix->input("A"));
+    graph->connect(b ? b : Constant(zero_float3()), mix->input("B"));
+    return mix->output("Result");
+  }
+
+  /* weight * (1 - metallic). */
+  ShaderOutput *Weight(ShaderNode *node, const char *weight, const char *metallic)
+  {
+    return Math(
+        NODE_VECTOR_MATH_MULTIPLY,
+        Input(node, weight),
+        Math(NODE_VECTOR_MATH_SUBTRACT, Constant(one_float3()), Input(node, metallic)));
+  }
+
+  /* (1 - opacity) + opacity * lobe, as the BSDF's own transparency; nullptr when opaque. */
+  ShaderOutput *Opacity(ShaderNode *node, const char *opacity, ShaderOutput *lobe)
+  {
+    ShaderInput *input = node->input(opacity);
+    if (!lobe && !input->link && node->get_float(input->socket_type) >= 1.0f) {
+      return nullptr;
+    }
+    return Mix(Input(node, opacity), Constant(one_float3()), lobe);
+  }
+
+  /* A refractive lobe: its tint (white without fakecausticsbsdfenable), to the power `exponent`
+   * per interface, times 1 - darken * Fresnel. */
+  ShaderOutput *Lobe(ShaderNode *node,
+                     ShaderOutput *tint,
+                     const float exponent,
+                     const char *ior,
+                     const char *normal)
+  {
+    refractive = true;
+    const float power = exponent * kFakeCausticsTintExponent;
+    ShaderOutput *result = !fc.bsdf      ? Constant(one_float3()) :
+                           power == 1.0f ? tint :
+                                           Math(NODE_VECTOR_MATH_POWER,
+                                                tint,
+                                                Constant(make_float3(power)));
+    if (fc.fresnelDarken > 0.0f) {
+      FresnelNode *fresnel = graph->create_node<FresnelNode>();
+      graph->connect(Input(node, ior), fresnel->input("IOR"));
+      if (ShaderOutput *link = node->input(normal)->link) {
+        graph->connect(link, fresnel->input("Normal"));
+      }
+      result = Math(NODE_VECTOR_MATH_MULTIPLY,
+                    result,
+                    Math(NODE_VECTOR_MATH_SUBTRACT,
+                         Constant(one_float3()),
+                         Math(NODE_VECTOR_MATH_MULTIPLY,
+                              Constant(make_float3(fc.fresnelDarken)),
+                              fresnel->output("Fac"))));
+    }
+    return result;
+  }
+
+  ShaderGraph *graph;
+  const KarmaFakeCaustics &fc;
+};
+
+}  // namespace
+
+/* Karma's fake caustics (rm41): shadow rays see a refractive surface as a Transparent BSDF tinted
+ * 1 - opacity * (1 - color * T), with T its transmittance (FakeCausticsTint). Only for materials
+ * with authored fake caustics properties, and not with real caustics (causticsenable 1). Opaque
+ * and plain transparent surfaces keep their graph. The Transparent BSDF gives the shader
+ * transparent shadows, unless the material sets use_transparent_shadow off. */
+static void AddFakeCaustics(ShaderGraph *graph, const KarmaFakeCaustics &fc)
+{
+  ShaderInput *const surface = graph->output()->input("Surface");
+  if (!fc.authored || fc.caustics || !surface->link) {
+    return;
+  }
+  /* Nodes made for an opaque surface are unused, ShaderGraph::clean() removes them. */
+  FakeCausticsTint tint(graph, fc);
+  ShaderOutput *const transmittance = tint.Closure(surface->link);
+  if (!tint.refractive || !transmittance) {
+    return;
+  }
+  ShaderOutput *const one = tint.Constant(one_float3());
+  ShaderOutput *const shadow = tint.Math(
+      NODE_VECTOR_MATH_SUBTRACT,
+      one,
+      tint.Math(NODE_VECTOR_MATH_MULTIPLY,
+                tint.Constant(fc.opacity),
+                tint.Math(NODE_VECTOR_MATH_SUBTRACT,
+                          one,
+                          tint.Math(NODE_VECTOR_MATH_MULTIPLY,
+                                    tint.Constant(fc.color),
+                                    transmittance))));
+  /* Opacity or color above 1 must not make the shadow negative or brighter than no occluder. */
+  TransparentBsdfNode *transparent = graph->create_node<TransparentBsdfNode>();
+  ShaderOutput *const zero = tint.Constant(zero_float3());
+  graph->connect(tint.Math(NODE_VECTOR_MATH_MINIMUM,
+                           tint.Math(NODE_VECTOR_MATH_MAXIMUM, shadow, zero),
+                           one),
+                 transparent->input("Color"));
+  /* Shadow rays only. Rays after a diffuse bounce still see the BSDF (real caustics, counted too
+   * unless the render settings turn refractive caustics off): rm41 Q2 waits for M0 probe P9. */
+  LightPathNode *lightPath = graph->create_node<LightPathNode>();
+  MixClosureNode *mix = graph->create_node<MixClosureNode>();
+  ShaderOutput *const closure = surface->link;
+  graph->disconnect(surface);
+  graph->connect(lightPath->output("Is Shadow Ray"), mix->input("Fac"));
+  graph->connect(closure, mix->input("Closure1"));
+  graph->connect(transparent->output("BSDF"), mix->input("Closure2"));
+  graph->connect(mix->output("Closure"), surface);
+}
+
 /* Settings like Blender's Material Properties > Settings, from "config:cycles:<socket>"
  * attributes of the material prim (Houdini's Cycles Material Builder authors them), else from
  * Karma Material Properties. Unset settings get the Cycles defaults, which are Blender's, except
  * that the displacement of non-Cycles networks (MaterialX, UsdPreviewSurface) displaces the
- * surface as in Karma (with bump mapping for details finer than the dicing). */
+ * surface as in Karma (with bump mapping for details finer than the dicing). `karma` is from
+ * GetKarmaMaterialSettings(). */
 static void ApplyMaterialSettings(HdCyclesSession *session,
                                   Shader *shader,
                                   const SdfPath &id,
                                   const HdMaterialNetworkSchema &network,
+                                  const std::map<std::string, VtValue> &karma,
                                   const bool cyclesNetwork)
 {
-  const std::map<std::string, VtValue> karma = GetKarmaMaterialSettings(id, network);
   static const char *const settings[] = {"pass_id",
                                          "volume_stack_priority",
                                          "displacement_method",
@@ -1985,6 +2266,12 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     AddPrimvarAOVs(graph.get(),
                    static_cast<HdCyclesSession *>(renderParam)->GetPrimvarAovs(),
                    worldRotation != nullptr);
+    KarmaFakeCaustics fakeCaustics;
+    const std::map<std::string, VtValue> karma = GetKarmaMaterialSettings(
+        id, network, fakeCaustics);
+    if (!worldRotation) {
+      AddFakeCaustics(graph.get(), fakeCaustics);
+    }
 
     const bool existed = _shader != nullptr;
     if (!_shader) {
@@ -2020,6 +2307,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
                           _shader,
                           id,
                           network,
+                          karma,
                           bool(matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles)));
     if (worldRotation) {
       static_cast<HdCyclesSession *>(renderParam)->SetWorldSource(_shader, *graph);

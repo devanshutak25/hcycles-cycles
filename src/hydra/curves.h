@@ -60,6 +60,7 @@ class HdCyclesCurves final : public HdCyclesGeometry<PXR_NS::HdBasisCurves, CCL_
   HdCyclesCurveKeyMap _vertexMap;
   HdCyclesCurveKeyMap _varyingMap;
   size_t _numControlPoints = 0;
+  bool _pointsCollapsed = false;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

@@ -558,7 +558,7 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   static const TfToken karmaUnsupported[] = {TfToken("karma:object:point_style"),
                                              TfToken("karma:object:cull_backface")};
   for (const TfToken &name : karmaUnsupported) {
-    WarnUnsupportedKarmaSetting(name, ReadPrimvar(primvars, name));
+    WarnUnsupportedKarmaSetting(name, ReadPrimvar(primvars, name), Base::GetId());
   }
   /* Karma's Dielectric Priority (nested dielectrics). It beats the one of Karma Material
    * Properties, as in Karma. While Karma priorities are used, dielectrics without one take Karma's

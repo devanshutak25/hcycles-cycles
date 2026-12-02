@@ -3257,7 +3257,11 @@ class Translator {
                !isColor                ? u_colorspace_data :
                file.colorspace.empty() ? u_colorspace_auto :
                                          ustring(CyclesColorSpace(file.colorspace)));
-    const std::string address = input("uaddressmode").str;
+    /* UDIM tiles clamp to their edges whatever the address mode, like Karma: the other modes
+     * blend the opposite edge of the tile, or black, into the tile borders. */
+    const bool udim = file.str.find("<UDIM>") != std::string::npos ||
+                      file.str.find("<UVTILE>") != std::string::npos;
+    const std::string address = udim ? "clamp" : input("uaddressmode").str;
     SetEnum(image,
             "extension",
             address == "constant" ? "black" :

@@ -410,6 +410,7 @@ TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (wrapS)
     (wrapT)
     (periodic)
+    (black)
     (specularColor)
     (useSpecularWorkflow)
     (ior)
@@ -577,6 +578,13 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
  public:
   using UsdToCyclesMapping::UsdToCyclesMapping;
 
+  void initialize(ShaderNode *node) const override
+  {
+    /* wrapS and wrapT default to useMetadata, black without wrap metadata in the file (USD spec,
+     * Karma), where Cycles repeats. */
+    static_cast<ImageTextureNode *>(node)->set_extension(EXTENSION_CLIP);
+  }
+
   std::string parameterName(const TfToken &name,
                             const ShaderInput *inputConnection,
                             VtValue *value) const override
@@ -589,6 +597,11 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
         /* A value of 'repeat' in USD is equivalent to 'periodic' in Cycles. */
         if (valueString == "repeat") {
           *value = VtValue(CyclesMaterialTokens->periodic);
+        }
+        /* shortcut: the wrap metadata of the file (OIIO "wrapmodes" of .tx/.exr, .rat) is not
+         * read, black like Karma for files without it; read it when an asset needs it. */
+        else if (valueString == "useMetadata") {
+          *value = VtValue(CyclesMaterialTokens->black);
         }
 
         return "extension";
@@ -648,17 +661,36 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
     image->set_missing(make_float3(fallback[0], fallback[1], fallback[2]));
     image->set_missing_alpha(fallback[3]);
 
-    /* The outputs are the texture values times scale plus bias, e.g. to unpack normal maps, also
-     * the channels of channel() after them.
-     * shortcut: authored values only, a connected scale or bias is ignored; add it when an asset
-     * needs it. */
+    /* UDIM tiles clamp to their edges whatever the wrap, like Karma: the other modes blend the
+     * opposite edge of the tile, or black, into the tile borders. */
+    const std::string file = image->get_filename().string();
+    if (file.find("<UDIM>") != std::string::npos || file.find("<UVTILE>") != std::string::npos) {
+      image->set_extension(EXTENSION_EXTEND);
+    }
+
+    /* Karma's colors have associated alpha, straight files premultiplied per texel in linear
+     * space, also when the alpha is used. The scale and bias apply to these colors. */
+    image->set_alpha_type(IMAGE_ALPHA_AUTO_SCENE_LINEAR);
+  }
+
+  /* The outputs are the texture values times scale plus bias, e.g. to unpack normal maps, also
+   * the channels of channel() after them. `linked` is the Vector Math node that connections to
+   * scale and bias link to (UpdateConnections()), or nullptr.
+   * shortcut: a connection scales the color only, the alpha uses the authored value: Cycles
+   * outputs have no 4th component to link it from. */
+  void scaleBias(ShaderGraph *graph,
+                 ShaderNode *node,
+                 const HdMaterialNodeParameterContainerSchema &params,
+                 ShaderNode *linked) const
+  {
     const GfVec4f scale = GetParameter(params, CyclesMaterialTokens->scale, GfVec4f(1.0f));
     const GfVec4f bias = GetParameter(params, CyclesMaterialTokens->bias, GfVec4f(0.0f));
     const bool scaled = scale != GfVec4f(1.0f) || bias != GfVec4f(0.0f);
     ShaderOutput *color = node->output("Color");
     ShaderOutput *alpha = node->output("Alpha");
-    if (scaled && !color->links.empty()) {
-      VectorMathNode *math = graph->create_node<VectorMathNode>();
+    if ((scaled || linked) && !color->links.empty()) {
+      VectorMathNode *math = linked ? static_cast<VectorMathNode *>(linked) :
+                                      graph->create_node<VectorMathNode>();
       math->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
       math->set_vector2(make_float3(scale[0], scale[1], scale[2]));
       math->set_vector3(make_float3(bias[0], bias[1], bias[2]));
@@ -673,10 +705,6 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
       graph->relink(alpha, math->output("Value"));
       graph->connect(alpha, math->input("Value1"));
     }
-
-    /* Karma's colors have associated alpha, straight files premultiplied per texel in linear
-     * space, also when the alpha is used. The scale and bias apply to these colors. */
-    image->set_alpha_type(IMAGE_ALPHA_AUTO_SCENE_LINEAR);
   }
 };
 
@@ -2090,7 +2118,20 @@ void HdCyclesMaterial::UpdateConnections(
     };
 
     const UsdToCyclesMapping *inputMapping = nodeDesc.mapping;
-    if (!aov && inputMapping &&
+    /* UsdUVTexture's scale and bias link to the Vector Math node that scaleBias() puts after the
+     * color: made here, before a finalize() moves the links of the output they link from. */
+    ShaderInput *scaleBias = nullptr;
+    if (inputMapping == sUsdToCyles->findUsd(CyclesMaterialTokens->UsdUVTexture) &&
+        (dstSocketName == CyclesMaterialTokens->scale ||
+         dstSocketName == CyclesMaterialTokens->bias))
+    {
+      if (!nodeDesc.scaleBias) {
+        nodeDesc.scaleBias = shaderGraph->create_node<VectorMathNode>();
+      }
+      scaleBias = nodeDesc.scaleBias->input(
+          dstSocketName == CyclesMaterialTokens->scale ? "Vector2" : "Vector3");
+    }
+    if (!aov && !scaleBias && inputMapping &&
         !inputMapping->isInputUsed(dstSocketName, nodeSchema.GetParameters()))
     {
       /* UsdTransform2d reads rotation, scale and translation as values only (finalize()),
@@ -2114,7 +2155,9 @@ void HdCyclesMaterial::UpdateConnections(
                                       dstSocketName.GetString();
 
     /* Find the input to connect to on the passed in node. */
-    ShaderInput *input = aov ? aov->input("Color") : FindInput(nodeDesc.node, inputName);
+    ShaderInput *input = aov       ? aov->input("Color") :
+                         scaleBias ? scaleBias :
+                                     FindInput(nodeDesc.node, inputName);
 
     if (!input) {
       if (inputMapping) {
@@ -2397,7 +2440,7 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
 
   const UsdToCyclesMapping *previewSurface = sUsdToCyles->findUsd(
       CyclesMaterialTokens->UsdPreviewSurface);
-  /* Before finalize(), which applies UsdUVTexture's scale and bias to the linked outputs. A node
+  /* Before scaleBias(), which applies UsdUVTexture's scale and bias to the linked outputs. A node
    * without a displacement terminal stays unlinked and the graph removes it. */
   std::unordered_map<SdfPath, ShaderNode *, SdfPath::Hash> previewDisplacements;
   for (const TfToken &nodeName : nodes.GetNames()) {
@@ -2409,8 +2452,16 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
   }
 
   /* USD inputs that need more nodes than the one their node maps to. */
+  const UsdToCyclesMapping *texture = sUsdToCyles->findUsd(CyclesMaterialTokens->UsdUVTexture);
   for (const TfToken &nodeName : nodes.GetNames()) {
     const auto nodeIt = _nodes.find(MaterialNodeNameToSdfPath(nodeName));
+    if (nodeIt != _nodes.end() && nodeIt->second.mapping == texture) {
+      static_cast<const UsdToCyclesTexture *>(texture)->scaleBias(
+          graph.get(),
+          nodeIt->second.node,
+          nodes.Get(nodeName).GetParameters(),
+          nodeIt->second.scaleBias);
+    }
     if (nodeIt != _nodes.end() && nodeIt->second.mapping) {
       nodeIt->second.mapping->finalize(
           graph.get(), nodeIt->second.node, nodes.Get(nodeName).GetParameters());

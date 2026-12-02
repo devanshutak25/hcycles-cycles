@@ -93,6 +93,8 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
   struct NodeDesc {
     CCL_NS::ShaderNode *node;
     const class UsdToCyclesMapping *mapping;
+    /* UsdUVTexture: the node its connected scale and bias link to. */
+    CCL_NS::ShaderNode *scaleBias = nullptr;
   };
 
   void UpdateParameters(NodeDesc &nodeDesc,

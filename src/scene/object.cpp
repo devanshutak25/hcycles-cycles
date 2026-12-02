@@ -947,6 +947,27 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
     dscene->object_motion.copy_to_device();
   }
 
+  /* Trace sets, uploaded only when used. Bit 31 is reserved (the OptiX local query flag). */
+  bool have_trace_sets = false;
+  for (const Object *ob : scene->objects) {
+    if ((ob->trace_set_membership | ob->sss_trace_set) & 0x7fffffffu) {
+      have_trace_sets = true;
+      break;
+    }
+  }
+  if (have_trace_sets) {
+    uint2 *trace_sets = dscene->object_trace_sets.alloc(scene->objects.size());
+    for (const Object *ob : scene->objects) {
+      trace_sets[ob->index] = make_uint2(ob->trace_set_membership & 0x7fffffffu,
+                                         ob->sss_trace_set & 0x7fffffffu);
+    }
+    dscene->object_trace_sets.copy_to_device();
+  }
+  else {
+    dscene->object_trace_sets.free();
+  }
+
+  dscene->data.bvh.have_trace_sets = have_trace_sets;
   dscene->data.bvh.have_motion = state.have_motion;
   dscene->data.bvh.have_curves = state.have_curves;
   dscene->data.bvh.have_points = state.have_points;
@@ -1331,6 +1352,7 @@ void ObjectManager::device_free(Device * /*unused*/, DeviceScene *dscene, bool f
   dscene->object_motion.free_if_need_realloc(force_free);
   dscene->object_flag.free_if_need_realloc(force_free);
   dscene->object_prim_offset.free_if_need_realloc(force_free);
+  dscene->object_trace_sets.free_if_need_realloc(force_free);
 }
 
 void ObjectManager::apply_static_transforms(DeviceScene *dscene, Scene *scene, Progress &progress)

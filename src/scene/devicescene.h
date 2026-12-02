@@ -44,6 +44,7 @@ class DeviceScene {
   device_vector<DecomposedTransform> object_motion;
   device_vector<uint> object_flag;
   device_vector<uint> object_prim_offset;
+  device_vector<uint2> object_trace_sets;
 
   /* cameras */
   device_vector<DecomposedTransform> camera_motion;

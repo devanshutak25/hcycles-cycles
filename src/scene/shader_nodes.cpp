@@ -3882,6 +3882,7 @@ void AmbientOcclusionNode::compile(SVMCompiler &compiler)
                         .normal_offset = compiler.input_link("Normal"),
                         .out_ao_offset = compiler.output("AO"),
                         .out_color_offset = compiler.output("Color"),
+                        .trace_set_mask = trace_set_mask & 0x7fffffffu,
                     });
 }
 
@@ -8813,6 +8814,7 @@ void BevelNode::compile(SVMCompiler &compiler)
                         .num_samples = uint8_t(samples),
                         .normal_offset = compiler.input_link("Normal"),
                         .out_offset = compiler.output("Normal"),
+                        .trace_set_mask = trace_set_mask & 0x7fffffffu,
                     });
 }
 
@@ -9109,6 +9111,7 @@ void RaycastNode::compile(SVMCompiler &compiler)
           .hit_distance_offset = compiler.output("Hit Distance"),
           .hit_position_offset = compiler.output("Hit Position"),
           .hit_normal_offset = compiler.output("Hit Normal"),
+          .trace_set_mask = trace_set_mask & 0x7fffffffu,
       });
 
   for (const auto &attribute_output : attribute_outputs_) {

@@ -212,6 +212,7 @@ ccl_device_inline bool subsurface_random_walk(KernelGlobals kg,
   const float3 N = INTEGRATOR_STATE(state, subsurface, N);
   const int object = INTEGRATOR_STATE(state, isect, object);
   const int prim = INTEGRATOR_STATE(state, isect, prim);
+  const uint trace_set_mask = object_sss_trace_set(kg, object);
 
   /* Setup ray. */
   ray.P = P;
@@ -413,7 +414,7 @@ ccl_device_inline bool subsurface_random_walk(KernelGlobals kg,
       ray.self.object = OBJECT_NONE;
       ray.self.prim = PRIM_NONE;
     }
-    scene_intersect_local<true>(kg, &ray, &ss_isect, object, nullptr, 1);
+    scene_intersect_local<true>(kg, &ray, &ss_isect, object, nullptr, 1, trace_set_mask);
     hit = (ss_isect.num_hits > 0);
 
     if (hit) {

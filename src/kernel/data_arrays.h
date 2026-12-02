@@ -27,6 +27,8 @@ KERNEL_DATA_ARRAY(Transform, object_motion_pass)
 KERNEL_DATA_ARRAY(DecomposedTransform, object_motion)
 KERNEL_DATA_ARRAY(uint, object_flag)
 KERNEL_DATA_ARRAY(uint, object_prim_offset)
+/* Trace sets: .x membership bits, .y SSS trace set bits. Empty unless bvh.have_trace_sets. */
+KERNEL_DATA_ARRAY(uint2, object_trace_sets)
 
 /* cameras */
 KERNEL_DATA_ARRAY(DecomposedTransform, camera_motion)

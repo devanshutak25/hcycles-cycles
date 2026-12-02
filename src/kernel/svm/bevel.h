@@ -106,7 +106,8 @@ ccl_device float3 svm_bevel(
     ConstIntegratorState state,
     ccl_private ShaderData *sd,
     const float radius,
-    const int num_samples)
+    const int num_samples,
+    const uint trace_set_mask)
 {
   /* Early out if no sampling needed. */
   if (radius <= 0.0f || num_samples < 1 || sd->object == OBJECT_NONE) {
@@ -203,16 +204,24 @@ ccl_device float3 svm_bevel(
     ray.self.light_object = OBJECT_NONE;
     ray.self.light_prim = PRIM_NONE;
 
-    /* Intersect with the same object. if multiple intersections are found it
-     * will use at most LOCAL_MAX_HITS hits, a random subset of all hits. */
-    scene_intersect_local(kg, &ray, &isect, sd->object, &lcg_state, LOCAL_MAX_HITS);
+    /* Intersect with the same object, or the members of the trace sets. if multiple
+     * intersections are found it will use at most LOCAL_MAX_HITS hits, a random subset of all
+     * hits. */
+    scene_intersect_local(
+        kg, &ray, &isect, sd->object, &lcg_state, LOCAL_MAX_HITS, trace_set_mask);
 
     const int num_eval_hits = min(isect.num_hits, LOCAL_MAX_HITS);
 
     for (int hit = 0; hit < num_eval_hits; hit++) {
+      /* Trace set hits can be on other objects: use the hit's type and transform, not sd's. */
+      const int type = trace_set_mask ? int(isect.hits[hit].type) : int(sd->type);
+
       /* Quickly retrieve P and Ng without setting up ShaderData. */
       float3 hit_P;
-      if (sd->type == PRIMITIVE_TRIANGLE) {
+      if (trace_set_mask) {
+        hit_P = ray.P + ray.D * isect.hits[hit].t;
+      }
+      else if (sd->type == PRIMITIVE_TRIANGLE) {
         hit_P = triangle_point_from_uv(
             kg, sd, isect.hits[hit].prim, isect.hits[hit].u, isect.hits[hit].v);
       }
@@ -242,11 +251,11 @@ ccl_device float3 svm_bevel(
         const float u = isect.hits[hit].u;
         const float v = isect.hits[hit].v;
 
-        if (sd->type == PRIMITIVE_TRIANGLE) {
+        if (type == PRIMITIVE_TRIANGLE) {
           N = triangle_smooth_normal(kg, N, object, object_flag, prim, u, v);
         }
 #  ifdef __OBJECT_MOTION__
-        else if (sd->type == PRIMITIVE_MOTION_TRIANGLE) {
+        else if (type == PRIMITIVE_MOTION_TRIANGLE) {
           N = motion_triangle_smooth_normal(kg, N, object, prim, u, v, sd->time);
         }
 #  endif /* __OBJECT_MOTION__ */
@@ -254,8 +263,16 @@ ccl_device float3 svm_bevel(
 
       /* Transform normals to world space. */
       if (!(object_flag & SD_OBJECT_TRANSFORM_APPLIED)) {
-        object_normal_transform(kg, sd, &N);
-        object_normal_transform(kg, sd, &hit_Ng);
+        if (trace_set_mask) {
+          Transform itfm;
+          object_fetch_transform_motion_test(kg, object, sd->time, &itfm);
+          N = normalize(transform_direction_transposed(&itfm, N));
+          hit_Ng = normalize(transform_direction_transposed(&itfm, hit_Ng));
+        }
+        else {
+          object_normal_transform(kg, sd, &N);
+          object_normal_transform(kg, sd, &hit_Ng);
+        }
       }
 
       /* Probability densities for local frame axes. */
@@ -306,11 +323,17 @@ ccl_device_noinline
 
   IF_KERNEL_NODES_FEATURE (RAYTRACE) {
     float radius = stack_load(stack, node.radius);
+#  ifdef __TRACE_SETS__
+    const uint trace_set_mask = node.trace_set_mask;
+#  else
+    const uint trace_set_mask = 0;
+#  endif
 
 #  ifdef __KERNEL_OPTIX__
-    bevel_N = optixDirectCall<float3>(1, kg, state, sd, radius, node.num_samples);
+    bevel_N = optixDirectCall<float3>(
+        1, kg, state, sd, radius, node.num_samples, trace_set_mask);
 #  else
-    bevel_N = svm_bevel(kg, state, sd, radius, node.num_samples);
+    bevel_N = svm_bevel(kg, state, sd, radius, node.num_samples, trace_set_mask);
 #  endif
 
     if (stack_valid(node.normal_offset)) {

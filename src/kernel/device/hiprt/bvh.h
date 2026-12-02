@@ -539,7 +539,8 @@ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
                                                 ccl_private LocalIntersection *local_isect,
                                                 const int local_object,
                                                 ccl_private uint *lcg_state,
-                                                const int max_hits)
+                                                const int max_hits,
+                                                const uint /*trace_set_mask*/ = 0)
 {
   if (local_isect != nullptr) {
     local_isect->num_hits = 0;

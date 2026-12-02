@@ -30,6 +30,7 @@ DeviceScene::DeviceScene(Device *device)
       object_motion(device, "object_motion", MEM_GLOBAL),
       object_flag(device, "object_flag", MEM_GLOBAL),
       object_prim_offset(device, "object_prim_offset", MEM_GLOBAL),
+      object_trace_sets(device, "object_trace_sets", MEM_GLOBAL),
       camera_motion(device, "camera_motion", MEM_GLOBAL),
       camera_dof_motion(device, "camera_dof_motion", MEM_GLOBAL),
       camera_intrinsic_motion(device, "camera_intrinsic_motion", MEM_GLOBAL),

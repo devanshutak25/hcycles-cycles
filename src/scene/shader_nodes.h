@@ -955,7 +955,8 @@ class AmbientOcclusionNode : public ShaderNode {
 
   NODE_SOCKET_API(bool, only_local)
   NODE_SOCKET_API(bool, inside)
-  /* Trace sets (Object::trace_set_membership) to occlude with, 0 for all objects. */
+  /* Trace sets (Object::trace_set_membership) to occlude with; non-zero makes the query local to
+   * the members (CPU and OptiX). 0 = only_local decides. */
   NODE_SOCKET_API(uint, trace_set_mask)
 };
 
@@ -1964,7 +1965,8 @@ class BevelNode : public ShaderNode {
   NODE_SOCKET_API(float, radius)
   NODE_SOCKET_API(float3, normal)
   NODE_SOCKET_API(int, samples)
-  /* Trace sets (Object::trace_set_membership) to round with, 0 for the object itself. */
+  /* Trace sets (Object::trace_set_membership) to round with (CPU and OptiX), 0 for the object
+   * itself. */
   NODE_SOCKET_API(uint, trace_set_mask)
 };
 
@@ -2044,7 +2046,8 @@ class RaycastNode : public ShaderNode {
   NODE_SOCKET_API(float, length)
 
   NODE_SOCKET_API(bool, only_local)
-  /* Trace sets (Object::trace_set_membership) to hit, 0 for all objects. */
+  /* Trace sets (Object::trace_set_membership) to hit; non-zero makes the query local to the
+   * members (CPU and OptiX). 0 = only_local decides. */
   NODE_SOCKET_API(uint, trace_set_mask)
 
   /* Nodes with different attribute outputs are not the same, which the inputs do not tell. */

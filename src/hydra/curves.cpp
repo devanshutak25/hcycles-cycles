@@ -129,11 +129,12 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     PopulateTopology(sceneDelegate);
   }
 
+  const bool wasCollapsed = _pointsCollapsed;
   if (dirtyBits & HdChangeTracker::DirtyPoints) {
     PopulatePoints(sceneDelegate);
   }
 
-  if (dirtyBits & HdChangeTracker::DirtyWidths) {
+  if ((dirtyBits & HdChangeTracker::DirtyWidths) || _pointsCollapsed != wasCollapsed) {
     PopulateWidths(sceneDelegate);
   }
 
@@ -207,9 +208,20 @@ void HdCyclesCurves::PopulatePoints(HdSceneDelegate *sceneDelegate)
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   const VtValue value = ReadPrimvar(primvars, HdTokens->points);
+  Attribute *attr_P = _geom->attributes.add(ATTR_STD_POSITION);
 
-  if (!value.IsHolding<VtVec3fArray>()) {
+  /* The key map needs all control points. */
+  _pointsCollapsed = !value.IsHolding<VtVec3fArray>() ||
+                     (_vertexMap.empty() ? value.GetArraySize() < _geom->num_keys() :
+                                           value.GetArraySize() != _numControlPoints);
+  if (_pointsCollapsed) {
     TF_WARN("Invalid points data for %s", GetId().GetText());
+    /* The keys are already allocated and not initialized: collapse the curves, with radius 0 from
+     * PopulateWidths, as round curves of any radius would still show. */
+    attr_P->remove_motion();
+    std::fill_n(
+        attr_P->data_for_write<packed_float3>(), _geom->num_keys(), packed_float3(zero_float3()));
+    _geom->tag_position_modified();
     return;
   }
 
@@ -217,11 +229,7 @@ void HdCyclesCurves::PopulatePoints(HdSceneDelegate *sceneDelegate)
 
   /* Radius has no motion steps, Cycles uses the center one for all. */
   if (!_vertexMap.empty()) {
-    if (points.size() != _numControlPoints) {
-      TF_WARN("Invalid points data for %s", GetId().GetText());
-      return;
-    }
-    SetPositions(_geom->attributes.add(ATTR_STD_POSITION),
+    SetPositions(attr_P,
                  primvars,
                  points,
                  _geom->num_keys(),
@@ -231,12 +239,7 @@ void HdCyclesCurves::PopulatePoints(HdSceneDelegate *sceneDelegate)
     return;
   }
 
-  TF_VERIFY(points.size() >= _geom->num_keys());
-
-  SetPositions(_geom->attributes.add(ATTR_STD_POSITION),
-               primvars,
-               points,
-               std::min(points.size(), _geom->num_keys()));
+  SetPositions(attr_P, primvars, points, _geom->num_keys());
 }
 
 void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
@@ -247,6 +250,11 @@ void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
   const HdInterpolation interpolation = ReadPrimvarInterpolation(primvars, HdTokens->widths);
   Attribute *attr_R = _geom->attributes.add(ATTR_STD_RADIUS);
 
+  if (_pointsCollapsed) {
+    attr_R->remove_motion();
+    std::fill_n(_geom->get_radius_for_write(), _geom->num_keys(), 0.0f);
+    return;
+  }
   if (!value.IsHolding<VtFloatArray>()) {
     /* Without widths, width 1 like Karma and Storm. */
     if (!value.IsEmpty()) {

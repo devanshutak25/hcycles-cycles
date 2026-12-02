@@ -114,6 +114,21 @@ VtValue ComputeTriangulatedFaceVaryingPrimvar(VtValue value,
   return VtValue();
 }
 
+/* Topology from the scene: negative counts or indices, or counts that do not add up to the
+ * indices, would be read out of bounds. */
+bool ValidPolygons(const VtIntArray &counts, const VtIntArray &indices, const int numVerts)
+{
+  size_t numCorners = 0;
+  for (const int count : counts) {
+    if (count < 0) {
+      return false;
+    }
+    numCorners += size_t(count);
+  }
+  return numCorners == indices.size() &&
+         std::ranges::all_of(indices, [numVerts](const int v) { return v >= 0 && v < numVerts; });
+}
+
 /* Pointiness and Random Per Island, which Blender's sync computes, when a shader reads them. Like
  * Blender, on the control mesh of subdivision meshes, interpolated by the tessellation. */
 void PopulateIslandAttributes(Mesh *mesh,
@@ -187,15 +202,7 @@ void PopulateIslandAttributes(Mesh *mesh,
   const VtIntArray &counts = topology.GetFaceVertexCounts();
   const VtIntArray &indices = topology.GetFaceVertexIndices();
   const int numVerts = topology.GetNumPoints();
-  /* Topology from the scene: indices past the points would be read out of bounds. */
-  size_t numCorners = 0;
-  for (const int count : counts) {
-    numCorners += size_t(std::max(count, 0));
-  }
-  if (attr_P->size < numVerts || numCorners != indices.size() ||
-      std::ranges::any_of(counts, [](const int count) { return count < 0; }) ||
-      std::ranges::any_of(indices, [numVerts](const int v) { return v < 0 || v >= numVerts; }))
-  {
+  if (attr_P->size < numVerts || !ValidPolygons(counts, indices, numVerts)) {
     return;
   }
 
@@ -338,12 +345,12 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   const VtValue value = ReadPrimvar(primvars, HdTokens->points);
 
-  if (!value.IsHolding<VtVec3fArray>()) {
+  /* Missing points are no points: the topology allocated the positions already. */
+  const bool valid = value.IsHolding<VtVec3fArray>();
+  if (!valid) {
     TF_WARN("Invalid points data for %s", GetId().GetText());
-    return;
   }
-
-  const VtVec3fArray &points = value.UncheckedGet<VtVec3fArray>();
+  const VtVec3fArray points = value.GetWithDefault<VtVec3fArray>();
   const size_t numPoints = _topology.GetNumPoints();
 
   const bool subdivision = _geom->get_subdivision_type() != Mesh::SUBDIVISION_NONE;
@@ -355,8 +362,12 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
   AttributeSet &attributes = (subdivision) ? _geom->subd_attributes : _geom->attributes;
   Attribute *attr_P = attributes.add(ATTR_STD_POSITION);
   if (points.size() < numPoints) {
-    TF_WARN("Not enough points for %s", GetId().GetText());
-    /* The positions are already allocated and not initialized: collapse the mesh. */
+    if (valid) {
+      TF_WARN("Not enough points for %s", GetId().GetText());
+    }
+    /* The positions are already allocated and not initialized: collapse the mesh. Motion steps
+     * from an earlier sync would still show it. */
+    attr_P->remove_motion();
     std::fill_n(attr_P->data_for_write<packed_float3>(), numPoints, packed_float3(zero_float3()));
     _geom->tag_position_modified();
   }
@@ -488,12 +499,23 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
       return;
     }
     const auto &cornerNormals = triangulated.UncheckedGet<VtVec3fArray>();
+    const array<int> &tris = _geom->get_triangles();
+    const Attribute *attr_P = _geom->attributes.find(ATTR_STD_POSITION);
+    const packed_float3 *verts = attr_P ? attr_P->data<packed_float3>() : nullptr;
 
+    /* Turned towards the winding per corner, like add_normals_towards_winding. The triangulation
+     * keeps the corners in the order of the triangles. */
     packed_normal *const N =
         _geom->attributes.add(ATTR_STD_CORNER_NORMAL)->data_for_write<packed_normal>();
-    for (size_t i = 0; i < cornerNormals.size(); ++i) {
-      N[i] = packed_normal(
-          make_float3(cornerNormals[i][0], cornerNormals[i][1], cornerNormals[i][2]));
+    for (size_t t = 0; t + 2 < cornerNormals.size(); t += 3) {
+      const float3 P0 = verts ? float3(verts[tris[t]]) : zero_float3();
+      const float3 ng = verts ? cross(float3(verts[tris[t + 1]]) - P0,
+                                      float3(verts[tris[t + 2]]) - P0) :
+                                zero_float3();
+      for (size_t i = t; i < t + 3; ++i) {
+        const float3 n = make_float3(cornerNormals[i][0], cornerNormals[i][1], cornerNormals[i][2]);
+        N[i] = packed_normal(dot(n, ng) < 0.0f ? -n : n);
+      }
     }
   }
 }
@@ -711,11 +733,21 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
   if (auto ds = topoSchema.GetHoleIndices()) {
     holeIndices = ds->GetTypedValue(0.0f);
   }
+  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+  /* Hydra's triangulation checks the indices against their count only, and the mesh allocates
+   * as many vertices as the largest index asks for. An empty mesh instead. */
+  if (!ValidPolygons(faceVertexCounts,
+                     faceVertexIndices,
+                     int(ReadPrimvar(primvars, HdTokens->points).GetArraySize())))
+  {
+    TF_WARN("Invalid topology for %s", GetId().GetText());
+    faceVertexCounts = VtIntArray();
+    faceVertexIndices = VtIntArray();
+  }
 
   /* Blender's Adaptive Subdivision: Cycles dices the mesh to the dicing rate in pixels, up to
    * the Max Subdivisions render setting, also without a refine level. Without it, the mesh is
    * subdivided up to its refine level. */
-  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   const bool adaptive = IsAdaptiveSubdivision(sceneDelegate);
   _adaptiveSubdivision = adaptive;
   /* Without the Cycles setting, Karma's Dicing Quality: quality 2 dices twice as finely, so half
@@ -769,6 +801,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
       }
       HdGeomSubset subset;
       subset.type = HdGeomSubset::TypeFaceSet;
+      subset.id = childPath;
       if (auto ds = subsetSchema.GetIndices()) {
         subset.indices = ds->GetTypedValue(0.0f);
       }
@@ -829,8 +862,16 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
         }
       }
 
+      size_t outOfRange = 0;
       for (const int face : geomSubset.indices) {
+        if (face < 0 || face >= int(faceShaders.size())) {
+          outOfRange++;
+          continue;
+        }
         faceShaders[face] = shader;
+      }
+      if (outOfRange) {
+        TF_WARN("%zu faces of %s out of range", outOfRange, geomSubset.id.GetText());
       }
     }
 

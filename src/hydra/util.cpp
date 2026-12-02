@@ -559,19 +559,66 @@ unsigned int KarmaRenderVisibility(const std::string &pattern)
   return visibility;
 }
 
-int VelocityBlurMode(const VtValue &value)
+/* Index of a Karma menu setting from the index (geometry settings) or its label (render
+ * settings), -1 when empty or unknown. */
+static int KarmaMenuIndex(const VtValue &value, const std::initializer_list<const char *> labels)
 {
   if (value.IsHolding<TfToken>() || value.IsHolding<std::string>()) {
     const std::string label = value.IsHolding<TfToken>() ?
                                   value.UncheckedGet<TfToken>().GetString() :
                                   value.UncheckedGet<std::string>();
-    return label == "No Velocity Blur"  ? 0 :
-           label == "Velocity Blur"     ? 1 :
-           label == "Acceleration Blur" ? 2 :
-                                          -1;
+    const auto it = std::find(labels.begin(), labels.end(), label);
+    return it == labels.end() ? -1 : int(it - labels.begin());
   }
-  const int mode = VtValue::Cast<int>(value).GetWithDefault(-1);
-  return mode >= 0 && mode <= 2 ? mode : -1;
+  const int index = VtValue::Cast<int>(value).GetWithDefault(-1);
+  return index >= 0 && index < int(labels.size()) ? index : -1;
+}
+
+int VelocityBlurMode(const VtValue &value)
+{
+  return KarmaMenuIndex(value, {"No Velocity Blur", "Velocity Blur", "Acceleration Blur"});
+}
+
+int KarmaCurveShape(const VtValue &value)
+{
+  const int style = KarmaMenuIndex(
+      value, {"Flat Ribbons", "Rounded Curves", "Oriented Ribbons", "USD Default Behaviour"});
+  if (style == 2) {
+    static std::once_flag warned;
+    std::call_once(warned, [] {
+      TF_WARN("Karma Render Curves As Oriented Ribbons is not supported: rendered as round "
+              "curves");
+    });
+  }
+  return style == 0 ? CURVE_RIBBON : style > 0 ? CURVE_THICK : -1;
+}
+
+float KarmaWidthScale(const HdPrimvarsSchema &primvars)
+{
+  static const TfToken widthScale("karma:object:width_scale");
+  return std::max(
+      VtValue::Cast<float>(ReadPrimvar(primvars, widthScale)).GetWithDefault(1.0f), 0.0f);
+}
+
+void WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value)
+{
+  static const TfToken pointStyle("karma:object:point_style");
+  static const TfToken cullBackface("karma:object:cull_backface");
+  if (name == pointStyle) {
+    const int style = KarmaMenuIndex(value, {"Discs", "Spheres", "Oriented Discs"});
+    static std::once_flag warned;
+    if (style == 0 || style == 2) {
+      std::call_once(warned, [] {
+        TF_WARN("Karma Render Points As discs is not supported: points render as spheres");
+      });
+    }
+  }
+  else if (name == cullBackface &&
+           KarmaMenuIndex(value, {"Off", "Cull Backface", "Cull Frontface"}) > 0)
+  {
+    static std::once_flag warned;
+    std::call_once(warned, [] { TF_WARN("Karma Cull Backface is not supported: ignored"); });
+  }
 }
 
 unsigned int KarmaLightContributions(const HdContainerDataSourceHandle &light)

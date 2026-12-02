@@ -117,6 +117,14 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
 
   // Update convergence state of all render buffers, unless the render pass reset meanwhile
   _renderParam->MarkConverged(resets);
+
+  // A finished render no longer needs its checkpoint; a canceled one writes its tile too
+  if (!_renderParam->session->progress.get_cancel() &&
+      !_renderParam->session->progress.get_error() &&
+      _renderParam->GetConvergedResets() == resets)
+  {
+    _renderParam->RemoveCheckpoint();
+  }
 }
 
 void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBinding,

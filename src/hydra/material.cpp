@@ -1673,7 +1673,11 @@ class FakeCausticsTint {
  * authored on them or in the render settings, so scenes without any keep their look; with On,
  * every material, as in Karma. Not with real caustics (causticsenable 1). Opaque and plain
  * transparent surfaces keep their graph. The Transparent BSDF gives the shader transparent
- * shadows, unless the material sets use_transparent_shadow off. */
+ * shadows, unless the material sets use_transparent_shadow off.
+ *
+ * Per object (rm41 M3), Karma's karma:object:* primvars win over both, read as attributes while
+ * an rprim authors one, and the object attribute KarmaFakeCaustics::objectAttribute turns fake
+ * caustics on or off per object (also off on MNEE caustics casters, rm41 Q5). */
 static void AddFakeCaustics(ShaderGraph *graph,
                             const HdCyclesSession::FakeCausticsSettings &settings,
                             const KarmaFakeCaustics &material)
@@ -1683,14 +1687,34 @@ static void AddFakeCaustics(ShaderGraph *graph,
   const bool active = settings.mode == 2 ||
                       (settings.mode == 1 &&
                        (material.Authored() || settings.global.Authored(false)));
-  if (!active || fc.caustics.value_or(false) || !surface->link) {
+  const bool caustics = fc.caustics.value_or(false);
+  /* Off for objects without an object attribute: then without objects nothing gets them. */
+  const bool off = !active || caustics;
+  if (settings.mode == 0 || (off && !settings.objects) || !surface->link) {
     return;
   }
+  const auto attribute = [&](const char *name, const float3 missing) {
+    AttributeNode *node = graph->create_node<AttributeNode>();
+    node->set_attribute(ustring(name));
+    node->set_missing(missing);
+    return node;
+  };
   FakeCausticsInputs inputs;
   inputs.bsdf = fc.bsdf.value_or(true) ? 1.0f : 0.0f;
   inputs.color = fc.color.value_or(one_float3());
   inputs.opacity = fc.opacity.value_or(one_float3());
   inputs.fresnelDarken = fc.fresnelDarken.value_or(0.0f);
+  if (settings.objects) {
+    inputs.bsdf = attribute("karma:object:fakecausticsbsdfenable", inputs.bsdf.value)
+                      ->output("Fac");
+    inputs.color = attribute("karma:object:fakecausticscolor", inputs.color.value)
+                       ->output("Color");
+    inputs.opacity = attribute("karma:object:fakecausticsopacity", inputs.opacity.value)
+                         ->output("Color");
+    inputs.fresnelDarken = attribute("karma:object:fakecausticsfresneldarken",
+                                     inputs.fresnelDarken.value)
+                               ->output("Fac");
+  }
   /* Nodes made for an opaque surface are unused, ShaderGraph::clean() removes them. */
   FakeCausticsTint tint(graph, inputs);
   ShaderOutput *const transmittance = tint.Closure(surface->link);
@@ -1718,10 +1742,23 @@ static void AddFakeCaustics(ShaderGraph *graph,
   /* Shadow rays only. Rays after a diffuse bounce still see the BSDF (real caustics, counted too
    * unless the render settings turn refractive caustics off): rm41 Q2 waits for M0 probe P9. */
   LightPathNode *lightPath = graph->create_node<LightPathNode>();
+  /* Per object: no fake caustics where the attribute is 1, the material's where it is -1. */
+  ShaderOutput *const state = attribute(KarmaFakeCaustics::objectAttribute,
+                                        make_float3(off ? 1.0f : 0.0f))
+                                  ->output("Fac");
+  ShaderOutput *const objectOff = math(
+      graph,
+      NODE_MATH_MAXIMUM,
+      state,
+      caustics ? Value(math(graph, NODE_MATH_LESS_THAN, state, 0.0f)) : Value(0.0f));
   MixClosureNode *mix = graph->create_node<MixClosureNode>();
   ShaderOutput *const closure = surface->link;
   graph->disconnect(surface);
-  graph->connect(lightPath->output("Is Shadow Ray"), mix->input("Fac"));
+  graph->connect(math(graph,
+                      NODE_MATH_MULTIPLY,
+                      lightPath->output("Is Shadow Ray"),
+                      math(graph, NODE_MATH_SUBTRACT, 1.0f, objectOff)),
+                 mix->input("Fac"));
   graph->connect(closure, mix->input("Closure1"));
   graph->connect(transparent->output("BSDF"), mix->input("Closure2"));
   graph->connect(mix->output("Closure"), surface);

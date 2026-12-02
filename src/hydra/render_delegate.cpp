@@ -201,11 +201,15 @@ HdCyclesSession::FakeCausticsSettings GetFakeCausticsSettings(const HdRenderSett
     return it == settings.end() ? VtValue() : it->second;
   };
   HdCyclesSession::FakeCausticsSettings result;
+  /* The menu token, or its index (0 Off, 1 Karma Properties Only, 2 On). */
+  const VtValue modeValue = find("cycles:fake_caustics");
   const auto mode = std::find(std::begin(FakeCausticsModes),
                               std::end(FakeCausticsModes),
-                              GetStringSetting(find("cycles:fake_caustics"), "karma"));
-  result.mode = mode != std::end(FakeCausticsModes) ? int(mode - std::begin(FakeCausticsModes)) :
-                                                      1;
+                              GetStringSetting(modeValue, ""));
+  const int index = mode != std::end(FakeCausticsModes) ?
+                        int(mode - std::begin(FakeCausticsModes)) :
+                        VtValue::Cast<int>(modeValue).GetWithDefault(1);
+  result.mode = index >= 0 && index <= 2 ? index : 1;
   KarmaFakeCaustics &global = result.global;
   for (const auto &[name, flag] : {std::pair("karma:object:causticsenable", &global.caustics),
                                    std::pair("karma:object:fakecausticsbsdfenable", &global.bsdf)})

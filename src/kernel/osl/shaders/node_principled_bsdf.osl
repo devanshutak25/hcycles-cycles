@@ -31,6 +31,7 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
                             color CoatTint = color(1.0, 1.0, 1.0),
                             float IOR = 1.45,
                             float TransmissionWeight = 0.0,
+                            float TransmissionRoughness = -1.0,
                             float TransmissionDispersionScale = 0.0,
                             float TransmissionDispersionAbbeNumber = 20.0,
                             color EmissionColor = 1.0,
@@ -63,12 +64,16 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
 
   float alpha_x = r2, alpha_y = r2;
 
+  /* A negative transmission roughness takes the roughness. */
+  float rt2 = (TransmissionRoughness < 0.0) ? r2 : sqr(clamp(TransmissionRoughness, 0.0, 1.0));
+
   int is_backfacing = backfacing();
 
   /* Handle anisotropy. */
   vector T = Tangent;
+  float aspect = 1.0;
   if (Anisotropic > 0.0) {
-    float aspect = sqrt(1.0 - clamp(Anisotropic, 0.0, 1.0) * 0.9);
+    aspect = sqrt(1.0 - clamp(Anisotropic, 0.0, 1.0) * 0.9);
     alpha_x /= aspect;
     alpha_y *= aspect;
     if (AnisotropicRotation != 0.0)
@@ -149,8 +154,10 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
   if (metallic < 1.0 && TransmissionWeight > CLOSURE_WEIGHT_CUTOFF) {
     float eta = max(IOR, 1e-5);
     if (ThinWall) {
+      /* The thin_glass closure has one roughness: take the transmission one, so the refraction
+       * matches SVM and the reflection is rougher than there. */
       closure color ThinGlassBSDF = thin_glass(
-          Normal, specular_tint, clamped_base_color, eta, r2, ThinFilmThickness, ThinFilmIOR, 0,
+          Normal, specular_tint, clamped_base_color, eta, rt2, ThinFilmThickness, ThinFilmIOR, 0,
           "retroreflectivity", Retroreflectivity);
       BSDF = mix(ThinGlassBSDF, BSDF, 1.0 - transmission);
     }
@@ -160,24 +167,66 @@ shader node_principled_bsdf(string distribution = "multi_ggx",
       float dispersion_scale = clamp(TransmissionDispersionScale, 0.0, 1.0);
       float abbe_number = max(TransmissionDispersionAbbeNumber, 0.0);
       float inv_abbe = safe_divide(dispersion_scale, abbe_number);
-      closure color TransmissionBSDF = generalized_schlick_bsdf(Normal,
-                                                                T,
-                                                                color(1.0),
-                                                                sqrt(clamped_base_color),
-                                                                alpha_x,
-                                                                alpha_y,
-                                                                F0,
-                                                                F90,
-                                                                -eta,
-                                                                distribution,
-                                                                "thinfilm_thickness",
-                                                                ThinFilmThickness,
-                                                                "thinfilm_ior",
-                                                                ThinFilmIOR,
-                                                                "inv_abbe",
-                                                                inv_abbe,
-                                                                "retroreflectivity",
-                                                                Retroreflectivity);
+      closure color TransmissionBSDF = 0;
+      if (rt2 == r2) {
+        TransmissionBSDF = generalized_schlick_bsdf(Normal,
+                                                    T,
+                                                    color(1.0),
+                                                    sqrt(clamped_base_color),
+                                                    alpha_x,
+                                                    alpha_y,
+                                                    F0,
+                                                    F90,
+                                                    -eta,
+                                                    distribution,
+                                                    "thinfilm_thickness",
+                                                    ThinFilmThickness,
+                                                    "thinfilm_ior",
+                                                    ThinFilmIOR,
+                                                    "inv_abbe",
+                                                    inv_abbe,
+                                                    "retroreflectivity",
+                                                    Retroreflectivity);
+      }
+      else {
+        /* Reflection and refraction with their own roughness: one closure per lobe, the other
+         * lobe masked by its tint. The refraction is "ggx": OSL has no multiple scattering
+         * energy compensation for a refraction only closure. */
+        TransmissionBSDF = generalized_schlick_bsdf(Normal,
+                                                    T,
+                                                    color(1.0),
+                                                    color(0.0),
+                                                    alpha_x,
+                                                    alpha_y,
+                                                    F0,
+                                                    F90,
+                                                    -eta,
+                                                    distribution,
+                                                    "thinfilm_thickness",
+                                                    ThinFilmThickness,
+                                                    "thinfilm_ior",
+                                                    ThinFilmIOR,
+                                                    "inv_abbe",
+                                                    inv_abbe,
+                                                    "retroreflectivity",
+                                                    Retroreflectivity) +
+                           generalized_schlick_bsdf(Normal,
+                                                    T,
+                                                    color(0.0),
+                                                    sqrt(clamped_base_color),
+                                                    rt2 / aspect,
+                                                    rt2 * aspect,
+                                                    F0,
+                                                    F90,
+                                                    -eta,
+                                                    "ggx",
+                                                    "thinfilm_thickness",
+                                                    ThinFilmThickness,
+                                                    "thinfilm_ior",
+                                                    ThinFilmIOR,
+                                                    "inv_abbe",
+                                                    inv_abbe);
+      }
       BSDF = mix(TransmissionBSDF, BSDF, 1.0 - transmission);
     }
   }

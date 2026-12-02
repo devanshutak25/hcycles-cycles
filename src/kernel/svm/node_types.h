@@ -1193,6 +1193,7 @@ struct SVMNodePrincipledBsdfData {
   SVMInputFloat anisotropic_rotation;
   SVMInputFloat retroreflectivity;
   /* Transmission. */
+  SVMInputFloat transmission_roughness;
   SVMInputFloat transmission_dispersion_scale;
   SVMInputFloat transmission_dispersion_abbe_number;
   /* Emission. */

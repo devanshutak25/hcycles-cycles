@@ -129,6 +129,26 @@ bool ValidPolygons(const VtIntArray &counts, const VtIntArray &indices, const in
          std::ranges::all_of(indices, [numVerts](const int v) { return v >= 0 && v < numVerts; });
 }
 
+/* Reverse the winding of every face in an array of per-corner values, keeping the first
+ * corner of each face in place. */
+void ReverseFaceCorners(const VtIntArray &vertCounts,
+                        char *corners,
+                        const size_t stride,
+                        const size_t numCorners)
+{
+  size_t start = 0;
+  for (const int count : vertCounts) {
+    if (count < 0 || start + count > numCorners) {
+      return;
+    }
+    char *const face = corners + start * stride;
+    for (int a = 1, b = count - 1; a < b; ++a, --b) {
+      std::swap_ranges(face + a * stride, face + (a + 1) * stride, face + b * stride);
+    }
+    start += count;
+  }
+}
+
 /* Pointiness and Random Per Island, which Blender's sync computes, when a shader reads them. Like
  * Blender, on the control mesh of subdivision meshes, interpolated by the tessellation. */
 void PopulateIslandAttributes(Mesh *mesh,
@@ -189,6 +209,14 @@ void PopulateIslandAttributes(Mesh *mesh,
                                             VtValue(corners), HdTypeFloatVec2, meshUtil);
     if (!value.IsEmpty()) {
       ApplyPrimvars(attributes, hitUv, value, ATTR_ELEMENT_CORNER, ATTR_STD_NONE);
+      Attribute *const attr = attributes.find(hitUv);
+      if (attr && subdivision && topology.GetOrientation() == HdTokens->leftHanded) {
+        /* The face corners were reversed in PopulateTopology. */
+        ReverseFaceCorners(topology.GetFaceVertexCounts(),
+                           static_cast<char *>(attr->data_for_write<void>()),
+                           attr->data_sizeof(),
+                           corners.size());
+      }
     }
   }
 
@@ -645,6 +673,17 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         }
         ApplyPrimvars(
             attributes, name, value, elem, name == ownName ? std : ATTR_STD_NONE, unusedPoints);
+        if (subdivision && elem == ATTR_ELEMENT_CORNER &&
+            _topology.GetOrientation() == HdTokens->leftHanded)
+        {
+          /* The face corners were reversed in PopulateTopology. */
+          if (Attribute *const attr = attributes.find(name)) {
+            ReverseFaceCorners(_topology.GetFaceVertexCounts(),
+                               static_cast<char *>(attr->data_for_write<void>()),
+                               attr->data_sizeof(),
+                               _geom->get_subd_face_corners().size());
+          }
+        }
         /* Copies of the UV map under other names subdivide smoothly like the UV map. */
         Attribute *attr = (std == ATTR_STD_UV) ? attributes.find(name) : nullptr;
         if (attr) {
@@ -947,7 +986,16 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
     Attribute *subd_attr_P = _geom->subd_attributes.add(ATTR_STD_POSITION);
     subd_attr_P->resize(_topology.GetNumPoints());
 
-    std::copy_n(vertIndx.data(), vertIndx.size(), _geom->get_subd_face_corners().data());
+    int *subd_face_corners = _geom->get_subd_face_corners().data();
+    std::copy_n(vertIndx.data(), vertIndx.size(), subd_face_corners);
+    if (orientation == HdTokens->leftHanded) {
+      /* Triangulation takes the orientation into account, subdivision faces are passed as
+       * authored: without this every face of a left-handed mesh is inside out. */
+      ReverseFaceCorners(vertCounts,
+                         reinterpret_cast<char *>(subd_face_corners),
+                         sizeof(int),
+                         vertIndx.size());
+    }
 
     int *subd_start_corner = _geom->get_subd_start_corner().data();
     int *subd_num_corners = _geom->get_subd_num_corners().data();

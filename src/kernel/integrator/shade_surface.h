@@ -832,6 +832,10 @@ ccl_device int integrate_surface(KernelGlobals kg,
       return LABEL_CACHE_MISS;
     }
 
+    if (path_flag & PATH_RAY_THIN_WALL) {
+      surface_shader_thin_wall(&sd);
+    }
+
 #ifdef __SPECTRAL__
     if (sd.runtime_flag & SR_BSDF_HAS_DISPERSION) {
       update_path_throughput_for_dispersion(kg, state, sd.rand_wavelength);

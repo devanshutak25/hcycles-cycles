@@ -139,6 +139,22 @@ ccl_device_inline void surface_shader_prepare_guiding(KernelGlobals kg,
 }
 #endif
 
+/* Thin wall past the transmission limit: refractive closures let the path pass straight through,
+ * as transparency weighted like them, without bending or reflecting. */
+ccl_device_inline void surface_shader_thin_wall(ccl_private ShaderData *sd)
+{
+  for (int i = 0; i < sd->num_closure; i++) {
+    ccl_private ShaderClosure *sc = &sd->closure[i];
+    if (CLOSURE_IS_REFRACTION(sc->type) || CLOSURE_IS_GLASS(sc->type)) {
+      /* Converted in place, the closure array may have no free slot. */
+      sc->type = CLOSURE_BSDF_TRANSPARENT_ID;
+      sc->N = sd->N;
+      sd->closure_transparent_extinction += sc->weight;
+      sd->runtime_flag = (sd->runtime_flag | SR_TRANSPARENT) & ~SR_BSDF_HAS_DISPERSION;
+    }
+  }
+}
+
 ccl_device_inline void surface_shader_prepare_closures(KernelGlobals kg,
                                                        ConstIntegratorState state,
                                                        ccl_private ShaderData *sd,

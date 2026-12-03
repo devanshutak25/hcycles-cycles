@@ -82,6 +82,7 @@ NODE_DEFINE(Integrator)
   SOCKET_BOOLEAN(volume_ray_marching, "Biased", false);
   SOCKET_INT(volume_max_steps, "Volume Max Steps", 1024);
   SOCKET_INT(dielectric_default_priority, "Dielectric Default Priority", 0);
+  SOCKET_BOOLEAN(thin_wall_at_transmission_limit, "Thin Wall at Transmission Limit", false);
   SOCKET_FLOAT(volume_step_rate, "Volume Step Rate", 1.0f);
 
   static NodeEnum guiding_distribution_enum;
@@ -267,6 +268,7 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
   kintegrator->volume_ray_marching = volume_ray_marching;
   kintegrator->volume_max_steps = volume_max_steps;
   kintegrator->dielectric_default_priority = max(dielectric_default_priority, 0);
+  kintegrator->thin_wall_at_transmission_limit = thin_wall_at_transmission_limit;
 
   kintegrator->caustics_reflective = caustics_reflective;
   kintegrator->caustics_refractive = caustics_refractive;

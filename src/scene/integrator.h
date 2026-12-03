@@ -63,6 +63,9 @@ class Integrator : public Node {
 
   /* Nested dielectric priority of dielectrics without one on their object or shader. */
   NODE_SOCKET_API(int, dielectric_default_priority)
+  /* Past the transmission limit, let paths pass through refractive surfaces instead of
+   * terminating them. */
+  NODE_SOCKET_API(bool, thin_wall_at_transmission_limit)
   NODE_SOCKET_API(float, volume_step_rate)
 
   NODE_SOCKET_API(bool, use_guiding);

@@ -234,6 +234,36 @@ OutlineSettings GetOutlineSettings(const HdRenderSettingsMap &settings)
   return s;
 }
 
+/* The cycles:viewport_studio_* settings (rm76): one of Blender's studio HDRIs (installed in
+ * studiolights/world), a file, or white (no file). Unset ones at their defaults. */
+HdCyclesSession::StudioLight GetStudioLight(const HdRenderSettingsMap &settings)
+{
+  const auto find = [&](const char *name) {
+    const auto it = settings.find(TfToken(std::string("cycles:viewport_studio_") + name));
+    return it == settings.end() ? VtValue() : it->second;
+  };
+  static const char *const studioLights[] = {
+      "city", "courtyard", "forest", "interior", "night", "studio", "sunrise", "sunset"};
+  HdCyclesSession::StudioLight light;
+  const std::string name = GetStringSetting(find("light"), "forest");
+  if (name == "file") {
+    light.file = GetStringSetting(find("file"), "");
+#ifdef WITH_HOUDINI_IMAGES
+    light.file = HdCycles::ResolveHoudiniImage(light.file);
+#endif
+  }
+  else if (std::find(std::begin(studioLights), std::end(studioLights), name) !=
+           std::end(studioLights))
+  {
+    light.file = path_get("studiolights/world/" + name + ".exr");
+  }
+  light.strength = VtValue::Cast<float>(find("strength")).GetWithDefault(light.strength);
+  light.rotation = VtValue::Cast<float>(find("rotation")).GetWithDefault(0.0f) *
+                   (M_PI_F / 180.0f);
+  light.opacity = VtValue::Cast<float>(find("opacity")).GetWithDefault(light.opacity);
+  return light;
+}
+
 /* Karma's fake caustics properties of the render settings (KarmaRenderSettingsAPI). */
 bool IsKarmaFakeCausticsSetting(const TfToken &key)
 {
@@ -1147,6 +1177,8 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
    * a session setting skipped above. */
   UpdateSampling();
   UpdateDicing();
+  /* The default studio HDRI (forest), unless set above. */
+  _renderParam->SetStudioLight(GetStudioLight(_settingsMap));
 }
 
 HdCyclesDelegate::~HdCyclesDelegate() = default;
@@ -2084,6 +2116,10 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   else if (TfStringStartsWith(key.GetString(), "cycles:outline:")) {
     _renderParam->SetOutlines(GetOutlineSettings(_settingsMap));
+  }
+  else if (TfStringStartsWith(key.GetString(), "cycles:viewport_studio_")) {
+    _renderParam->SetStudioLight(GetStudioLight(_settingsMap));
+    ++_settingsVersion;
   }
   else if (key == HdCyclesRenderSettingsTokens->overrideLighting ||
            key == HdCyclesRenderSettingsTokens->lightingMode)

@@ -97,6 +97,9 @@ CCL_NAMESPACE_BEGIN
 /* Lights with a shadow distance, only blockers within it cast shadows. */
 #define KERNEL_FEATURE_SHADOW_DISTANCE (1ULL << 36ULL)
 
+/* Light path expression passes (PASS_LPE). */
+#define KERNEL_FEATURE_LPE (1ULL << 37ULL)
+
 /* Shader node feature mask, to specialize shader evaluation for kernels. */
 
 #define KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT \

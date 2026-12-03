@@ -57,6 +57,13 @@ set(SRC
   util_types_spherical_harmonics_test.cpp
 )
 
+# hdCycles: light path expressions are compiled by OSL.
+if(WITH_CYCLES_OSL)
+  list(APPEND SRC
+    scene_lpe_test.cpp
+  )
+endif()
+
 # Disable AVX tests on macOS. Rosetta has problems running them, and other
 # platforms should be enough to verify AVX operations are implemented correctly.
 if(NOT APPLE)

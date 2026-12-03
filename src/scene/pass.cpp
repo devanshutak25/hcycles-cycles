@@ -68,6 +68,7 @@ const NodeEnum *Pass::get_type_enum()
     pass_type_enum.insert("volume_scatter", PASS_VOLUME_SCATTER);
     pass_type_enum.insert("volume_transmit", PASS_VOLUME_TRANSMIT);
     pass_type_enum.insert("visible_lights", PASS_VISIBLE_LIGHTS);
+    pass_type_enum.insert("lpe", PASS_LPE);
 
     /* Data passes. */
     pass_type_enum.insert("depth", PASS_DEPTH);
@@ -145,6 +146,7 @@ NODE_DEFINE(Pass)
   SOCKET_STRING(name, "Name", ustring());
   SOCKET_BOOLEAN(include_albedo, "Include Albedo", false);
   SOCKET_STRING(lightgroup, "Light Group", ustring());
+  SOCKET_STRING(lpe, "LPE", ustring());
 
   return type;
 }
@@ -221,6 +223,7 @@ PassInfo Pass::get_info(const PassType type,
     case PASS_EMISSION:
     case PASS_BACKGROUND:
     case PASS_VISIBLE_LIGHTS:
+    case PASS_LPE:
       pass_info.num_components = 3;
       pass_info.use_exposure = true;
       pass_info.support_denoise = true; /* hdCycles: see is_denoised_on_request(). */
@@ -435,6 +438,7 @@ bool Pass::is_denoised_on_request(const PassType type, const bool is_lightgroup)
     case PASS_EMISSION:
     case PASS_BACKGROUND:
     case PASS_VISIBLE_LIGHTS:
+    case PASS_LPE:
     case PASS_DIFFUSE:
     case PASS_DIFFUSE_DIRECT:
     case PASS_DIFFUSE_INDIRECT:
@@ -480,11 +484,12 @@ const Pass *Pass::find(const unique_ptr_vector<Pass> &passes, const string &name
 const Pass *Pass::find(const unique_ptr_vector<Pass> &passes,
                        PassType type,
                        PassMode mode,
-                       const ustring &lightgroup)
+                       const ustring &lightgroup,
+                       const ustring &lpe)
 {
   for (const Pass *pass : passes) {
     if (pass->get_type() != type || pass->get_mode() != mode ||
-        pass->get_lightgroup() != lightgroup)
+        pass->get_lightgroup() != lightgroup || pass->get_lpe() != lpe)
     {
       continue;
     }

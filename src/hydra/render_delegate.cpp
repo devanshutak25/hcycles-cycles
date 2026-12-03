@@ -2144,8 +2144,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   else if (key == _tokens->viewportLightMix) {
     /* On or off makes or removes the light group passes: one restart. */
-    _renderParam->SetLightMix(VtValue::Cast<bool>(value).GetWithDefault(false));
-    ++_settingsVersion;
+    if (_renderParam->SetLightMix(VtValue::Cast<bool>(value).GetWithDefault(false))) {
+      ++_settingsVersion;
+    }
   }
   else if (key == _tokens->viewportLightMixWeights) {
     /* No restart: the render pass shows them (HdCyclesSession::LightMixPending). */

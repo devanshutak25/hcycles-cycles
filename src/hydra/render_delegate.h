@@ -84,6 +84,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((previewDenoisingUpscaleQuality, "cycles:preview_denoising_upscale_quality")) \
     ((houdiniViewport, "houdini:viewport")) \
     (resolution) \
+    (dataWindowNDC) \
     (pixelAspectRatio) \
     (aspectRatioConformPolicy) \
     (renderMode) \

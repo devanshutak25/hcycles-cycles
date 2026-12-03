@@ -48,21 +48,26 @@ const TfToken kKarmaElement("ray:element");
  * is from there, Karma's ray:hitdist from the camera: add the distance to the near plane along
  * the pixel's ray. near / cos for perspective cameras (the ray through the pixel centre, from
  * the projection), near for orthographic and panoramic ones. Pixels without
- * a hit (0) stay 0. shortcut: the lens offset of depth of field and a crop (data window) inside
- * the display window are ignored; take them from the Cycles camera if a render needs them. */
+ * a hit (0) stay 0. The NDC are of the camera's raster, in which a crop or Render Region lies at
+ * the window's offset. shortcut: the lens offset of depth of field is ignored; take it from the
+ * Cycles camera if a render needs it. */
 void add_near_clip(float *data,
                    const OutputDriver::Tile &tile,
                    const size_t channels,
                    const HdCyclesSession::RenderCamera &camera,
+                   const HdCyclesSession::RenderWindow &window,
                    const GfMatrix4d &projection)
 {
   const GfMatrix4d inverse = projection.GetInverse();
+  const bool hasWindow = window.size.x > 0 && window.size.y > 0;
+  const int2 origin = hasWindow ? window.offset + tile.offset : tile.offset;
+  const int2 full = hasWindow ? window.size : tile.full_size;
   for (int y = 0; y < tile.size.y; ++y) {
     for (int x = 0; x < tile.size.x; ++x) {
       float offset = camera.nearclip;
       if (camera.perspective) {
-        const double ndcX = (tile.offset.x + x + 0.5) / tile.full_size.x * 2.0 - 1.0;
-        const double ndcY = (tile.offset.y + y + 0.5) / tile.full_size.y * 2.0 - 1.0;
+        const double ndcX = (origin.x + x + 0.5) / full.x * 2.0 - 1.0;
+        const double ndcY = (origin.y + y + 0.5) / full.y * 2.0 - 1.0;
         /* Point on the near plane in view space, which looks down -Z. */
         const GfVec3d p = inverse.Transform(GfVec3d(ndcX, ndcY, -1.0));
         const double length = p.GetLength();
@@ -156,6 +161,7 @@ void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBindin
                   tile,
                   channels,
                   _renderParam->GetRenderCamera(),
+                  _renderParam->GetRenderWindow(),
                   _renderParam->GetProjectionMatrix());
   }
   else if (HdCyclesSession::IsHoldoutShadow(aovBinding)) {
@@ -229,6 +235,9 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
   const auto *const displayBuffer = static_cast<HdCyclesRenderBuffer *>(
       displayAovBinding.renderBuffer);
   const bool skipDisplayAov = !final && displayBuffer && displayBuffer->HasResource();
+  /* A viewport Render Region goes to its place in the buffers. */
+  const HdCyclesSession::RenderWindow window = _renderParam->GetRenderWindow();
+  const int2 offset = window.inBuffers ? window.offset + tile.offset : tile.offset;
   /* With a dome light or a depth AOV the shown color AOV comes here instead of the display driver
    * (HdCyclesRenderPass::_Execute): it is written on every update, and depth too, which Houdini
    * may draw a buffer render with (its dome, handles and grid). The others as below. */
@@ -367,8 +376,8 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
 
       /* A tile of the render from before a viewport resize: the reset that follows the resize
        * renders the new size. Writing it would overrun the buffer. */
-      if (tile.offset.x + tile.size.x > int(renderBuffer->GetWidth()) ||
-          tile.offset.y + tile.size.y > int(renderBuffer->GetHeight()))
+      if (offset.x + tile.size.x > int(renderBuffer->GetWidth()) ||
+          offset.y + tile.size.y > int(renderBuffer->GetHeight()))
       {
         continue;
       }
@@ -389,7 +398,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                             source == HdAovTokens->instanceId ||
                             source == HdAovTokens->elementId;
       // Avoid extra copy by mapping render buffer directly when dimensions/format match the tile
-      const bool direct = !motionVector && tile.offset.x == 0 && tile.offset.y == 0 &&
+      const bool direct = !motionVector && offset.x == 0 && offset.y == 0 &&
                           tile.size.x == renderBuffer->GetWidth() &&
                           tile.size.y == renderBuffer->GetHeight() &&
                           (format >= HdFormatFloat32 && format <= HdFormatFloat32Vec4);
@@ -428,7 +437,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       if (!direct) {
         renderBuffer->Map();
         renderBuffer->WritePixels(data,
-                                  GfVec2i(tile.offset.x, tile.offset.y),
+                                  GfVec2i(offset.x, offset.y),
                                   GfVec2i(tile.size.x, tile.size.y),
                                   channels,
                                   isId);

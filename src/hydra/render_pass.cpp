@@ -45,6 +45,7 @@
 #include <pxr/imaging/hd/utils.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -294,6 +295,23 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       }
     }
 
+    /* Houdini's Render Region tool sets the data window in the viewport: NDC of the render
+     * buffers (y up), clamped to them. */
+    GfVec4f region(0.0f, 0.0f, 1.0f, 1.0f);
+    if (_renderParam->IsViewport()) {
+      const GfVec4f ndc = renderDelegate
+                              ->GetRenderSetting(HdCyclesRenderSettingsTokens->dataWindowNDC)
+                              .GetWithDefault<GfVec4f>(region);
+      const GfVec4f clamped(std::max(ndc[0], 0.0f),
+                            std::max(ndc[1], 0.0f),
+                            std::min(ndc[2], 1.0f),
+                            std::min(ndc[3], 1.0f));
+      if (clamped[2] > clamped[0] && clamped[3] > clamped[1]) {
+        region = clamped;
+      }
+    }
+    const bool hasRegion = region != GfVec4f(0.0f, 0.0f, 1.0f, 1.0f);
+
     bool displayChanged = false;
     if (renderDelegate->IsDisplaySupported()) {
       /* The display driver draws the first requested color AOV into an OpenGL texture. Houdini
@@ -301,7 +319,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
        * shows only the dome then), so with a dome light the output driver writes that AOV
        * like the others, as Houdini expects from Karma. Houdini also composites a color texture
        * without the depth AOV (light guides and the grid drawn over the render), so with depth
-       * bound the output driver writes both. */
+       * bound the output driver writes both. A Render Region goes there too: the display driver
+       * draws only a render of the whole buffer. */
       // From the render index: the scene's light state lags one reset behind
       const bool hasDomeLight = !GetRenderIndex()
                                      ->GetSprimSubtree(HdPrimTypeTokens->domeLight,
@@ -313,7 +332,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
           });
       HdRenderPassAovBinding displayAovBinding;
       if (!aovBindings.empty() && aovBindings.front().aovName == HdAovTokens->color &&
-          aovBindings.front().renderBuffer && !hasDomeLight && !hasDepthAov)
+          aovBindings.front().renderBuffer && !hasDomeLight && !hasDepthAov && !hasRegion)
       {
         displayAovBinding = aovBindings.front();
       }
@@ -374,7 +393,16 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         }
       }
 
-      framing = CameraUtilFraming(GfRect2i(GfVec2i(0), size[0], size[1]));
+      // The Render Region's pixels, y down like the framing's windows
+      GfRect2i dataWindow(GfVec2i(0), size[0], size[1]);
+      if (hasRegion && size[0] > 0 && size[1] > 0) {
+        const int x0 = int(std::floor(region[0] * size[0]));
+        const int x1 = std::max(int(std::ceil(region[2] * size[0])), x0 + 1);
+        const int y0 = int(std::floor((1.0f - region[3]) * size[1]));
+        const int y1 = std::max(int(std::ceil((1.0f - region[1]) * size[1])), y0 + 1);
+        dataWindow = GfRect2i(GfVec2i(x0, y0), x1 - x0, y1 - y0);
+      }
+      framing = CameraUtilFraming(GfRange2f(GfVec2f(0.0f), GfVec2f(size)), dataWindow, 1.0f);
     }
     else {
       // The camera window is conformed to the display window, with non-square pixels
@@ -483,7 +511,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     // have updated the scene since the sync changed it (sceneChanged).
     const bool sceneChanged = _renderParam->sceneChanged.exchange(false);
     const bool reset = scene->need_reset() || sceneChanged ||
-                       settingsVersion != _lastSettingsVersion || displayChanged;
+                       settingsVersion != _lastSettingsVersion || displayChanged ||
+                       framing.dataWindow != _lastDataWindow;
     if (reset) {
       static const bool debugRestart = TfGetenvBool("HD_CYCLES_DEBUG_RESTART", false);
       if (debugRestart) {
@@ -491,6 +520,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
             scene, sceneChanged, settingsVersion != _lastSettingsVersion, displayChanged);
       }
       _lastSettingsVersion = settingsVersion;
+      _lastDataWindow = framing.dataWindow;
 
       /* Simplify's Camera and Distance Culling for this camera, again after every sync, which
        * may move objects or change their visibility. Culling only changes when the camera, the
@@ -522,6 +552,10 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
 
       buffer_params.width = buffer_params.window_width;
       buffer_params.height = buffer_params.window_height;
+
+      _renderParam->SetRenderWindow({make_int2(buffer_params.full_x, buffer_params.full_y),
+                                     make_int2(displaySize[0], displaySize[1]),
+                                     _renderParam->IsViewport()});
 
       // A checkpoint product's interval, and the file to resume from, before the reset applies them
       if (session->params.background) {

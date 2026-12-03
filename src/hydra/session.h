@@ -601,6 +601,25 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
       lightsChanged = true;
     }
   }
+  /* The studio HDRI the viewport's Dome Light Only lights with (Blender's viewport studio light,
+   * the cycles:viewport_studio_* settings): the image, its strength, its rotation around the
+   * pole (radians), and how much the camera sees of it (0 transparent). No file: the white world
+   * of Override Lighting Dome Light. */
+  struct StudioLight {
+    std::string file;
+    float strength = 1.0f;
+    float rotation = 0.0f;
+    float opacity = 0.0f;
+    bool operator==(const StudioLight &other) const = default;
+  };
+  void SetStudioLight(const StudioLight &light)
+  {
+    const SceneLock lock(this);
+    if (light != _studioLight) {
+      _studioLight = light;
+      lightsChanged = true;
+    }
+  }
   void SetOverrideLighting(const int mode)
   {
     if (_overrideLighting.exchange(mode) != mode) {
@@ -997,6 +1016,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   CCL_NS::Shader *UpdateCombinedWorld(const std::vector<CCL_NS::Light *> &domes);
   // Creates or deletes the Override Lighting headlight. Scene locked.
   void UpdateHeadlightNode(CCL_NS::Scene *scene, bool enable);
+  // Creates, updates or deletes the studio HDRI world and its light. Scene locked.
+  void UpdateStudioLight(CCL_NS::Scene *scene, bool enable);
 
   struct WorldSource {
     std::shared_ptr<CCL_NS::ShaderGraph> graph;
@@ -1068,6 +1089,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::atomic<int> _viewportLighting = 0;
   // The session's distant light of Override Lighting Headlight, nullptr in the other modes
   CCL_NS::Object *_headlight = nullptr;
+  // The studio HDRI: settings, the settings its nodes were made with, its world and its light
+  StudioLight _studioLight;
+  StudioLight _studioBuilt;
+  CCL_NS::Shader *_studioWorld = nullptr;
+  CCL_NS::Object *_studioObject = nullptr;
   mutable std::mutex _materialWarningsMutex;
   /* The warnings of the last sync of a material. */
   struct MaterialWarnings {

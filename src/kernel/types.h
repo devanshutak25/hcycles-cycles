@@ -477,6 +477,41 @@ enum PassType {
 
 #define PASS_ANY (~0)  // NOLINT
 
+/* Light path expressions (KERNEL_FEATURE_LPE).
+ *
+ * The host compiles all PASS_LPE expressions into one DFA (scene/film_lpe.cpp) and folds every
+ * event into one transition: `next = lpe_transition[state * film.lpe_num_classes + class]`, with
+ * `class = (kind * film.lpe_num_tags + tag) * film.lpe_num_labels + label`. A path starts in
+ * film.lpe_start after its camera event. The tag of an object or light is
+ * `lpe_tag_class[lightgroup]`, 0 for LIGHTGROUP_NONE and for tags no expression names. Labels
+ * are 0 (none) for now. After a terminal event the rules of the state are
+ * `lpe_rule[lpe_rule_range[state].x + i]` for `i < lpe_rule_range[state].y`, each one the
+ * absolute pass offset and LpeRuleFlag. */
+#define LPE_STATE_DEAD 0xFFFFu
+#define LPE_MAX_STATES 0xFFFFu
+#define LPE_MAX_RULES 256
+
+enum LpeEventKind {
+  LPE_EVENT_C = 0, /* Camera. */
+  LPE_EVENT_RD,    /* Reflect diffuse. */
+  LPE_EVENT_RG,    /* Reflect glossy. */
+  LPE_EVENT_TD,    /* Transmit diffuse. */
+  LPE_EVENT_TG,    /* Transmit glossy. */
+  LPE_EVENT_V,     /* Volume scatter. */
+  LPE_EVENT_L,     /* Light, the world and geometry lights. */
+  LPE_EVENT_O,     /* Emissive object. */
+  LPE_EVENT_B,     /* Background (no world). */
+  LPE_EVENT_A,     /* Albedo. */
+
+  LPE_EVENT_NUM,
+};
+
+enum LpeRuleFlag {
+  LPE_RULE_NORMAL = (1 << 0),
+  /* `unoccluded;` prefix: the light before shadows. */
+  LPE_RULE_UNOCCLUDED = (1 << 1),
+};
+
 enum CryptomatteType {
   CRYPT_NONE = 0,
   CRYPT_OBJECT = (1 << 0),

@@ -76,6 +76,12 @@ KERNEL_DATA_ARRAY(uint, triangle_to_tree)
 /* particles */
 KERNEL_DATA_ARRAY(KernelParticle, particles)
 
+/* light path expressions, see LpeEventKind */
+KERNEL_DATA_ARRAY(uint, lpe_transition)
+KERNEL_DATA_ARRAY(uint2, lpe_rule_range)
+KERNEL_DATA_ARRAY(int2, lpe_rule)
+KERNEL_DATA_ARRAY(uint, lpe_tag_class)
+
 /* shaders */
 KERNEL_DATA_ARRAY(uint, svm_nodes)
 KERNEL_DATA_ARRAY(KernelShader, shaders)

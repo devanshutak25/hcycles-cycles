@@ -164,8 +164,13 @@ KERNEL_STRUCT_MEMBER(film, int, pass_guiding_avg_roughness)
 KERNEL_STRUCT_MEMBER(film, int, pass_bake_object)
 /* Lights seen directly by the camera (Karma's CL). */
 KERNEL_STRUCT_MEMBER(film, int, pass_visible_lights)
-/* Padding to a multiple of 16 bytes. */
-KERNEL_STRUCT_MEMBER(film, int, pad_visible_lights1)
+/* Light groups with a pass: the ids after them are tags of light path expressions only. */
+KERNEL_STRUCT_MEMBER(film, int, num_lightgroup_passes)
+/* Light path expressions, see LpeEventKind. */
+KERNEL_STRUCT_MEMBER(film, int, lpe_start)
+KERNEL_STRUCT_MEMBER(film, int, lpe_num_tags)
+KERNEL_STRUCT_MEMBER(film, int, lpe_num_labels)
+KERNEL_STRUCT_MEMBER(film, int, lpe_num_classes)
 KERNEL_STRUCT_END(KernelFilm)
 
 /* Integrator. */

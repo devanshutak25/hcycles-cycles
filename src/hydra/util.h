@@ -227,7 +227,8 @@ float KarmaWidthScale(const PXR_NS::HdPrimvarsSchema &primvars);
 /* Warns once per prim `id` (once without one, for render settings) for each Karma object setting
  * without a Cycles counterpart, when it is not at Karma's default: Render Points As
  * (karma:object:point_style) discs, Cycles points being spheres, and Cull Backface
- * (karma:object:cull_backface). Other settings are ignored. */
+ * (karma:object:cull_backface). Thinwall at Refract Limit (karma:object:thinwallatrefractlimit)
+ * warns when authored on a prim, Cycles' being a render setting. Other settings are ignored. */
 void WarnUnsupportedKarmaSetting(const PXR_NS::TfToken &name,
                                  const PXR_NS::VtValue &value,
                                  const PXR_NS::SdfPath &id = PXR_NS::SdfPath());

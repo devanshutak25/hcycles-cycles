@@ -1655,7 +1655,9 @@ bool HdCyclesSession::AovDenoiseChanged() const
 
 bool HdCyclesSession::LightMixGroupsChanged() const
 {
-  return GetLightMix() && SceneLightgroups(session->scene.get()) != _lightMixGroups;
+  /* shortcut: walks all objects on every scene change while the mix is on, cheap next to the
+   * scene update; a dirty flag needs hooks at every lightgroup set and object removal. */
+  return GetLightMix() && SceneLightgroups(session->scene.get()) != lightMixGroups;
 }
 
 bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBindings)
@@ -1878,8 +1880,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   /* The viewport light mix: a noisy pass per light group of the scene, or the noisy pass a render
    * var already has (Film gives each group one slot). */
   lightMixPasses.clear();
-  _lightMixGroups = GetLightMix() ? SceneLightgroups(scene) : std::set<std::string>();
-  for (const std::string &group : _lightMixGroups) {
+  lightMixGroups = GetLightMix() ? SceneLightgroups(scene) : std::set<std::string>();
+  for (const std::string &group : lightMixGroups) {
     if (lightMixPasses.size() == kMaxLightMixGroups) {
       aovWarning(string_printf("Light mix uses the first %d light groups only",
                                int(kMaxLightMixGroups)));

@@ -57,15 +57,24 @@ void MixLightGroups(const HdCyclesSession::LightMixCache &cache,
   }
 }
 
-/* Weights of groups the scene does not have: warned once per weights. */
+/* Weights of groups the mix does not have: warned once per weights. */
 void WarnLightMixWeights(const std::vector<std::pair<std::string, std::string>> &passes,
+                         const std::set<std::string> &groups,
                          const std::map<std::string, float> &weights)
 {
   for (const auto &[name, weight] : weights) {
-    if (std::none_of(passes.begin(), passes.end(), [&](const auto &pass) {
+    if (std::any_of(passes.begin(), passes.end(), [&](const auto &pass) {
           return pass.first == name;
         }))
     {
+      continue;
+    }
+    if (groups.count(name)) {
+      TF_WARN("Light mix weight for %s: the light mix uses the first %d light groups only",
+              name.c_str(),
+              int(passes.size()));
+    }
+    else {
       TF_WARN("Light mix weight for %s: the scene has no light group of that name", name.c_str());
     }
   }
@@ -534,7 +543,7 @@ void HdCyclesOutputDriver::update_light_mix(const Tile &tile,
   MixLightGroups(cache, passes, weights, data);
   if (_lightMixWarned != version) {
     _lightMixWarned = version;
-    WarnLightMixWeights(passes, weights);
+    WarnLightMixWeights(passes, _renderParam->lightMixGroups, weights);
   }
   _renderParam->SetLightMixApplied(version);
 }

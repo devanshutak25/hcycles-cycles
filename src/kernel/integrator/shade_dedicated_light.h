@@ -227,6 +227,16 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
     }
   }
 
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
+    /* A light hit of the main path: its bounce event is already in the path state. */
+    const LpeEventKind kind = (isect.type == PRIMITIVE_LAMP) ?
+                                  LPE_EVENT_L :
+                                  lpe_light_kind(kg, LIGHT_TRIANGLE, isect.object);
+    lpe_shadow_single(state,
+                      shadow_state,
+                      lpe_next(kg, INTEGRATOR_STATE(state, path, lpe_state), kind, light_group));
+  }
+
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(
       state, path, visibility);
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, flag) = shadow_flag |

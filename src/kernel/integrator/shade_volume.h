@@ -2607,6 +2607,16 @@ ccl_device_forceinline void integrate_volume_direct_light(
   /* Write Light-group, +1 as light-group is int but we need to encode into a uint8_t. */
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lightgroup) = ls.group + 1;
 
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
+    const uint s_scatter = lpe_next(kg,
+                                    INTEGRATOR_STATE(state, path, lpe_state),
+                                    LPE_EVENT_V,
+                                    object_lightgroup(kg, sd->object));
+    lpe_shadow_single(state,
+                      shadow_state,
+                      lpe_next(kg, s_scatter, lpe_light_kind(kg, ls.type, ls.object), ls.group));
+  }
+
 #  if defined(__PATH_GUIDING__)
   if ((kernel_data.kernel_features & KERNEL_FEATURE_PATH_GUIDING)) {
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, unlit_throughput) = unlit_throughput;
@@ -2718,6 +2728,14 @@ ccl_device_forceinline bool integrate_volume_phase_scatter(
     /* Volume scattering is not scaled by the light multipliers, as in NEE. */
     INTEGRATOR_STATE_WRITE(state, path, light_mult_diffuse_weight) = zero_spectrum();
     INTEGRATOR_STATE_WRITE(state, path, light_mult_glossy_weight) = zero_spectrum();
+  }
+
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
+    INTEGRATOR_STATE_WRITE(state, path, lpe_state) = lpe_next(
+        kg,
+        INTEGRATOR_STATE(state, path, lpe_state),
+        LPE_EVENT_V,
+        object_lightgroup(kg, sd->object));
   }
 
   /* Update path state */

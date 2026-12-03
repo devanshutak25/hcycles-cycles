@@ -331,7 +331,8 @@ ccl_device
     ShaderEvalResult integrate_surface_direct_light(KernelGlobals kg,
                                                     IntegratorState state,
                                                     ccl_private ShaderData *sd,
-                                                    const ccl_private RNGState *rng_state)
+                                                    const ccl_private RNGState *rng_state,
+                                                    const bool subsurface_exit)
 {
   /* Test if there is a light or BSDF that needs direct light. */
   if (!(kernel_data.integrator.use_direct_light && (sd->runtime_flag & SR_BSDF_HAS_EVAL))) {
@@ -506,6 +507,19 @@ ccl_device
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, pass_glossy_weight) = pass_glossy_weight;
   }
 
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
+    /* The exit of subsurface scattering is one diffuse transmission with its entry. */
+    lpe_surface_nee(kg,
+                    state,
+                    shadow_state,
+                    &bsdf_eval,
+                    is_transmission || subsurface_exit,
+                    object_lightgroup(kg, sd->object),
+                    mnee_vertex_count,
+                    lpe_light_kind(kg, ls.type, ls.object),
+                    ls.group);
+  }
+
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(
       state, path, visibility);
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, flag) = shadow_flag;
@@ -518,7 +532,8 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
     KernelGlobals kg,
     IntegratorState state,
     ccl_private ShaderData *sd,
-    const ccl_private RNGState *rng_state)
+    const ccl_private RNGState *rng_state,
+    const bool subsurface_exit)
 {
   /* Sample BSDF or BSSRDF. */
   if (!(sd->runtime_flag & (SR_BSDF | SR_BSSRDF))) {
@@ -641,6 +656,16 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
         &bsdf_eval);
     INTEGRATOR_STATE_WRITE(state, path, light_mult_glossy_weight) = bsdf_eval_pass_glossy_weight(
         &bsdf_eval);
+  }
+
+  /* Light path expression event. Transparent bounces are no event. */
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE) && !(label & LABEL_TRANSPARENT)) {
+    lpe_surface_bounce(kg,
+                       state,
+                       &bsdf_eval,
+                       subsurface_exit || dot(bsdf_wo, sd->N) < 0.0f,
+                       object_lightgroup(kg, sd->object),
+                       path_state_rng_1D(kg, rng_state, PRNG_SURFACE_LPE));
   }
 
   /* Update path state */
@@ -900,8 +925,9 @@ ccl_device int integrate_surface(KernelGlobals kg,
 #endif
     /* Direct light. */
     PROFILING_EVENT(PROFILING_SHADE_SURFACE_DIRECT_LIGHT);
+    const bool subsurface_exit = (path_flag & PATH_RAY_SUBSURFACE) != 0;
     const ShaderEvalResult result = integrate_surface_direct_light<node_feature_mask>(
-        kg, state, &sd, &rng_state);
+        kg, state, &sd, &rng_state, subsurface_exit);
     if (result == SHADER_EVAL_CACHE_MISS) {
       return LABEL_CACHE_MISS;
     }
@@ -915,7 +941,8 @@ ccl_device int integrate_surface(KernelGlobals kg,
 #endif
 
     PROFILING_EVENT(PROFILING_SHADE_SURFACE_INDIRECT_LIGHT);
-    continue_path_label = integrate_surface_bsdf_bssrdf_bounce(kg, state, &sd, &rng_state);
+    continue_path_label = integrate_surface_bsdf_bssrdf_bounce(
+        kg, state, &sd, &rng_state, subsurface_exit);
 #ifdef __VOLUME__
   }
   else {

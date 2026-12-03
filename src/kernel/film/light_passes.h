@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "kernel/film/lpe.h"
 #include "kernel/film/write.h"
 
 #include "kernel/integrator/shadow_catcher.h"
@@ -602,6 +603,10 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
                                contribution);
     }
 
+    if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
+      film_write_lpe_direct_light(kg, state, contribution, buffer);
+    }
+
     if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_PASSES) {
       int pass_offset = PASS_UNUSED;
 
@@ -717,6 +722,10 @@ ccl_device_inline void film_write_background(KernelGlobals kg,
         kg, path_visibility, path_flag, sample, contribution, transparent, buffer);
   }
   /* A transparent background is not in the combined pass, so not a visible light either. */
+  if (!is_transparent_background_ray) {
+    film_write_lpe_hit(
+        kg, state, LPE_EVENT_L, kernel_data.background.lightgroup, contribution, buffer);
+  }
   film_write_emission_or_background_pass(kg,
                                          state,
                                          contribution,
@@ -744,6 +753,7 @@ ccl_device_inline void film_write_volume_emission(KernelGlobals kg,
   const int sample = INTEGRATOR_STATE(state, path, sample);
 
   film_write_combined_pass(kg, path_visibility, path_flag, sample, contribution, buffer);
+  film_write_lpe_hit(kg, state, LPE_EVENT_O, lightgroup, contribution, buffer);
   film_write_emission_or_background_pass(
       kg, state, contribution, buffer, kernel_data.film.pass_emission, lightgroup);
 }
@@ -766,6 +776,8 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
   const int sample = INTEGRATOR_STATE(state, path, sample);
 
   film_write_combined_pass(kg, path_visibility, path_flag, sample, contribution, buffer);
+  film_write_lpe_hit(
+      kg, state, is_light ? LPE_EVENT_L : LPE_EVENT_O, lightgroup, contribution, buffer);
   film_write_emission_or_background_pass(kg,
                                          state,
                                          contribution,

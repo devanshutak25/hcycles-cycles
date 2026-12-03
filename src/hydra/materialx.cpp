@@ -2101,6 +2101,28 @@ class Translator {
     return std::nullopt;
   }
 
+  /* Karma's trace scope (kma_ao and kma_distance "traceset", kma_roundededge "scope"): one exact
+   * trace set name, and only its members are traced (the shading object too only if it is a
+   * member). "", "*" and "scope:default" are all objects, "scope:self" the shading object: both
+   * give mask 0, `self` tells them apart. */
+  unsigned int KarmaScope(const std::string &scope, bool &self)
+  {
+    self = scope == "scope:self";
+    if (self || scope.empty() || scope == "*" || scope == "scope:default") {
+      return 0;
+    }
+    if (scope.find_first_of(" \t,*?[") != std::string::npos ||
+        TfStringStartsWith(scope, "scope:"))
+    {
+      Warn("Karma trace set '" + scope +
+           "' is not a set name (Karma takes one exact name, no lists, patterns or scope: "
+           "prefix): nothing is traced");
+      /* A set no object is in, as Karma finds none. KarmaTraceSetBits would split a list. */
+      return KarmaTraceSetBits(VtValue(std::string("scope:none")));
+    }
+    return KarmaTraceSetBits(VtValue(scope));
+  }
+
   template<typename InputFn>
   ccl_never_inline std::optional<Val> AtomicKarma(const std::string &category,
                                                   const mx::NodePtr &node,
@@ -2119,8 +2141,12 @@ class Translator {
         LinkGeom(input("nN"), In(ao, "Normal"));
         /* Karma's trace set: only its members occlude ("*" = all objects). CPU and OptiX only;
          * other devices let all objects occlude. */
+        bool self;
         static_cast<AmbientOcclusionNode *>(ao)->set_trace_set_mask(
-            KarmaTraceSetBits(VtValue(input("traceset").str)));
+            KarmaScope(input("traceset").str, self));
+        if (self) {
+          Warn("kma_ao trace set scope:self is not supported: all objects occlude");
+        }
       }
       Link(input("maxdistance"), In(ao, "Distance"));
       const Val coneAngle = input("coneangle");
@@ -2138,16 +2164,17 @@ class Translator {
       if (int(input("mode").c.x) != 0) {
         Warn("kma_roundededge concave or convex mode is not supported: both edges are rounded");
       }
-      /* Karma's object scope, "scope:self" for the object itself, else a trace set whose members
-       * are rounded together. CPU and OptiX only; other devices round the object itself.
-       * shortcut: the "scope:<set>" format is a guess (Karma hides the parameter); check a Karma
-       * scene that sets it. */
-      const std::string scope = TfStringStartsWith(input("scope").str, "scope:") ?
-                                    input("scope").str.substr(6) :
-                                    input("scope").str;
-      if (scope != "self") {
-        static_cast<BevelNode *>(bevel)->set_trace_set_mask(KarmaTraceSetBits(VtValue(scope)));
+      /* Karma's scope ("Trace Set"): "scope:self" rounds the object itself, a set name rounds its
+       * members together (the object's own edges only if it is a member). CPU and OptiX only;
+       * other devices round the object itself. */
+      bool self;
+      const unsigned int mask = KarmaScope(input("scope").str, self);
+      if (!self && !mask) {
+        /* shortcut: no Cycles mask means all objects; reserve a bit set on every object if
+         * users need it. */
+        Warn("kma_roundededge scope all objects is not supported: the object itself is rounded");
       }
+      static_cast<BevelNode *>(bevel)->set_trace_set_mask(mask);
       const Val rounded = Of(Out(bevel, "Normal"), Kind::Vec3);
       if (output != "roundMask") {
         return rounded;
@@ -2341,8 +2368,12 @@ class Translator {
       ShaderNode *raycast = Create("raycast");
       /* Karma's trace set: only its members are hit ("*" = all objects). CPU and OptiX only;
        * other devices hit all objects. */
+      bool self;
       static_cast<RaycastNode *>(raycast)->set_trace_set_mask(
-          KarmaTraceSetBits(VtValue(input("traceset").str)));
+          KarmaScope(input("traceset").str, self));
+      if (self) {
+        Warn("kma_distance trace set scope:self is not supported: all objects are hit");
+      }
       LinkGeom(normal, In(raycast, "Direction"));
       const Val maxDistance = input("maxdistance");
       Link(maxDistance, In(raycast, "Length"));

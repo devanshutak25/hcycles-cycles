@@ -233,6 +233,34 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _renderWindow = window;
   }
 
+  /* Click-to-focus (the viewerMouseClick render setting): the clicked pixel of the render
+   * buffers (y up), negative for none, and a version each click bumps. The render pass renders a
+   * box around it first. */
+  void SetFocus(const CCL_NS::int2 pixel)
+  {
+    const CCL_NS::thread_scoped_lock lock(_projectionMutex);
+    _focus = pixel;
+    ++_focusVersion;
+  }
+  std::pair<CCL_NS::int2, unsigned int> GetFocus() const
+  {
+    const CCL_NS::thread_scoped_lock lock(_projectionMutex);
+    return {_focus, _focusVersion};
+  }
+  /* The size of the render and the samples of the last update the output driver wrote: the
+   * render pass sees when the focus box has its samples. */
+  void SetWrittenSamples(const CCL_NS::int2 size, const int samples)
+  {
+    const CCL_NS::thread_scoped_lock lock(_projectionMutex);
+    _writtenSize = size;
+    _writtenSamples = samples;
+  }
+  std::pair<CCL_NS::int2, int> GetWrittenSamples() const
+  {
+    const CCL_NS::thread_scoped_lock lock(_projectionMutex);
+    return {_writtenSize, _writtenSamples};
+  }
+
   // The shutter:open/close render settings (frames), if set
   std::optional<std::pair<float, float>> GetShutterSetting() const
   {
@@ -993,6 +1021,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   PXR_NS::GfMatrix4d _projectionMatrix = PXR_NS::GfMatrix4d(1.0);
   RenderCamera _renderCamera;
   RenderWindow _renderWindow;
+  CCL_NS::int2 _focus = CCL_NS::make_int2(-1, -1);
+  unsigned int _focusVersion = 0;
+  CCL_NS::int2 _writtenSize = CCL_NS::make_int2(0, 0);
+  int _writtenSamples = 0;
   mutable CCL_NS::thread_mutex _projectionMutex;
   bool _viewport = false;
   /* The shutter is set from render settings (the application's thread, also while a sync runs)

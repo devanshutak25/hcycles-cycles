@@ -238,6 +238,13 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
   /* A viewport Render Region goes to its place in the buffers. */
   const HdCyclesSession::RenderWindow window = _renderParam->GetRenderWindow();
   const int2 offset = window.inBuffers ? window.offset + tile.offset : tile.offset;
+  {
+    const PathTraceTile *const pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile);
+    _renderParam->SetWrittenSamples(tile.full_size,
+                                    pathTraceTile ?
+                                        pathTraceTile->get_num_samples() :
+                                        _renderParam->session->progress.get_current_sample());
+  }
   /* With a dome light or a depth AOV the shown color AOV comes here instead of the display driver
    * (HdCyclesRenderPass::_Execute): it is written on every update, and depth too, which Houdini
    * may draw a buffer render with (its dome, handles and grid). The others as below. */

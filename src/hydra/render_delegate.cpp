@@ -185,6 +185,17 @@ VtValue GetProductValue(const HdAovSettingsMap &product, const TfToken &key)
 /* The cycles:override_lighting tokens, by HdCyclesSession::OverrideLighting mode, Karma's order. */
 const char *const OverrideLightingModes[] = {"off", "emissive", "headlight", "dome"};
 
+/* Houdini's viewport Lighting buttons, the lighting_mode setting (HUSD_LightingMode: 0 Disable
+ * Lighting, 1 Headlight Only, 2 Dome Light Only, 3 Physical Sky Only, 4 Three Point Only, 5-7
+ * Normal and High Quality), as the closest Override Lighting mode: Emissive Objects, Headlight,
+ * Dome Light, Dome Light, Headlight, else off. */
+int ViewportLightingMode(const VtValue &value)
+{
+  static const int modes[] = {1, 2, 3, 3, 2};
+  const int lighting = VtValue::Cast<int>(value).GetWithDefault(5);
+  return lighting >= 0 && lighting < 5 ? modes[lighting] : 0;
+}
+
 /* The cycles:fake_caustics tokens, by HdCyclesSession::FakeCausticsSettings mode. */
 const char *const FakeCausticsModes[] = {"off", "karma", "on"};
 
@@ -2074,7 +2085,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   else if (TfStringStartsWith(key.GetString(), "cycles:outline:")) {
     _renderParam->SetOutlines(GetOutlineSettings(_settingsMap));
   }
-  else if (key == HdCyclesRenderSettingsTokens->overrideLighting) {
+  else if (key == HdCyclesRenderSettingsTokens->overrideLighting ||
+           key == HdCyclesRenderSettingsTokens->lightingMode)
+  {
     const auto it = std::find(std::begin(OverrideLightingModes),
                               std::end(OverrideLightingModes),
                               GetStringSetting(value, "off"));
@@ -2082,9 +2095,15 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
                          int(it - std::begin(OverrideLightingModes)) :
                          0;
     const bool wasOff = _renderParam->GetOverrideLighting() == 0;
-    _renderParam->SetOverrideLighting(mode);
+    if (key == HdCyclesRenderSettingsTokens->lightingMode) {
+      _renderParam->SetViewportLighting(ViewportLightingMode(value));
+      ++_settingsVersion;
+    }
+    else {
+      _renderParam->SetOverrideLighting(mode);
+    }
     /* The lights read the mode in their sync (zero strength while overridden). */
-    if (_renderIndex && wasOff != (mode == 0)) {
+    if (_renderIndex && wasOff != (_renderParam->GetOverrideLighting() == 0)) {
       for (const TfToken &type : {HdPrimTypeTokens->cylinderLight,
                                   HdPrimTypeTokens->diskLight,
                                   HdPrimTypeTokens->distantLight,

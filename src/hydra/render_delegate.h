@@ -102,6 +102,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((materialOverride, "cycles:material_override")) \
     ((fakeCaustics, "cycles:fake_caustics")) \
     ((overrideLighting, "cycles:override_lighting")) \
+    ((lightingMode, "lighting_mode")) \
     ((shutterOpen, "shutter:open")) \
     ((shutterClose, "shutter:close"))
 // clang-format on

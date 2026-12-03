@@ -697,7 +697,7 @@ void HdCyclesSession::UpdateScene()
   // Update background depending on presence of a background light. The session thread may have
   // cleared the light manager's tags since a light was added or removed.
   if (std::exchange(lightsChanged, false) || scene->light_manager->need_update()) {
-    const int overrideLighting = _overrideLighting;
+    const int overrideLighting = GetOverrideLighting();
     UpdateHeadlightNode(scene, overrideLighting == 2);
 
     /* Cycles has one world: several dome lights are added into it, like Karma adds them. The

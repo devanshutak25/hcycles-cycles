@@ -500,6 +500,8 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
   _cullBounds.clear();
   _instanceCategories.clear();
   _headlight = nullptr; /* UpdateScene() makes it again in the new scene. */
+  _studioWorld = nullptr;
+  _studioObject = nullptr;
   {
     /* The new scene prints its warnings again. Its materials are all deleted (IsSessionUnused),
      * which removed their warnings already. */
@@ -699,6 +701,10 @@ void HdCyclesSession::UpdateScene()
   if (std::exchange(lightsChanged, false) || scene->light_manager->need_update()) {
     const int overrideLighting = GetOverrideLighting();
     UpdateHeadlightNode(scene, overrideLighting == 2);
+    /* The viewport's Dome Light Only (not an authored Override Lighting) uses the studio HDRI. */
+    const bool studio = overrideLighting == 3 && _overrideLighting == 0 &&
+                        !_studioLight.file.empty();
+    UpdateStudioLight(scene, studio);
 
     /* Cycles has one world: several dome lights are added into it, like Karma adds them. The
      * first dome light in scene order samples it and gives its light settings (ray visibility,
@@ -706,7 +712,7 @@ void HdCyclesSession::UpdateScene()
     std::vector<Object *> domeObjects;
     bool have_lights = meshLights > 0;
     for (Object *object : scene->objects) {
-      if (!object->get_geometry()->is_light()) {
+      if (!object->get_geometry()->is_light() || object == _studioObject) {
         continue;
       }
 
@@ -805,6 +811,12 @@ void HdCyclesSession::UpdateScene()
           (firstDome->get_visibility() & ~PATH_RAY_VISIBILITY_CAMERA) | domeCamera);
       scene->background->set_lightgroup(firstDome->get_lightgroup());
     }
+    /* After the default world above (the light manager follows its new light). */
+    if (studio) {
+      scene->background->set_shader(_studioWorld);
+      scene->background->set_transparent(
+          _transparentBackground.value_or(_studioLight.opacity == 0.0f) || baking);
+    }
 
     scene->background->tag_update(scene);
   }
@@ -858,6 +870,76 @@ void HdCyclesSession::UpdateHeadlightNode(Scene *scene, const bool enable)
   _headlight->set_is_shadow_catcher(true);
   UpdateHeadlight(scene);
   _headlight->tag_update(scene);
+}
+
+void HdCyclesSession::UpdateStudioLight(Scene *scene, const bool enable)
+{
+  if (!enable) {
+    if (_studioObject) {
+      Light *light = static_cast<Light *>(_studioObject->get_geometry());
+      scene->delete_node(_studioObject);
+      scene->delete_node(light);
+      scene->delete_node(_studioWorld);
+      _studioObject = nullptr;
+      _studioWorld = nullptr;
+    }
+    return;
+  }
+  if (_studioObject && _studioLight == _studioBuilt) {
+    return;
+  }
+  _studioBuilt = _studioLight;
+
+  /* Blender's viewport studio light (BlenderSync::sync_world without the scene world): the image
+   * lights the scene at its strength, camera rays see it times the opacity. Oriented like a dome
+   * light of the stage (HdCyclesLight), turned around its pole. */
+  Transform tfm = GetStageUpAxis() == TfToken("Z") ?
+                      transform_identity() :
+                      transform_rotate(-M_PI_2_F, make_float3(1.0f, 0.0f, 0.0f));
+  tfm = tfm * transform_rotate(-M_PI_2_F, make_float3(0.0f, 0.0f, 1.0f));
+  tfm = tfm * transform_rotate(_studioLight.rotation, make_float3(0.0f, 0.0f, 1.0f));
+
+  unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+  TextureCoordinateNode *coords = graph->create_node<TextureCoordinateNode>();
+  coords->set_ob_tfm(tfm);
+  coords->set_use_transform(true);
+  EnvironmentTextureNode *texture = graph->create_node<EnvironmentTextureNode>();
+  texture->set_filename(ustring(_studioLight.file));
+  graph->connect(coords->output("Object"), texture->input("Vector"));
+  /* strength + is_camera * strength * (opacity - 1) */
+  LightPathNode *lightPath = graph->create_node<LightPathNode>();
+  MathNode *strength = graph->create_node<MathNode>();
+  strength->set_math_type(NODE_MATH_MULTIPLY_ADD);
+  strength->set_value2(_studioLight.strength * (_studioLight.opacity - 1.0f));
+  strength->set_value3(_studioLight.strength);
+  graph->connect(lightPath->output("Is Camera Ray"), strength->input("Value1"));
+  BackgroundNode *background = graph->create_node<BackgroundNode>();
+  graph->connect(texture->output("Color"), background->input("Color"));
+  graph->connect(strength->output("Value"), background->input("Strength"));
+  graph->connect(background->output("Background"), graph->output()->input("Surface"));
+
+  if (!_studioWorld) {
+    _studioWorld = scene->create_node<Shader>();
+    _studioWorld->name = "Viewport Studio Light";
+  }
+  _studioWorld->set_graph(std::move(graph));
+  _studioWorld->tag_update(scene);
+
+  /* A world light, so the image is importance sampled (Multiple Importance) like a dome. */
+  if (!_studioObject) {
+    BackgroundLight *light = scene->create_node<BackgroundLight>();
+    light->name = _studioWorld->name;
+    light->set_use_mis(true);
+    array<Node *> usedShaders;
+    usedShaders.push_back_slow(_studioWorld);
+    light->set_used_shaders(usedShaders);
+    light->tag_update(scene);
+
+    _studioObject = scene->create_node<Object>();
+    _studioObject->name = _studioWorld->name;
+    _studioObject->set_geometry(light);
+    _studioObject->tag_update(scene);
+  }
 }
 
 void HdCyclesSession::UpdateHeadlight(Scene *scene)

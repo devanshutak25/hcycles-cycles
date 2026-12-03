@@ -737,6 +737,7 @@ static void log_kernel_features(const uint64_t features)
   LOG_INFO << "Use Shadow Color " << string_from_bool(features & KERNEL_FEATURE_SHADOW_COLOR);
   LOG_INFO << "Use Shadow Distance "
            << string_from_bool(features & KERNEL_FEATURE_SHADOW_DISTANCE);
+  LOG_INFO << "Use Light Path Expressions " << string_from_bool(features & KERNEL_FEATURE_LPE);
 }
 
 bool Scene::load_kernels(Progress &progress)

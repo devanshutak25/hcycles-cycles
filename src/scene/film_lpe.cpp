@@ -1,0 +1,248 @@
+/* SPDX-FileCopyrightText: 2026 hdCycles contributors
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+/* hdCycles: light path expressions (PASS_LPE).
+ *
+ * All expressions are compiled by OSL into one DFA. The kernel does not feed it symbols: every
+ * event is folded into one transition per DFA state and event class, see LpeEventKind. Only the
+ * states between events are kept, numbered from the start state by a breadth-first walk. */
+
+#include "scene/devicescene.h"
+#include "scene/film.h"
+#include "scene/scene.h"
+
+#include "util/log.h"
+#include "util/map.h"
+
+#ifdef WITH_OSL
+#  include <OSL/accum.h>
+#  include <OSL/oslclosure.h>
+#endif
+
+#include <algorithm>
+
+CCL_NAMESPACE_BEGIN
+
+vector<ustring> lpe_quoted_tags(const ustring &lpe)
+{
+  vector<ustring> tags;
+  const string &s = lpe.string();
+  for (size_t begin = s.find('\''); begin != string::npos; begin = s.find('\'', begin + 1)) {
+    const size_t end = s.find('\'', begin + 1);
+    if (end == string::npos) {
+      break;
+    }
+    tags.push_back(ustring(s.substr(begin + 1, end - begin - 1)));
+    begin = end;
+  }
+  return tags;
+}
+
+/* Split the prefixes off. Only `unoccluded;` is known to the kernel. `shadow;` is bound by the
+ * caller as an X and unoccluded;X pass pair. */
+static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string &error)
+{
+  flags = LPE_RULE_NORMAL;
+  size_t begin = 0;
+  for (size_t end = lpe.find(';'); end != string::npos; end = lpe.find(';', begin)) {
+    const string prefix = lpe.substr(begin, end - begin);
+    if (prefix == "unoccluded") {
+      flags = LPE_RULE_UNOCCLUDED;
+    }
+    else {
+      error = "the prefix " + prefix + "; is not supported";
+      return false;
+    }
+    begin = end + 1;
+  }
+  expr = lpe.substr(begin);
+  if (!expr.empty() && expr[0] == '!') {
+    error = "the ! (alpha) form is not supported";
+    return false;
+  }
+  return true;
+}
+
+void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
+                 LpeTables &tables,
+                 vector<string> *errors)
+{
+  tables = LpeTables();
+
+  auto fail = [&](const ustring &lpe, const string &error) {
+    LOG_WARNING << "Light path expression " << lpe << " ignored: " << error;
+    if (errors) {
+      errors->push_back(error);
+    }
+  };
+
+#ifdef WITH_OSL
+  /* shortcut: OSL parses the expressions, all our builds have it. Write a parser if a build
+   * without OSL ships. */
+  OSL::AccumAutomata dfa;
+  const ustring event_a("A");
+  dfa.addEventType(event_a);
+
+  vector<int2> rules;
+  for (const auto &[lpe, offset] : lpes) {
+    string expr;
+    string error;
+    int flags;
+    if (!lpe_split_prefix(lpe.string(), expr, flags, error)) {
+      fail(lpe, error);
+      continue;
+    }
+    if (rules.size() >= LPE_MAX_RULES) {
+      fail(lpe, "more than " + std::to_string(LPE_MAX_RULES) + " expressions");
+      continue;
+    }
+    if (dfa.addRule(expr.c_str(), int(rules.size())) == nullptr) {
+      fail(lpe, "parse error");
+      continue;
+    }
+    rules.push_back(make_int2(offset, flags));
+
+    for (const ustring &tag : lpe_quoted_tags(lpe)) {
+      if (std::find(tables.tags.begin(), tables.tags.end(), tag) == tables.tags.end()) {
+        tables.tags.push_back(tag);
+      }
+    }
+  }
+  if (rules.empty()) {
+    return;
+  }
+  dfa.compile();
+
+  /* Event type and scattering of each LpeEventKind. */
+  using OSL::Labels;
+  const ustring kind_symbols[LPE_EVENT_NUM][2] = {
+      {Labels::CAMERA, Labels::NONE},
+      {Labels::REFLECT, Labels::DIFFUSE},
+      {Labels::REFLECT, Labels::GLOSSY},
+      {Labels::TRANSMIT, Labels::DIFFUSE},
+      {Labels::TRANSMIT, Labels::GLOSSY},
+      {Labels::VOLUME, Labels::NONE},
+      {Labels::LIGHT, Labels::NONE},
+      {Labels::OBJECT, Labels::NONE},
+      {Labels::BACKGROUND, Labels::NONE},
+      {event_a, Labels::NONE},
+  };
+  /* The tag slot is always fed, so a label (`<...'coat'>`) is found in the slot after it. */
+  const ustring no_tag("__");
+  const int num_tags = tables.num_tags();
+  const int num_labels = tables.num_labels;
+  const int num_classes = tables.num_classes();
+
+  /* One event: type, scattering, tag, stop. Returns -1 when no expression can match.
+   * shortcut: no labels (coat, sss) yet, num_labels is 1. They go after the tag. */
+  auto feed = [&](int state, const int cls) {
+    const int tag = (cls / num_labels) % num_tags;
+    const int kind = cls / (num_labels * num_tags);
+    const ustring symbols[4] = {kind_symbols[kind][0],
+                                kind_symbols[kind][1],
+                                tag ? tables.tags[tag - 1] : no_tag,
+                                Labels::STOP};
+    for (int i = 0; i < 4 && state >= 0; i++) {
+      state = dfa.getTransition(state, symbols[i]);
+    }
+    return state;
+  };
+
+  /* Number the states reachable after the camera event. */
+  map<int, uint> state_index;
+  vector<int> states;
+  auto index_of = [&](const int state) -> uint {
+    if (state < 0) {
+      return LPE_STATE_DEAD;
+    }
+    auto [it, inserted] = state_index.emplace(state, uint(states.size()));
+    if (inserted) {
+      states.push_back(state);
+    }
+    return it->second;
+  };
+
+  const uint start = index_of(feed(0, LPE_EVENT_C * num_tags * num_labels));
+  if (start == LPE_STATE_DEAD) {
+    return;
+  }
+  for (size_t i = 0; i < states.size(); i++) {
+    for (int cls = 0; cls < num_classes; cls++) {
+      tables.transition.push_back(index_of(feed(states[i], cls)));
+    }
+    /* Index LPE_STATE_DEAD and above do not fit. */
+    if (states.size() > LPE_MAX_STATES) {
+      for (const auto &lpe : lpes) {
+        fail(lpe.first, "more than " + std::to_string(LPE_MAX_STATES) + " states");
+      }
+      tables = LpeTables();
+      return;
+    }
+  }
+
+  for (const int state : states) {
+    int count = 0;
+    void *const *state_rules = dfa.getRulesInState(state, count);
+    tables.rule_range.push_back(make_uint2(uint(tables.rule.size()), uint(count)));
+    for (int i = 0; i < count; i++) {
+      const int index = static_cast<const OSL::AccumRule *>(state_rules[i])->getOutputIndex();
+      tables.rule.push_back(rules[index]);
+    }
+  }
+
+  tables.start = start;
+  tables.num_rules = int(rules.size());
+#else
+  for (const auto &lpe : lpes) {
+    fail(lpe.first, "Cycles was built without OSL");
+  }
+#endif
+}
+
+void Film::device_update_lpe(DeviceScene *dscene,
+                             const Scene *scene,
+                             const vector<std::pair<ustring, int>> &lpes)
+{
+  KernelFilm *kfilm = &dscene->data.film;
+
+  LpeTables tables;
+  if (!lpes.empty()) {
+    lpe_compile(lpes, tables);
+    LOG_INFO << "Light path expressions: " << tables.num_rules << " of " << lpes.size()
+             << " compiled, " << tables.rule_range.size() << " states, " << tables.num_tags()
+             << " tag classes";
+  }
+
+  kfilm->num_lightgroup_passes = num_lightgroup_passes_;
+  kfilm->lpe_start = int(tables.start);
+  kfilm->lpe_num_tags = tables.num_tags();
+  kfilm->lpe_num_labels = tables.num_labels;
+  kfilm->lpe_num_classes = tables.num_classes();
+
+  if (tables.start == LPE_STATE_DEAD) {
+    return;
+  }
+
+  auto upload = [](auto &device_vector, const auto &values) {
+    auto *data = device_vector.alloc(values.size());
+    std::copy(values.begin(), values.end(), data);
+    device_vector.copy_to_device();
+  };
+  upload(dscene->lpe_transition, tables.transition);
+  upload(dscene->lpe_rule_range, tables.rule_range);
+  upload(dscene->lpe_rule, tables.rule);
+
+  /* The tag class of each light group id. */
+  vector<uint> tag_class(1, 0);
+  for (const auto &[lightgroup, id] : scene->lightgroups) {
+    if (size_t(id) >= tag_class.size()) {
+      tag_class.resize(id + 1, 0);
+    }
+    const auto it = std::find(tables.tags.begin(), tables.tags.end(), lightgroup);
+    tag_class[id] = (it == tables.tags.end()) ? 0 : uint(it - tables.tags.begin()) + 1;
+  }
+  upload(dscene->lpe_tag_class, tag_class);
+}
+
+CCL_NAMESPACE_END

@@ -19,6 +19,7 @@ set(SRC
   constant_fold.cpp
   devicescene.cpp
   film.cpp
+  film_lpe.cpp
   geometry.cpp
   geometry_attributes.cpp
   geometry_bvh.cpp

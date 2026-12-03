@@ -459,7 +459,9 @@ ccl_device_inline void film_write_emission_or_background_pass(
 #  endif /* __DENOISING_FEATURES__ */
 
   const bool is_shadowcatcher = (path_flag & PATH_RAY_SHADOW_CATCHER_HIT) != 0;
+  /* hdCycles: ids from num_lightgroup_passes on are tags of light path expressions only. */
   if (!is_shadowcatcher && lightgroup != LIGHTGROUP_NONE &&
+      lightgroup < kernel_data.film.num_lightgroup_passes &&
       kernel_data.film.pass_lightgroup != PASS_UNUSED)
   {
     film_write_pass_spectrum(buffer + kernel_data.film.pass_lightgroup + 3 * lightgroup,
@@ -593,7 +595,9 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
 
     /* Write lightgroup pass. LIGHTGROUP_NONE is ~0 so decode from unsigned to signed */
     const int lightgroup = (int)(INTEGRATOR_STATE(state, shadow_path, lightgroup)) - 1;
-    if (lightgroup != LIGHTGROUP_NONE && kernel_data.film.pass_lightgroup != PASS_UNUSED) {
+    if (lightgroup != LIGHTGROUP_NONE && lightgroup < kernel_data.film.num_lightgroup_passes &&
+        kernel_data.film.pass_lightgroup != PASS_UNUSED)
+    {
       film_write_pass_spectrum(buffer + kernel_data.film.pass_lightgroup + 3 * lightgroup,
                                contribution);
     }

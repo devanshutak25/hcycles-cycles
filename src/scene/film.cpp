@@ -17,6 +17,7 @@
 #include "util/log.h"
 #include "util/math.h"
 #include "util/math_cdf.h"
+#include "util/set.h"
 #include "util/time.h"
 
 CCL_NAMESPACE_BEGIN
@@ -226,6 +227,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
   bool have_aov_color = false;
   bool have_aov_value = false;
   bool have_lightgroup = false;
+  vector<std::pair<ustring, int>> lpes;
 
   for (size_t i = 0; i < scene->passes.size(); i++) {
     const Pass *pass = scene->passes[i];
@@ -325,6 +327,9 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
         break;
       case PASS_VISIBLE_LIGHTS:
         kfilm->pass_visible_lights = kfilm->pass_stride;
+        break;
+      case PASS_LPE:
+        lpes.emplace_back(pass->get_lpe(), kfilm->pass_stride);
         break;
       case PASS_AO:
         kfilm->pass_ao = kfilm->pass_stride;
@@ -470,6 +475,8 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
     kfilm->pass_stride += pass->get_info().num_components;
   }
 
+  device_update_lpe(dscene, scene, lpes);
+
   /* update filter table */
   vector<float> table = filter_table(filter_type, filter_width);
   scene->lookup_tables->remove_table(&filter_table_offset_);
@@ -496,9 +503,13 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
   clear_modified();
 }
 
-void Film::device_free(Device * /*device*/, DeviceScene * /*dscene*/, Scene *scene)
+void Film::device_free(Device * /*device*/, DeviceScene *dscene, Scene *scene)
 {
   scene->lookup_tables->remove_table(&filter_table_offset_);
+  dscene->lpe_transition.free();
+  dscene->lpe_rule_range.free();
+  dscene->lpe_rule.free();
+  dscene->lpe_tag_class.free();
 }
 
 int Film::get_aov_offset(Scene *scene, string name, bool &is_color)
@@ -544,8 +555,33 @@ bool Film::update_lightgroups(Scene *scene)
   for (auto &[lightgroup, index] : lightgroups) {
     index = i++;
   }
-  if (scene->lightgroups != lightgroups) {
+  const int num_lightgroup_passes = i;
+
+  /* hdCycles: the tags of light path expressions get the ids after them, for the objects and
+   * lights with that tag. The kernel writes no light group pass for these ids. The shadow path
+   * keeps the id + 1 in 8 bits. */
+  std::set<ustring> lpe_tags;
+  for (const Pass *pass : scene->passes) {
+    if (pass->get_type() == PASS_LPE) {
+      for (const ustring &tag : lpe_quoted_tags(pass->get_lpe())) {
+        if (!lightgroups.count(tag)) {
+          lpe_tags.insert(tag);
+        }
+      }
+    }
+  }
+  for (const ustring &tag : lpe_tags) {
+    if (i >= 255) {
+      LOG_WARNING << "Light path expression tag " << tag << " ignored: more than 255 tags";
+      continue;
+    }
+    lightgroups[tag] = i++;
+  }
+
+  if (scene->lightgroups != lightgroups || num_lightgroup_passes_ != num_lightgroup_passes) {
     scene->lightgroups = lightgroups;
+    num_lightgroup_passes_ = num_lightgroup_passes;
+    tag_modified();
     return true;
   }
 
@@ -898,6 +934,10 @@ uint64_t Film::get_kernel_features(const Scene *scene) const
 
     if (pass_type == PASS_AO) {
       kernel_features |= KERNEL_FEATURE_AO_PASS;
+    }
+
+    if (pass_type == PASS_LPE) {
+      kernel_features |= KERNEL_FEATURE_LPE;
     }
   }
 

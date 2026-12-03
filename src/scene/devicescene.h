@@ -78,6 +78,12 @@ class DeviceScene {
   /* particles */
   device_vector<KernelParticle> particles;
 
+  /* light path expressions */
+  device_vector<uint> lpe_transition;
+  device_vector<uint2> lpe_rule_range;
+  device_vector<int2> lpe_rule;
+  device_vector<uint> lpe_tag_class;
+
   /* shaders */
   device_vector<int> svm_nodes;
   device_vector<KernelShader> shaders;

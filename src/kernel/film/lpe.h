@@ -157,6 +157,13 @@ ccl_device_inline uint lpe_nee_lobe(KernelGlobals kg,
   return lpe_next(kg, next, light_kind, light_lightgroup);
 }
 
+/* Shadow lobe weight to store: the shadow weights are half floats on GPU and the path weight
+ * is unbounded, clamp so it can't overflow to a permanent inf pixel. */
+ccl_device_inline Spectrum lpe_shadow_weight(const Spectrum weight)
+{
+  return min(weight, make_spectrum(65504.0f));
+}
+
 /* Next event estimation from a surface: one final state and weight per lobe, the diffuse one
  * reflected or transmitted by the side of the light. eval is the final BSDF evaluation. */
 ccl_device_inline void lpe_surface_nee(KernelGlobals kg,
@@ -200,17 +207,19 @@ ccl_device_inline void lpe_surface_nee(KernelGlobals kg,
   if (s_diffuse != LPE_STATE_DEAD) {
     INTEGRATOR_STATE_WRITE(shadow_state,
                            shadow_path,
-                           lpe_diffuse_weight) = weight * safe_divide(eval->diffuse, eval->sum);
+                           lpe_diffuse_weight) = lpe_shadow_weight(
+        weight * safe_divide(eval->diffuse, eval->sum));
   }
   if (s_glossy != LPE_STATE_DEAD) {
     INTEGRATOR_STATE_WRITE(shadow_state,
                            shadow_path,
-                           lpe_glossy_weight) = weight * safe_divide(eval->glossy, eval->sum);
+                           lpe_glossy_weight) = lpe_shadow_weight(
+        weight * safe_divide(eval->glossy, eval->sum));
   }
   if (s_transmission != LPE_STATE_DEAD) {
     INTEGRATOR_STATE_WRITE(
-        shadow_state, shadow_path, lpe_transmission_weight) = weight *
-                                                              safe_divide(transmission, eval->sum);
+        shadow_state, shadow_path, lpe_transmission_weight) = lpe_shadow_weight(
+        weight * safe_divide(transmission, eval->sum));
   }
 }
 
@@ -223,8 +232,8 @@ ccl_device_inline void lpe_shadow_single(ConstIntegratorState state,
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_states) = uint64_t(s) |
                                                                   (uint64_t(0xFFFFFFFFu) << 16);
   if (s != LPE_STATE_DEAD) {
-    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_diffuse_weight) = Spectrum(
-        INTEGRATOR_STATE(state, path, lpe_weight));
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_diffuse_weight) = lpe_shadow_weight(
+        Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)));
   }
 }
 

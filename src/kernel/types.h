@@ -301,6 +301,9 @@ enum PathRayFlag : uint32_t {
 
   /* Path has associated wavelength. */
   PATH_RAY_SPECTRAL = (1U << 27U),
+
+  /* Path reached the transmission limit with thin wall on: refractive surfaces are transparent. */
+  PATH_RAY_THIN_WALL = (1U << 28U),
 };
 
 // 8bit enum, just in case we need to move more variables in it

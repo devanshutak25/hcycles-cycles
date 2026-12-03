@@ -86,6 +86,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (productType)
     (saveFrequency)
     (resume)
+    ((viewportLightMix, "cycles:viewport_light_mix"))
+    ((viewportLightMixWeights, "cycles:viewport_light_mix_weights"))
 );
 // clang-format on
 
@@ -232,6 +234,29 @@ OutlineSettings GetOutlineSettings(const HdRenderSettingsMap &settings)
   const GfVec3f color = get("color", GfVec3f(0.0f));
   s.color = make_float3(color[0], color[1], color[2]);
   return s;
+}
+
+/* The viewport light mix weights (rm78): "<group>=<weight>" separated by spaces or commas, e.g.
+ * "key=1.5 fill=0.4 Environment=0.8". Light group names cannot hold spaces, commas or '='.
+ * Malformed entries are warned and skipped. */
+std::map<std::string, float> ParseLightMixWeights(const std::string &text)
+{
+  std::map<std::string, float> weights;
+  for (const std::string &entry : TfStringTokenize(text, " \t\n,")) {
+    const size_t equals = entry.rfind('=');
+    char *end = nullptr;
+    const float weight = equals == std::string::npos ?
+                             0.0f :
+                             std::strtof(entry.c_str() + equals + 1, &end);
+    if (equals == 0 || equals == std::string::npos || end == entry.c_str() + equals + 1 ||
+        *end != '\0' || !std::isfinite(weight))
+    {
+      TF_WARN("Light mix weight '%s' is not <light group>=<number>", entry.c_str());
+      continue;
+    }
+    weights[entry.substr(0, equals)] = weight;
+  }
+  return weights;
 }
 
 /* The cycles:viewport_studio_* settings (rm76): one of Blender's studio HDRIs (installed in
@@ -2116,6 +2141,15 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   else if (TfStringStartsWith(key.GetString(), "cycles:outline:")) {
     _renderParam->SetOutlines(GetOutlineSettings(_settingsMap));
+  }
+  else if (key == _tokens->viewportLightMix) {
+    /* On or off makes or removes the light group passes: one restart. */
+    _renderParam->SetLightMix(VtValue::Cast<bool>(value).GetWithDefault(false));
+    ++_settingsVersion;
+  }
+  else if (key == _tokens->viewportLightMixWeights) {
+    /* No restart: the render pass shows them (HdCyclesSession::LightMixPending). */
+    _renderParam->SetLightMixWeights(ParseLightMixWeights(GetStringSetting(value, "")));
   }
   else if (TfStringStartsWith(key.GetString(), "cycles:viewport_studio_")) {
     _renderParam->SetStudioLight(GetStudioLight(_settingsMap));

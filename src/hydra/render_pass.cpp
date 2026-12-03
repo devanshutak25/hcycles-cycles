@@ -206,6 +206,10 @@ bool HdCyclesRenderPass::IsConverged() const
   if (_focusBox != GfVec2i(0) || _renderParam->GetFocus().second != _lastFocusVersion) {
     return false;
   }
+  /* New light mix weights, which the next execute shows. */
+  if (_renderParam->LightMixPending()) {
+    return false;
+  }
 
   /* The viewport does not wait for the AOV bindings lock, which the output driver holds for a
    * whole update. husk does: the final write marks the buffers converged under it, so _Execute
@@ -264,12 +268,17 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     const HdRenderPassAovBindingVector &aovBindings = renderPassState->GetAovBindings();
     const bool bakeChanged = _renderParam->bakeChanged.exchange(false);
     const bool denoiseAovsChanged = _renderParam->denoiseAovsChanged.exchange(false);
+    /* The light mix turned on or off, or a light group added or renamed while it is on (an edit,
+     * which restarts the render anyway). */
+    const bool lightMixChanged = _renderParam->lightMixChanged.exchange(false) ||
+                                 ((_renderParam->sceneChanged || scene->need_reset()) &&
+                                  _renderParam->LightMixGroupsChanged());
     if (_renderParam->GetAovBindings() != aovBindings ||
         // Need to resync passes when denoising is enabled or disabled to update the pass mode
         // (also of the light groups, which DLSS and the denoiser upscale leave noisy)
         _renderParam->AovDenoiseChanged() ||
         // and for the bake input passes, and the light groups Karma's denoise filter names
-        bakeChanged || denoiseAovsChanged)
+        bakeChanged || denoiseAovsChanged || lightMixChanged)
     {
       if (_renderParam->SyncAovBindings(aovBindings)) {
         // Every shader writes the primvar AOVs: rebuild the shaders, then export the primvars
@@ -343,7 +352,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
        * like the others, as Houdini expects from Karma. Houdini also composites a color texture
        * without the depth AOV (light guides and the grid drawn over the render), so with depth
        * bound the output driver writes both. A Render Region or focus box goes there too: the
-       * display driver draws only a render of the whole buffer. */
+       * display driver draws only a render of the whole buffer. So does the light mix, which
+       * adds the light group passes to it. */
       // From the render index: the scene's light state lags one reset behind
       const bool hasDomeLight = !GetRenderIndex()
                                      ->GetSprimSubtree(HdPrimTypeTokens->domeLight,
@@ -356,7 +366,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       HdRenderPassAovBinding displayAovBinding;
       if (!aovBindings.empty() && aovBindings.front().aovName == HdAovTokens->color &&
           aovBindings.front().renderBuffer && !hasDomeLight && !hasDepthAov && !hasRegion &&
-          !focus)
+          !focus && !_renderParam->lightMixActive)
       {
         displayAovBinding = aovBindings.front();
       }
@@ -605,6 +615,15 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     }
 
     scene->mutex.unlock();
+
+    /* New light mix weights without a restart: the shown image again from the last passes read.
+     * While the output driver writes, it applies them itself. */
+    if (_renderParam->LightMixPending()) {
+      const auto bindingsLock = _renderParam->TryLockAovBindings();
+      if (bindingsLock.owns_lock()) {
+        WriteLightMix(_renderParam);
+      }
+    }
 
     // Start Cycles render thread if not already running. A background session's thread stops
     // when the render is done: start it again only until the new render is done (restarting a

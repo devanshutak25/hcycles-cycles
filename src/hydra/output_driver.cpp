@@ -32,6 +32,45 @@ void convert_depth(float *depth, const size_t num_pixels)
   }
 }
 
+/* The light mix: combined + sum (w_i - 1) * group_i into `out`, in the color channels (alpha
+ * stays combined's: light groups hold light only). Unweighted groups add nothing. */
+void MixLightGroups(const HdCyclesSession::LightMixCache &cache,
+                    const std::vector<std::pair<std::string, std::string>> &passes,
+                    const std::map<std::string, float> &weights,
+                    float *out)
+{
+  std::copy(cache.combined.begin(), cache.combined.end(), out);
+  const size_t numPixels = size_t(cache.size.x) * cache.size.y;
+  const size_t colors = std::min<size_t>(cache.channels, 3);
+  for (size_t g = 0; g < passes.size() && g < cache.groups.size(); ++g) {
+    const auto weight = weights.find(passes[g].first);
+    const float factor = weight != weights.end() ? weight->second - 1.0f : 0.0f;
+    const std::vector<float> &group = cache.groups[g];
+    if (factor == 0.0f || group.size() != cache.combined.size()) {
+      continue;
+    }
+    for (size_t i = 0; i < numPixels; ++i) {
+      for (size_t c = 0; c < colors; ++c) {
+        out[i * cache.channels + c] += factor * group[i * cache.channels + c];
+      }
+    }
+  }
+}
+
+/* Weights of groups the scene does not have: warned once per weights. */
+void WarnLightMixWeights(const std::vector<std::pair<std::string, std::string>> &passes,
+                         const std::map<std::string, float> &weights)
+{
+  for (const auto &[name, weight] : weights) {
+    if (std::none_of(passes.begin(), passes.end(), [&](const auto &pass) {
+          return pass.first == name;
+        }))
+    {
+      TF_WARN("Light mix weight for %s: the scene has no light group of that name", name.c_str());
+    }
+  }
+}
+
 // Karma's sample count render var
 const TfToken kPixelSamples("ray:pixelsamples");
 // Karma's motion vectors, from the Cycles motion pass
@@ -249,6 +288,9 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
    * (HdCyclesRenderPass::_Execute): it is written on every update, and depth too, which Houdini
    * may draw a buffer render with (its dome, handles and grid). The others as below. */
   const HdRenderPassAovBindingVector &aovBindings = _renderParam->GetAovBindings();
+  /* The light mix replaces the shown beauty (the first color AOV, display driver off). */
+  const bool lightMix = _renderParam->lightMixActive && !displayBuffer && !aovBindings.empty() &&
+                        aovBindings.front().aovName == HdAovTokens->color;
   const bool domeColor = !displayBuffer && !aovBindings.empty() &&
                          aovBindings.front().aovName == HdAovTokens->color &&
                          aovBindings.front().renderBuffer;
@@ -441,6 +483,9 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         bakeNormals(aovBinding, data, channels);
         bakeMargin(aovBinding, data, channels);
       }
+      if (lightMix && &aovBinding == &aovBindings.front()) {
+        update_light_mix(tile, offset, final, data, channels);
+      }
       if (!direct) {
         renderBuffer->Map();
         renderBuffer->WritePixels(data,
@@ -452,6 +497,76 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       renderBuffer->Unmap();
     }
   }
+}
+
+void HdCyclesOutputDriver::update_light_mix(const Tile &tile,
+                                            const int2 offset,
+                                            const bool final,
+                                            float *data,
+                                            const size_t channels)
+{
+  HdCyclesSession::LightMixCache &cache = _renderParam->lightMixCache;
+  const auto &passes = _renderParam->lightMixPasses;
+  const size_t size = channels * tile.size.x * tile.size.y;
+  const unsigned int resets = _renderParam->GetConvergedResets();
+  const bool sameRender = cache.resets == resets && cache.offset == offset &&
+                          cache.size == tile.size && cache.channels == channels &&
+                          cache.groups.size() == passes.size();
+  cache.resets = resets;
+  cache.offset = offset;
+  cache.size = tile.size;
+  cache.channels = channels;
+  cache.combined.assign(data, data + size);
+  /* Each group is one more readback (30-50 ms at 2K on the CPU path): with many groups, read
+   * them at most twice a second while the render runs, and use the last ones in between. */
+  const double time = time_dt();
+  if (final || !sameRender || passes.size() <= 4 || time - cache.groupsTime >= 0.5) {
+    cache.groupsTime = time;
+    cache.groups.resize(passes.size());
+    for (size_t g = 0; g < passes.size(); ++g) {
+      cache.groups[g].resize(size);
+      if (!tile.get_pass_pixels(passes[g].second, int(channels), cache.groups[g].data())) {
+        cache.groups[g].clear();
+      }
+    }
+  }
+  const auto [weights, version] = _renderParam->GetLightMixWeights();
+  MixLightGroups(cache, passes, weights, data);
+  if (_lightMixWarned != version) {
+    _lightMixWarned = version;
+    WarnLightMixWeights(passes, weights);
+  }
+  _renderParam->SetLightMixApplied(version);
+}
+
+void WriteLightMix(HdCyclesSession *session)
+{
+  const auto [weights, version] = session->GetLightMixWeights();
+  const HdCyclesSession::LightMixCache &cache = session->lightMixCache;
+  const HdRenderPassAovBindingVector aovBindings = session->GetAovBindings();
+  /* No pixels of this render yet: the output driver's next update shows the weights. */
+  auto *const renderBuffer = aovBindings.empty() ? nullptr :
+                                                   static_cast<HdCyclesRenderBuffer *>(
+                                                       aovBindings.front().renderBuffer);
+  if (renderBuffer && cache.resets == session->GetConvergedResets() && !cache.combined.empty()) {
+    const auto lock = renderBuffer->LockData();
+    if (renderBuffer->GetFormat() != HdFormatInvalid &&
+        HdGetComponentCount(renderBuffer->GetFormat()) == cache.channels &&
+        cache.offset.x + cache.size.x <= int(renderBuffer->GetWidth()) &&
+        cache.offset.y + cache.size.y <= int(renderBuffer->GetHeight()))
+    {
+      std::vector<float> pixels(cache.combined.size());
+      MixLightGroups(cache, session->lightMixPasses, weights, pixels.data());
+      renderBuffer->Map();
+      renderBuffer->WritePixels(pixels.data(),
+                                GfVec2i(cache.offset.x, cache.offset.y),
+                                GfVec2i(cache.size.x, cache.size.y),
+                                cache.channels,
+                                false);
+      renderBuffer->Unmap();
+    }
+  }
+  session->SetLightMixApplied(version);
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

@@ -202,6 +202,24 @@ const char *const kLightgroupPrefix = "lightgroup:";
 // one of that name, else a shader AOV as before.
 const char *const kUsdNodesLightgroupPrefix = "lightgroup_";
 
+// The viewport light mix keeps 3-4 floats per pixel per group in host memory (200 MB at 1080p)
+const size_t kMaxLightMixGroups = 16;
+
+// The light groups of the objects, lights and the world
+std::set<std::string> SceneLightgroups(const Scene *scene)
+{
+  std::set<std::string> groups;
+  for (const Object *object : scene->objects) {
+    if (!object->get_lightgroup().empty()) {
+      groups.insert(object->get_lightgroup().string());
+    }
+  }
+  if (!scene->background->get_lightgroup().empty()) {
+    groups.insert(scene->background->get_lightgroup().string());
+  }
+  return groups;
+}
+
 // Whether a render var's source name selects a light group, and which one in `lightgroup` (empty
 // for "lightgroup:", the combined pass).
 bool LightgroupOf(const string &sourceName,
@@ -1635,6 +1653,11 @@ bool HdCyclesSession::AovDenoiseChanged() const
           Film::use_lightgroup_denoise(integrator) != _syncedLightgroupDenoise);
 }
 
+bool HdCyclesSession::LightMixGroupsChanged() const
+{
+  return GetLightMix() && SceneLightgroups(session->scene.get()) != _lightMixGroups;
+}
+
 bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBindings)
 {
   const auto lock = LockAovBindings();
@@ -1851,6 +1874,31 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       passOfLightgroup[lightgroupKey] = pass;
     }
   }
+
+  /* The viewport light mix: a noisy pass per light group of the scene, or the noisy pass a render
+   * var already has (Film gives each group one slot). */
+  lightMixPasses.clear();
+  _lightMixGroups = GetLightMix() ? SceneLightgroups(scene) : std::set<std::string>();
+  for (const std::string &group : _lightMixGroups) {
+    if (lightMixPasses.size() == kMaxLightMixGroups) {
+      aovWarning(string_printf("Light mix uses the first %d light groups only",
+                               int(kMaxLightMixGroups)));
+      break;
+    }
+    const auto existing = passOfLightgroup.find(group);
+    if (existing != passOfLightgroup.end()) {
+      lightMixPasses.emplace_back(group, existing->second->get_name().string());
+      continue;
+    }
+    Pass *pass = scene->create_node<Pass>();
+    pass->set_type(PASS_COMBINED);
+    pass->set_mode(PassMode::NOISY);
+    pass->set_name(ustring("__lightmix_" + group));
+    pass->set_lightgroup(ustring(group));
+    lightMixPasses.emplace_back(group, pass->get_name().string());
+  }
+  lightMixActive = !lightMixPasses.empty();
+  lightMixCache = LightMixCache();
 
   /* The lights the camera sees go to the visible lights pass when there is one, else to the
    * emission pass (Blender's): Karma's CO alone gets an unread one. */

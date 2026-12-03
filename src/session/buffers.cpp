@@ -48,6 +48,7 @@ NODE_DEFINE(BufferPass)
   SOCKET_STRING(name, "Name", ustring());
   SOCKET_BOOLEAN(include_albedo, "Include Albedo", false);
   SOCKET_STRING(lightgroup, "Light Group", ustring());
+  SOCKET_STRING(lpe, "LPE", ustring());
 
   SOCKET_INT(offset, "Offset", -1);
 
@@ -62,7 +63,8 @@ BufferPass::BufferPass(const Pass *scene_pass)
       mode(scene_pass->get_mode()),
       name(scene_pass->get_name()),
       include_albedo(scene_pass->get_include_albedo()),
-      lightgroup(scene_pass->get_lightgroup())
+      lightgroup(scene_pass->get_lightgroup()),
+      lpe(scene_pass->get_lpe())
 {
 }
 
@@ -123,7 +125,7 @@ void BufferParams::update_passes()
   for (const BufferPass &pass : passes) {
     if (pass.offset != PASS_UNUSED) {
       const int index = pass_to_index(pass);
-      if (pass_offset_[index] == PASS_UNUSED && pass.lightgroup.empty()) {
+      if (pass_offset_[index] == PASS_UNUSED && !Pass::is_keyed(pass.type, pass.lightgroup)) {
         pass_offset_[index] = pass_stride;
       }
 
@@ -195,10 +197,13 @@ const BufferPass *BufferParams::find_pass(PassType type, PassMode mode) const
 
 const BufferPass *BufferParams::find_pass(PassType type,
                                           PassMode mode,
-                                          const ustring &lightgroup) const
+                                          const ustring &lightgroup,
+                                          const ustring &lpe) const
 {
   for (const BufferPass &pass : passes) {
-    if (pass.type == type && pass.mode == mode && pass.lightgroup == lightgroup) {
+    if (pass.type == type && pass.mode == mode && pass.lightgroup == lightgroup &&
+        pass.lpe.string() == lpe.string())
+    {
       return &pass;
     }
   }
@@ -357,16 +362,16 @@ void render_buffers_host_copy_denoised(RenderBuffers *dst,
     ++num_passes;
   }
 
-  /* hdCycles: denoised light group passes, which the pass type offsets above leave out. */
+  /* hdCycles: denoised light group and LPE passes, which the pass type offsets above leave out. */
   pass_offsets.resize(num_passes);
   for (const BufferPass &dst_pass : dst_params.passes) {
-    if (dst_pass.mode != PassMode::DENOISED || dst_pass.lightgroup.empty() ||
-        dst_pass.offset == PASS_UNUSED)
+    if (dst_pass.mode != PassMode::DENOISED ||
+        !Pass::is_keyed(dst_pass.type, dst_pass.lightgroup) || dst_pass.offset == PASS_UNUSED)
     {
       continue;
     }
     const BufferPass *src_pass = src_params.find_pass(
-        dst_pass.type, PassMode::DENOISED, dst_pass.lightgroup);
+        dst_pass.type, PassMode::DENOISED, dst_pass.lightgroup, dst_pass.lpe);
     if (src_pass == nullptr || src_pass->offset == PASS_UNUSED) {
       continue;
     }

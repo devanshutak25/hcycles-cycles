@@ -56,6 +56,8 @@ class Pass : public Node {
   NODE_SOCKET_API(ustring, name)
   NODE_SOCKET_API(bool, include_albedo)
   NODE_SOCKET_API(ustring, lightgroup)
+  /* hdCycles: the light path expression of a PASS_LPE pass (Karma syntax, with prefixes). */
+  NODE_SOCKET_API(ustring, lpe)
 
   Pass();
 
@@ -87,12 +89,19 @@ class Pass : public Node {
    * writes noisy. */
   static bool is_denoised_on_request(PassType type, bool is_lightgroup);
 
+  /* hdCycles: a pass is not one per type: a light group pass or a light path expression pass. */
+  static bool is_keyed(PassType type, const ustring &lightgroup)
+  {
+    return !lightgroup.empty() || type == PASS_LPE;
+  }
+
   /* Returns nullptr if there is no pass with the given name or type+mode. */
   static const Pass *find(const unique_ptr_vector<Pass> &passes, const string &name);
   static const Pass *find(const unique_ptr_vector<Pass> &passes,
                           PassType type,
                           PassMode mode = PassMode::NOISY,
-                          const ustring &lightgroup = ustring());
+                          const ustring &lightgroup = ustring(),
+                          const ustring &lpe = ustring());
 
   /* Returns PASS_UNUSED if there is no corresponding pass. */
   static int get_offset(const unique_ptr_vector<Pass> &passes, const Pass *pass);

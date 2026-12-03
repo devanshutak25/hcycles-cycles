@@ -399,6 +399,8 @@ enum PassType {
   /* Lights, geometry lights and the world seen directly by the camera (Karma's CL), which then
    * are not in the emission pass (Karma's CO). */
   PASS_VISIBLE_LIGHTS,
+  /* Light path expression (Pass::lpe), written by the LPE automaton. */
+  PASS_LPE,
   PASS_CATEGORY_LIGHT_END = 31,
 
   /* Data passes */

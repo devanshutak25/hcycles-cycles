@@ -213,6 +213,26 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     _renderCamera = camera;
   }
 
+  /* Where the render buffer lies in the camera's raster: the offset of the data window (a crop,
+   * or the viewport's Render Region) and the raster size. In the viewport the bound render
+   * buffers hold the whole raster, so the output driver writes at the offset (inBuffers). Set by
+   * the render pass at each reset. */
+  struct RenderWindow {
+    CCL_NS::int2 offset = CCL_NS::make_int2(0, 0);
+    CCL_NS::int2 size = CCL_NS::make_int2(0, 0);
+    bool inBuffers = false;
+  };
+  RenderWindow GetRenderWindow() const
+  {
+    const CCL_NS::thread_scoped_lock lock(_projectionMutex);
+    return _renderWindow;
+  }
+  void SetRenderWindow(const RenderWindow &window)
+  {
+    const CCL_NS::thread_scoped_lock lock(_projectionMutex);
+    _renderWindow = window;
+  }
+
   // The shutter:open/close render settings (frames), if set
   std::optional<std::pair<float, float>> GetShutterSetting() const
   {
@@ -972,6 +992,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   double _stageMetersPerUnit = 0.01;
   PXR_NS::GfMatrix4d _projectionMatrix = PXR_NS::GfMatrix4d(1.0);
   RenderCamera _renderCamera;
+  RenderWindow _renderWindow;
   mutable CCL_NS::thread_mutex _projectionMutex;
   bool _viewport = false;
   /* The shutter is set from render settings (the application's thread, also while a sync runs)

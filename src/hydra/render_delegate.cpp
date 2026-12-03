@@ -1949,6 +1949,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     session->params.use_sample_subset = session->params.sample_subset_offset > 0;
     ++_settingsVersion;
   }
+  else if (key == HdCyclesRenderSettingsTokens->dataWindowNDC) {
+    /* Houdini's Render Region tool sets it in the viewport: render the new region (the render
+     * pass reads it). */
+    ++_settingsVersion;
+  }
   else if (key == HdCyclesRenderSettingsTokens->houdiniViewport) {
     _renderParam->SetViewport(VtValue::Cast<bool>(value).GetWithDefault(false));
     /* Houdini redraws a viewport render that has not converged about every 0.2 s: show new

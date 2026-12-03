@@ -762,10 +762,10 @@ void HdCyclesSession::UpdateScene()
 
     if (!background_light) {
       scene->background->set_shader(scene->default_background);
-      /* Override Lighting Dome Light is a white dome: opaque like a scene with a dome light. */
+      /* Override Lighting Dome Light is a white dome, but camera rays see a transparent
+       * background as in Karma (not opaque like a scene with a dome light). */
       const bool domeOverride = overrideLighting == 3;
-      scene->background->set_transparent(_transparentBackground.value_or(!domeOverride) ||
-                                         baking);
+      scene->background->set_transparent(_transparentBackground.value_or(true) || baking);
       scene->background->set_visibility(PATH_RAY_VISIBILITY_ALL);
       scene->background->set_lightgroup(ustring());
 

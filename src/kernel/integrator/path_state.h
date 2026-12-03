@@ -65,6 +65,11 @@ ccl_device_inline void path_state_init_integrator(KernelGlobals kg,
   INTEGRATOR_STATE_WRITE(state, path, continuation_probability) = 1.0f;
   INTEGRATOR_STATE_WRITE(state, path, throughput) = throughput;
   INTEGRATOR_STATE_WRITE(state, path, optical_depth) = 0.0f;
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
+    /* The host folds the camera event into the start state. */
+    INTEGRATOR_STATE_WRITE(state, path, lpe_state) = kernel_data.film.lpe_start;
+    INTEGRATOR_STATE_WRITE(state, path, lpe_weight) = one_spectrum();
+  }
   if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) {
     /* Camera rays see lights unscaled. */
     INTEGRATOR_STATE_WRITE(state, path, light_mult_diffuse_weight) = zero_spectrum();

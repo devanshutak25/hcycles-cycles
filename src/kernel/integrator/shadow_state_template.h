@@ -65,6 +65,15 @@ KERNEL_STRUCT_MEMBER(shadow_path,
  * sample, 1 once used (light_sample_shadow_distance_init). */
 KERNEL_STRUCT_MEMBER(shadow_path, float, shadow_distance, KERNEL_FEATURE_SHADOW_DISTANCE)
 KERNEL_STRUCT_MEMBER(shadow_path, float, shadow_distance_weight, KERNEL_FEATURE_SHADOW_DISTANCE)
+/* Light path expression states after the light, one per lobe (diffuse, glossy, transmission)
+ * in 16 bits each, and the lobe weights (film/lpe.h). */
+KERNEL_STRUCT_MEMBER(shadow_path, uint64_t, lpe_states, KERNEL_FEATURE_LPE)
+KERNEL_STRUCT_MEMBER(shadow_path, SpectrumCompressedOnGPU, lpe_diffuse_weight, KERNEL_FEATURE_LPE)
+KERNEL_STRUCT_MEMBER(shadow_path, SpectrumCompressedOnGPU, lpe_glossy_weight, KERNEL_FEATURE_LPE)
+KERNEL_STRUCT_MEMBER(shadow_path,
+                     SpectrumCompressedOnGPU,
+                     lpe_transmission_weight,
+                     KERNEL_FEATURE_LPE)
 /* Packed number of intersections found by ray-tracing, and on GPU also the resume hit index
  * and skip_volume flag for cache miss handling.
  * Note that this is the total number of intersections for the shadow ray.

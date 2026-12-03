@@ -589,7 +589,17 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
    * white world instead). Light syncs read it, UpdateScene() sets the world and the headlight. */
   int GetOverrideLighting() const
   {
-    return _overrideLighting;
+    const int authored = _overrideLighting;
+    return authored != 0 || !_viewport ? authored : _viewportLighting.load();
+  }
+  /* Houdini's viewport Lighting buttons (the lighting_mode render setting) as an Override
+   * Lighting mode, 0 for normal lighting. An authored Override Lighting wins. Viewport only. */
+  void SetViewportLighting(const int mode)
+  {
+    if (_viewportLighting.exchange(mode) != mode) {
+      const SceneLock lock(this);
+      lightsChanged = true;
+    }
   }
   void SetOverrideLighting(const int mode)
   {
@@ -1055,6 +1065,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   OutlineSettings _outlines;
   std::set<PXR_NS::SdfPath> _fakeCausticsPrims;
   std::atomic<int> _overrideLighting = 0;
+  std::atomic<int> _viewportLighting = 0;
   // The session's distant light of Override Lighting Headlight, nullptr in the other modes
   CCL_NS::Object *_headlight = nullptr;
   mutable std::mutex _materialWarningsMutex;

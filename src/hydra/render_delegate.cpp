@@ -1830,6 +1830,14 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   Session *const session = _renderParam->session;
   const std::vector<float> motionTimes = _renderParam->GetMotionTimes();
 
+  /* Every setting the host sends, with its value type: what a viewer tool sends (Render Region,
+   * click-to-focus, Lighting) without a debugger. */
+  static const bool debugSettings = TfGetenvBool("HD_CYCLES_DEBUG_SETTINGS", false);
+  if (debugSettings) {
+    LOG_WARNING << "HD_CYCLES_DEBUG_SETTINGS: " << key.GetString() << " ("
+                << value.GetTypeName() << ") = " << TfStringify(value);
+  }
+
 #ifdef WITH_HOUDINI_IMAGES
   /* Houdini's viewport sets this when a COP read by an op: image changed (or the frame of a time
    * dependent one), which syncs no material (KNOWN_ISSUES #55). It sets it on its main thread,

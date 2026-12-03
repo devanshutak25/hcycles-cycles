@@ -793,7 +793,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   /* Whether a viewport sync of an existing prim may skip it while the session thread holds the
    * scene lock, and sync it again later (DeferSync), like Blender's viewport sync: not in batch
-   * renders, not with HD_CYCLES_DEFER_SYNC=0, not before the resync scene index was found
+   * renders, only with HD_CYCLES_DEFER_SYNC=1, not before the resync scene index was found
    * (resyncSceneIndexFound), and not once deferred for 2 s already (since
    * `deferredSince`, the time_dt() of the first deferral or 0), so edits do not retry forever. */
   bool CanDeferSync(double deferredSince) const;

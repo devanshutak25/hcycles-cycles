@@ -30,6 +30,7 @@ class BufferPass : public Node {
   ustring name;
   bool include_albedo = false;
   ustring lightgroup;
+  ustring lpe;
 
   int offset = -1;
 
@@ -46,13 +47,14 @@ class BufferPass : public Node {
 
   PassInfo get_info() const;
 
-  /* Compare the strings: an empty name or light group can be `ustring()` or `ustring("")`
+  /* Compare the strings: an empty name, light group or LPE can be `ustring()` or `ustring("")`
    * (auto passes, passes read back from disk), which compare unequal as `ustring`. */
   bool operator==(const BufferPass &other) const
   {
     return type == other.type && mode == other.mode && name.string() == other.name.string() &&
            include_albedo == other.include_albedo &&
-           lightgroup.string() == other.lightgroup.string() && offset == other.offset;
+           lightgroup.string() == other.lightgroup.string() &&
+           lpe.string() == other.lpe.string() && offset == other.offset;
   }
   bool operator!=(const BufferPass &other) const
   {
@@ -127,8 +129,11 @@ class BufferParams : public Node {
   /* Returns nullptr if pass with given name does not exist. */
   const BufferPass *find_pass(string_view name) const;
   const BufferPass *find_pass(PassType type, PassMode mode = PassMode::NOISY) const;
-  /* hdCycles: the pass of the light group (none for an empty one). */
-  const BufferPass *find_pass(PassType type, PassMode mode, const ustring &lightgroup) const;
+  /* hdCycles: the pass of the light group (none for an empty one) and light path expression. */
+  const BufferPass *find_pass(PassType type,
+                              PassMode mode,
+                              const ustring &lightgroup,
+                              const ustring &lpe = ustring()) const;
 
   /* Get display pass from its name.
    * Will do special logic to replace combined pass with shadow catcher matte. */

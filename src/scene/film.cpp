@@ -668,6 +668,7 @@ void Film::update_passes(Scene *scene)
     {
       add_auto_pass(scene, pass->get_type());
       scene->passes.back()->set_lightgroup(pass->get_lightgroup());
+      scene->passes.back()->set_lpe(pass->get_lpe());
     }
   }
 
@@ -783,10 +784,14 @@ static bool compare_pass_order(const Pass *a, const Pass *b)
     const int is_lightgroup_b = !b->get_lightgroup().empty();
     if (is_lightgroup_a == is_lightgroup_b) {
       /* hdCycles: the kernel writes the noisy light group passes in a row, in the order of
-       * Film::update_lightgroups() (by name): the denoised ones come after them. */
-      if (is_lightgroup_a && a->get_type() == b->get_type()) {
+       * Film::update_lightgroups() (by name): the denoised ones come after them. LPE passes are
+       * written at their own offsets: ordered the same way, by expression. */
+      if (Pass::is_keyed(a->get_type(), a->get_lightgroup()) && a->get_type() == b->get_type()) {
         if (a->get_mode() != b->get_mode()) {
           return a->get_mode() == PassMode::NOISY;
+        }
+        if (a->get_lpe() != b->get_lpe()) {
+          return a->get_lpe() < b->get_lpe();
         }
         return a->get_lightgroup() < b->get_lightgroup();
       }
@@ -820,7 +825,8 @@ void Film::finalize_passes(Scene *scene, const bool use_denoise)
     for (Pass *new_pass : new_passes) {
       /* If different type, denoising or light group, don't merge. */
       if (new_pass->get_type() != pass->get_type() || new_pass->get_mode() != pass->get_mode() ||
-          new_pass->get_lightgroup() != pass->get_lightgroup())
+          new_pass->get_lightgroup() != pass->get_lightgroup() ||
+          new_pass->get_lpe() != pass->get_lpe())
       {
         continue;
       }

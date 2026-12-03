@@ -188,12 +188,12 @@ class OIDNDenoiseContext {
         continue;
       }
       const BufferPass *noisy_pass = buffer_params_.find_pass(
-          pass.type, PassMode::NOISY, pass.lightgroup);
+          pass.type, PassMode::NOISY, pass.lightgroup, pass.lpe);
       if (noisy_pass == nullptr ||
           (noisy_pass->offset == PASS_UNUSED && noisy_pass->get_info().is_written))
       {
         LOG_DFATAL << "Missing noisy pass " << pass_type_as_string(pass.type) << " of light group "
-                   << pass.lightgroup;
+                   << pass.lightgroup << " " << pass.lpe;
         return false;
       }
       OIDNPass oidn_color_pass(*noisy_pass, "color");

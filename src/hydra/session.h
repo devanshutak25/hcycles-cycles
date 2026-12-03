@@ -620,6 +620,66 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
       lightsChanged = true;
     }
   }
+  /* Interactive light mix (rm78), viewport only: the shown beauty plus (weight - 1) times each
+   * light group, so all weights 1 is the beauty. Turning it on adds a noisy pass per light group
+   * of the scene (SyncAovBindings, one restart); weight changes rewrite the shown image from the
+   * last passes read (LightMixCache) without a restart. */
+  void SetLightMix(const bool enable)
+  {
+    if (_lightMix.exchange(enable) != enable) {
+      lightMixChanged = true;
+    }
+  }
+  bool GetLightMix() const
+  {
+    return _lightMix && _viewport;
+  }
+  void SetLightMixWeights(std::map<std::string, float> weights)
+  {
+    const std::lock_guard<std::mutex> lock(_lightMixMutex);
+    if (weights != _lightMixWeights) {
+      _lightMixWeights = std::move(weights);
+      ++_lightMixVersion;
+    }
+  }
+  // The weights by light group name, and their version
+  std::pair<std::map<std::string, float>, unsigned int> GetLightMixWeights() const
+  {
+    const std::lock_guard<std::mutex> lock(_lightMixMutex);
+    return {_lightMixWeights, _lightMixVersion};
+  }
+  // Weights not written to the shown image yet: the render pass writes them (WriteLightMix)
+  bool LightMixPending() const
+  {
+    const std::lock_guard<std::mutex> lock(_lightMixMutex);
+    return lightMixActive && _lightMixVersion != _lightMixApplied;
+  }
+  void SetLightMixApplied(const unsigned int version)
+  {
+    const std::lock_guard<std::mutex> lock(_lightMixMutex);
+    _lightMixApplied = version;
+  }
+  // The light groups of the scene changed since the mix passes were made. Scene locked.
+  bool LightMixGroupsChanged() const;
+  // Set when the light mix is turned on or off: the render pass syncs the AOV bindings again
+  std::atomic<bool> lightMixChanged = false;
+  // The mix is on and has passes: the shown color AOV goes through the output driver
+  std::atomic<bool> lightMixActive = false;
+  /* (light group, Cycles pass name) of the mix, from SyncAovBindings, and the last pixels read of
+   * the shown beauty and of each group (resets: GetConvergedResets() when read). Guarded by
+   * LockAovBindings(). */
+  std::vector<std::pair<std::string, std::string>> lightMixPasses;
+  struct LightMixCache {
+    unsigned int resets = ~0u;
+    CCL_NS::int2 offset = CCL_NS::make_int2(0, 0);
+    CCL_NS::int2 size = CCL_NS::make_int2(0, 0);
+    size_t channels = 0;
+    double groupsTime = 0.0;
+    std::vector<float> combined;
+    std::vector<std::vector<float>> groups;
+  };
+  LightMixCache lightMixCache;
+
   void SetOverrideLighting(const int mode)
   {
     if (_overrideLighting.exchange(mode) != mode) {
@@ -706,6 +766,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::unique_lock<std::recursive_mutex> LockAovBindings() const
   {
     return std::unique_lock(_aovBindingsMutex);
+  }
+  // For the UI thread: not owned while the output driver writes
+  std::unique_lock<std::recursive_mutex> TryLockAovBindings() const
+  {
+    return std::unique_lock(_aovBindingsMutex, std::try_to_lock);
   }
 
   PXR_NS::TfToken GetStageUpAxis() const
@@ -1094,6 +1159,13 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   StudioLight _studioBuilt;
   CCL_NS::Shader *_studioWorld = nullptr;
   CCL_NS::Object *_studioObject = nullptr;
+  // The light mix: on, weights, their version and the version shown, the groups of its passes
+  std::atomic<bool> _lightMix = false;
+  mutable std::mutex _lightMixMutex;
+  std::map<std::string, float> _lightMixWeights;
+  unsigned int _lightMixVersion = 0;
+  unsigned int _lightMixApplied = 0;
+  std::set<std::string> _lightMixGroups;
   mutable std::mutex _materialWarningsMutex;
   /* The warnings of the last sync of a material. */
   struct MaterialWarnings {

@@ -582,7 +582,8 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
         VtValue(0.0f));
   }
   static const TfToken karmaUnsupported[] = {TfToken("karma:object:point_style"),
-                                             TfToken("karma:object:cull_backface")};
+                                             TfToken("karma:object:cull_backface"),
+                                             TfToken("karma:object:thinwallatrefractlimit")};
   for (const TfToken &name : karmaUnsupported) {
     WarnUnsupportedKarmaSetting(name, ReadPrimvar(primvars, name), Base::GetId());
   }

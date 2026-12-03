@@ -615,6 +615,7 @@ void WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value, cons
 {
   static const TfToken pointStyle("karma:object:point_style");
   static const TfToken cullBackface("karma:object:cull_backface");
+  static const TfToken thinWall("karma:object:thinwallatrefractlimit");
   if (name == pointStyle) {
     const int style = KarmaMenuIndex(value, {"Discs", "Spheres", "Oriented Discs"});
     if (style == 0 || style == 2) {
@@ -628,6 +629,12 @@ void WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value, cons
            KarmaMenuIndex(value, {"Off", "Cull Backface", "Cull Frontface"}) > 0)
   {
     KarmaObjectWarning(id, "cull_backface", "Karma Cull Backface is not supported: ignored");
+  }
+  else if (name == thinWall && !value.IsEmpty() && !id.IsEmpty()) {
+    KarmaObjectWarning(id,
+                       "thinwallatrefractlimit",
+                       "Karma Thinwall at Refract Limit per object is not supported: the render "
+                       "setting applies to all objects");
   }
 }
 

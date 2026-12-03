@@ -7,6 +7,7 @@
 
 #include "hydra/config.h"
 
+#include <pxr/base/gf/rect2i.h>
 #include <pxr/imaging/hd/renderPass.h>
 #include <pxr/usd/sdf/path.h>
 
@@ -40,6 +41,8 @@ class HdCyclesRenderPass final : public PXR_NS::HdRenderPass {
   PXR_NS::SdfPath _lastCameraId;
   // Whether the last execute's camera had the interactive motion pass (no motion blur)
   bool _lastInteractiveMotion = false;
+  // Data window of the last reset: a new Render Region restarts the render
+  PXR_NS::GfRect2i _lastDataWindow;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

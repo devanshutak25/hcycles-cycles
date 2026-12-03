@@ -202,6 +202,10 @@ bool HdCyclesRenderPass::IsConverged() const
   {
     return false;
   }
+  /* A click, or the focus box, which the whole image follows at an execute. */
+  if (_focusBox != GfVec2i(0) || _renderParam->GetFocus().second != _lastFocusVersion) {
+    return false;
+  }
 
   /* The viewport does not wait for the AOV bindings lock, which the output driver holds for a
    * whole update. husk does: the final write marks the buffers converged under it, so _Execute
@@ -312,6 +316,25 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     }
     const bool hasRegion = region != GfVec4f(0.0f, 0.0f, 1.0f, 1.0f);
 
+    /* Click-to-focus: a box around the clicked pixel renders first, until it has the samples of
+     * a quick preview (or is done), then the whole region again. Cycles renders all pixels at
+     * once, so it cannot render the clicked area first within one render like Karma's buckets.
+     * The box's samples are not kept. */
+    const auto [focusPixel, focusVersion] = _renderParam->GetFocus();
+    bool focus = _focusBox != GfVec2i(0);
+    if (focusVersion != _lastFocusVersion) {
+      _lastFocusVersion = focusVersion;
+      focus = _renderParam->IsViewport() && focusPixel.x >= 0 && focusPixel.y >= 0;
+      _renderParam->SetWrittenSamples(make_int2(0, 0), 0);  // Not the last box's
+    }
+    else if (focus) {
+      const auto [writtenSize, writtenSamples] = _renderParam->GetWrittenSamples();
+      focus = !_renderParam->AovBindingsConverged() &&
+              !(writtenSize.x == _focusBox[0] && writtenSize.y == _focusBox[1] &&
+                writtenSamples >= std::min(16, session->params.samples));
+    }
+    _focusBox = GfVec2i(0);
+
     bool displayChanged = false;
     if (renderDelegate->IsDisplaySupported()) {
       /* The display driver draws the first requested color AOV into an OpenGL texture. Houdini
@@ -319,8 +342,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
        * shows only the dome then), so with a dome light the output driver writes that AOV
        * like the others, as Houdini expects from Karma. Houdini also composites a color texture
        * without the depth AOV (light guides and the grid drawn over the render), so with depth
-       * bound the output driver writes both. A Render Region goes there too: the display driver
-       * draws only a render of the whole buffer. */
+       * bound the output driver writes both. A Render Region or focus box goes there too: the
+       * display driver draws only a render of the whole buffer. */
       // From the render index: the scene's light state lags one reset behind
       const bool hasDomeLight = !GetRenderIndex()
                                      ->GetSprimSubtree(HdPrimTypeTokens->domeLight,
@@ -332,7 +355,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
           });
       HdRenderPassAovBinding displayAovBinding;
       if (!aovBindings.empty() && aovBindings.front().aovName == HdAovTokens->color &&
-          aovBindings.front().renderBuffer && !hasDomeLight && !hasDepthAov && !hasRegion)
+          aovBindings.front().renderBuffer && !hasDomeLight && !hasDepthAov && !hasRegion &&
+          !focus)
       {
         displayAovBinding = aovBindings.front();
       }
@@ -401,6 +425,18 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         const int y0 = int(std::floor((1.0f - region[3]) * size[1]));
         const int y1 = std::max(int(std::ceil((1.0f - region[1]) * size[1])), y0 + 1);
         dataWindow = GfRect2i(GfVec2i(x0, y0), x1 - x0, y1 - y0);
+      }
+      // The focus box: half the region's width and height around the click, inside the region
+      if (focus && size[0] > 0 && size[1] > 0) {
+        _focusBox = GfVec2i(std::max(dataWindow.GetWidth() / 2, 1),
+                            std::max(dataWindow.GetHeight() / 2, 1));
+        const int x = std::clamp(focusPixel.x - _focusBox[0] / 2,
+                                 dataWindow.GetMinX(),
+                                 dataWindow.GetMaxX() + 1 - _focusBox[0]);
+        const int y = std::clamp(size[1] - 1 - focusPixel.y - _focusBox[1] / 2,
+                                 dataWindow.GetMinY(),
+                                 dataWindow.GetMaxY() + 1 - _focusBox[1]);
+        dataWindow = GfRect2i(GfVec2i(x, y), _focusBox[0], _focusBox[1]);
       }
       framing = CameraUtilFraming(GfRange2f(GfVec2f(0.0f), GfVec2f(size)), dataWindow, 1.0f);
     }

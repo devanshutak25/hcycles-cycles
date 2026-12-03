@@ -2106,8 +2106,9 @@ std::set<std::string> HdCyclesSession::TakeMaterialResyncs()
 
 bool HdCyclesSession::CanDeferSync(const double deferredSince) const
 {
-  /* HD_CYCLES_DEFER_SYNC=0: viewport syncs wait for the scene lock, like batch renders. */
-  static const bool deferSync = TfGetenvBool("HD_CYCLES_DEFER_SYNC", true);
+  /* Opt-in with HD_CYCLES_DEFER_SYNC=1: otherwise viewport syncs wait for the scene lock, like
+   * batch renders (the deferral added about 240 ms to the edit window stall, KNOWN_ISSUES #85). */
+  static const bool deferSync = TfGetenvBool("HD_CYCLES_DEFER_SYNC", false);
   /* HD_CYCLES_TIMING_LOCK: count the syncs of deferred prims, which SendResync() asked for. */
   static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
   if (timeLock && deferredSince != 0.0) {

@@ -1,0 +1,264 @@
+/* SPDX-FileCopyrightText: 2011-2026 Blender Foundation
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+/* Light path expressions: the per-path automaton (KERNEL_FEATURE_LPE).
+ *
+ * A path carries one DFA state (path.lpe_state, see LPE_STATE_DEAD in types.h). Every scatter
+ * event moves it, terminal events (light, emission, world) write the rules of the state they
+ * reach. All callers test KERNEL_FEATURE_LPE first. While the host compiled nothing,
+ * film.lpe_start is LPE_STATE_DEAD and the tables are empty, so the state is tested before any
+ * table fetch.
+ *
+ * Cycles evaluates every closure in the sampled direction, so one bounce mixes diffuse, glossy
+ * and transmission. The bounce picks one event class with probability proportional to its part
+ * of the BSDF and corrects path.lpe_weight by (part / sum) / probability: each class stays
+ * unbiased and the beauty is untouched. Next event estimation knows the light, so it keeps one
+ * final state per lobe in the shadow path instead. */
+
+#pragma once
+
+#include "kernel/film/write.h"
+
+CCL_NAMESPACE_BEGIN
+
+/* State after one event, LPE_STATE_DEAD stays dead. */
+ccl_device_inline uint lpe_next(KernelGlobals kg,
+                                const uint s,
+                                const LpeEventKind kind,
+                                const int lightgroup)
+{
+  if (s == LPE_STATE_DEAD) {
+    return LPE_STATE_DEAD;
+  }
+  const uint tag = (lightgroup == LIGHTGROUP_NONE) ? 0 :
+                                                     kernel_data_fetch(lpe_tag_class, lightgroup);
+  const uint cls = (uint(kind) * kernel_data.film.lpe_num_tags + tag) *
+                   kernel_data.film.lpe_num_labels;
+  return kernel_data_fetch(lpe_transition, s * kernel_data.film.lpe_num_classes + cls);
+}
+
+/* Lights, the world and geometry lights are L, other emissive triangles O. */
+ccl_device_inline LpeEventKind lpe_light_kind(KernelGlobals kg,
+                                              const int light_type,
+                                              const int object)
+{
+  return (light_type != LIGHT_TRIANGLE ||
+          (kernel_data_fetch(object_flag, object) & SD_OBJECT_GEOMETRY_LIGHT)) ?
+             LPE_EVENT_L :
+             LPE_EVENT_O;
+}
+
+/* Add a contribution to every pass whose expression accepts state s. */
+ccl_device_inline void film_write_lpe(KernelGlobals kg,
+                                      const uint s,
+                                      const Spectrum contribution,
+                                      ccl_global float *ccl_restrict buffer)
+{
+  if (s == LPE_STATE_DEAD || is_zero(contribution)) {
+    return;
+  }
+  const uint2 range = kernel_data_fetch(lpe_rule_range, s);
+  for (uint i = range.x; i < range.x + range.y; i++) {
+    const int2 rule = kernel_data_fetch(lpe_rule, i);
+    /* `unoccluded;` rules are written by the shadow kernel, not here. */
+    if (rule.y & LPE_RULE_NORMAL) {
+      film_write_pass_spectrum(buffer + rule.x, contribution);
+    }
+  }
+}
+
+/* Light, emission or world hit by the path itself. Paths that hit a shadow catcher write no
+ * light passes, see film_write_emission_or_background_pass. */
+ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
+                                          ConstIntegratorState state,
+                                          const LpeEventKind kind,
+                                          const int lightgroup,
+                                          const Spectrum contribution,
+                                          ccl_global float *ccl_restrict buffer)
+{
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE) ||
+      (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_HIT))
+  {
+    return;
+  }
+  const uint s = lpe_next(kg, INTEGRATOR_STATE(state, path, lpe_state), kind, lightgroup);
+  if (s != LPE_STATE_DEAD) {
+    film_write_lpe(
+        kg, s, contribution * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)), buffer);
+  }
+}
+
+/* Surface bounce: pick the event of the sampled direction, see the top of this file. rand is a
+ * uniform number in [0, 1). */
+ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
+                                          IntegratorState state,
+                                          const ccl_private BsdfEval *eval,
+                                          const bool diffuse_transmit,
+                                          const int lightgroup,
+                                          const float rand)
+{
+  const uint s = INTEGRATOR_STATE(state, path, lpe_state);
+  if (s == LPE_STATE_DEAD) {
+    return;
+  }
+
+  const Spectrum transmission = max(eval->sum - eval->diffuse - eval->glossy, zero_spectrum());
+  const float p_diffuse = reduce_add(fabs(eval->diffuse));
+  const float p_glossy = reduce_add(fabs(eval->glossy));
+  const float p_transmission = reduce_add(transmission);
+  const float p_sum = p_diffuse + p_glossy + p_transmission;
+  if (!(p_sum > 0.0f)) {
+    INTEGRATOR_STATE_WRITE(state, path, lpe_state) = LPE_STATE_DEAD;
+    return;
+  }
+
+  /* The fall-backs keep the picked part non-zero when rand * p_sum rounds up to p_sum. */
+  const float r = rand * p_sum;
+  LpeEventKind kind;
+  Spectrum part;
+  float p;
+  if (r < p_diffuse || (p_glossy == 0.0f && p_transmission == 0.0f)) {
+    kind = diffuse_transmit ? LPE_EVENT_TD : LPE_EVENT_RD;
+    part = eval->diffuse;
+    p = p_diffuse;
+  }
+  else if (r < p_diffuse + p_glossy || p_transmission == 0.0f) {
+    kind = LPE_EVENT_RG;
+    part = eval->glossy;
+    p = p_glossy;
+  }
+  else {
+    kind = LPE_EVENT_TG;
+    part = transmission;
+    p = p_transmission;
+  }
+
+  INTEGRATOR_STATE_WRITE(
+      state, path, lpe_weight) = Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)) *
+                                 safe_divide(part, eval->sum) * (p_sum / p);
+  INTEGRATOR_STATE_WRITE(state, path, lpe_state) = lpe_next(kg, s, kind, lightgroup);
+}
+
+/* Final state of one lobe of a next event estimation: the vertex event, the refractions of an
+ * MNEE caustic path (casters untagged), then the light. */
+ccl_device_inline uint lpe_nee_lobe(KernelGlobals kg,
+                                    const uint s,
+                                    const LpeEventKind kind,
+                                    const int lightgroup,
+                                    const int num_casters,
+                                    const LpeEventKind light_kind,
+                                    const int light_lightgroup)
+{
+  uint next = lpe_next(kg, s, kind, lightgroup);
+  for (int i = 0; i < num_casters; i++) {
+    next = lpe_next(kg, next, LPE_EVENT_TG, LIGHTGROUP_NONE);
+  }
+  return lpe_next(kg, next, light_kind, light_lightgroup);
+}
+
+/* Next event estimation from a surface: one final state and weight per lobe, the diffuse one
+ * reflected or transmitted by the side of the light. eval is the final BSDF evaluation. */
+ccl_device_inline void lpe_surface_nee(KernelGlobals kg,
+                                       ConstIntegratorState state,
+                                       IntegratorShadowState shadow_state,
+                                       const ccl_private BsdfEval *eval,
+                                       const bool diffuse_transmit,
+                                       const int lightgroup,
+                                       const int num_casters,
+                                       const LpeEventKind light_kind,
+                                       const int light_lightgroup)
+{
+  const uint s = INTEGRATOR_STATE(state, path, lpe_state);
+  const Spectrum weight = INTEGRATOR_STATE(state, path, lpe_weight);
+  const Spectrum transmission = max(eval->sum - eval->diffuse - eval->glossy, zero_spectrum());
+
+  uint s_diffuse = LPE_STATE_DEAD;
+  uint s_glossy = LPE_STATE_DEAD;
+  uint s_transmission = LPE_STATE_DEAD;
+  if (!is_zero(eval->diffuse)) {
+    s_diffuse = lpe_nee_lobe(kg,
+                             s,
+                             diffuse_transmit ? LPE_EVENT_TD : LPE_EVENT_RD,
+                             lightgroup,
+                             num_casters,
+                             light_kind,
+                             light_lightgroup);
+  }
+  if (!is_zero(eval->glossy)) {
+    s_glossy = lpe_nee_lobe(
+        kg, s, LPE_EVENT_RG, lightgroup, num_casters, light_kind, light_lightgroup);
+  }
+  if (!is_zero(transmission)) {
+    s_transmission = lpe_nee_lobe(
+        kg, s, LPE_EVENT_TG, lightgroup, num_casters, light_kind, light_lightgroup);
+  }
+
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_states) = uint64_t(s_diffuse) |
+                                                                  (uint64_t(s_glossy) << 16) |
+                                                                  (uint64_t(s_transmission) << 32);
+  if (s_diffuse != LPE_STATE_DEAD) {
+    INTEGRATOR_STATE_WRITE(shadow_state,
+                           shadow_path,
+                           lpe_diffuse_weight) = weight * safe_divide(eval->diffuse, eval->sum);
+  }
+  if (s_glossy != LPE_STATE_DEAD) {
+    INTEGRATOR_STATE_WRITE(shadow_state,
+                           shadow_path,
+                           lpe_glossy_weight) = weight * safe_divide(eval->glossy, eval->sum);
+  }
+  if (s_transmission != LPE_STATE_DEAD) {
+    INTEGRATOR_STATE_WRITE(
+        shadow_state, shadow_path, lpe_transmission_weight) = weight *
+                                                              safe_divide(transmission, eval->sum);
+  }
+}
+
+/* Shadow path with one final state s (volume scatter, shadow-linking dedicated light), weighted
+ * like the path. */
+ccl_device_inline void lpe_shadow_single(ConstIntegratorState state,
+                                         IntegratorShadowState shadow_state,
+                                         const uint s)
+{
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_states) = uint64_t(s) |
+                                                                  (uint64_t(0xFFFFFFFFu) << 16);
+  if (s != LPE_STATE_DEAD) {
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_diffuse_weight) = Spectrum(
+        INTEGRATOR_STATE(state, path, lpe_weight));
+  }
+}
+
+/* Shadow path that reached its light: one write per live lobe. */
+ccl_device_inline void film_write_lpe_direct_light(KernelGlobals kg,
+                                                   ConstIntegratorShadowState state,
+                                                   const Spectrum contribution,
+                                                   ccl_global float *ccl_restrict buffer)
+{
+  const uint64_t states = INTEGRATOR_STATE(state, shadow_path, lpe_states);
+  const uint s_diffuse = uint(states & 0xFFFF);
+  const uint s_glossy = uint((states >> 16) & 0xFFFF);
+  const uint s_transmission = uint((states >> 32) & 0xFFFF);
+  if (s_diffuse != LPE_STATE_DEAD) {
+    film_write_lpe(kg,
+                   s_diffuse,
+                   contribution *
+                       Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_diffuse_weight)),
+                   buffer);
+  }
+  if (s_glossy != LPE_STATE_DEAD) {
+    film_write_lpe(kg,
+                   s_glossy,
+                   contribution *
+                       Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_glossy_weight)),
+                   buffer);
+  }
+  if (s_transmission != LPE_STATE_DEAD) {
+    film_write_lpe(kg,
+                   s_transmission,
+                   contribution *
+                       Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_transmission_weight)),
+                   buffer);
+  }
+}
+
+CCL_NAMESPACE_END

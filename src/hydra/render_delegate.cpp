@@ -57,6 +57,9 @@
 #include <mutex>
 #include <optional>
 
+#include <pxr/base/gf/vec2d.h>
+#include <pxr/base/gf/vec2f.h>
+#include <pxr/base/gf/vec2i.h>
 #include <pxr/base/js/json.h>
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
@@ -1953,6 +1956,23 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     /* Houdini's Render Region tool sets it in the viewport: render the new region (the render
      * pass reads it). */
     ++_settingsVersion;
+  }
+  else if (key == HdCyclesRenderSettingsTokens->viewerMouseClick) {
+    /* Click-to-focus (Houdini's Render Region tool): the clicked pixel, none when unset.
+     * shortcut: the value type and pixel convention are unverified (GfVec2i of the render
+     * buffers, y up, assumed; other 2-vectors are rounded); check with HD_CYCLES_DEBUG_SETTINGS
+     * in the viewport. */
+    GfVec2d click(-1.0);
+    if (value.IsHolding<GfVec2i>()) {
+      click = GfVec2d(value.UncheckedGet<GfVec2i>());
+    }
+    else if (value.IsHolding<GfVec2f>()) {
+      click = GfVec2d(value.UncheckedGet<GfVec2f>());
+    }
+    else if (value.IsHolding<GfVec2d>()) {
+      click = value.UncheckedGet<GfVec2d>();
+    }
+    _renderParam->SetFocus(make_int2(int(std::floor(click[0])), int(std::floor(click[1]))));
   }
   else if (key == HdCyclesRenderSettingsTokens->houdiniViewport) {
     _renderParam->SetViewport(VtValue::Cast<bool>(value).GetWithDefault(false));

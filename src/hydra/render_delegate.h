@@ -85,6 +85,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((houdiniViewport, "houdini:viewport")) \
     (resolution) \
     (dataWindowNDC) \
+    (viewerMouseClick) \
     (pixelAspectRatio) \
     (aspectRatioConformPolicy) \
     (renderMode) \

@@ -87,6 +87,10 @@ KERNEL_STRUCT_MEMBER(path,
                      PackedSpectrum,
                      light_mult_glossy_weight,
                      KERNEL_FEATURE_LIGHT_MULTIPLIERS)
+/* Light path expression automaton state (LPE_STATE_DEAD: no expression can match any more), and
+ * the weight of the event classes picked so far (film/lpe.h). */
+KERNEL_STRUCT_MEMBER(path, uint16_t, lpe_state, KERNEL_FEATURE_LPE)
+KERNEL_STRUCT_MEMBER(path, PackedSpectrum, lpe_weight, KERNEL_FEATURE_LPE)
 /* Denoising. */
 KERNEL_STRUCT_MEMBER(path,
                      SpectrumCompressedOnGPU,

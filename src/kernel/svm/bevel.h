@@ -204,11 +204,16 @@ ccl_device float3 svm_bevel(
     ray.self.light_object = OBJECT_NONE;
     ray.self.light_prim = PRIM_NONE;
 
-    /* Intersect with the same object, and the members of the trace sets. if multiple
-     * intersections are found it will use at most LOCAL_MAX_HITS hits, a random subset of all
-     * hits. */
-    scene_intersect_local(
-        kg, &ray, &isect, sd->object, &lcg_state, LOCAL_MAX_HITS, trace_set_mask);
+    /* Intersect with the same object, or with trace sets only their members (the object too
+     * only if it is a member, as Karma's Rounded Edge). if multiple intersections are found it
+     * will use at most LOCAL_MAX_HITS hits, a random subset of all hits. */
+    scene_intersect_local(kg,
+                          &ray,
+                          &isect,
+                          trace_set_mask ? OBJECT_NONE : sd->object,
+                          &lcg_state,
+                          LOCAL_MAX_HITS,
+                          trace_set_mask);
 
     const int num_eval_hits = min(isect.num_hits, LOCAL_MAX_HITS);
 

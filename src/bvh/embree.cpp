@@ -333,16 +333,16 @@ void BVHEmbree::add_instance_array(Object *ob, const int i)
   RTCGeometry geom_id = rtcNewGeometry(rtc_device, RTC_GEOMETRY_TYPE_INSTANCE_ARRAY);
   /* One scene for all rows, so no scene index buffer. */
   rtcSetGeometryInstancedScene(geom_id, instance_bvh->scene);
-  /* Shared, ob keeps the transforms until the next BVH build: changing them tags a rebuild. */
+  /* Embree reads the transforms during traversal. Copy them: Hydra can replace or free the
+   * object's array while a render with this BVH still runs. */
   const array<Transform> &tfm = ob->get_instance_tfm();
-  rtcSetSharedGeometryBuffer(geom_id,
-                             RTC_BUFFER_TYPE_TRANSFORM,
-                             0,
-                             RTC_FORMAT_FLOAT3X4_ROW_MAJOR,
-                             tfm.data(),
-                             0,
-                             sizeof(Transform),
-                             tfm.size());
+  void *rtc_tfm = rtcSetNewGeometryBuffer(geom_id,
+                                          RTC_BUFFER_TYPE_TRANSFORM,
+                                          0,
+                                          RTC_FORMAT_FLOAT3X4_ROW_MAJOR,
+                                          sizeof(Transform),
+                                          tfm.size());
+  memcpy(rtc_tfm, tfm.data(), sizeof(Transform) * tfm.size());
 
   rtcSetGeometryUserData(geom_id,
 #    if RTC_VERSION >= 40400

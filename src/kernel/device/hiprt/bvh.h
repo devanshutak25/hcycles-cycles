@@ -34,7 +34,7 @@ ccl_device_inline void set_intersect_point(const hiprtHit &hit, ccl_private Inte
 {
   const int object = kernel_data_fetch(user_instance_id, hit.instanceID);
   const int prim_offset = kernel_data_fetch(object_prim_offset, object);
-  const int primitive_type = kernel_data_fetch(objects, object).primitive_type;
+  const int primitive_type = kernel_object(object).primitive_type;
 
   const int prim = hit.primID + prim_offset;
 
@@ -230,7 +230,7 @@ ccl_device_inline bool point_custom_intersect(const hiprtRay &ray,
 
   const int prim = hit.primID + prim_offset;
 
-  const int primitive_type = kernel_data_fetch(objects, object).primitive_type;
+  const int primitive_type = kernel_object(object).primitive_type;
 
 #  ifdef __SHADOW_LINKING__
   if (intersection_skip_shadow_link(kg, payload->ray_self, object)) {
@@ -331,7 +331,7 @@ ccl_device_inline bool local_intersection_filter(const hiprtRay &ray,
    * which does reservoir sampling for intersections. For the custom primitives only check
    * whether we can stop traversal early on. The rest of the checks here only do for the
    * regular triangles. */
-  const int primitive_type = kernel_data_fetch(objects, object_id).primitive_type;
+  const int primitive_type = kernel_object(object_id).primitive_type;
   if (primitive_type != PRIMITIVE_TRIANGLE) {
     if (max_hits == 0) {
       return false;
@@ -550,7 +550,7 @@ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
     return false;
   }
 
-  const int primitive_type = kernel_data_fetch(objects, local_object).primitive_type;
+  const int primitive_type = kernel_object(local_object).primitive_type;
   if (!(primitive_type & PRIMITIVE_TRIANGLE)) {
     /* Local intersection functions are only considering triangle and motion triangle primitives.
      * If the local intersection is requested from other primitives (curve or point cloud) perform

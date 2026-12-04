@@ -223,6 +223,11 @@ class Translator {
   {
   }
 
+  ~Translator()
+  {
+    WarnUnread();
+  }
+
   /* Value of an output of a node in the document. */
   Val Eval(const mx::NodePtr &node, const std::string &output)
   {
@@ -296,10 +301,107 @@ class Translator {
   std::set<const ShaderOutput *> _emptySurfaces;
   /* Interior volume closure of the surface, see interiorVolume. */
   Val _interior;
+  /* The authored inputs (connected, or not their default) of the nodes translated here, by their
+   * warning, and the inputs the translations read: per node over all its outputs and scopes, as
+   * outputs read different inputs. Authored inputs never read are warned in the end (WarnUnread),
+   * except on nodes not checked: node graph expansions read them through the graph's interface,
+   * unsupported nodes are warned as a whole. */
+  std::map<std::string, std::pair<const mx::Element *, std::string>> _authored;
+  std::set<std::pair<const mx::Element *, std::string>> _read;
+  std::set<const mx::Element *> _unchecked;
 
   void Warn(const std::string &message)
   {
     MaterialWarning("MaterialX material " + _materialId.GetString() + ": " + message);
+  }
+
+  /* Inputs a translation does not read on purpose: no warning (WarnUnread). */
+  static bool IsExemptInput(const std::string &category, const std::string &name)
+  {
+    static const std::set<std::pair<std::string, std::string>> exempt = {
+        /* Karma ignores it too: opacity is presence, as on the USD path. */
+        {"UsdPreviewSurface", "opacityMode"},
+        /* No effect in a path tracer. */
+        {"UsdPreviewSurface", "occlusion"},
+        {"gltf_pbr", "occlusion"},
+        /* MaterialX's graphs ignore them too; displacement is the displacement terminal's. */
+        {"UsdPreviewSurface", "displacement"},
+        {"gltf_pbr", "dispersion"},
+        {"surfacematerial", "displacementshader"},
+        /* Cycles' diffuse always compensates and its sheen is Zeltner's: only the defaults
+         * (false, conty_kulla) differ, and defaults are not authored. */
+        {"oren_nayar_diffuse_bsdf", "energy_compensation"},
+        {"sheen_bsdf", "mode"},
+        /* Only for a missing file: library graphs set it (hmtlxpbrtextureset). */
+        {"image", "default"},
+        /* Only ggx exists. */
+        {"dielectric_bsdf", "distribution"},
+        {"conductor_bsdf", "distribution"},
+        {"generalized_schlick_bsdf", "distribution"},
+        /* Read by a layer over the base (EvalNode); alone the node is warned as a whole. */
+        {"thin_film_bsdf", "thickness"},
+        {"thin_film_bsdf", "ior"},
+        /* Read as value strings (AtomicKarma). */
+        {"kma_ramp", "keys"},
+        {"kma_ramp", "values"},
+        {"kma_ramp", "basis"},
+    };
+    return exempt.count({category, name}) != 0;
+  }
+
+  /* Whether an input changes its node: connected, or a value other than its definition's
+   * default. An interface input of a node graph expansion is authored when the instance's is. */
+  bool Authored(const mx::InputPtr &in, const mx::InputPtr &def, const Scope *scope)
+  {
+    if (in->hasInterfaceName() && scope) {
+      const mx::InputPtr outer = scope->instance->getInput(in->getInterfaceName());
+      const mx::NodeDefPtr outerDef = outer ? NodeDef(scope->instance) : nullptr;
+      return outer && Authored(outer,
+                               outerDef ? outerDef->getActiveInput(outer->getName()) : nullptr,
+                               scope->parent);
+    }
+    if (in->hasNodeName() || in->hasNodeGraphString()) {
+      return true;
+    }
+    if (!in->hasValueString()) {
+      return false;
+    }
+    if (!def || !def->hasValueString()) {
+      return true;
+    }
+    /* Parsed values: "1,1,1" is "1, 1, 1", and inputs may be authored as strings. */
+    const mx::ValuePtr v = mx::Value::createValueFromStrings(in->getValueString(), def->getType());
+    const mx::ValuePtr d = def->getValue();
+    return !v || !d || v->getValueString() != d->getValueString();
+  }
+
+  /* Note the authored inputs of a node translated here (_authored). Not inlined: EvalNode's
+   * stack frame is per level of a graph. */
+  ccl_never_inline void NoteAuthored(const mx::NodePtr &node,
+                                     const mx::NodeDefPtr &nodeDef,
+                                     const Scope *scope)
+  {
+    const std::string &category = node->getCategory();
+    for (const mx::InputPtr &in : node->getInputs()) {
+      const std::string &name = in->getName();
+      if (TfStringStartsWith(name, "aov:") || IsExemptInput(category, name) ||
+          !Authored(in, nodeDef->getActiveInput(name), scope))
+      {
+        continue;
+      }
+      _authored.emplace("input " + name + " of " + category + " node " + node->getNamePath() +
+                            " is not supported: ignored",
+                        std::make_pair(node.get(), name));
+    }
+  }
+
+  void WarnUnread()
+  {
+    for (const auto &[message, key] : _authored) {
+      if (!_read.count(key) && !_unchecked.count(key.first)) {
+        Warn(message);
+      }
+    }
   }
 
   /* Cycles graph helpers. */
@@ -1229,7 +1331,12 @@ class Translator {
     const std::string outType = defOutput ? defOutput->getType() : node->getType();
     const Kind kind = KindOf(outType);
 
-    const auto input = [&](const char *name) { return Input(node, name, scope); };
+    /* Every read of an input goes through here: authored inputs never read warn (_authored). */
+    const auto input = [&](const char *name) {
+      _read.emplace(node.get(), name);
+      return Input(node, name, scope);
+    };
+    NoteAuthored(node, nodeDef, scope);
 
     /* Surface shaders map to the Principled BSDF, even when MaterialX defines them as node
      * graphs of its own BSDFs: Cycles has no layering of BSDFs. OpenPBR has a node of its own,
@@ -1262,6 +1369,7 @@ class Translator {
       implementation = impl->getDocument()->getNodeGraph(impl->getNodeGraph());
     }
     if (implementation && implementation->isA<mx::NodeGraph>()) {
+      _unchecked.insert(node.get());
       const mx::NodeGraphPtr nodeGraph = implementation->asA<mx::NodeGraph>();
       mx::OutputPtr graphOutput = defOutput ? nodeGraph->getOutput(defOutput->getName()) : nullptr;
       if (!graphOutput && !nodeGraph->getOutputs().empty()) {
@@ -1281,6 +1389,7 @@ class Translator {
      * enough for Houdini's flat networks. */
     if (category == "layer") {
       const auto named = [&](const char *name) {
+        _read.emplace(node.get(), name);
         const mx::InputPtr in = node->getInput(name);
         return in && in->hasNodeName() ? node->getConnectedNode(name) : nullptr;
       };
@@ -1313,6 +1422,7 @@ class Translator {
     bool supported = true;
     Val v = Atomic(category, node, output, kind, outType, input, supported);
     if (!supported) {
+      _unchecked.insert(node.get());
       Warn("unsupported MaterialX node " + category + " (" + nodeDef->getName() + ")");
       Val zero;
       zero.kind = kind;

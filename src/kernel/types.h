@@ -1629,6 +1629,12 @@ struct KernelObject {
 };
 static_assert_align(KernelObject, 16);
 
+/* Kernel object accessors. `kernel_object_row()` is for the fields that can differ between the
+ * rows of an instance array (tfm, itfm, motion_offset, color, alpha, random_number),
+ * `kernel_object()` for all other fields. Both read the same `objects` array for now. */
+#define kernel_object_row(object) kernel_data_fetch(objects, (object))
+#define kernel_object(object) kernel_data_fetch(objects, (object))
+
 struct KernelCurve {
   int shader_id;
   int first_key;

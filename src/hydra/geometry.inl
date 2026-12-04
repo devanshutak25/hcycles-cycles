@@ -7,6 +7,7 @@
 #include "hydra/instancer.h"
 #include "hydra/material.h"
 #include "hydra/session.h"
+#include "hydra/si_observer.h"
 #include "hydra/node_util.h"
 #include "hydra/util.h"
 #include "scene/geometry.h"
@@ -115,9 +116,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
     Base::SetMaterialId(materialId);
 
-    const auto *const material = static_cast<const HdCyclesMaterial *>(
-        sceneDelegate->GetRenderIndex().GetSprim(HdPrimTypeTokens->material,
-                                                 Base::GetMaterialId()));
+    const HdCyclesMaterial *const material = FindMaterial(sceneDelegate->GetRenderIndex(),
+                                                          Base::GetMaterialId());
 
     array<Node *> usedShaders(1);
     if (material && material->GetCyclesShader()) {

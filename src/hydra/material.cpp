@@ -16,6 +16,7 @@
 #include "hydra/outline.h"
 #include "hydra/parallax_occlusion.h"
 #include "hydra/session.h"
+#include "hydra/si_observer.h"
 #include "hydra/util.h"
 #ifdef WITH_OSL
 #  include "scene/osl.h"
@@ -2530,7 +2531,9 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       else if (SdfPath::IsValidPathString(materialOverride)) {
         const SdfPath overrideId(materialOverride);
         const HdSceneIndexPrim overridePrim = GetPrim(sceneDelegate, overrideId);
-        if (overridePrim.primType == HdPrimTypeTokens->material) {
+        if (overridePrim.primType == HdPrimTypeTokens->material ||
+            overridePrim.primType == HdCyclesPrimTypeTokens->material)
+        {
           const HdMaterialSchema overrideSchema = HdMaterialSchema::GetFromParent(
               overridePrim.dataSource);
           const HdMaterialNetworkSchema overrideNetwork = getNetwork(overrideSchema);

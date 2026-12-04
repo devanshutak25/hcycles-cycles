@@ -52,6 +52,7 @@ set(SRC_HD_CYCLES_HEADERS
   render_settings.h
   resync_scene_index.h
   session.h
+  si_observer.h
   util.h
   volume.h
 )
@@ -83,6 +84,7 @@ set(SRC_HD_CYCLES
   render_settings.cpp
   resync_scene_index.cpp
   session.cpp
+  si_observer.cpp
   util.cpp
   volume.cpp
 )

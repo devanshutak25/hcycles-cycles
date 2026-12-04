@@ -9,6 +9,7 @@
 #include "hydra/render_delegate.h"
 #include "hydra/render_pass_scene_index.h"
 #include "hydra/resync_scene_index.h"
+#include "hydra/si_observer.h"
 #include "util/log.h"
 #include "util/path.h"
 
@@ -193,13 +194,16 @@ TF_REGISTRY_FUNCTION(HdSceneIndexPlugin)
 
   /* Last in the chain, after every scene index that adds prims, so that the render delegate can
    * have any prim synced again (HdCyclesDelegate::Update), and the velocities of all prims are
-   * resolved, also of prims added by procedurals. */
+   * resolved, also of prims added by procedurals. After it, the prim types the scene index
+   * observer owns get renamed (HD_CYCLES_SCENE_INDEX_OBSERVER): the render index then leaves
+   * those prims to the observer, and the scene indices before still see their real types. */
   HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
       "Cycles",
       [](const std::string & /*renderInstanceId*/,
          const HdSceneIndexBaseRefPtr &inputScene,
          const HdContainerDataSourceHandle & /*inputArgs*/) -> HdSceneIndexBaseRefPtr {
-        return HD_CYCLES_NS::HdCyclesResyncSceneIndex::New(inputScene);
+        return HD_CYCLES_NS::HdCyclesRetypeSceneIndex::New(
+            HD_CYCLES_NS::HdCyclesResyncSceneIndex::New(inputScene));
       },
       nullptr,
       1000,

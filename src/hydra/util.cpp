@@ -35,13 +35,26 @@
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+static thread_local const HdSceneIndexBase *t_sceneIndex = nullptr;
+
+ScopedSceneIndex::ScopedSceneIndex(const HdSceneIndexBase *sceneIndex)
+    : _previous(std::exchange(t_sceneIndex, sceneIndex))
+{
+}
+
+ScopedSceneIndex::~ScopedSceneIndex()
+{
+  t_sceneIndex = _previous;
+}
 
 HdSceneIndexPrim GetPrim(HdSceneDelegate *delegate, const SdfPath &id)
 {
   if (!delegate) {
-    return {};
+    return t_sceneIndex ? t_sceneIndex->GetPrim(id) : HdSceneIndexPrim();
   }
   HdSceneIndexBaseRefPtr si = delegate->GetRenderIndex().GetTerminalSceneIndex();
   if (!si) {

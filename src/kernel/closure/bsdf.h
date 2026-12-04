@@ -320,7 +320,7 @@ ccl_device_inline int bsdf_sample(KernelGlobals kg,
   else if (label != LABEL_NONE) {
     /* Shadow terminator offset. */
     const float frequency_multiplier =
-        kernel_data_fetch(objects, sd->object).shadow_terminator_shading_offset;
+        kernel_object(sd->object).shadow_terminator_shading_offset;
     if (frequency_multiplier > 1.0f) {
       const float cosNO = dot(*wo, sc->N);
       *eval *= shift_cos_in(cosNO, frequency_multiplier);
@@ -661,7 +661,7 @@ ccl_device_inline
 
   /* Shadow terminator offset. */
   const float frequency_multiplier =
-      kernel_data_fetch(objects, sd->object).shadow_terminator_shading_offset;
+      kernel_object(sd->object).shadow_terminator_shading_offset;
   if (frequency_multiplier > 1.0f) {
     const float cosNO = dot(wo, sc->N);
     if (cosNO >= 0.0f) {

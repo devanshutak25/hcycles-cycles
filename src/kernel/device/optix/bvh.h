@@ -67,7 +67,7 @@ ccl_device_forceinline Intersection get_intersection()
     const float2 barycentrics = optixGetTriangleBarycentrics();
     isect.u = barycentrics.x;
     isect.v = barycentrics.y;
-    isect.type = kernel_data_fetch(objects, isect.object).primitive_type;
+    isect.type = kernel_object(isect.object).primitive_type;
   }
 #ifdef __HAIR__
   else if (optixGetHitKind() != CUSTOM_PRIMITIVE_HIT_KIND_POINT) {
@@ -85,7 +85,7 @@ ccl_device_forceinline Intersection get_intersection()
     kernel_assert(optixGetHitKind() == CUSTOM_PRIMITIVE_HIT_KIND_POINT);
     isect.u = 0.0f;
     isect.v = 0.0f;
-    isect.type = kernel_data_fetch(objects, isect.object).primitive_type;
+    isect.type = kernel_object(isect.object).primitive_type;
   }
 
   return isect;
@@ -166,14 +166,14 @@ extern "C" __global__ void __anyhit__kernel_optix_local_hit()
   isect->t = isect_t;
   isect->prim = prim;
   isect->object = get_object_id();
-  isect->type = kernel_data_fetch(objects, isect->object).primitive_type;
+  isect->type = kernel_object(isect->object).primitive_type;
 
   const float2 barycentrics = optixGetTriangleBarycentrics();
   isect->u = barycentrics.x;
   isect->v = barycentrics.y;
 
   /* Record geometric normal. */
-  const int position_offset = kernel_data_fetch(objects, object).position_offset;
+  const int position_offset = kernel_object(object).position_offset;
   const packed_uint3 tri_vindex = kernel_data_fetch(tri_vindex, prim);
   const float3 tri_a = kernel_data_fetch(tri_verts, position_offset + tri_vindex.x);
   const float3 tri_b = kernel_data_fetch(tri_verts, position_offset + tri_vindex.y);
@@ -251,7 +251,7 @@ extern "C" __global__ void __anyhit__kernel_optix_visibility_test()
   const uint object = get_object_id();
   const uint visibility = optixGetPayload_4();
 #ifdef __VISIBILITY_FLAG__
-  if ((kernel_data_fetch(objects, object).visibility & visibility) == 0) {
+  if ((kernel_object(object).visibility & visibility) == 0) {
     return optixIgnoreIntersection();
   }
 #endif
@@ -304,7 +304,7 @@ extern "C" __global__ void __closesthit__kernel_optix_hit()
     optixSetPayload_1(__float_as_uint(barycentrics.x));
     optixSetPayload_2(__float_as_uint(barycentrics.y));
     optixSetPayload_3(prim);
-    optixSetPayload_5(kernel_data_fetch(objects, object).primitive_type);
+    optixSetPayload_5(kernel_object(object).primitive_type);
   }
   else if (optixGetHitKind() != CUSTOM_PRIMITIVE_HIT_KIND_POINT) {
     const KernelCurveSegment segment = kernel_data_fetch(curve_segments, prim);
@@ -318,7 +318,7 @@ extern "C" __global__ void __closesthit__kernel_optix_hit()
     optixSetPayload_1(0);
     optixSetPayload_2(0);
     optixSetPayload_3(prim);
-    optixSetPayload_5(kernel_data_fetch(objects, object).primitive_type);
+    optixSetPayload_5(kernel_object(object).primitive_type);
   }
 }
 
@@ -331,7 +331,7 @@ ccl_device_inline void optix_intersection_curve(const int prim, const int type)
 
 #  ifdef __VISIBILITY_FLAG__
   const uint visibility = optixGetPayload_4();
-  if ((kernel_data_fetch(objects, object).visibility & visibility) == 0) {
+  if ((kernel_object(object).visibility & visibility) == 0) {
     return;
   }
 #  endif
@@ -374,11 +374,11 @@ extern "C" __global__ void __intersection__point()
 {
   const int prim = optixGetPrimitiveIndex();
   const int object = get_object_id();
-  const int type = kernel_data_fetch(objects, object).primitive_type;
+  const int type = kernel_object(object).primitive_type;
 
 #  ifdef __VISIBILITY_FLAG__
   const uint visibility = optixGetPayload_4();
-  if ((kernel_data_fetch(objects, object).visibility & visibility) == 0) {
+  if ((kernel_object(object).visibility & visibility) == 0) {
     return;
   }
 #  endif

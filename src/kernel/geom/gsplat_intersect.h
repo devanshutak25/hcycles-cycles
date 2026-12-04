@@ -94,7 +94,7 @@ ccl_device_forceinline bool gsplat_intersect_test(KernelGlobals kg,
   if (!point_is_alive(kg, object, prim, time)) {
     return false;
   }
-  const int position_offset = kernel_data_fetch(objects, object).position_offset;
+  const int position_offset = kernel_object(object).position_offset;
   const float4 point = (primitive_type & PRIMITIVE_MOTION) ?
                            motion_gsplat_point(kg, object, prim, time) :
                            kernel_data_fetch(points, position_offset + prim);

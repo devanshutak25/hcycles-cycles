@@ -51,8 +51,8 @@ ccl_device_inline float4 motion_point(KernelGlobals kg,
                                       const float time)
 {
   /* get motion info */
-  const int numsteps = kernel_data_fetch(objects, object).num_geom_steps;
-  const int numverts = kernel_data_fetch(objects, object).numverts;
+  const int numsteps = kernel_object(object).num_geom_steps;
+  const int numverts = kernel_object(object).numverts;
 
   /* figure out which steps we need to fetch and their interpolation factor */
   const int maxstep = numsteps - 1;
@@ -60,7 +60,7 @@ ccl_device_inline float4 motion_point(KernelGlobals kg,
   const float t = time * maxstep - step;
 
   /* fetch key coordinates */
-  const int offset = kernel_data_fetch(objects, object).position_offset;
+  const int offset = kernel_object(object).position_offset;
   const float4 point = motion_point_for_step(kg, offset, numverts, numsteps, step, prim);
   const float4 next_point = motion_point_for_step(kg, offset, numverts, numsteps, step + 1, prim);
 

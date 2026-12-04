@@ -191,7 +191,7 @@ ccl_device_inline int intersection_find_attribute(KernelGlobals kg,
                                                   const int object,
                                                   const uint id)
 {
-  uint attr_offset = kernel_data_fetch(objects, object).attribute_map_offset;
+  uint attr_offset = kernel_object(object).attribute_map_offset;
   AttributeMap attr_map = kernel_data_fetch(attributes_map, attr_offset);
 
   while (attr_map.id != id) {
@@ -267,7 +267,7 @@ ccl_device_inline uint64_t
 ray_get_shadow_set_membership(KernelGlobals kg, const ccl_ray_data RaySelfPrimitives &self)
 {
   if (self.light_object != OBJECT_NONE) {
-    return kernel_data_fetch(objects, self.light_object).shadow_set_membership;
+    return kernel_object(self.light_object).shadow_set_membership;
   }
 
   return LIGHT_LINK_MASK_ALL;
@@ -288,7 +288,7 @@ ccl_device_inline bool intersection_skip_shadow_link(KernelGlobals kg,
     return false;
   }
 
-  const uint blocker_set = kernel_data_fetch(objects, isect_object).blocker_shadow_set;
+  const uint blocker_set = kernel_object(isect_object).blocker_shadow_set;
   return ((uint64_t(1) << uint64_t(blocker_set)) & set_membership) == 0;
 #else
   return false;

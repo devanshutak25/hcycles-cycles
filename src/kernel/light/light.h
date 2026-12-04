@@ -88,8 +88,8 @@ ccl_device_inline bool light_link_object_match(KernelGlobals kg,
   kernel_assert(emitter != OBJECT_NONE);
   kernel_assert(receiver != OBJECT_NONE);
 
-  const uint64_t set_membership = kernel_data_fetch(objects, emitter).light_set_membership;
-  const uint receiver_set = kernel_data_fetch(objects, receiver).receiver_light_set;
+  const uint64_t set_membership = kernel_object(emitter).light_set_membership;
+  const uint receiver_set = kernel_object(receiver).receiver_light_set;
   return ((uint64_t(1) << uint64_t(receiver_set)) & set_membership) != 0;
 #else
   return true;
@@ -303,12 +303,12 @@ ccl_device_forceinline int lights_intersect_impl(KernelGlobals kg,
     if (kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_LINKING) {
       if (is_main_path) {
         if (is_indirect_ray &&
-            kernel_data_fetch(objects, object).shadow_set_membership != LIGHT_LINK_MASK_ALL)
+            kernel_object(object).shadow_set_membership != LIGHT_LINK_MASK_ALL)
         {
           continue;
         }
       }
-      else if (kernel_data_fetch(objects, object).shadow_set_membership == LIGHT_LINK_MASK_ALL) {
+      else if (kernel_object(object).shadow_set_membership == LIGHT_LINK_MASK_ALL) {
         continue;
       }
     }

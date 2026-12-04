@@ -79,7 +79,7 @@ ccl_device_forceinline bool point_intersect(KernelGlobals kg,
   if (!point_is_alive(kg, object, prim, time)) {
     return false;
   }
-  const int position_offset = kernel_data_fetch(objects, object).position_offset;
+  const int position_offset = kernel_object(object).position_offset;
   const float4 point = (type & PRIMITIVE_MOTION) ?
                            motion_point(kg, object, prim, time) :
                            kernel_data_fetch(points, position_offset + prim);
@@ -111,7 +111,7 @@ ccl_device_inline void point_shader_setup(KernelGlobals kg,
 #  endif
 
   /* Compute point center for normal. */
-  const int position_offset = kernel_data_fetch(objects, sd->object).position_offset;
+  const int position_offset = kernel_object(sd->object).position_offset;
   float3 center = make_float3((isect->type & PRIMITIVE_MOTION) ?
                                   motion_point(kg, sd->object, sd->prim, sd->time) :
                                   kernel_data_fetch(points, position_offset + sd->prim));

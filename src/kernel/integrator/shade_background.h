@@ -202,7 +202,7 @@ ccl_device_inline ShaderEvalResult integrate_sun_lights(
     }
 #endif
 #ifdef __SHADOW_LINKING__
-    if (kernel_data_fetch(objects, klight->object_id).shadow_set_membership != LIGHT_LINK_MASK_ALL)
+    if (kernel_object(klight->object_id).shadow_set_membership != LIGHT_LINK_MASK_ALL)
     {
       continue;
     }

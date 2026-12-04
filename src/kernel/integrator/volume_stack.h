@@ -301,7 +301,7 @@ ccl_device_inline int dielectric_priority_authored(KernelGlobals kg,
                                                    const int object,
                                                    const int shader)
 {
-  const int object_priority = kernel_data_fetch(objects, object).dielectric_priority;
+  const int object_priority = kernel_object(object).dielectric_priority;
   if (object_priority >= 0) {
     return object_priority;
   }

@@ -56,7 +56,7 @@ ccl_device_inline float3 gsplat_radiance(KernelGlobals kg, const ccl_private Sha
 
   /* TODO(sergey): Support motion blur for spherical harmonics. */
   const int radiance_spherical_harmonics_rest_offset =
-      kernel_data_fetch(objects, sd.object).gsplat.radiance_spherical_harmonics_rest_offset;
+      kernel_object(sd.object).gsplat.radiance_spherical_harmonics_rest_offset;
   if (radiance_spherical_harmonics_rest_offset != ATTR_STD_NOT_FOUND) {
     const ccl_global PackedSphericalHarmonicsRest &packed_spherical_harmonics_rest =
         kernel_data_fetch(attributes_spherical_harmonics_rest,

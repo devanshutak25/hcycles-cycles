@@ -692,8 +692,7 @@ bool HdCyclesSession::UseInstanceArray(const size_t count) const
   const BVHLayout layout = BVHParams::best_bvh_layout(
       scene->params.bvh_layout,
       session->device->get_bvh_layout_mask(scene->dscene.data.kernel_features));
-  return (layout & (BVH_LAYOUT_EMBREE | BVH_LAYOUT_OPTIX | BVH_LAYOUT_MULTI_OPTIX |
-                    BVH_LAYOUT_MULTI_OPTIX_EMBREE)) != 0;
+  return bvh_layout_supports_instance_arrays(layout);
 }
 
 void HdCyclesSession::DeleteNode(Geometry *node)

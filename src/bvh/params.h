@@ -52,6 +52,9 @@ using BVHLayoutMask = int;
 /* Get human readable name of BVH layout. */
 const char *bvh_layout_name(BVHLayout layout);
 
+/* Whether the layout can trace instance arrays (Object::instance_tfm). */
+bool bvh_layout_supports_instance_arrays(BVHLayout layout);
+
 /* BVH Parameters */
 
 class BVHParams {

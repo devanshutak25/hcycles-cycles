@@ -1555,14 +1555,10 @@ static_assert_align(KernelData, 16);
 
 /* Kernel data structures. */
 
+/* Kernel object record: all object data except the per row fields of KernelObjectRow. Read with
+ * kernel_object(). */
 struct KernelObject {
-  Transform tfm;
-  Transform itfm;
-
   float pass_id;
-  float random_number;
-  float color[3];
-  float alpha;
   int particle_index;
 
   float dupli_generated[3];
@@ -1573,7 +1569,6 @@ struct KernelObject {
   int numverts;
 
   uint attribute_map_offset;
-  uint motion_offset;
 
   /* Cached offset into attribute arrays, as these are accessed often. */
   int position_offset;
@@ -1623,16 +1618,33 @@ struct KernelObject {
   uint64_t shadow_set_membership;
   uint blocker_shadow_set;
 
-  /* Shadow color of a light or geometry light object, black is a regular shadow (fills the tail
-   * padding, the struct does not grow). */
+  /* Shadow color of a light or geometry light object, black is a regular shadow. */
   float shadow_color[3];
+
+  uint pad[2];
 };
 static_assert_align(KernelObject, 16);
 
-/* Kernel object accessors. `kernel_object_row()` is for the fields that can differ between the
- * rows of an instance array (tfm, itfm, motion_offset, color, alpha, random_number),
- * `kernel_object()` for all other fields. Both read the same `objects` array for now. */
-#define kernel_object_row(object) kernel_data_fetch(objects, (object))
+/* Per kernel object (row) record: the fields that differ between the rows of an instance array.
+ * One per kernel object id, read with kernel_object_row(). */
+struct KernelObjectRow {
+  Transform tfm;
+  Transform itfm;
+
+  /* Index of the row's KernelObject in the objects table. */
+  uint klass;
+  float random_number;
+  /* Offset into object_motion; the step count is KernelObject::num_tfm_steps. */
+  uint motion_offset;
+  float alpha;
+  float color[3];
+  uint spare;
+};
+static_assert_align(KernelObjectRow, 16);
+
+/* Kernel object accessors, by kernel object id (row). `kernel_object_row()` reads the row record,
+ * `kernel_object()` the object record, one per row for now. */
+#define kernel_object_row(object) kernel_data_fetch(object_rows, (object))
 #define kernel_object(object) kernel_data_fetch(objects, (object))
 
 struct KernelCurve {

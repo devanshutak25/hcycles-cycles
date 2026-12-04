@@ -406,6 +406,9 @@ bool GeometryManager::displace(Device *device, Scene *scene, Mesh *mesh, Progres
     }
   }
 
+  /* Shader evaluation reads the per row object tables: upload them if still pending. */
+  scene->object_manager->device_upload_row_tables(&scene->dscene);
+
   /* Evaluate shader on device. */
   ShaderEval shader_eval(device, progress);
   if (!shader_eval.eval(

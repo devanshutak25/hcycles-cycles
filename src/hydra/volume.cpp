@@ -16,13 +16,6 @@
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
-// clang-format off
-TF_DEFINE_PRIVATE_TOKENS(_tokens,
-   (openvdbAsset)
-   (houdiniFieldAsset)
-);
-// clang-format on
-
 namespace {
 
 /* A menu setting: Houdini authors tokens, other clients strings. Empty if not authored. */
@@ -129,13 +122,7 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
       }
       const SdfPath fieldId = pathDs->GetTypedValue(0.0f);
 
-      const HdRenderIndex &renderIndex = sceneDelegate->GetRenderIndex();
-      auto *openvdbAsset = static_cast<HdCyclesField *>(
-          renderIndex.GetBprim(_tokens->openvdbAsset, fieldId));
-      if (!openvdbAsset) {
-        openvdbAsset = static_cast<HdCyclesField *>(
-            renderIndex.GetBprim(_tokens->houdiniFieldAsset, fieldId));
-      }
+      HdCyclesField *openvdbAsset = FindField(sceneDelegate->GetRenderIndex(), fieldId);
       if (openvdbAsset) {
         /* Houdini's velocity is "vel" (a vector grid, or native volumes that SOP Import binds
          * as vel_x/_y/_z, which Cycles merges into one grid) or "v" (rasterized points). */

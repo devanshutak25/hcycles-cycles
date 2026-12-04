@@ -78,6 +78,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   auto *const session = static_cast<HdCyclesSession *>(renderParam);
   const SdfPath &id = Base::GetId();
 
+  /* The scene index observer's materials, before this binds them (not under the scene lock,
+   * which their sync takes). */
+  SyncObserverMaterials(sceneDelegate->GetRenderIndex());
+
   /* The viewport does not wait for the session thread's scene update to edit an existing prim,
    * like HdCyclesMaterial::Sync: it keeps the dirty bits itself, clears them in the change
    * tracker (which ignores a resync of bits still set there) and asks for a sync again

@@ -605,6 +605,16 @@ device_ptr Device::mem_device_ptr(const device_memory &mem, Device *sub_device)
   return mem.device_pointer;
 }
 
+bool Device::mem_copy_to_range_supported(device_memory & /*mem*/)
+{
+  return false;
+}
+
+void Device::mem_copy_to_range(device_memory & /*mem*/, size_t /*offset*/, size_t /*size*/)
+{
+  set_error("Unsupported device memory range copy");
+}
+
 GPUDevice::~GPUDevice() noexcept(false) = default;
 
 bool GPUDevice::load_image_info(DeviceQueue *queue)

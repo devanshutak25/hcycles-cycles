@@ -13,11 +13,18 @@
 #include "util/string.h"
 #include "util/types.h"
 #include "util/types_image.h"
+#include "util/vector.h"
 
 CCL_NAMESPACE_BEGIN
 
 class Device;
 class GPUDevice;
+
+/* A byte range of a linear device allocation. */
+struct DeviceMemoryRange {
+  size_t offset = 0;
+  size_t size = 0;
+};
 class CUDADevice;
 class OptiXDevice;
 class HIPDevice;
@@ -321,6 +328,7 @@ class device_memory {
   /* Device memory allocation and copying. */
   void device_alloc();
   void device_copy_to();
+  bool device_copy_to_ranges(const vector<DeviceMemoryRange> &ranges);
   void device_move_to_host();
   void device_copy_from(const size_t y, const size_t w, size_t h, const size_t elem);
   void device_copy_merged_bitmap_from(const size_t y, const size_t w, size_t h);
@@ -595,6 +603,14 @@ template<typename T> class device_vector : public device_memory {
     }
 
     copy_to_device();
+  }
+
+  /* Copy only these byte ranges (ordered, disjoint) of the host data to the existing device
+   * allocation. False when the allocation or the device does not support it: then nothing was
+   * copied and the caller copies the whole buffer. */
+  bool copy_to_device_ranges(const vector<DeviceMemoryRange> &ranges)
+  {
+    return device_copy_to_ranges(ranges);
   }
 
   void clear_modified()

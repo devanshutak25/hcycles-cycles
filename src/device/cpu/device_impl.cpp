@@ -125,6 +125,18 @@ void CPUDevice::mem_copy_to(device_memory &mem)
   }
 }
 
+bool CPUDevice::mem_copy_to_range_supported(device_memory &mem)
+{
+  return (mem.type == MEM_GLOBAL || mem.type == MEM_READ_ONLY || mem.type == MEM_READ_WRITE) &&
+         mem.host_pointer && mem.device_pointer == device_ptr(mem.host_pointer) &&
+         mem.device_size >= mem.memory_size();
+}
+
+void CPUDevice::mem_copy_to_range(device_memory & /*mem*/, size_t /*offset*/, size_t /*size*/)
+{
+  /* The kernel globals bind the host allocation itself: nothing to copy. */
+}
+
 void CPUDevice::mem_move_to_host(device_memory & /*mem*/)
 {
   /* no-op */

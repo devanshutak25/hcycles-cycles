@@ -664,6 +664,23 @@ void CUDADevice::mem_copy_to(device_memory &mem)
   }
 }
 
+bool CUDADevice::mem_copy_to_range_supported(device_memory &mem)
+{
+  return (mem.type == MEM_GLOBAL || mem.type == MEM_READ_ONLY || mem.type == MEM_READ_WRITE) &&
+         mem.host_pointer && mem.device_pointer && mem.device_size >= mem.memory_size() &&
+         mem.is_resident(this);
+}
+
+void CUDADevice::mem_copy_to_range(device_memory &mem, const size_t offset, const size_t size)
+{
+  /* Like generic_copy_to: mapped host memory needs no copy. */
+  if (!(mem.is_shared(this) && mem.host_pointer == mem.shared_pointer)) {
+    copy_host_to_device(reinterpret_cast<void *>(mem.device_pointer + offset),
+                        static_cast<unsigned char *>(mem.host_pointer) + offset,
+                        size);
+  }
+}
+
 void CUDADevice::mem_move_to_host(device_memory &mem)
 {
   if (mem.type == MEM_GLOBAL) {

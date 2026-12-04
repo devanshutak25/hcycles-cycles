@@ -376,6 +376,10 @@ class Device {
 
   virtual void mem_alloc(device_memory &mem) = 0;
   virtual void mem_copy_to(device_memory &mem) = 0;
+  /* Copy a byte range of an existing linear allocation. Backends opt in; without support the
+   * caller copies the whole buffer. */
+  virtual bool mem_copy_to_range_supported(device_memory &mem);
+  virtual void mem_copy_to_range(device_memory &mem, size_t offset, size_t size);
   virtual void mem_move_to_host(device_memory &mem) = 0;
   virtual void mem_copy_from(
       device_memory &mem, const size_t y, size_t w, const size_t h, size_t elem) = 0;

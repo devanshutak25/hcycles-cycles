@@ -16,6 +16,7 @@
 CCL_NAMESPACE_BEGIN
 
 class BVHOptiX;
+class Object;
 struct KernelParamsOptiX;
 
 /* List of OptiX program groups. */
@@ -128,6 +129,43 @@ class OptiXDevice : public CUDADevice {
   /* Temporary build memory reused by the builds of one update, grown when a build needs more
    * and freed by release_bvh_build_memory(). Only used under bvh_build_mutex. */
   unique_ptr<device_only_memory<char>> bvh_build_temp_mem;
+
+  /* Instances and motion transforms of the last top level build, kept by interactive updates so
+   * a following build where only some objects changed rewrites and uploads only theirs. */
+  struct TopLevelSlot {
+    Object *ob = nullptr;
+    OptixTraversableHandle handle = 0;
+    uint64_t generation = 0;
+    int index = 0;
+    size_t rows = 0;
+    size_t first_instance = 0;
+    size_t motion_transform_offset = SIZE_MAX;
+    size_t motion_transform_size = 0;
+  };
+  struct TopLevelCache {
+    const BVHOptiX *owner = nullptr;
+    /* False while an update of the buffers or the build after it has not completed. */
+    bool complete = false;
+    bool motion_blur = false;
+    size_t num_instances = 0;
+    vector<TopLevelSlot> slots;
+    /* Slot of each object of the structure, -1 when it has no instance. */
+    vector<int> object_slot;
+    unique_ptr<device_vector<OptixInstance>> instances;
+    array<uint8_t> motion_host;
+    device_ptr motion_pointer = 0;
+  };
+  unique_ptr<TopLevelCache> tlas_cache;
+  /* The top level structure built last, to keep the buffers from its second build on. */
+  const BVHOptiX *tlas_last_built = nullptr;
+
+  OptixTraversableHandle top_level_child_handle(const Object *ob) const;
+  size_t top_level_motion_transform_size(const Object *ob) const;
+  void assign_top_level_slots(BVHOptiX *bvh_optix, TopLevelCache &cache);
+  void fill_top_level_instance(TopLevelCache &cache, size_t slot_index);
+  void convert_top_level_motion_handle(TopLevelCache &cache, size_t slot_index);
+  bool update_top_level_instances(BVHOptiX *bvh_optix, size_t &rewritten);
+  bool verify_top_level_instances(BVHOptiX *bvh_optix, string &difference);
 
  public:
   OptiXDevice(const DeviceInfo &info, Stats &stats, Profiler &profiler, bool headless);

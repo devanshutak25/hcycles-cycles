@@ -565,6 +565,7 @@ class OpenPBRBsdfNode : public BsdfBaseNode {
   NODE_SOCKET_API(float, specular_roughness)
   NODE_SOCKET_API(float, specular_roughness_anisotropy)
   NODE_SOCKET_API(float, specular_ior)
+  NODE_SOCKET_API(float, specular_retroreflectivity)
   /* Transmission Component */
   NODE_SOCKET_API(float, transmission_weight)
   NODE_SOCKET_API(float3, transmission_color)

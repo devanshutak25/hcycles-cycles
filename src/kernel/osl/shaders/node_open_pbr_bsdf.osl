@@ -57,6 +57,8 @@ struct Specular {
   float anisotropy;
   float ior;
   color tint;
+  /* OpenPBR 1.2 specular_retroreflectivity, base lobes only. */
+  float retroreflectivity;
 };
 
 /* OpenPBR Surface Specification v1.1, Eq. (11). */
@@ -127,6 +129,7 @@ BSDF_T openpbr_diffuse(color base_color, float roughness, normal N)
 BSDF_T openpbr_gloss(color specular_color,
                      vector2 roughness,
                      float specular_ior,
+                     float retroreflectivity,
                      ThinFilm thin_film,
                      int thin_walled,
                      normal N,
@@ -147,9 +150,19 @@ BSDF_T openpbr_gloss(color specular_color,
                                              "thinfilm_thickness",
                                              thin_film.thickness,
                                              "thinfilm_ior",
-                                             thinfilm_ior);
-  BSDF_T F_dielectric = dielectric_bsdf(
-      N, T, specular_color, color(0.0), roughness.x, roughness.y, ior, "multi_ggx");
+                                             thinfilm_ior,
+                                             "retroreflectivity",
+                                             retroreflectivity);
+  BSDF_T F_dielectric = dielectric_bsdf(N,
+                                        T,
+                                        specular_color,
+                                        color(0.0),
+                                        roughness.x,
+                                        roughness.y,
+                                        ior,
+                                        "multi_ggx",
+                                        "retroreflectivity",
+                                        retroreflectivity);
   return mix(F_dielectric, F_dielectric_film, thin_film.weight);
 }
 
@@ -158,6 +171,7 @@ BSDF_T openpbr_metal(color base_color,
                      float specular_weight,
                      color specular_color,
                      vector2 roughness,
+                     float retroreflectivity,
                      ThinFilm thin_film,
                      normal N,
                      normal T)
@@ -172,9 +186,18 @@ BSDF_T openpbr_metal(color base_color,
                                             "thinfilm_thickness",
                                             thin_film.thickness,
                                             "thinfilm_ior",
-                                            thin_film.ior);
-  BSDF_T F_metal = microfacet_f82_tint(
-      "multi_ggx", N, T, roughness.x, roughness.y, base_color, specular_color);
+                                            thin_film.ior,
+                                            "retroreflectivity",
+                                            retroreflectivity);
+  BSDF_T F_metal = microfacet_f82_tint("multi_ggx",
+                                       N,
+                                       T,
+                                       roughness.x,
+                                       roughness.y,
+                                       base_color,
+                                       specular_color,
+                                       "retroreflectivity",
+                                       retroreflectivity);
 
   return saturate(specular_weight) * mix(F_metal, F_metal_film, thin_film.weight);
 }
@@ -206,8 +229,16 @@ BSDF_T openpbr_translucent(Specular specular,
 {
   if (thin_walled) {
     /* OpenPBR Surface Specification v1.1, Section 3.9. */
-    BSDF_T ThinGlass = thin_glass(
-        N, specular.tint, transmission.tint, specular.ior, sqr(specular.roughness), 0.0, 1.0, 1);
+    BSDF_T ThinGlass = thin_glass(N,
+                                  specular.tint,
+                                  transmission.tint,
+                                  specular.ior,
+                                  sqr(specular.roughness),
+                                  0.0,
+                                  1.0,
+                                  1,
+                                  "retroreflectivity",
+                                  specular.retroreflectivity);
     BSDF_T ThinGlass_film = thin_glass(N,
                                        specular.tint,
                                        transmission.tint,
@@ -215,7 +246,9 @@ BSDF_T openpbr_translucent(Specular specular,
                                        sqr(specular.roughness),
                                        thin_film.thickness,
                                        thin_film.ior,
-                                       1);
+                                       1,
+                                       "retroreflectivity",
+                                       specular.retroreflectivity);
     return mix(ThinGlass, ThinGlass_film, thin_film.weight);
   }
 
@@ -230,7 +263,9 @@ BSDF_T openpbr_translucent(Specular specular,
                                          specular.ior,
                                          "multi_ggx",
                                          "inv_abbe",
-                                         inv_abbe);
+                                         inv_abbe,
+                                         "retroreflectivity",
+                                         specular.retroreflectivity);
   BSDF_T Glass_film = dielectric_bsdf(N,
                                       T,
                                       specular_tint,
@@ -244,7 +279,9 @@ BSDF_T openpbr_translucent(Specular specular,
                                       "thinfilm_thickness",
                                       thin_film.thickness,
                                       "thinfilm_ior",
-                                      thin_film.ior);
+                                      thin_film.ior,
+                                      "retroreflectivity",
+                                      specular.retroreflectivity);
   BSDF_T Glass = mix(Glass_no_film, Glass_film, thin_film.weight);
   return Glass;
 }
@@ -363,6 +400,7 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
                                float SpecularRoughness = 0.3,
                                float SpecularRoughnessAnisotropy = 0.0,
                                float SpecularIOR = 1.5,
+                               float SpecularRetroreflectivity = 0.0,
                                float TransmissionWeight = 0.0,
                                color TransmissionColor = 1.0,
                                float TransmissionDepth = 0.0,
@@ -412,6 +450,7 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
   specular.roughness = saturate(SpecularRoughness);
   specular.anisotropy = saturate(SpecularRoughnessAnisotropy);
   specular.ior = max(SpecularIOR, EPS);
+  specular.retroreflectivity = saturate(SpecularRetroreflectivity);
   /* Transmission. */
   Transmission transmission;
   transmission.weight = saturate(TransmissionWeight);
@@ -468,14 +507,26 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
 
   /* Slabs. */
   BSDF_T S_diffuse = openpbr_diffuse(base.tint, base.diffuse_roughness, GeometryNormal);
-  BSDF_T S_gloss = openpbr_gloss(
-      specular.tint, alpha, specular.ior, thin_film, thin_walled, GeometryNormal, T);
+  BSDF_T S_gloss = openpbr_gloss(specular.tint,
+                                 alpha,
+                                 specular.ior,
+                                 specular.retroreflectivity,
+                                 thin_film,
+                                 thin_walled,
+                                 GeometryNormal,
+                                 T);
   BSDF_T S_subsurface = openpbr_subsurface(
       sss, thin_walled, base.diffuse_roughness, GeometryNormal);
   BSDF_T S_translucent_base = openpbr_translucent(
       specular, transmission, alpha, thin_film, thin_walled, GeometryNormal, T);
-  BSDF_T S_metal = openpbr_metal(
-      base.tint, specular.weight, specular.tint, alpha, thin_film, GeometryNormal, T);
+  BSDF_T S_metal = openpbr_metal(base.tint,
+                                 specular.weight,
+                                 specular.tint,
+                                 alpha,
+                                 specular.retroreflectivity,
+                                 thin_film,
+                                 GeometryNormal,
+                                 T);
   BSDF_T S_coat = openpbr_coat(coat);
   BSDF_T S_emission = uniform_edf(emission_luminance * emission_color);
   BSDF_T S_fuzz = openpbr_fuzz(coat.weight, coat.N, fuzz_color, fuzz_roughness, GeometryNormal);

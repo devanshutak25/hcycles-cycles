@@ -758,7 +758,7 @@ ccl_device
             bsdf->T = geometry_tangent;
             bsdf->alpha_x = specular_alpha.x;
             bsdf->alpha_y = specular_alpha.y;
-            bsdf->retroreflectivity = 0.0f;
+            bsdf->retroreflectivity = specular.retroreflectivity;
 
             fresnel->f0 = rgb_to_spectrum(base.color);
             const Spectrum f82 = min(specular.color, white);
@@ -790,7 +790,7 @@ ccl_device
                                   sqr(specular.roughness),
                                   sqr(specular.roughness),
                                   specular.ior,
-                                  0.0f,
+                                  specular.retroreflectivity,
                                   thin_film,
                                   ray_visibility,
                                   path_flag);
@@ -809,7 +809,7 @@ ccl_device
               bsdf->T = geometry_tangent;
               bsdf->alpha_x = specular_alpha.x;
               bsdf->alpha_y = specular_alpha.y;
-              bsdf->retroreflectivity = 0.0f;
+              bsdf->retroreflectivity = specular.retroreflectivity;
 
               const Spectrum specular_tint = backfacing ? white : Spectrum(specular.color);
 
@@ -847,7 +847,7 @@ ccl_device
           bsdf->T = geometry_tangent;
           bsdf->alpha_x = specular_alpha.x;
           bsdf->alpha_y = specular_alpha.y;
-          bsdf->retroreflectivity = 0.0f;
+          bsdf->retroreflectivity = specular.retroreflectivity;
 
           fresnel->thin_film = thin_film;
           fresnel->tint = {specular.color, black};

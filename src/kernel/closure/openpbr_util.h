@@ -154,6 +154,8 @@ struct Specular {
   float weight;
   float ior;
   float roughness;
+  /* OpenPBR 1.2 specular_retroreflectivity, base lobes only. */
+  float retroreflectivity;
 };
 
 /* Modulate the IOR so that the reflectivity at normal incidence is scaled by `weight`.
@@ -180,6 +182,7 @@ ccl_device_inline Specular openpbr_specular(const ccl_global SVMNodeOpenPBRBsdfD
   /* Relative to the medium outside, for nested dielectrics. */
   specular.ior = max(stack_load(stack, data.specular_ior), CLOSURE_EPS) / outside_ior;
   specular.roughness = saturatef(stack_load(stack, data.specular_roughness));
+  specular.retroreflectivity = saturatef(stack_load(stack, data.specular_retroreflectivity));
 
   /* We need to figure out what we should do with the coat_ior and specular_ior when coming from
    * the inside of the object. */

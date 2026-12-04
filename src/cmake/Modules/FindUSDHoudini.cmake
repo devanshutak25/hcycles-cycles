@@ -230,6 +230,11 @@ if(HOUDINI_ROOT AND EXISTS ${HOUDINI_ROOT})
   unset(_materialx_genglsl_library CACHE)
   unset(_materialx_genmsl_library CACHE)
 
+  # Ptex: Houdini ships the library but no headers (PTEX_INCLUDE_DIR = wdas/ptex v2.4 headers).
+  if(WITH_CYCLES_PTEX)
+    find_library(PTEX_LIBRARY NAMES Ptex_sidefx PATHS ${_library_dir} NO_DEFAULT_PATH)
+  endif()
+
   # Cleanup
   unset(_library_dir)
   unset(_include_dir)

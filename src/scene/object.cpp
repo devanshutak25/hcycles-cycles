@@ -32,6 +32,7 @@
 
 #include "kernel/geom/attribute.h"
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 #include <cstdlib>
@@ -1374,6 +1375,9 @@ void ObjectManager::device_update(Device *device,
       /* this is a bit too broad, however a bigger refactor might be needed to properly separate
        * update each type of data (transform, flags, etc.) */
       if (object->is_modified()) {
+        /* Shared by all scenes, so a value is never reused for another object. */
+        static std::atomic<uint64_t> generation{0};
+        object->update_generation = ++generation;
         dscene->objects.tag_modified();
         dscene->object_motion_pass.tag_modified();
         dscene->object_motion.tag_modified();

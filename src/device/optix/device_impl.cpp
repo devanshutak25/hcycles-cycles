@@ -1346,7 +1346,8 @@ OSLGlobals *OptiXDevice::get_cpu_osl_memory()
 bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
                                   OptixBuildOperation operation,
                                   const OptixBuildInput &build_input,
-                                  const uint16_t num_motion_steps)
+                                  const uint16_t num_motion_steps,
+                                  device_vector<OptixInstance> *free_instances)
 {
   /* Allocate and build acceleration structures only one at a time per device, to prevent
    * parallel builds from running out of memory (since both original and compacted acceleration
@@ -1459,6 +1460,11 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
   /* Wait for all operations to finish. */
   cuda_assert(cuStreamSynchronize(nullptr));
+
+  /* The build copied the instances into the structure. */
+  if (free_instances) {
+    free_instances->free();
+  }
 
   /* Compact acceleration structure to save memory (do not do this in viewport for faster builds).
    */
@@ -1946,7 +1952,14 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
     build_input.instanceArray.instances = cache.instances->device_pointer;
     build_input.instanceArray.numInstances = (unsigned int)cache.num_instances;
 
-    if (!build_optix_bvh(bvh_optix, OPTIX_BUILD_OPERATION_BUILD, build_input, 0)) {
+    /* Instances that are not kept are freed before the compaction, which would otherwise hold
+     * them together with the original and the compacted structure (the device memory peak). */
+    if (!build_optix_bvh(bvh_optix,
+                         OPTIX_BUILD_OPERATION_BUILD,
+                         build_input,
+                         0,
+                         keep ? nullptr : cache.instances.get()))
+    {
       progress.set_error("Failed to build OptiX acceleration structure");
     }
     tlas_handle = bvh_optix->traversable_handle;

@@ -973,7 +973,8 @@ void VolumeManager::initialize_octree(const Scene *scene, Progress &progress)
   /* Loop through the volume objects to initialize their root nodes. */
   for (const Object *object : scene->objects) {
     const Geometry *geom = object->get_geometry();
-    if (!geom->has_volume) {
+    /* Instance arrays are never volumes, see ObjectManager::device_update_flags. */
+    if (!geom->has_volume || object->is_instance_array()) {
       continue;
     }
 
@@ -1235,7 +1236,7 @@ void VolumeManager::update_step_size(const Scene *scene, DeviceScene *dscene, Pr
 
   for (const Object *object : scene->objects) {
     const Geometry *geom = object->get_geometry();
-    if (!geom->has_volume) {
+    if (!geom->has_volume || object->is_instance_array()) {
       continue;
     }
 

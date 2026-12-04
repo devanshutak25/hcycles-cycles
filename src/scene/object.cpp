@@ -851,8 +851,8 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
 
   if (ob->is_instance_array()) {
     /* The rows share the object's data, except for the transform and what depends on it, the
-     * random number, color and alpha. No volumes: the volume density would depend on the row. */
-    assert(!ob->use_motion() && !geom->has_volume);
+     * random number, color and alpha. No volumes (see device_update_flags). */
+    assert(!ob->use_motion());
     const KernelObject base = kobject;
     const uint base_flag = flag & ~SD_OBJECT_NEGATIVE_SCALE;
     const bool vertex_motion = (flag & SD_OBJECT_HAS_VERTEX_MOTION) != 0;
@@ -1468,8 +1468,22 @@ void ObjectManager::device_update_flags(Device * /*unused*/,
   /* Object volume intersection. */
   vector<BoundBoxOverlapIndex::Entry> volume_bounds;
   bool has_volume_objects = false;
+  /* Instance arrays are never volumes: their rows have no octree roots and step sizes (the
+   * kernel enters a volume only with SD_OBJECT_HAS_VOLUME). Hydra makes such prototypes one
+   * object per instance; this only guards against a material that gained a volume. */
+  const auto object_has_volume = [](const Object *object) {
+    return object->geometry->has_volume && !object->is_instance_array();
+  };
   for (Object *object : scene->objects) {
-    if (object->geometry->has_volume) {
+    if (object->geometry->has_volume && object->is_instance_array()) {
+      static bool warned = false;
+      if (!warned) {
+        warned = true;
+        LOG_WARNING << "Instance array " << object->name
+                    << " has a volume shader, which is not supported: volume ignored.";
+      }
+    }
+    if (object_has_volume(object)) {
       /* If the bounds are not valid it is not always possible to calculate the volume step, and
        * the step size is not needed for the displacement. So, delay calculation of the volume
        * step size until the final bounds are known. */
@@ -1483,7 +1497,7 @@ void ObjectManager::device_update_flags(Device * /*unused*/,
   const BoundBoxOverlapIndex volume_objects(std::move(volume_bounds));
 
   for (Object *object : scene->objects) {
-    if (object->geometry->has_volume) {
+    if (object_has_volume(object)) {
       object_flag[object->index] |= SD_OBJECT_HAS_VOLUME;
       object_flag[object->index] &= ~SD_OBJECT_HAS_VOLUME_ATTRIBUTES;
 

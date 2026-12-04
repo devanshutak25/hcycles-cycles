@@ -117,7 +117,7 @@ class Object : public Node {
 
   /* Specifies the position of the object in scene->objects and
    * in the device vectors. Gets set in device_update. */
-  int index;
+  int index = -1;
 
   Object();
   ~Object() override;
@@ -218,6 +218,21 @@ class ObjectManager {
   };
 
   bool need_flags_update;
+
+  /* State of the last complete object table write, used to write and copy only the modified
+   * objects when nothing else the table depends on changed. */
+  bool object_table_complete = false;
+  bool object_indices_changed = false;
+  int object_table_need_motion = -1;
+  map<ustring, int> object_table_lightgroups;
+  /* CYCLES_VERIFY_OBJECT_TABLE: a partial write is compared with a full rewrite at the end of the
+   * scene update (see verify_object_table). */
+  bool object_table_verify_pending = false;
+  bool object_table_force_full = false;
+
+  /* Verification only, after the object flags of a scene update: when the object table was
+   * written partially, rewrite every object and report any difference as a scene update error. */
+  void verify_object_table(Device *device, DeviceScene *dscene, Scene *scene, Progress &progress);
 
   ObjectManager();
   ~ObjectManager();

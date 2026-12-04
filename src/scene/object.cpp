@@ -1306,7 +1306,11 @@ void ObjectManager::device_update(Device *device,
   /* Kernel objects: one per object, or per instance of an instance array. */
   size_t num_rows = 0;
   bool have_arrays = false;
+  /* A row count change of an array shifts the indices of the objects after it, with no object
+   * added or removed: their tables (cryptomatte, volume roots and step sizes) need a full update. */
+  bool indices_changed = false;
   for (const Object *object : scene->objects) {
+    indices_changed |= object->index != int(num_rows);
     num_rows += object->num_rows();
     have_arrays |= object->is_instance_array();
   }
@@ -1323,7 +1327,9 @@ void ObjectManager::device_update(Device *device,
     }
   }
 
-  if ((update_flags & (OBJECT_ADDED | OBJECT_REMOVED)) || num_rows != num_object_rows) {
+  if ((update_flags & (OBJECT_ADDED | OBJECT_REMOVED)) || indices_changed ||
+      num_rows != num_object_rows)
+  {
     dscene->objects.tag_realloc();
     dscene->object_motion_pass.tag_realloc();
     dscene->object_motion.tag_realloc();
@@ -1366,9 +1372,8 @@ void ObjectManager::device_update(Device *device,
     });
 
     int index = 0;
-    object_indices_changed = false;
+    object_indices_changed = indices_changed;
     for (Object *object : scene->objects) {
-      object_indices_changed |= object->index != index;
       object->index = index;
       index += int(object->num_rows());
 

@@ -65,6 +65,7 @@
 #include "kernel/svm/mx_pattern.h"
 #include "kernel/svm/noisetex.h"
 #include "kernel/svm/normal.h"
+#include "kernel/svm/ptex.h"
 #include "kernel/svm/radial_tiling.h"
 #include "kernel/svm/ramp.h"
 #include "kernel/svm/scene_time.h"
@@ -320,6 +321,9 @@ ccl_device void svm_eval_nodes(KernelGlobals kg,
           svm_node_tex_image_box<dual3>(kg, sd, stack, node);
         }
       }
+      break;
+      SVM_CASE(NODE_TEX_PTEX)
+      svm_node_tex_ptex(kg, sd, stack, svm_node_get<SVMNodeTexPtex>(kg, &offset));
       break;
       SVM_CASE(NODE_TEX_NOISE)
       svm_node_tex_noise(stack, svm_node_get<SVMNodeTexNoise>(kg, &offset));

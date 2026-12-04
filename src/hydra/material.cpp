@@ -1119,16 +1119,15 @@ class UsdToCyclesKarmaFur : public UsdToCyclesKarmaHair {
   explicit UsdToCyclesKarmaFur(const UsdToCyclesKarmaHair &hair) : UsdToCyclesKarmaHair(hair) {}
 
  protected:
-  /* The medulla core, approximated: rays at offset h refract to the inner offset h / IOR, so a
-   * fraction min(Radius x IOR, 1) of the fiber (times Opacity) scatters in the medulla instead of
-   * the Chiang TT and TRT lobes. That part keeps the cuticle reflection R (a copy of the hair that
-   * absorbs everything inside) and adds a medulla lobe: Diffuse (back) and Translucent (forward)
-   * split by the Henyey-Greenstein Phase g as (1 - g) / 2 back, Medulla Diffuse moving it all to
-   * the back. Its color is kma_melanin's color of the cortex melanin times the dye, darkened by
-   * Medulla Pigment.
+  /* The medulla core, fitted to Karma CPU renders (s57, test/kmafurvol_s48/fit_medulla.py): a
+   * fraction min(Radius x IOR, 1)^(1/4) of the fiber (times Opacity) scatters in the medulla
+   * instead of the Chiang TT and TRT lobes. That part keeps the cuticle reflection R (a copy of
+   * the hair that absorbs everything inside) and adds a medulla lobe: Diffuse (back) and
+   * Translucent (forward), ((1 + g) / 2)^2 forward for the Phase g, Medulla Diffuse moving it all
+   * to the back and darkening it. Its color is the cortex transmittance in and out of the medulla
+   * (the mean chord of rays through it) and through the pigmented medulla, times the dye.
    * shortcut: authored values only, a linked Melanin, Base Color or medulla input uses the
-   * authored or default value; per-strand randomness does not reach the medulla lobe. Compare
-   * with Karma renders. */
+   * authored or default value; per-strand randomness does not reach the medulla lobe. */
   ShaderOutput *medulla(ShaderGraph *graph,
                         PrincipledHairBsdfNode *hair,
                         const HdMaterialNodeParameterContainerSchema &params,
@@ -1137,9 +1136,9 @@ class UsdToCyclesKarmaFur : public UsdToCyclesKarmaHair {
     const auto param = [&](const TfToken &name, const float fallback) {
       return std::clamp(GetParameter(params, name, fallback), 0.0f, 1.0f);
     };
-    const float fraction = std::min(param(CyclesMaterialTokens->medulla_radius, 0.5f) *
-                                        std::max(hair->get_ior(), 1.0f),
-                                    1.0f) *
+    const float radius = param(CyclesMaterialTokens->medulla_radius, 0.5f);
+    const float fraction = powf(std::min(radius * std::max(hair->get_ior(), 1.0f), 1.0f),
+                                0.25f) *
                            param(CyclesMaterialTokens->medulla_opacity, 1.0f);
     for (const char *name : {"cuticle_reflectance", "cortex_blendN", "medulla_blendN"}) {
       const float fallback = string(name) == "cuticle_reflectance" ? 1.0f : 0.0f;
@@ -1165,20 +1164,26 @@ class UsdToCyclesKarmaFur : public UsdToCyclesKarmaHair {
     cuticle->set_parametrization(NODE_PRINCIPLED_HAIR_DIRECT_ABSORPTION);
     cuticle->set_absorption_coefficient(make_float3(1000.0f));
 
-    /* kma_melanin's color (materialx.cpp): exp(-5.969 sqrt(absorption)) of Cycles' melanin. */
+    /* Cycles' melanin absorption per fiber radius (svm/closure.h), as the hair's. */
     const float melanin = -logf(std::max(1.0f - hair->get_melanin(), 0.0001f));
     const float redness = hair->get_melanin_redness();
     const float3 absorption = melanin * (1.0f - redness) * make_float3(0.506f, 0.841f, 1.653f) +
                               melanin * redness * make_float3(0.343f, 0.733f, 1.924f);
-    /* Pigment 0: only the cortex absorbs, half of it; 1: the medulla as much again. */
-    const float pigment = 0.5f + 0.5f * param(CyclesMaterialTokens->medulla_pigment, 1.0f);
-    const float3 color = exp(-5.969f * pigment * sqrt(absorption)) * hair->get_tint();
+    /* Mean cortex path in and out of rays through the medulla, in fiber radii:
+     * (2 / r) integral_0^r sqrt(1 - x^2) - sqrt(r^2 - x^2) dx (1.13 at r 0.5, 0 at r 1). The fit
+     * gives Medulla Pigment a path of 1.8 medulla radii. */
+    const float chord = (2.0f / radius) *
+                        (0.5f * (radius * sqrtf(1.0f - radius * radius) + asinf(radius)) -
+                         M_PI_4_F * radius * radius);
+    const float pigment = param(CyclesMaterialTokens->medulla_pigment, 1.0f);
+    const float diffuse = param(CyclesMaterialTokens->medulla_diffuse, 0.0f);
+    const float3 color = exp(-absorption * (chord + 1.8f * pigment * radius)) *
+                         (1.0f - 0.6f * diffuse) * hair->get_tint();
 
     const float g = std::clamp(GetParameter(params, CyclesMaterialTokens->medulla_phase, 0.0f),
                                -1.0f,
                                1.0f);
-    const float forward = (1.0f - param(CyclesMaterialTokens->medulla_diffuse, 0.0f)) *
-                          (1.0f + g) * 0.5f;
+    const float forward = (1.0f - diffuse) * sqr((1.0f + g) * 0.5f);
     DiffuseBsdfNode *back = graph->create_node<DiffuseBsdfNode>();
     back->set_color(color);
     TranslucentBsdfNode *through = graph->create_node<TranslucentBsdfNode>();

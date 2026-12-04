@@ -1053,10 +1053,43 @@ class Translator {
     return Weighted(edf, Average(color));
   }
 
-  /* MaterialX microfacet roughness is alpha (squared roughness), Cycles uses roughness. */
+  static bool IsIsotropic(const Val &alpha)
+  {
+    return alpha.kind == Kind::Float || (alpha.isConstant() && alpha.c.x == alpha.c.y);
+  }
+
+  /* MaterialX microfacet roughness is alpha (squared roughness), Cycles uses roughness. An
+   * anisotropic alpha (x along the tangent, y) has the roughness of the same area,
+   * (ax ay)^(1/4), stretched by AnisotropyFromAlpha where the BSDF has anisotropy. */
   Val RoughnessFromAlpha(const Val &alpha)
   {
-    return Math("sqrt", Component(alpha, 0));
+    if (IsIsotropic(alpha)) {
+      return Math("sqrt", Component(alpha, 0));
+    }
+    return Math(
+        "power", Math("multiply", Component(alpha, 0), Component(alpha, 1)), Const(0.25f));
+  }
+
+  /* Link the anisotropy of an alpha to a Principled, Metallic or Glass BSDF of roughness
+   * RoughnessFromAlpha, rotated by 90 degrees when ay > ax. The Principled and Metallic BSDFs
+   * stretch by ay / ax = 1 - 0.9 anisotropy, the Glass BSDF by (1 + anisotropy)^2 at
+   * anisotropy < 0 (svm/closure.h). shortcut: the Principled and Metallic BSDFs stop at
+   * ay / ax = 0.1, MaterialX's roughness_anisotropy at 0.02 (anisotropy 0.9 and over render
+   * as 0.9). */
+  void LinkAnisotropy(const Val &alpha, ShaderNode *bsdf)
+  {
+    if (IsIsotropic(alpha)) {
+      return;
+    }
+    const bool principled = bsdf->type->name == "principled_bsdf";
+    const bool glass = bsdf->type->name == "glass_bsdf";
+    const Val x = Component(alpha, 0), y = Component(alpha, 1);
+    const Val ratio = Math("divide", Math("minimum", x, y), Math("maximum", x, y));
+    Link(glass ? Math("subtract", Math("sqrt", ratio), Const(1.0f)) :
+                 Math("divide", Math("subtract", Const(1.0f), ratio), Const(0.9f)),
+         In(bsdf, principled ? "Anisotropic" : "Anisotropy"));
+    Link(Math("multiply", Math("greater_than", y, x), Const(0.25f)),
+         In(bsdf, principled ? "Anisotropic Rotation" : "Rotation"));
   }
 
   Val TexCoord()
@@ -2206,9 +2239,26 @@ class Translator {
       return VMath("power", VMath("maximum", k2, Const(0.0f)), Const(0.5f));
     }
     if (category == "roughness_anisotropy") {
-      const Val roughness = input("roughness");
+      /* As mxpbr_roughness_anisotropy: aspect = sqrt(1 - clamp(anisotropy, 0, 0.98)), alpha
+       * (min(r^2 / aspect, 1), r^2 aspect). */
+      const Val roughness = input("roughness"), anisotropy = input("anisotropy");
+      if (roughness.isConstant() && anisotropy.isConstant()) {
+        const float alpha = sqr(roughness.c.x);
+        const float aspect = sqrtf(1.0f - std::clamp(anisotropy.c.x, 0.0f, 0.98f));
+        return Const(std::min(alpha / aspect, 1.0f), alpha * aspect, 0.0f);
+      }
       const Val alpha = Math("multiply", roughness, roughness);
-      return Combine(alpha, alpha, Const(0.0f));
+      if (IsZero(anisotropy)) {
+        return Combine(alpha, alpha, Const(0.0f));
+      }
+      const Val aspect = Math(
+          "sqrt",
+          Math("subtract",
+               Const(1.0f),
+               Math("minimum", Math("maximum", anisotropy, Const(0.0f)), Const(0.98f))));
+      return Combine(Math("minimum", Math("divide", alpha, aspect), Const(1.0f)),
+                     Math("multiply", alpha, aspect),
+                     Const(0.0f));
     }
     if (category == "roughness_dual") {
       const Val roughness = input("roughness");
@@ -3516,6 +3566,7 @@ class Translator {
         Link(input("tint"), In(bsdf, "Specular Tint"));
         Link(input("ior"), In(bsdf, "IOR"));
         Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
+        LinkAnisotropy(input("roughness"), bsdf);
         LinkGeom(input("normal"), In(bsdf, "Normal"));
         LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         linkThinFilm(bsdf);
@@ -3538,6 +3589,7 @@ class Translator {
         Link(input("tint"), In(bsdf, "Specular Tint"));
         Link(input("ior"), In(bsdf, "IOR"));
         Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
+        LinkAnisotropy(input("roughness"), bsdf);
         Link(Const(1.0f), In(bsdf, "Transmission Weight"));
         Link(Const(1.0f), In(bsdf, "Thin Wall"));
         LinkGeom(input("normal"), In(bsdf, "Normal"));
@@ -3551,6 +3603,8 @@ class Translator {
       Link(Mul(Kind::Vec3, input("tint"), input("weight")), In(bsdf, "Color"));
       Link(ior, In(bsdf, "IOR"));
       Link(RefractionRoughness(ior, input("roughness")), In(bsdf, "Roughness"));
+      LinkAnisotropy(input("roughness"), bsdf);
+      LinkGeom(input("tangent"), In(bsdf, "Tangent"));
       LinkGeom(input("normal"), In(bsdf, "Normal"));
       linkThinFilm(bsdf);
       linkRetroreflective(bsdf);
@@ -3591,6 +3645,7 @@ class Translator {
           Link(input("color82"), In(bsdf, "Edge Tint"));
         }
         Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
+        LinkAnisotropy(input("roughness"), bsdf);
         LinkGeom(input("normal"), In(bsdf, "Normal"));
         LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         linkThinFilm(bsdf);
@@ -3982,6 +4037,7 @@ class Translator {
       Link(Const(0.0f, 0.0f, 0.0f), In(bsdf, "Specular Tint"));
       Link(ior, In(bsdf, "IOR"));
       Link(RoughnessFromAlpha(roughness), In(bsdf, "Roughness"));
+      LinkAnisotropy(roughness, bsdf);
       Link(Const(1.0f), In(bsdf, "Transmission Weight"));
       Link(Const(1.0f), In(bsdf, "Thin Wall"));
       LinkGeom(normal, In(bsdf, "Normal"));

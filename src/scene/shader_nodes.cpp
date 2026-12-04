@@ -11,6 +11,7 @@
 #include "scene/constant_fold.h"
 #include "scene/film.h"
 #include "scene/image.h"
+#include "scene/image_ptex.h"
 #include "scene/image_sky.h"
 #include "scene/integrator.h"
 #include "scene/light.h"
@@ -351,6 +352,7 @@ ShaderNode *ImageTextureNode::clone(ShaderGraph *graph) const
 {
   ImageTextureNode *node = graph->create_node<ImageTextureNode>(*this);
   node->handle = handle;
+  node->ptex_table_handle = ptex_table_handle;
   return node;
 }
 
@@ -429,23 +431,33 @@ void ImageTextureNode::cull_tiles(Scene *scene, ShaderGraph *graph)
   tiles.steal_data(new_tiles);
 }
 
-void ImageTextureNode::attributes(Shader *shader, AttributeRequestSet *attributes)
+bool ImageTextureNode::is_ptex() const
 {
 #ifdef WITH_PTEX
+  return string_endswith(string_to_lower(filename.string()), ".ptx");
+#else
+  return false;
+#endif
+}
+
+void ImageTextureNode::attributes(Shader *shader, AttributeRequestSet *attributes)
+{
   /* todo: avoid loading other texture coordinates when using ptex,
    * and hide texture coordinate socket in the UI */
-  if (shader->has_surface_link() && string_endswith(filename, ".ptx")) {
+  if (shader->has_surface_link() && is_ptex()) {
     /* ptex */
     attributes->add(ATTR_STD_PTEX_FACE_ID);
     attributes->add(ATTR_STD_PTEX_UV);
   }
-#endif
 
   ShaderNode::attributes(shader, attributes);
 }
 
 ShaderNodeType ImageTextureNode::shader_node_type() const
 {
+  if (is_ptex()) {
+    return NODE_TEX_PTEX;
+  }
   if (projection != NODE_IMAGE_PROJ_BOX) {
     return NODE_TEX_IMAGE;
   }
@@ -454,6 +466,31 @@ ShaderNodeType ImageTextureNode::shader_node_type() const
 
 void ImageTextureNode::update_images(const SVMCompiler &compiler)
 {
+#ifdef WITH_PTEX
+  if (is_ptex()) {
+    if (handle.empty()) {
+      ImageManager *image_manager = compiler.scene->image_manager.get();
+      /* No UDIM tiles, no texture cache. Cubic would need a wider atlas border. */
+      ImageParams params = image_params();
+      params.interpolation = (interpolation == INTERPOLATION_CLOSEST) ? INTERPOLATION_CLOSEST :
+                                                                         INTERPOLATION_LINEAR;
+      params.extension = EXTENSION_EXTEND;
+      handle = image_manager->add_image(
+          make_unique<PtexImageLoader>(filename.string(), PtexImageLoader::ATLAS), params, false);
+
+      ImageParams table_params;
+      table_params.interpolation = INTERPOLATION_CLOSEST;
+      table_params.extension = EXTENSION_EXTEND;
+      table_params.colorspace = u_colorspace_data;
+      ptex_table_handle = image_manager->add_image(
+          make_unique<PtexImageLoader>(filename.string(), PtexImageLoader::TABLE),
+          table_params,
+          false);
+    }
+    return;
+  }
+#endif
+
   if (handle.empty()) {
     ImageManager *image_manager = compiler.scene->image_manager.get();
     const bool use_cache = image_manager->get_use_texture_cache();
@@ -478,6 +515,8 @@ void ImageTextureNode::update_images(const SVMCompiler &compiler)
   }
 }
 
+static NodeBumpOffset shader_bump_to_node_bump_offset(ShaderBump bump);
+
 void ImageTextureNode::compile(SVMCompiler &compiler)
 {
   ShaderInput *vector_in = input("Vector");
@@ -488,6 +527,36 @@ void ImageTextureNode::compile(SVMCompiler &compiler)
   /* All tiles have the same metadata. */
   const ImageMetaData metadata = handle.metadata(compiler.progress);
   const bool compress_as_srgb = metadata.is_compressible_as_srgb;
+
+  if (is_ptex()) {
+    /* Ptex needs no texture coordinates: the Vector input is ignored. */
+    uint flags = compress_as_srgb ? NODE_IMAGE_COMPRESS_AS_SRGB : 0;
+    if (!alpha_out->links.empty() &&
+        !(ColorSpaceManager::colorspace_is_data(colorspace) ||
+          alpha_type == IMAGE_ALPHA_CHANNEL_PACKED ||
+          alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR || alpha_type == IMAGE_ALPHA_IGNORE))
+    {
+      flags |= NODE_IMAGE_ALPHA_UNASSOCIATE;
+    }
+    /* A table that failed to load gives 0 faces: the Missing color everywhere. */
+    const ImageMetaData table = ptex_table_handle.metadata(compiler.progress);
+    compiler.add_node(this,
+                      NODE_TEX_PTEX,
+                      SVMNodeTexPtex{
+                          .atlas_id = handle.kernel_id(),
+                          .table_id = ptex_table_handle.kernel_id(),
+                          .table_width = std::max(int(table.width), 1),
+                          .num_faces = int(table.width * table.height),
+                          .missing = compiler.input_float3("Missing"),
+                          .missing_alpha = compiler.input_float("Missing Alpha"),
+                          .bump_filter_width = bump_filter_width,
+                          .flags = uint8_t(flags),
+                          .bump_offset = shader_bump_to_node_bump_offset(bump),
+                          .out_offset = compiler.output("Color"),
+                          .alpha_offset = compiler.output("Alpha"),
+                      });
+    return;
+  }
 
   const SVMStackOffset vector_offset = tex_mapping.compile_begin(compiler, vector_in, this);
   uint flags = 0;

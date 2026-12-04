@@ -779,6 +779,23 @@ struct SVMNodeTexImageBox {
 static_assert(alignof(SVMNodeTexImageBox) <= alignof(uint));
 static_assert(sizeof(SVMNodeTexImageBox) % sizeof(uint) == 0);
 
+/* NODE_TEX_PTEX */
+struct SVMNodeTexPtex {
+  int atlas_id;
+  int table_id;
+  int table_width;
+  int num_faces;
+  SVMInputFloat3 missing;
+  SVMInputFloat missing_alpha;
+  float bump_filter_width;
+  uint8_t flags;
+  NodeBumpOffset bump_offset;
+  SVMStackOffset out_offset;
+  SVMStackOffset alpha_offset;
+};
+static_assert(alignof(SVMNodeTexPtex) <= alignof(uint));
+static_assert(sizeof(SVMNodeTexPtex) % sizeof(uint) == 0);
+
 /* NODE_TEX_ENVIRONMENT / NODE_TEX_ENVIRONMENT_DERIVATIVE */
 struct SVMNodeTexEnvironment {
   int id;

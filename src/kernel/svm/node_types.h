@@ -1180,7 +1180,8 @@ struct SVMNodeLayeredBsdfData {
   SVMInputFloat coat_scatter;
   SVMStackOffset normal_offset;
   uint8_t base_metal;
-  uint8_t _pad[2];
+  uint8_t coat_energy_compensation;
+  uint8_t _pad[1];
 };
 static_assert(alignof(SVMNodeLayeredBsdfData) <= alignof(uint));
 static_assert(sizeof(SVMNodeLayeredBsdfData) % sizeof(uint) == 0);

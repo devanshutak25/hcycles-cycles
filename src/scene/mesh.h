@@ -168,6 +168,11 @@ class Mesh : public Geometry {
 
   AttributeSet subd_attributes;
 
+  /* The subdivision face corners are in reverse of the authored order, corner 0 kept (Hydra's
+   * left-handed meshes). The dicing then writes Ptex coordinates of the authored faces: u and v
+   * swapped, n-gon sub-faces numbered backwards. Set with the face corners, so a change re-dices. */
+  bool subd_corners_reversed = false;
+
   /* BVH */
   size_t face_offset;
   size_t corner_offset;

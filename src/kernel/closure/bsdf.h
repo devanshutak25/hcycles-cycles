@@ -18,6 +18,7 @@
 #include "kernel/closure/bsdf_ashikhmin_shirley.h"
 #include "kernel/closure/bsdf_toon.h"
 #include "kernel/closure/bsdf_hair.h"
+#include "kernel/closure/bsdf_layered.h"
 #include "kernel/closure/bsdf_principled_hair_chiang.h"
 #include "kernel/closure/bsdf_principled_hair_huang.h"
 // clang-format on
@@ -270,6 +271,11 @@ ccl_device_inline int bsdf_sample(KernelGlobals kg,
       *sampled_roughness = one_float2();
       *eta = 1.0f;
       break;
+    case CLOSURE_BSDF_LAYERED_ID:
+      label = bsdf_layered_sample(sc, Ng, sd->wi, rand, sd->lcg_state, eval, wo, pdf);
+      *sampled_roughness = one_float2();
+      *eta = 1.0f;
+      break;
     case CLOSURE_BSDF_HAIR_REFLECTION_ID:
       label = bsdf_hair_reflection_sample(
           sc, Ng, sd->wi, rand_xy, eval, wo, pdf, sampled_roughness);
@@ -404,6 +410,10 @@ ccl_device_inline void bsdf_roughness_eta(const ccl_private ShaderClosure *sc,
       *roughness = one_float2();
       *eta = 1.0f;
       break;
+    case CLOSURE_BSDF_LAYERED_ID:
+      *roughness = one_float2();
+      *eta = 1.0f;
+      break;
     case CLOSURE_BSDF_HAIR_REFLECTION_ID:
       *roughness = make_float2(((ccl_private HairBsdf *)sc)->roughness1,
                                ((ccl_private HairBsdf *)sc)->roughness2);
@@ -503,6 +513,7 @@ ccl_device_inline int bsdf_label(const KernelGlobals kg,
       label = LABEL_REFLECT | LABEL_DIFFUSE;
       break;
     case CLOSURE_BSDF_GLOSSY_TOON_ID:
+    case CLOSURE_BSDF_LAYERED_ID:
       label = LABEL_REFLECT | LABEL_GLOSSY;
       break;
     case CLOSURE_BSDF_HAIR_REFLECTION_ID:
@@ -621,6 +632,9 @@ ccl_device_inline
     case CLOSURE_BSDF_GLOSSY_TOON_ID:
       eval = bsdf_glossy_toon_eval(sc, sd->wi, wo, pdf);
       break;
+    case CLOSURE_BSDF_LAYERED_ID:
+      eval = bsdf_layered_eval(sc, sd->wi, wo, sd->lcg_state, pdf);
+      break;
 #  ifdef __PRINCIPLED_HAIR__
     case CLOSURE_BSDF_HAIR_CHIANG_ID:
       eval = bsdf_hair_chiang_eval(kg, sd, sc, wo, pdf);
@@ -714,6 +728,10 @@ ccl_device_inline Spectrum bsdf_albedo(KernelGlobals kg,
   if (CLOSURE_IS_BSDF_MICROFACET(sc->type)) {
     albedo = bsdf_microfacet_estimate_albedo(
         kg, sd->wi, (const ccl_private MicrofacetBsdf *)sc, reflection, transmission);
+  }
+  else if (sc->type == CLOSURE_BSDF_LAYERED_ID) {
+    albedo = (reflection) ? bsdf_layered_albedo((const ccl_private LayeredBsdf *)sc, sd->wi) :
+                            zero_spectrum();
   }
 #  ifdef __PRINCIPLED_HAIR__
   else if (sc->type == CLOSURE_BSDF_HAIR_CHIANG_ID) {

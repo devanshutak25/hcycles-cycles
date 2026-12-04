@@ -1271,6 +1271,8 @@ void VolumeManager::device_update(Device *device,
     device->const_copy_to("data", &dscene->data, sizeof(dscene->data));
 
     initialize_octree(scene, progress);
+    /* Shader evaluation reads the per row object tables: upload them if still pending. */
+    scene->object_manager->device_upload_row_tables(dscene);
     build_octree(device, progress);
     flatten_octree(dscene, scene);
 

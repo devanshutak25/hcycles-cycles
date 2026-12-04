@@ -429,12 +429,17 @@ void Scene::device_update(Device *device_, Progress &progress)
              << string_human_readable_size(mem_used) << ")\n"
              << "  Peak: " << string_human_readable_number(mem_peak) << " ("
              << string_human_readable_size(mem_peak) << ")";
-    /* Device memory allocated by Cycles, its peak includes the temporary BVH build memory. */
+    /* Device memory allocated by Cycles, peak over the device lifetime. On a single device it
+     * includes the temporary BVH build memory; a multi device does not count what its
+     * sub-devices allocate themselves (BVH buffers). */
     LOG_INFO << "Device memory statistics after full device sync:\n"
              << "  Usage: " << device->stats.mem_used << " ("
              << string_human_readable_size(device->stats.mem_used) << ")\n"
              << "  Peak: " << device->stats.mem_peak << " ("
-             << string_human_readable_size(device->stats.mem_peak) << ")";
+             << string_human_readable_size(device->stats.mem_peak) << ")"
+             << (device->info.type == DEVICE_MULTI ?
+                     "\n  (multi device: BVH memory of the sub-devices not included)" :
+                     "");
   }
 }
 

@@ -573,6 +573,9 @@ bool Hair::update_shadow_transparency(Device *device, Scene *scene, Progress &pr
     }
   }
 
+  /* Shader evaluation reads the per row object tables: upload them if still pending. */
+  scene->object_manager->device_upload_row_tables(&scene->dscene);
+
   /* Evaluate shader on device. */
   ShaderEval shader_eval(device, progress);
   bool is_fully_opaque = false;

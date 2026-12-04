@@ -2816,6 +2816,8 @@ NODE_DEFINE(OpenPBRBsdfNode)
   SOCKET_IN_FLOAT(specular_roughness_anisotropy, "Specular Roughness Anisotropy", 0.0f);
   SOCKET_IN_FLOAT(specular_ior, "Specular IOR", 1.5f);
   /* OpenPBR 1.2 (unreleased). */
+  SOCKET_IN_FLOAT(specular_haze, "Specular Haze", 0.0f);
+  SOCKET_IN_FLOAT(specular_haze_spread, "Specular Haze Spread", 0.3f);
   SOCKET_IN_FLOAT(specular_retroreflectivity, "Specular Retroreflectivity", 0.0f);
   /* Transmission Component */
   SOCKET_IN_FLOAT(transmission_weight, "Transmission Weight", 0.0f);
@@ -2916,6 +2918,8 @@ void OpenPBRBsdfNode::compile(SVMCompiler &compiler)
           .specular_roughness = compiler.input_float("Specular Roughness"),
           .specular_roughness_anisotropy = compiler.input_float("Specular Roughness Anisotropy"),
           .specular_ior = compiler.input_float("Specular IOR"),
+          .specular_haze = compiler.input_float("Specular Haze"),
+          .specular_haze_spread = compiler.input_float("Specular Haze Spread"),
           .specular_retroreflectivity = compiler.input_float("Specular Retroreflectivity"),
           /* Transmission */
           .transmission_weight = compiler.input_float("Transmission Weight"),
@@ -2984,6 +2988,11 @@ bool OpenPBRBsdfNode::has_surface_emission()
 {
   return is_possibly_nonzero("Emission Weight") && is_possibly_nonzero("Emission Luminance") &&
          is_possibly_nonzero("Emission Color");
+}
+
+bool OpenPBRBsdfNode::has_specular_haze()
+{
+  return is_possibly_nonzero("Specular Haze");
 }
 
 bool OpenPBRBsdfNode::subsurface_has_positive_weight()
@@ -3103,6 +3112,11 @@ void OpenPBRBsdfNode::simplify_settings(Scene * /* scene */)
   if (!is_possibly_nonzero("Specular Roughness Anisotropy")) {
     disconnect_unused_input("Specular Roughness Anisotropy");
     disconnect_unused_input("Geometry Tangent");
+  }
+
+  if (!has_specular_haze()) {
+    disconnect_unused_input("Specular Haze");
+    disconnect_unused_input("Specular Haze Spread");
   }
 
   if (!is_possibly_nonzero("Thin Film Weight") || !is_possibly_nonzero("Thin Film Thickness")) {

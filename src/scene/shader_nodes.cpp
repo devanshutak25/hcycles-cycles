@@ -2815,6 +2815,8 @@ NODE_DEFINE(OpenPBRBsdfNode)
   SOCKET_IN_FLOAT(specular_roughness, "Specular Roughness", 0.3f);
   SOCKET_IN_FLOAT(specular_roughness_anisotropy, "Specular Roughness Anisotropy", 0.0f);
   SOCKET_IN_FLOAT(specular_ior, "Specular IOR", 1.5f);
+  /* OpenPBR 1.2 (unreleased). */
+  SOCKET_IN_FLOAT(specular_retroreflectivity, "Specular Retroreflectivity", 0.0f);
   /* Transmission Component */
   SOCKET_IN_FLOAT(transmission_weight, "Transmission Weight", 0.0f);
   SOCKET_IN_COLOR(transmission_color, "Transmission Color", one_float3());
@@ -2914,6 +2916,7 @@ void OpenPBRBsdfNode::compile(SVMCompiler &compiler)
           .specular_roughness = compiler.input_float("Specular Roughness"),
           .specular_roughness_anisotropy = compiler.input_float("Specular Roughness Anisotropy"),
           .specular_ior = compiler.input_float("Specular IOR"),
+          .specular_retroreflectivity = compiler.input_float("Specular Retroreflectivity"),
           /* Transmission */
           .transmission_weight = compiler.input_float("Transmission Weight"),
           .transmission_color = compiler.input_float3("Transmission Color"),

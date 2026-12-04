@@ -122,9 +122,10 @@ ccl_device_forceinline float3 primitive_uv(KernelGlobals kg, const ccl_private S
 
 /* PTEX coordinates. */
 
+template<typename T /* float2 or dual2 */>
 ccl_device bool primitive_ptex(KernelGlobals kg,
-                               ccl_private ShaderData *sd,
-                               ccl_private float2 *uv,
+                               const ccl_private ShaderData *sd,
+                               ccl_private T *uv,
                                ccl_private int *face_id)
 {
   /* storing ptex data as attributes is not memory efficient but simple for tests */
@@ -135,13 +136,11 @@ ccl_device bool primitive_ptex(KernelGlobals kg,
     return false;
   }
 
-  const float3 uv3 = primitive_surface_attribute<float3>(kg, sd, desc_uv);
-  const float face_id_f = primitive_surface_attribute<float>(kg, sd, desc_face_id);
+  /* The UV attribute is float2, the face id is stored as float (exact up to 2^24 faces). */
+  *uv = primitive_surface_attribute<T>(kg, sd, desc_uv);
+  *face_id = (int)primitive_surface_attribute<float>(kg, sd, desc_face_id);
 
-  *uv = make_float2(uv3.x, uv3.y);
-  *face_id = (int)face_id_f;
-
-  return true;
+  return *face_id >= 0;
 }
 
 /* Surface tangent */

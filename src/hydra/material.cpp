@@ -2603,6 +2603,8 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       return std::pair(displacement, bssrdf);
     };
     const auto oldStaticBvhInputs = staticBvhInputs(_shader);
+    /* Prototypes with a volume are not instance arrays (HdCyclesGeometry::Sync). */
+    const bool oldVolume = _shader->has_volume_connected;
     /* Before the graph: set_graph() hashes the displacement for the displacement method. */
     ApplyMaterialSettings(static_cast<HdCyclesSession *>(renderParam),
                           _shader,
@@ -2633,6 +2635,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         static_cast<HdCyclesSession *>(renderParam)->session->params.background;
     if (existed &&
         (_shader->attributes.modified(attributes) || _shader->need_update_displacement ||
+         _shader->has_volume_connected != oldVolume ||
          (background && staticBvhInputs(_shader) != oldStaticBvhInputs)))
     {
       static_cast<HdCyclesSession *>(renderParam)->RequestResync(false, true);

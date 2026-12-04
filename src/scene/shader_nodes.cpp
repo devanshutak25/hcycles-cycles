@@ -2843,6 +2843,8 @@ NODE_DEFINE(OpenPBRBsdfNode)
   SOCKET_IN_COLOR(fuzz_color, "Fuzz Color", one_float3());
   SOCKET_IN_FLOAT(fuzz_roughness, "Fuzz Roughness", 0.5f);
   /* Emission Component */
+  /* OpenPBR 1.2 (unreleased): the default 1 keeps the OpenPBR 1.1 look. */
+  SOCKET_IN_FLOAT(emission_weight, "Emission Weight", 1.0f);
   SOCKET_IN_FLOAT(emission_luminance, "Emission Luminance", 0.0f);
   SOCKET_IN_COLOR(emission_color, "Emission Color", one_float3());
   /* Thin Film Component */
@@ -2940,6 +2942,7 @@ void OpenPBRBsdfNode::compile(SVMCompiler &compiler)
           .thin_film_thickness = compiler.input_float("Thin Film Thickness"),
           .thin_film_ior = compiler.input_float("Thin Film IOR"),
           /* Emission Component */
+          .emission_weight = compiler.input_float("Emission Weight"),
           .emission_luminance = compiler.input_float("Emission Luminance"),
           .emission_color = compiler.input_float3("Emission Color"),
           /* Geometry Component */
@@ -2976,7 +2979,8 @@ bool OpenPBRBsdfNode::is_thin_wall()
 
 bool OpenPBRBsdfNode::has_surface_emission()
 {
-  return is_possibly_nonzero("Emission Luminance") && is_possibly_nonzero("Emission Color");
+  return is_possibly_nonzero("Emission Weight") && is_possibly_nonzero("Emission Luminance") &&
+         is_possibly_nonzero("Emission Color");
 }
 
 bool OpenPBRBsdfNode::subsurface_has_positive_weight()
@@ -3054,6 +3058,7 @@ void OpenPBRBsdfNode::simplify_settings(Scene * /* scene */)
 {
   if (!has_surface_emission()) {
     /* Emission will be zero, so optimize away any connected emission input. */
+    disconnect_unused_input("Emission Weight");
     disconnect_unused_input("Emission Luminance");
     disconnect_unused_input("Emission Color");
   }

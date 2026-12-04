@@ -591,6 +591,7 @@ class OpenPBRBsdfNode : public BsdfBaseNode {
   NODE_SOCKET_API(float3, fuzz_color)
   NODE_SOCKET_API(float, fuzz_roughness)
   /* Emission Component */
+  NODE_SOCKET_API(float, emission_weight)
   NODE_SOCKET_API(float, emission_luminance)
   NODE_SOCKET_API(float3, emission_color)
   /* Thin-film Component */

@@ -1293,6 +1293,7 @@ struct SVMNodeOpenPBRBsdfData {
   SVMInputFloat thin_film_thickness;
   SVMInputFloat thin_film_ior;
   /* Emission */
+  SVMInputFloat emission_weight;
   SVMInputFloat emission_luminance;
   SVMInputFloat3 emission_color;
   /* Geometry */

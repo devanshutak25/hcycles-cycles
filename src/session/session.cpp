@@ -831,7 +831,8 @@ bool Session::update_scene(const bool reset_samples)
   const bool reset = scene->need_reset(false);
 
   if (scene->update(progress)) {
-    profiler.reset(scene->shaders.size(), scene->objects.size());
+    /* Hits are counted per kernel object row. */
+    profiler.reset(scene->shaders.size(), scene->object_manager->get_num_object_rows());
   }
 
   return reset;

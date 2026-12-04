@@ -377,7 +377,7 @@ BakeMesh SnapshotBakeMesh(Scene *scene,
 
   bake.object = object;
   bake.objectIndex = object->get_device_index();
-  bake.deviceObjects = scene->dscene.objects.size();
+  bake.deviceObjects = scene->dscene.object_rows.size();
   bake.deviceTriangles = scene->dscene.tri_vindex.size();
   bake.numTriangles = num;
   bake.tfm = object->get_tfm();
@@ -415,7 +415,7 @@ BakeMesh SnapshotBakeMesh(Scene *scene,
 
 bool BakeMeshCurrent(const BakeMesh &mesh, const Scene *scene)
 {
-  return mesh.deviceObjects == scene->dscene.objects.size() &&
+  return mesh.deviceObjects == scene->dscene.object_rows.size() &&
          mesh.deviceTriangles == scene->dscene.tri_vindex.size();
 }
 

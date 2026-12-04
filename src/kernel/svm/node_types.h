@@ -1266,6 +1266,8 @@ struct SVMNodeOpenPBRBsdfData {
   SVMInputFloat specular_roughness;
   SVMInputFloat specular_roughness_anisotropy;
   SVMInputFloat specular_ior;
+  SVMInputFloat specular_haze;
+  SVMInputFloat specular_haze_spread;
   SVMInputFloat specular_retroreflectivity;
   /* Transmission */
   SVMInputFloat transmission_weight;

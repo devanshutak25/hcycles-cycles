@@ -13,6 +13,7 @@
 
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
+#include <pxr/base/work/loops.h>
 #include <pxr/imaging/hd/dirtyBitsTranslator.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
@@ -35,7 +36,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
 namespace {
 
 /* A prim type the scene index observer can own: its Hydra type, its renamed type, the flag that
- * moves it, and its phase (HdCyclesSceneIndexObserver::Phase: 0 fields, 1 lights, 2 materials). */
+ * moves it, and its phase (HdCyclesSceneIndexObserver::Phase: 0 fields, 1 lights, 2 materials,
+ * 3 geometry). Geometry keeps its type (HdCyclesHandleRprim). */
 struct MovedType {
   TfToken primType;
   TfToken retyped;
@@ -62,15 +64,22 @@ const std::vector<MovedType> &MovedTypes()
       {HdPrimTypeTokens->rectLight, HdCyclesPrimTypeTokens->rectLight, OBSERVE_LIGHTS, 1},
       {HdPrimTypeTokens->sphereLight, HdCyclesPrimTypeTokens->sphereLight, OBSERVE_LIGHTS, 1},
       {HdPrimTypeTokens->material, HdCyclesPrimTypeTokens->material, OBSERVE_MATERIALS, 2},
+      {HdPrimTypeTokens->mesh, HdPrimTypeTokens->mesh, OBSERVE_GEOMETRY, 3},
+      {HdPrimTypeTokens->basisCurves, HdPrimTypeTokens->basisCurves, OBSERVE_GEOMETRY, 3},
+      {HdPrimTypeTokens->points, HdPrimTypeTokens->points, OBSERVE_GEOMETRY, 3},
+      {HdPrimTypeTokens->particleField, HdPrimTypeTokens->particleField, OBSERVE_GEOMETRY, 3},
+#ifdef WITH_OPENVDB
+      {HdPrimTypeTokens->volume, HdPrimTypeTokens->volume, OBSERVE_GEOMETRY, 3},
+#endif
   };
   return types;
 }
 
-/* The moved type of the renamed type `retyped`, null for other types. */
+/* The moved type of the renamed type `retyped`, null for other types and types not moved. */
 const MovedType *FindRetyped(const TfToken &retyped)
 {
   for (const MovedType &type : MovedTypes()) {
-    if (type.retyped == retyped) {
+    if (type.retyped == retyped && (GetSceneIndexObserverFlags() & type.flag)) {
       return &type;
     }
   }
@@ -120,7 +129,7 @@ unsigned GetSceneIndexObserverFlags()
 
 HdSceneIndexBaseRefPtr HdCyclesRetypeSceneIndex::New(const HdSceneIndexBaseRefPtr &input)
 {
-  /* Only the moved prim types: geometry is still made of Hydra 1.0 prims. */
+  /* Only the renamed prim types: geometry keeps its type. */
   const unsigned flags = GetSceneIndexObserverFlags() & (OBSERVE_MATERIALS | OBSERVE_LIGHTS);
   if (!flags) {
     return input;
@@ -211,9 +220,10 @@ void HdCyclesRetypeSceneIndex::_PrimsDirtied(
 
 /* HdCyclesSceneIndexObserver */
 
-HdCyclesSceneIndexObserver::HdCyclesSceneIndexObserver(HdCyclesSession *session,
+HdCyclesSceneIndexObserver::HdCyclesSceneIndexObserver(HdCyclesDelegate *delegate,
+                                                       HdCyclesSession *session,
                                                        const HdSceneIndexBaseRefPtr &sceneIndex)
-    : _session(session), _sceneIndex(sceneIndex)
+    : _delegate(delegate), _session(session), _sceneIndex(sceneIndex)
 {
   sceneIndex->AddObserver(HdSceneIndexObserverPtr(this));
   /* Like HdSceneIndexAdapterSceneDelegate: the prims already there. */
@@ -235,8 +245,11 @@ HdCyclesSceneIndexObserver::~HdCyclesSceneIndexObserver()
       if (prim.sprim) {
         prim.sprim->Finalize(_session);
       }
-      else {
+      else if (prim.bprim) {
         prim.bprim->Finalize(_session);
+      }
+      else {
+        prim.rprim->Finalize(_session);
       }
     }
   }
@@ -245,9 +258,10 @@ HdCyclesSceneIndexObserver::~HdCyclesSceneIndexObserver()
 void HdCyclesSceneIndexObserver::Record(const Event::Kind kind,
                                         const SdfPath &path,
                                         const HdDataSourceLocatorSet &locators,
-                                        const TfToken &primType)
+                                        const TfToken &primType,
+                                        const HdDirtyBits bits)
 {
-  _events.push_back({kind, path, locators, primType});
+  _events.push_back({kind, path, locators, primType, bits});
 }
 
 void HdCyclesSceneIndexObserver::PrimsAdded(const HdSceneIndexBase & /*sender*/,
@@ -262,6 +276,16 @@ void HdCyclesSceneIndexObserver::PrimsAdded(const HdSceneIndexBase & /*sender*/,
     /* Its type changed to one the render index syncs. */
     else if (_owned.erase(entry.primPath)) {
       Record(Event::REMOVED, entry.primPath);
+    }
+    /* Like HdSceneIndexAdapterSceneDelegate: a geometry subset added (again) or retyped changes
+     * the topology of its geometry. */
+    const SdfPath parent = entry.primPath.GetParentPath();
+    const bool subset = entry.primType == HdPrimTypeTokens->geomSubset;
+    if (subset ? _owned.count(parent) != 0 : _subsets.erase(entry.primPath) != 0) {
+      if (subset) {
+        _subsets.insert(entry.primPath);
+      }
+      Record(Event::DIRTIED, parent, {}, {}, HdChangeTracker::DirtyTopology);
     }
   }
 }
@@ -280,6 +304,16 @@ void HdCyclesSceneIndexObserver::PrimsRemoved(const HdSceneIndexBase & /*sender*
       it = _owned.erase(it);
     }
     Record(Event::REMOVED, entry.primPath);
+  }
+  /* Geometry subsets removed from geometry that stays. */
+  for (const RemovedPrimEntry &entry : entries) {
+    auto it = _subsets.lower_bound(entry.primPath);
+    while (it != _subsets.end() && it->HasPrefix(entry.primPath)) {
+      if (_owned.count(it->GetParentPath())) {
+        Record(Event::DIRTIED, it->GetParentPath(), {}, {}, HdChangeTracker::DirtyTopology);
+      }
+      it = _subsets.erase(it);
+    }
   }
 }
 
@@ -306,6 +340,13 @@ void HdCyclesSceneIndexObserver::Dirty(const DirtiedPrimEntries &entries)
     if (_owned.count(entry.primPath)) {
       Record(Event::DIRTIED, entry.primPath, entry.dirtyLocators);
     }
+    else if (_subsets.count(entry.primPath)) {
+      Record(Event::DIRTIED,
+             entry.primPath.GetParentPath(),
+             {},
+             {},
+             HdChangeTracker::DirtyTopology);
+    }
   }
 }
 
@@ -321,8 +362,11 @@ void HdCyclesSceneIndexObserver::Process()
     if (prim.sprim) {
       prim.sprim->Finalize(_session);
     }
-    else {
+    else if (prim.bprim) {
       prim.bprim->Finalize(_session);
+    }
+    else {
+      prim.rprim->Finalize(_session);
     }
   };
 
@@ -330,7 +374,8 @@ void HdCyclesSceneIndexObserver::Process()
   for (const Event &event : events) {
     switch (event.kind) {
       case Event::ADDED: {
-        static_assert(FIELDS == 0 && LIGHTS == 1 && MATERIALS == 2, "MovedTypes() phases");
+        static_assert(FIELDS == 0 && LIGHTS == 1 && MATERIALS == 2 && GEOMETRY == 3,
+                      "MovedTypes() phases");
         const MovedType *type = nullptr;
         for (const MovedType &moved : MovedTypes()) {
           if (moved.primType == event.primType) {
@@ -347,6 +392,9 @@ void HdCyclesSceneIndexObserver::Process()
           if (it->second.primType == event.primType) {
             it->second.dirtyBits = HdChangeTracker::AllDirty;
             resync = true;
+            if (it->second.rprim) {
+              _dirtyGeometry.insert(event.path);
+            }
           }
           else {
             finalize(it->second);
@@ -358,6 +406,17 @@ void HdCyclesSceneIndexObserver::Process()
         }
         Prim &prim = _prims[type->phase][event.path];
         prim.primType = event.primType;
+        if (type->phase == GEOMETRY) {
+          /* Synced once its handle rprim synced (SyncGeometry). */
+          prim.rprim.reset(_delegate->CreateGeometry(event.primType, event.path));
+          if (!prim.rprim) {
+            _prims[GEOMETRY].erase(event.path);
+            break;
+          }
+          prim.dirtyBits = prim.rprim->GetInitialDirtyBitsMask();
+          _dirtyGeometry.insert(event.path);
+          break;
+        }
         if (type->phase == FIELDS) {
           prim.bprim = std::make_unique<HdCyclesField>(event.path, event.primType);
           prim.dirtyBits = prim.bprim->GetInitialDirtyBitsMask();
@@ -388,13 +447,20 @@ void HdCyclesSceneIndexObserver::Process()
       case Event::DIRTIED: {
         for (int phase = 0; phase < NUM_PHASES; ++phase) {
           const auto it = _prims[phase].find(event.path);
-          if (it != _prims[phase].end()) {
-            it->second.dirtyBits |=
-                phase == FIELDS ?
-                    HdDirtyBitsTranslator::BprimLocatorSetToDirtyBits(it->second.primType,
-                                                                      event.locators) :
-                    HdDirtyBitsTranslator::SprimLocatorSetToDirtyBits(it->second.primType,
-                                                                      event.locators);
+          if (it == _prims[phase].end()) {
+            continue;
+          }
+          const TfToken &primType = it->second.primType;
+          const HdDirtyBits bits =
+              event.bits |
+              (phase == FIELDS ?
+                   HdDirtyBitsTranslator::BprimLocatorSetToDirtyBits(primType, event.locators) :
+               phase == GEOMETRY ?
+                   HdDirtyBitsTranslator::RprimLocatorSetToDirtyBits(primType, event.locators) :
+                   HdDirtyBitsTranslator::SprimLocatorSetToDirtyBits(primType, event.locators));
+          it->second.dirtyBits |= bits;
+          if (phase == GEOMETRY && bits) {
+            _dirtyGeometry.insert(event.path);
           }
         }
         break;
@@ -411,8 +477,8 @@ void HdCyclesSceneIndexObserver::Process()
     return;
   }
   const ScopedSceneIndex scope(get_pointer(_sceneIndex));
-  for (std::map<SdfPath, Prim> &prims : _prims) {
-    for (auto &[path, prim] : prims) {
+  for (int phase = 0; phase < GEOMETRY; ++phase) {
+    for (auto &[path, prim] : _prims[phase]) {
       if (prim.dirtyBits == HdChangeTracker::Clean) {
         continue;
       }
@@ -440,6 +506,76 @@ HdCyclesField *HdCyclesSceneIndexObserver::FindField(const SdfPath &id) const
                                       nullptr;
 }
 
+void HdCyclesSceneIndexObserver::HandleSynced(const SdfPath &id,
+                                              HdSceneDelegate *sceneDelegate,
+                                              const int32_t primId,
+                                              const HdDirtyBits dirtyBits)
+{
+  const std::lock_guard<std::mutex> lock(_mutex);
+  _handleSyncs.push_back({id, sceneDelegate, primId, dirtyBits});
+}
+
+void HdCyclesSceneIndexObserver::SyncGeometry()
+{
+  std::vector<HandleSync> handleSyncs;
+  {
+    const std::lock_guard<std::mutex> lock(_mutex);
+    handleSyncs.swap(_handleSyncs);
+  }
+  std::map<SdfPath, Prim> &geometry = _prims[GEOMETRY];
+  for (const HandleSync &handle : handleSyncs) {
+    const auto it = geometry.find(handle.path);
+    if (it == geometry.end()) {
+      continue;
+    }
+    Prim &prim = it->second;
+    prim.sceneDelegate = handle.sceneDelegate;
+    prim.dirtyBits |= handle.dirtyBits;
+    /* The primId AOV is the handle's, which Houdini resolves to the prim path. */
+    if (prim.rprim->GetPrimId() != handle.primId) {
+      prim.rprim->SetPrimId(handle.primId);
+      prim.dirtyBits |= HdChangeTracker::DirtyPrimID;
+    }
+    _dirtyGeometry.insert(handle.path);
+  }
+
+  /* Geometry whose handle did not sync yet is of a render tag not drawn, like a Hydra 1.0 rprim
+   * the render index does not sync: it syncs with all its dirty bits when its handle does. */
+  std::vector<Prim *> dirty;
+  for (auto it = _dirtyGeometry.begin(); it != _dirtyGeometry.end();) {
+    const auto prim = geometry.find(*it);
+    if (prim != geometry.end() && prim->second.sceneDelegate &&
+        prim->second.dirtyBits != HdChangeTracker::Clean)
+    {
+      dirty.push_back(&prim->second);
+    }
+    it = _dirtyGeometry.erase(it);
+  }
+  /* In parallel like the render index's rprim sync: the Cycles part of each sync takes the scene
+   * lock. The scene delegate is the render index's: it reads the terminal scene index. */
+  WorkParallelForN(dirty.size(), [&](const size_t begin, const size_t end) {
+    for (size_t i = begin; i < end; ++i) {
+      Prim &prim = *dirty[i];
+      prim.rprim->Sync(prim.sceneDelegate, _session, &prim.dirtyBits, TfToken());
+    }
+  });
+  /* A sync that found the scene locked keeps its bits itself and asks for a resync
+   * (HdCyclesSession::DeferSync, HdCyclesDelegate::SendResync -> Dirty()). */
+  for (Prim *prim : dirty) {
+    if (prim->dirtyBits != HdChangeTracker::Clean) {
+      _dirtyGeometry.insert(prim->rprim->GetId());
+    }
+  }
+}
+
+HdCyclesRenderTagVisibility *HdCyclesSceneIndexObserver::FindGeometry(const SdfPath &id) const
+{
+  const auto it = _prims[GEOMETRY].find(id);
+  return it != _prims[GEOMETRY].end() ?
+             dynamic_cast<HdCyclesRenderTagVisibility *>(it->second.rprim.get()) :
+             nullptr;
+}
+
 bool HdCyclesSceneIndexObserver::Owns(const SdfPath &id) const
 {
   return std::any_of(std::begin(_prims), std::end(_prims), [&](const auto &prims) {
@@ -450,8 +586,8 @@ bool HdCyclesSceneIndexObserver::Owns(const SdfPath &id) const
 SdfPathVector HdCyclesSceneIndexObserver::GetPaths(const TfToken &primType) const
 {
   SdfPathVector paths;
-  for (const std::map<SdfPath, Prim> &prims : _prims) {
-    for (const auto &[path, prim] : prims) {
+  for (int phase = 0; phase < GEOMETRY; ++phase) {
+    for (const auto &[path, prim] : _prims[phase]) {
       if (prim.primType == primType) {
         paths.push_back(path);
       }
@@ -487,6 +623,65 @@ HdCyclesField *FindField(const HdRenderIndex &renderIndex, const SdfPath &id)
     return static_cast<HdCyclesField *>(field);
   }
   return static_cast<HdCyclesField *>(renderIndex.GetBprim(_tokens->houdiniFieldAsset, id));
+}
+
+/* HdCyclesHandleRprim */
+
+HdCyclesHandleRprim::HdCyclesHandleRprim(const SdfPath &id, HdCyclesDelegate *delegate)
+    : HdRprim(id), _delegate(delegate)
+{
+}
+
+HdDirtyBits HdCyclesHandleRprim::GetInitialDirtyBitsMask() const
+{
+  return HdChangeTracker::DirtyPrimID | HdChangeTracker::DirtyVisibility |
+         HdChangeTracker::DirtyInstancer;
+}
+
+HdDirtyBits HdCyclesHandleRprim::_PropagateDirtyBits(const HdDirtyBits bits) const
+{
+  return bits;
+}
+
+void HdCyclesHandleRprim::_InitRepr(const TfToken & /*reprToken*/, HdDirtyBits * /*dirtyBits*/) {}
+
+const TfTokenVector &HdCyclesHandleRprim::GetBuiltinPrimvarNames() const
+{
+  static const TfTokenVector names;
+  return names;
+}
+
+void HdCyclesHandleRprim::Sync(HdSceneDelegate *sceneDelegate,
+                               HdRenderParam * /*renderParam*/,
+                               HdDirtyBits *dirtyBits,
+                               const TfToken & /*reprToken*/)
+{
+  /* Registers this prim with its instancer in the change tracker, which then dirties it
+   * (DirtyInstancer) when the instancer changes: the only notice of that for the geometry.
+   * Removing the handle removes the dependency. */
+  const HdDirtyBits instancerBits = *dirtyBits & (HdChangeTracker::DirtyInstancer |
+                                                  HdChangeTracker::DirtyInstanceIndex);
+  _UpdateInstancer(sceneDelegate, dirtyBits);
+  /* For whoever reads the render index's rprims (Houdini's selection). */
+  _UpdateVisibility(sceneDelegate, dirtyBits);
+  *dirtyBits = HdChangeTracker::Clean;
+
+  HdCyclesSceneIndexObserver *observer = _delegate->GetSceneIndexObserver();
+  if (!observer || (_reported && !instancerBits && _reportedPrimId == GetPrimId())) {
+    return;
+  }
+  _reported = true;
+  _reportedPrimId = GetPrimId();
+  observer->HandleSynced(GetId(), sceneDelegate, GetPrimId(), instancerBits);
+}
+
+void HdCyclesHandleRprim::SetRenderTagVisible(Scene *scene, const bool visible)
+{
+  if (HdCyclesSceneIndexObserver *observer = _delegate->GetSceneIndexObserver()) {
+    if (HdCyclesRenderTagVisibility *geometry = observer->FindGeometry(GetId())) {
+      geometry->SetRenderTagVisible(scene, visible);
+    }
+  }
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

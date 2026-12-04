@@ -150,8 +150,11 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
                                        const PXR_NS::SdfPath &id) override;
   void DestroyInstancer(PXR_NS::HdInstancer *instancer) override;
 
+  /* A handle rprim (HdCyclesHandleRprim) when the scene index observer owns geometry. */
   PXR_NS::HdRprim *CreateRprim(const PXR_NS::TfToken &typeId,
                                const PXR_NS::SdfPath &rprimId) override;
+  /* The Cycles mesh, curves, points or volume prim. */
+  PXR_NS::HdRprim *CreateGeometry(const PXR_NS::TfToken &typeId, const PXR_NS::SdfPath &rprimId);
   void DestroyRprim(PXR_NS::HdRprim *rPrim) override;
 
   PXR_NS::HdSprim *CreateSprim(const PXR_NS::TfToken &typeId,
@@ -173,6 +176,10 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
 
   /* Null unless HD_CYCLES_SCENE_INDEX_OBSERVER is set. */
   const HdCyclesSceneIndexObserver *GetSceneIndexObserver() const
+  {
+    return _observer.get();
+  }
+  HdCyclesSceneIndexObserver *GetSceneIndexObserver()
   {
     return _observer.get();
   }

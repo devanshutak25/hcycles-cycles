@@ -5,9 +5,11 @@
 #pragma once
 
 #include "hydra/config.h"
+#include "hydra/geometry.h"
 
 #include <pxr/base/tf/staticTokens.h>
 #include <pxr/imaging/hd/bprim.h>
+#include <pxr/imaging/hd/rprim.h>
 #include <pxr/imaging/hd/filteringSceneIndex.h>
 #include <pxr/imaging/hd/sceneIndexObserver.h>
 #include <pxr/imaging/hd/sprim.h>
@@ -26,6 +28,7 @@ PXR_NAMESPACE_CLOSE_SCOPE
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
+class HdCyclesDelegate;
 class HdCyclesField;
 class HdCyclesMaterial;
 class HdCyclesSession;
@@ -38,9 +41,11 @@ class HdCyclesSession;
  * (HdCyclesRetypeSceneIndex), so the render index no longer inserts them, and the scene index
  * observer of the render delegate creates and syncs them instead, from HdCyclesDelegate::Update()
  * at the start of each sync. Every scene index before the rename sees the real prim types.
- * Done: materials; lights with the volume fields (`lights`). Instanced lights, cameras, render
- * buffers and render settings stay Hydra 1.0 prims: instanced lights read their instancer from
- * the render index, and the render pass state and AOV bindings of USD 26.05 need the others. */
+ * Done: materials; lights with the volume fields (`lights`); meshes, curves, points and volumes
+ * (`geometry`), which keep a handle rprim in the render index (HdCyclesHandleRprim) instead of
+ * a new type. Instancers, instanced lights, cameras, render buffers and render settings stay
+ * Hydra 1.0 prims: geometry and instanced lights read their instancer from the render index, and
+ * the render pass state and AOV bindings of USD 26.05 need the others. */
 enum SceneIndexObserverFlags : unsigned {
   OBSERVE_MATERIALS = 1 << 0,
   OBSERVE_LIGHTS = 1 << 1,
@@ -69,7 +74,7 @@ TF_DECLARE_PUBLIC_TOKENS(HdCyclesPrimTypeTokens, HD_CYCLES_PRIM_TYPE_TOKENS);
 TF_DECLARE_WEAK_AND_REF_PTRS(HdCyclesRetypeSceneIndex);
 
 /* Renames the prim types the scene index observer owns (material -> cycles:material). Instanced
- * lights keep their type. */
+ * lights keep their type, and so does geometry (HdCyclesHandleRprim). */
 class HdCyclesRetypeSceneIndex final : public PXR_NS::HdSingleInputFilteringSceneIndexBase {
  public:
   /* The input itself when the observer owns no prim type. */
@@ -101,12 +106,27 @@ class HdCyclesRetypeSceneIndex final : public PXR_NS::HdSingleInputFilteringScen
  * another thread while the render thread syncs); Process() applies them on the render thread. */
 class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
  public:
-  HdCyclesSceneIndexObserver(HdCyclesSession *session,
+  HdCyclesSceneIndexObserver(HdCyclesDelegate *delegate,
+                             HdCyclesSession *session,
                              const PXR_NS::HdSceneIndexBaseRefPtr &sceneIndex);
   ~HdCyclesSceneIndexObserver() override;
 
-  /* Creates, syncs and removes the prims as recorded since the last call. */
+  /* Creates, syncs and removes the prims as recorded since the last call; geometry is created
+   * and removed here, synced by SyncGeometry(). */
   void Process();
+
+  /* Syncs the geometry in parallel, after the render index synced its prims
+   * (HdCyclesDelegate::CommitResources), like the render index syncs rprims after sprims. Only
+   * geometry whose handle rprim synced once: the render index syncs only rprims of the drawn
+   * render tags. */
+  void SyncGeometry();
+
+  /* From HdCyclesHandleRprim::Sync, on any thread: the handle of `id` synced, with its scene
+   * delegate, its primId and the dirty bits notices do not give (instancer edits). */
+  void HandleSynced(const PXR_NS::SdfPath &id,
+                    PXR_NS::HdSceneDelegate *sceneDelegate,
+                    int32_t primId,
+                    PXR_NS::HdDirtyBits dirtyBits);
 
   /* Syncs these prims again in the next Process() (HdCyclesDelegate::SendResync). */
   void Dirty(const DirtiedPrimEntries &entries);
@@ -115,8 +135,10 @@ class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
   HdCyclesMaterial *FindMaterial(const PXR_NS::SdfPath &id) const;
   HdCyclesField *FindField(const PXR_NS::SdfPath &id) const;
   bool Owns(const PXR_NS::SdfPath &id) const;
-  /* The owned prims of the Hydra prim type `primType` (material, domeLight, ...). */
+  /* The owned prims of the Hydra prim type `primType` (material, domeLight, ...), not geometry. */
   PXR_NS::SdfPathVector GetPaths(const PXR_NS::TfToken &primType) const;
+  /* The owned geometry `id`, null if not owned. */
+  HdCyclesRenderTagVisibility *FindGeometry(const PXR_NS::SdfPath &id) const;
 
   void PrimsAdded(const PXR_NS::HdSceneIndexBase &sender,
                   const AddedPrimEntries &entries) override;
@@ -134,23 +156,37 @@ class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
     PXR_NS::HdDataSourceLocatorSet locators;
     /* ADDED: the Hydra prim type. */
     PXR_NS::TfToken primType;
+    /* DIRTIED: bits to add to those of the locators (geometry subsets: DirtyTopology). */
+    PXR_NS::HdDirtyBits bits = 0;
   };
-  /* Synced in this order, like the render index syncs bprims, then lights, then materials: a
-   * world material knows its dome light on its first sync, volumes find their fields synced. */
-  enum Phase { FIELDS, LIGHTS, MATERIALS, NUM_PHASES };
+  /* Synced in this order, like the render index syncs bprims, then lights, then materials, then
+   * rprims: a world material knows its dome light on its first sync, volumes find their fields
+   * synced, geometry its materials. */
+  enum Phase { FIELDS, LIGHTS, MATERIALS, GEOMETRY, NUM_PHASES };
   struct Prim {
     PXR_NS::TfToken primType;
-    /* Lights and materials, or fields. */
+    /* Lights and materials, or fields, or geometry. */
     std::unique_ptr<PXR_NS::HdSprim> sprim;
     std::unique_ptr<PXR_NS::HdBprim> bprim;
+    std::unique_ptr<PXR_NS::HdRprim> rprim;
     PXR_NS::HdDirtyBits dirtyBits = 0;
+    /* Geometry: the scene delegate of its handle rprim, null until the handle synced. */
+    PXR_NS::HdSceneDelegate *sceneDelegate = nullptr;
+  };
+  struct HandleSync {
+    PXR_NS::SdfPath path;
+    PXR_NS::HdSceneDelegate *sceneDelegate;
+    int32_t primId;
+    PXR_NS::HdDirtyBits dirtyBits;
   };
 
   void Record(Event::Kind kind,
               const PXR_NS::SdfPath &path,
               const PXR_NS::HdDataSourceLocatorSet &locators = {},
-              const PXR_NS::TfToken &primType = {});
+              const PXR_NS::TfToken &primType = {},
+              PXR_NS::HdDirtyBits bits = 0);
 
+  HdCyclesDelegate *_delegate;
   HdCyclesSession *_session;
   PXR_NS::HdSceneIndexBasePtr _sceneIndex;
 
@@ -159,9 +195,47 @@ class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
   std::vector<Event> _events;
   /* Paths of the owned prims as the notices left them, to filter the notices. */
   std::set<PXR_NS::SdfPath> _owned;
+  /* Geometry subsets of owned geometry: their notices dirty the topology of their parent. */
+  std::set<PXR_NS::SdfPath> _subsets;
+  /* From HandleSynced(). */
+  std::vector<HandleSync> _handleSyncs;
 
   /* Render thread only, by phase. Sorted: removing a prim removes its descendants too. */
   std::map<PXR_NS::SdfPath, Prim> _prims[NUM_PHASES];
+  /* Geometry that may need a sync. */
+  std::set<PXR_NS::SdfPath> _dirtyGeometry;
+};
+
+/* The render index rprim of a mesh, curves, points or volume prim that the scene index observer
+ * owns (`geometry`, ROADMAP 44 M4). Houdini resolves the primId AOV to prim paths through the
+ * rprims of the render index (viewport picking and selection), the render pass hides the
+ * geometry of render tags it does not draw through them, and the render index tells which
+ * render tags are drawn by syncing only their rprims. The handle keeps that working without
+ * the geometry being a Hydra 1.0 prim: its sync only passes its primId and scene delegate to the
+ * observer, and the instancer edits that the change tracker propagates to it. */
+class HdCyclesHandleRprim final : public PXR_NS::HdRprim, public HdCyclesRenderTagVisibility {
+ public:
+  HdCyclesHandleRprim(const PXR_NS::SdfPath &id, HdCyclesDelegate *delegate);
+
+  void Sync(PXR_NS::HdSceneDelegate *sceneDelegate,
+            PXR_NS::HdRenderParam *renderParam,
+            PXR_NS::HdDirtyBits *dirtyBits,
+            const PXR_NS::TfToken &reprToken) override;
+  PXR_NS::HdDirtyBits GetInitialDirtyBitsMask() const override;
+  const PXR_NS::TfTokenVector &GetBuiltinPrimvarNames() const override;
+
+  /* Of the observer's geometry. */
+  void SetRenderTagVisible(CCL_NS::Scene *scene, bool visible) override;
+
+ protected:
+  PXR_NS::HdDirtyBits _PropagateDirtyBits(PXR_NS::HdDirtyBits bits) const override;
+  void _InitRepr(const PXR_NS::TfToken &reprToken, PXR_NS::HdDirtyBits *dirtyBits) override;
+
+ private:
+  HdCyclesDelegate *_delegate;
+  /* Whether the observer has this handle's scene delegate and primId. */
+  bool _reported = false;
+  int32_t _reportedPrimId = -1;
 };
 
 /* The Cycles material `id`, from the scene index observer when it owns materials, else the

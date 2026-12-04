@@ -1294,6 +1294,14 @@ void HdCyclesDelegate::DestroyInstancer(HdInstancer *instancer)
 
 HdRprim *HdCyclesDelegate::CreateRprim(const TfToken &typeId, const SdfPath &rprimId)
 {
+  if (GetSceneIndexObserverFlags() & OBSERVE_GEOMETRY) {
+    return new HdCyclesHandleRprim(rprimId, this);
+  }
+  return CreateGeometry(typeId, rprimId);
+}
+
+HdRprim *HdCyclesDelegate::CreateGeometry(const TfToken &typeId, const SdfPath &rprimId)
+{
   if (typeId == HdPrimTypeTokens->mesh) {
     return new HdCyclesMesh(rprimId);
   }
@@ -1389,6 +1397,11 @@ void HdCyclesDelegate::DestroyBprim(HdBprim *bPrim)
 void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
 {
   TF_UNUSED(tracker);
+
+  /* The scene index observer's geometry, after the render index synced its prims. */
+  if (_observer) {
+    _observer->SyncGeometry();
+  }
 
   /* HD_CYCLES_TIMING_LOCK: the scene lock waits of the prim syncs since the last commit. */
   static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
@@ -1526,8 +1539,8 @@ void HdCyclesDelegate::SetTerminalSceneIndex(const HdSceneIndexBaseRefPtr &termi
 {
   _observer.reset();
   if (GetSceneIndexObserverFlags() && terminalSceneIndex) {
-    _observer = std::make_unique<HdCyclesSceneIndexObserver>(_renderParam.get(),
-                                                             terminalSceneIndex);
+    _observer = std::make_unique<HdCyclesSceneIndexObserver>(
+        this, _renderParam.get(), terminalSceneIndex);
   }
 }
 

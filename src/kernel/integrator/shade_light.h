@@ -145,7 +145,7 @@ ccl_device ShaderEvalResult integrate_light_nee(KernelGlobals kg, IntegratorShad
      * isect is used by shadow ray intersection and we want to save memory. */
     isect.object = ray.self.light_object;
     isect.prim = ray.self.light_prim;
-    isect.type = kernel_data_fetch(objects, isect.object).primitive_type;
+    isect.type = kernel_object(isect.object).primitive_type;
     isect.t = ray.tmax;
 
     if (isect.type & PRIMITIVE_TRIANGLE) {

@@ -231,7 +231,7 @@ ccl_device_inline float3 shadow_ray_offset(KernelGlobals kg,
 
   if ((sd->type & PRIMITIVE_TRIANGLE) && (sd->shader & SHADER_SMOOTH_NORMAL)) {
     const float offset_cutoff =
-        kernel_data_fetch(objects, sd->object).shadow_terminator_geometry_offset;
+        kernel_object(sd->object).shadow_terminator_geometry_offset;
     /* Do ray offset (heavy stuff) only for close to be terminated triangles:
      * offset_cutoff = 0.1f means that 10-20% of rays will be affected. Also
      * make a smooth transition near the threshold. */
@@ -367,7 +367,7 @@ ccl_device_inline void light_sample_shadow_color_init(KernelGlobals kg,
   {
     return;
   }
-  const ccl_global KernelObject *kobject = &kernel_data_fetch(objects, object);
+  const ccl_global KernelObject *kobject = &kernel_object(object);
   const Spectrum color = rgb_to_spectrum(
       make_float3(kobject->shadow_color[0], kobject->shadow_color[1], kobject->shadow_color[2]));
   if (is_zero(color)) {

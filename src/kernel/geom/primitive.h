@@ -247,7 +247,7 @@ ccl_device_forceinline void primitive_motion_data_without_camera(KernelGlobals k
   *motion_post = *motion_center;
 
   /* deformation motion */
-  const ccl_global KernelObject &kobject = kernel_data_fetch(objects, sd->object);
+  const ccl_global KernelObject &kobject = kernel_object(sd->object);
   const int pos_offset = kobject.position_offset;
   const int numverts = kobject.numverts;
   const int num_motion_steps = kobject.num_geom_steps;

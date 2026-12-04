@@ -67,10 +67,10 @@ ccl_device_inline void motion_triangle_normals_for_step(KernelGlobals kg,
     /* Non-center step: stored after center with center index skipped. */
     int stride;
     if (object_flag & SD_OBJECT_HAS_CORNER_NORMALS) {
-      stride = kernel_data_fetch(objects, object).mesh_volume.num_prims * 3;
+      stride = kernel_object(object).mesh_volume.num_prims * 3;
     }
     else {
-      stride = kernel_data_fetch(objects, object).numverts;
+      stride = kernel_object(object).numverts;
     }
     if (step < center_step) {
       step++;
@@ -103,7 +103,7 @@ ccl_device_inline void motion_triangle_compute_info(KernelGlobals kg,
                                                     ccl_private float *t)
 {
   /* Get object motion info. */
-  *numsteps = kernel_data_fetch(objects, object).num_geom_steps;
+  *numsteps = kernel_object(object).num_geom_steps;
 
   /* Figure out which steps we need to fetch and their interpolation factor. */
   const int maxstep = *numsteps - 1;
@@ -124,7 +124,7 @@ ccl_device_inline void motion_triangle_vertices(KernelGlobals kg,
                                                 float3 verts[3])
 {
   /* Fetch vertex coordinates. */
-  const int offset = kernel_data_fetch(objects, object).position_offset;
+  const int offset = kernel_object(object).position_offset;
   float3 next_verts[3];
   motion_triangle_verts_for_step(kg, tri_vindex, offset, numverts, numsteps, step, verts);
   motion_triangle_verts_for_step(kg, tri_vindex, offset, numverts, numsteps, step + 1, next_verts);
@@ -144,7 +144,7 @@ ccl_device_inline void motion_triangle_vertices(
   uint3 tri_vindex;
   motion_triangle_compute_info(kg, object, time, prim, &tri_vindex, &numsteps, &step, &t);
 
-  const int numverts = kernel_data_fetch(objects, object).numverts;
+  const int numverts = kernel_object(object).numverts;
   motion_triangle_vertices(kg, object, tri_vindex, numsteps, numverts, step, t, verts);
 }
 
@@ -159,7 +159,7 @@ ccl_device_inline void motion_triangle_normals(KernelGlobals kg,
 {
   /* Fetch normals. */
   const int object_flag = kernel_data_fetch(object_flag, object);
-  const int offset = kernel_data_fetch(objects, object).mesh_volume.normal_offset;
+  const int offset = kernel_object(object).mesh_volume.normal_offset;
   float3 next_normals[3];
   motion_triangle_normals_for_step(
       kg, object, object_flag, prim, tri_vindex, offset, numsteps, step, normals);
@@ -183,7 +183,7 @@ ccl_device_inline void motion_triangle_vertices_and_normals(KernelGlobals kg,
   uint3 tri_vindex;
   motion_triangle_compute_info(kg, object, sd->time, sd->prim, &tri_vindex, &numsteps, &step, &t);
 
-  const int numverts = kernel_data_fetch(objects, object).numverts;
+  const int numverts = kernel_object(object).numverts;
   motion_triangle_vertices(kg, object, tri_vindex, numsteps, numverts, step, t, verts);
   motion_triangle_normals(kg, object, sd->prim, tri_vindex, numsteps, step, t, normals);
 }

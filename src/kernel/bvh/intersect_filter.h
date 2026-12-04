@@ -139,7 +139,7 @@ ccl_device_forceinline bool bvh_shadow_all_anyhit_filter(
 {
 #if defined(__VISIBILITY_FLAG__)
   if constexpr ((perform_intersection_tests & ISECT_TEST_VISIBILITY_FLAG) != 0) {
-    if ((kernel_data_fetch(objects, isect.object).visibility & ray_visibility) == 0) {
+    if ((kernel_object(isect.object).visibility & ray_visibility) == 0) {
       return true;
     }
   }
@@ -285,7 +285,7 @@ ccl_device_forceinline bool bvh_volume_anyhit_triangle_filter(
 {
 #ifdef __VISIBILITY_FLAG__
   if constexpr (do_visibility_check) {
-    if ((kernel_data_fetch(objects, object).visibility & ray_visibility) == 0) {
+    if ((kernel_object(object).visibility & ray_visibility) == 0) {
       return true;
     }
   }

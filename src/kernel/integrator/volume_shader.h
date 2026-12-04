@@ -375,7 +375,7 @@ ccl_device_inline void volume_shader_motion_blur(KernelGlobals kg,
 
   const float3 P = sd->P;
   const float velocity_scale =
-      kernel_data_fetch(objects, sd->object).mesh_volume.volume_velocity_scale;
+      kernel_object(sd->object).mesh_volume.volume_velocity_scale;
   const bool use_time_offset = kernel_data.cam.motion_time_offset != FLT_MAX;
   const float time_offset = use_time_offset ? kernel_data.cam.motion_time_offset :
                             kernel_data.cam.motion_position == MOTION_POSITION_CENTER ? 0.5f :
@@ -463,7 +463,7 @@ ccl_device_inline bool volume_shader_eval_entry(KernelGlobals kg,
   if (sd->object != OBJECT_NONE) {
     sd->object_flag |= kernel_data_fetch(object_flag, sd->object);
 
-    if (shadow && !(kernel_data_fetch(objects, sd->object).visibility & path_visibility)) {
+    if (shadow && !(kernel_object(sd->object).visibility & path_visibility)) {
       /* If volume is invisible to shadow ray, the hit is not registered, but the volume is still
        * in the stack. Skip the volume in such cases. */
       /* NOTE: `SHADOW_CATCHER_PATH_VISIBILITY()` is omitted because `path_visibility` is just

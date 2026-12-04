@@ -43,7 +43,7 @@ ccl_device_noinline void motion_triangle_shader_setup(KernelGlobals kg, ccl_priv
       kg, sd->object, sd->time, sd->prim, &tri_vindex, &numsteps, &step, &t);
 
   float3 verts[3];
-  const int numverts = kernel_data_fetch(objects, sd->object).numverts;
+  const int numverts = kernel_object(sd->object).numverts;
   motion_triangle_vertices(kg, sd->object, tri_vindex, numsteps, numverts, step, t, verts);
 
   /* Compute refined position. */

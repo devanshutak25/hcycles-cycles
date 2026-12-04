@@ -1477,6 +1477,10 @@ class Translator {
   {
     /* Closures. */
     if (kind == Kind::Closure) {
+      /* A dot (no-op) node of a closure type passes its input through. */
+      if (category == "dot") {
+        return input("in");
+      }
       const mx::NodeDefPtr nodeDef = category == "layer" ? NodeDef(node) : nullptr;
       const mx::InputPtr base = nodeDef ? nodeDef->getActiveInput("base") : nullptr;
       if (base && base->getType() == "VDF") {

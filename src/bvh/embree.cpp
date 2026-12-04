@@ -386,7 +386,11 @@ void BVHEmbree::add_triangles(const Object *ob, const Mesh *mesh, const int i)
   rtcSetGeometryTimeStepCount(geom_id, num_motion_steps);
 
   const int *triangles = mesh->get_triangles().data();
-  if (!rtc_device_is_sycl) {
+  /* Without a copy, Embree traverses the Mesh arrays directly (the compact Triangle4i and the
+   * motion blur Triangle4iMB leaves only store vertex offsets).
+   * See BVHParams::copy_mesh_buffers. */
+  const bool copy_buffers = rtc_device_is_sycl || params.copy_mesh_buffers;
+  if (!copy_buffers) {
     rtcSetSharedGeometryBuffer(geom_id,
                                RTC_BUFFER_TYPE_INDEX,
                                0,
@@ -448,14 +452,16 @@ void BVHEmbree::set_tri_vertex_buffer(RTCGeometry geom_id, const Mesh *mesh, con
   }
   const size_t num_verts = mesh->num_verts();
 
+  const bool copy_buffers = rtc_device_is_sycl || params.copy_mesh_buffers;
+
   for (int t = 0; t < num_motion_steps; ++t) {
     const packed_float3 *verts = attr_P->data_at_time_step<packed_float3>(t, num_motion_steps);
 
-    if (update) {
-      rtcUpdateGeometryBuffer(geom_id, RTC_BUFFER_TYPE_VERTEX, t);
-    }
-    else {
-      if (!rtc_device_is_sycl) {
+    if (!copy_buffers) {
+      if (update) {
+        rtcUpdateGeometryBuffer(geom_id, RTC_BUFFER_TYPE_VERTEX, t);
+      }
+      else {
         rtcSetSharedGeometryBuffer(geom_id,
                                    RTC_BUFFER_TYPE_VERTEX,
                                    t,
@@ -465,41 +471,50 @@ void BVHEmbree::set_tri_vertex_buffer(RTCGeometry geom_id, const Mesh *mesh, con
                                    sizeof(packed_float3),
                                    num_verts);
       }
-      else {
-        /* NOTE(sirgienko): If the Embree device is a SYCL device, then Embree execution will
-         * happen on GPU, and we cannot use standard host pointers at this point. So instead
-         * of making a shared geometry buffer - a new Embree buffer will be created and data
-         * will be copied. */
-        /* As float3 is packed on GPU side, we map it to packed_float3. */
-        /* There is no need for additional padding in rtcSetNewGeometryBuffer since Embree 3.6:
-         * "Fixed automatic vertex buffer padding when using rtcSetNewGeometry API function". */
-        packed_float3 *verts_buffer = nullptr;
+      continue;
+    }
+
+    packed_float3 *verts_buffer = nullptr;
+    if (update) {
+      /* Refit keeps the vertex count (a topology change rebuilds), so the buffer is reused. */
+      verts_buffer = (packed_float3 *)rtcGetGeometryBufferData(geom_id, RTC_BUFFER_TYPE_VERTEX, t);
+    }
+    else {
+      /* NOTE(sirgienko): If the Embree device is a SYCL device, then Embree execution will
+       * happen on GPU, and we cannot use standard host pointers at this point. So instead
+       * of making a shared geometry buffer - a new Embree buffer will be created and data
+       * will be copied. */
+      /* As float3 is packed on GPU side, we map it to packed_float3. */
+      /* There is no need for additional padding in rtcSetNewGeometryBuffer since Embree 3.6:
+       * "Fixed automatic vertex buffer padding when using rtcSetNewGeometry API function". */
 #  if RTC_VERSION >= 40400
-        rtcSetNewGeometryBufferHostDevice(
+      rtcSetNewGeometryBufferHostDevice(
 #  else
-        verts_buffer = (packed_float3 *)rtcSetNewGeometryBuffer(
+      verts_buffer = (packed_float3 *)rtcSetNewGeometryBuffer(
 #  endif
-            geom_id,
-            RTC_BUFFER_TYPE_VERTEX,
-            t,
-            RTC_FORMAT_FLOAT3,
-            sizeof(packed_float3),
-            num_verts
+          geom_id,
+          RTC_BUFFER_TYPE_VERTEX,
+          t,
+          RTC_FORMAT_FLOAT3,
+          sizeof(packed_float3),
+          num_verts
 #  if RTC_VERSION >= 40400
-            ,
-            (void **)(&verts_buffer),
-            nullptr
+          ,
+          (void **)(&verts_buffer),
+          nullptr
 #  endif
-        );
-        assert(verts_buffer);
-        if (verts_buffer) {
-          for (size_t i = (size_t)0; i < num_verts; ++i) {
-            verts_buffer[i].x = verts[i].x;
-            verts_buffer[i].y = verts[i].y;
-            verts_buffer[i].z = verts[i].z;
-          }
-        }
+      );
+    }
+    assert(verts_buffer);
+    if (verts_buffer) {
+      for (size_t i = (size_t)0; i < num_verts; ++i) {
+        verts_buffer[i].x = verts[i].x;
+        verts_buffer[i].y = verts[i].y;
+        verts_buffer[i].z = verts[i].z;
       }
+    }
+    if (update) {
+      rtcUpdateGeometryBuffer(geom_id, RTC_BUFFER_TYPE_VERTEX, t);
     }
   }
 }

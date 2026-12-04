@@ -110,6 +110,12 @@ class BVHParams {
   /* These are needed for Embree. */
   int curve_subdivisions;
 
+  /* Embree: copy triangle indices and vertex positions into Embree-owned buffers instead of
+   * sharing the Mesh arrays. Interactive hosts edit and free meshes while the session thread is
+   * still tracing the previous BVH (the render is only cancelled by Session::reset afterwards).
+   * Background renders keep sharing to save the memory. */
+  bool copy_mesh_buffers;
+
   /* fixed parameters */
   enum { MAX_DEPTH = 64, MAX_SPATIAL_DEPTH = 48, NUM_SPATIAL_BINS = 32 };
 
@@ -145,6 +151,8 @@ class BVHParams {
     bvh_type = 0;
 
     curve_subdivisions = 4;
+
+    copy_mesh_buffers = false;
   }
 
   /* SAH costs */

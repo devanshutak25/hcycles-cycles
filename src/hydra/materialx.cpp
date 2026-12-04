@@ -4572,7 +4572,15 @@ class Translator {
     p.alpha = threshold.isConstant() && threshold.c.x <= 0.0f ?
                   opacity :
                   Math("subtract", Const(1.0f), Math("less_than", opacity, threshold));
-    p.normal = input("normal");
+    /* normal is in tangent space (MaterialX's graph: normalmap(normal * 0.5 + 0.5)), the
+     * Principled Normal in world space. A constant keeps the shading normal, as on the USD path. */
+    const Val normal = input("normal");
+    if (!normal.isConstant()) {
+      ShaderNode *normalMap = Create("normal_map");
+      SetEnum(normalMap, "space", "tangent");
+      Link(VMath("multiply_add", normal, Const(0.5f), Const(0.5f)), In(normalMap, "Color"));
+      p.normal = Of(Out(normalMap, "Normal"), Kind::Vec3);
+    }
     return CreatePrincipled(p);
   }
 

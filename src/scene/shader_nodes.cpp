@@ -4540,6 +4540,8 @@ NODE_DEFINE(LayeredBsdfNode)
   SOCKET_IN_FLOAT(coat_ior, "Coat IOR", 1.5f);
   SOCKET_IN_COLOR(coat_tint, "Coat Tint", one_float3());
   SOCKET_IN_FLOAT(coat_scatter, "Coat Scatter", 0.0f);
+  /* Off by default: adds the multiple scattering energy of the rough coat interface. */
+  SOCKET_BOOLEAN(coat_energy_compensation, "Coat Energy Compensation", false);
 
   SOCKET_OUT_CLOSURE(BSDF, "BSDF");
 
@@ -4563,6 +4565,7 @@ void LayeredBsdfNode::compile(SVMCompiler &compiler)
                         .coat_scatter = compiler.input_float("Coat Scatter"),
                         .normal_offset = compiler.input_link("Normal"),
                         .base_metal = uint8_t(base_type == 1),
+                        .coat_energy_compensation = uint8_t(coat_energy_compensation),
                     });
 }
 

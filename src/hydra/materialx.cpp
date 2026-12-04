@@ -1075,8 +1075,8 @@ class Translator {
    * stretch by ay / ax = 1 - 0.9 anisotropy, the Glass BSDF by (1 + anisotropy)^2 at
    * anisotropy < 0 (svm/closure.h). shortcut: the Principled and Metallic BSDFs stop at
    * ay / ax = 0.1, MaterialX's roughness_anisotropy at 0.02 (anisotropy 0.9 and over render
-   * as 0.9). */
-  void LinkAnisotropy(const Val &alpha, ShaderNode *bsdf)
+   * as 0.9). The rotation (in turns) turns the tangent further. */
+  void LinkAnisotropy(const Val &alpha, ShaderNode *bsdf, const Val &rotation = Const(0.0f))
   {
     if (IsIsotropic(alpha)) {
       return;
@@ -1088,7 +1088,7 @@ class Translator {
     Link(glass ? Math("subtract", Math("sqrt", ratio), Const(1.0f)) :
                  Math("divide", Math("subtract", Const(1.0f), ratio), Const(0.9f)),
          In(bsdf, principled ? "Anisotropic" : "Anisotropy"));
-    Link(Math("multiply", Math("greater_than", y, x), Const(0.25f)),
+    Link(Math("multiply_add", Math("greater_than", y, x), Const(0.25f), rotation),
          In(bsdf, principled ? "Anisotropic Rotation" : "Rotation"));
   }
 
@@ -4779,7 +4779,36 @@ class Translator {
                                   input("alpha");
     p.normal = input("normal");
     p.tangent = input("tangent");
-    return CreatePrincipled(p);
+    /* KHR_materials_anisotropy as the graph: alpha (mix(r^2, 1, strength^2), r^2) along the
+     * tangent turned counterclockwise by anisotropy_rotation (radians). */
+    const Val strength = input("anisotropy_strength");
+    Val alpha;
+    if (!IsZero(strength)) {
+      const Val r2 = Math("multiply", p.roughness, p.roughness);
+      alpha = Combine(Mix(Kind::Float, Math("multiply", strength, strength), r2, Const(1.0f)),
+                      r2,
+                      Const(0.0f));
+      p.roughness = RoughnessFromAlpha(alpha);
+    }
+    const Val rotation = Math("multiply", input("anisotropy_rotation"), Const(0.5f * M_1_PI_F));
+    const auto create = [&](const Principled &principled) {
+      const Val bsdf = CreatePrincipled(principled);
+      if (alpha.kind != Kind::None) {
+        LinkAnisotropy(alpha, bsdf.out->parent, rotation);
+      }
+      return bsdf;
+    };
+    /* KHR_materials_iridescence: a thin film of the iridescence weight on the dielectric and
+     * metal reflections, as the graph's mixes. */
+    const Val iridescence = input("iridescence");
+    if (IsZero(iridescence)) {
+      return create(p);
+    }
+    const Val plain = iridescence.isConstant() && iridescence.c.x >= 1.0f ? Val() : create(p);
+    p.thinFilmThickness = input("iridescence_thickness");
+    p.thinFilmIor = input("iridescence_ior");
+    const Val film = create(p);
+    return plain.kind == Kind::None ? film : Mix(Kind::Closure, iridescence, plain, film);
   }
 };
 

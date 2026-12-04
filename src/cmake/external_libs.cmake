@@ -31,6 +31,15 @@ if(WITH_USD)
   endif()
 endif()
 
+if(WITH_CYCLES_PTEX)
+  if(PTEX_INCLUDE_DIR AND PTEX_LIBRARY AND EXISTS "${PTEX_INCLUDE_DIR}/Ptexture.h")
+    message(STATUS "Found Ptex: ${PTEX_LIBRARY}")
+  else()
+    message(STATUS "Ptex not found (PTEX_INCLUDE_DIR, PTEX_LIBRARY), disabling WITH_CYCLES_PTEX")
+    set(WITH_CYCLES_PTEX OFF)
+  endif()
+endif()
+
 ###########################################################################
 # Precompiled libraries detection
 #

@@ -4697,8 +4697,15 @@ class Translator {
     p.coatNormal = input("clearcoat_normal");
     p.emissionColor = input("emissive");
     p.emissionStrength = input("emissive_strength");
-    /* Alpha mode 0 is opaque. */
-    p.alpha = IsZero(input("alpha_mode")) ? Const(1.0f) : input("alpha");
+    /* Alpha mode 0 is opaque, 1 (MASK) cuts out below alpha_cutoff (the graph's ifgreatereq),
+     * 2 (BLEND) is alpha. */
+    const Val alphaMode = input("alpha_mode");
+    const bool mask = alphaMode.isConstant() && alphaMode.c.x == 1.0f;
+    p.alpha = IsZero(alphaMode) ? Const(1.0f) :
+              mask              ? Math("subtract",
+                                       Const(1.0f),
+                                       Math("less_than", input("alpha"), input("alpha_cutoff"))) :
+                                  input("alpha");
     p.normal = input("normal");
     p.tangent = input("tangent");
     return CreatePrincipled(p);

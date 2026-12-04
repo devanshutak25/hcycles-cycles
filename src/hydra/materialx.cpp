@@ -1723,11 +1723,20 @@ class Translator {
     if (category == "crossproduct") {
       return VMath("cross_product", input("in1"), input("in2"));
     }
-    if (category == "normalize") {
-      return VMath("normalize", input("in"));
-    }
-    if (category == "magnitude") {
-      return VMath("length", input("in"), Const(0.0f), Const(0.0f), true);
+    if (category == "normalize" || category == "magnitude") {
+      const Val in = input("in");
+      if (in.kind == Kind::Vec4) { /* Cycles' vector math has 3 components: add w. */
+        const Val w = Component(in, 3), xyz = Cast(in, Kind::Vec3);
+        const Val length = Math("sqrt", Math("multiply_add", w, w, Dot(xyz, xyz)));
+        if (category == "magnitude") {
+          return length;
+        }
+        /* Safe divide: a zero vector stays zero, as Cycles' normalize. */
+        return WithAlpha(Scale(xyz, Math("divide", Const(1.0f), length)),
+                         Math("divide", w, length));
+      }
+      return category == "magnitude" ? VMath("length", in, Const(0.0f), Const(0.0f), true) :
+                                       VMath("normalize", in);
     }
     if (category == "dot") {
       /* Notes of Karma: ray data, read by Houdini's kma_camerafalloff node graph, and AOVs. */

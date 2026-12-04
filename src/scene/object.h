@@ -119,6 +119,10 @@ class Object : public Node {
    * in the device vectors. Gets set in device_update. */
   int index = -1;
 
+  /* Unique value set whenever the object manager writes a modified object (never 0 after the
+   * first write), so a device can tell which objects changed since it last read them. */
+  uint64_t update_generation = 0;
+
   Object();
   ~Object() override;
 

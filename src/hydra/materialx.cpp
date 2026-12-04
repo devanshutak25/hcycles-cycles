@@ -2666,33 +2666,30 @@ class Translator {
       return int(input("space").c.x) == 1 ? k : Math("multiply_add", k, Const(0.5f), Const(0.5f));
     }
     if (category == "kma_melanin") {
-      /* shortcut: Karma's formula is not known (native code). This is Cycles' melanin model of
-       * the Principled Hair BSDF, and the color of that absorption at azimuthal roughness 0
-       * (inverse of chiang_hair_absorption_from_color); compare with Karma renders. */
-      Val eumelanin = input("melanin"), pheomelanin = input("pheomelanin");
+      /* Karma's formula, read from Karma CPU renders of both outputs (s57,
+       * test/kmafurvol_s48/probe_melanin_karma.py): 15 x the d'Eon eumelanin and pheomelanin
+       * absorption, linear in the amount, at most 9.2103 (-log 1e-4), color exp(-absorp).
+       * Artistic: eumelanin melanin (1 - redness), pheomelanin 2 melanin redness; physically
+       * based: melanin, its pheomelanin part Pheomelanin.
+       * shortcut: Scale is taken as a factor on the absorption (only its default 1 was read). */
+      const Val melanin = input("melanin");
+      const Val part = int(input("mode").c.x) == 0 ? input("redness") : input("pheomelanin");
+      const Val eumelanin = Math("multiply", melanin, Math("subtract", Const(1.0f), part));
+      Val pheomelanin = Math("multiply", melanin, part);
       if (int(input("mode").c.x) == 0) {
-        /* Artistic: amount and redness. */
-        const Val amount = Math(
-            "multiply",
-            Math("logarithm",
-                 Math("maximum", Math("subtract", Const(1.0f), eumelanin), Const(0.0001f)),
-                 Const(2.718281828f)),
-            Const(-1.0f));
-        const Val redness = input("redness");
-        eumelanin = Math("multiply", amount, Math("subtract", Const(1.0f), redness));
-        pheomelanin = Math("multiply", amount, redness);
+        pheomelanin = Math("multiply", pheomelanin, Const(2.0f));
       }
-      const Val absorption = Scale(VMath("add",
-                                         Scale(Const(0.506f, 0.841f, 1.653f), eumelanin),
-                                         Scale(Const(0.343f, 0.733f, 1.924f), pheomelanin)),
-                                   input("scale"));
+      const Val absorption = VMath(
+          "minimum",
+          Scale(VMath("add",
+                      Scale(Const(6.285f, 10.455f, 20.55f), eumelanin),
+                      Scale(Const(2.805f, 6.0f, 15.75f), pheomelanin)),
+                input("scale")),
+          Const(9.2103f, 9.2103f, 9.2103f));
       if (output == "absorp") {
         return absorption;
       }
-      /* exp(-5.969 sqrt(absorption)) */
-      return VMath("power",
-                   Const(2.718281828f),
-                   Scale(VMath("power", absorption, Const(0.5f)), Const(-5.969f)));
+      return VMath("power", Const(2.718281828f), Scale(absorption, Const(-1.0f)));
     }
     if (category == "kma_light_projection") {
       /* In a light filter of a light (LinkMaterialXNode): the projection from the light. */

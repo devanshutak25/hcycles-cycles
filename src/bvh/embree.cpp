@@ -160,11 +160,16 @@ void BVHEmbree::build(Progress &progress,
         ++i;
         continue;
       }
-      if (!ob->get_geometry()->is_instanced()) {
-        add_object(ob, i);
+      /* The kernel object index, which differs from i after an instance array. */
+      const int index = ob->get_device_index();
+      if (ob->is_instance_array()) {
+        add_instance_array(ob, index);
+      }
+      else if (!ob->get_geometry()->is_instanced()) {
+        add_object(ob, index);
       }
       else {
-        add_instance(ob, i);
+        add_instance(ob, index);
       }
     }
     else {
@@ -314,6 +319,50 @@ void BVHEmbree::add_instance(Object *ob, const int i)
   rtcCommitGeometry(geom_id);
   rtcAttachGeometryByID(scene, geom_id, i * 2);
   rtcReleaseGeometry(geom_id);
+}
+
+/* One geometry for all rows of an instance array, attached at its first row: the kernel adds the
+ * array index (instPrimID) to the object index. Rows without motion. */
+void BVHEmbree::add_instance_array(Object *ob, const int i)
+{
+#  ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+  BVHEmbree *instance_bvh = static_cast<BVHEmbree *>(ob->get_geometry()->bvh.get());
+  assert(instance_bvh != nullptr);
+  assert(!ob->use_motion());
+
+  RTCGeometry geom_id = rtcNewGeometry(rtc_device, RTC_GEOMETRY_TYPE_INSTANCE_ARRAY);
+  /* One scene for all rows, so no scene index buffer. */
+  rtcSetGeometryInstancedScene(geom_id, instance_bvh->scene);
+  /* Shared, ob keeps the transforms until the next BVH build: changing them tags a rebuild. */
+  const array<Transform> &tfm = ob->get_instance_tfm();
+  rtcSetSharedGeometryBuffer(geom_id,
+                             RTC_BUFFER_TYPE_TRANSFORM,
+                             0,
+                             RTC_FORMAT_FLOAT3X4_ROW_MAJOR,
+                             tfm.data(),
+                             0,
+                             sizeof(Transform),
+                             tfm.size());
+
+  rtcSetGeometryUserData(geom_id,
+#    if RTC_VERSION >= 40400
+                         (void *)rtcGetSceneTraversable(instance_bvh->scene)
+#    else
+                         (void *)instance_bvh->scene
+#    endif
+  );
+
+  rtcSetGeometryMask(geom_id, ob->visibility_for_tracing());
+  rtcSetGeometryEnableFilterFunctionFromArguments(geom_id, true);
+
+  rtcCommitGeometry(geom_id);
+  rtcAttachGeometryByID(scene, geom_id, i * 2);
+  rtcReleaseGeometry(geom_id);
+#  else
+  (void)ob;
+  (void)i;
+  assert(!"Embree without instance arrays");
+#  endif
 }
 
 void BVHEmbree::add_triangles(const Object *ob, const Mesh *mesh, const int i)
@@ -779,6 +828,10 @@ void BVHEmbree::refit(Progress &progress)
   /* Update all vertex buffers, then tell Embree to rebuild/-fit the BVHs. */
   unsigned geom_id = 0;
   for (Object *ob : objects) {
+    if (params.top_level) {
+      /* As in build(). */
+      geom_id = ob->get_device_index() * 2;
+    }
     if (!params.top_level || (ob->is_traceable() && !ob->get_geometry()->is_instanced())) {
       Geometry *geom = ob->get_geometry();
 

@@ -130,7 +130,27 @@ ccl_device_inline void kernel_embree_setup_rayhit(const Ray &ray,
 
 ccl_device_inline int kernel_embree_get_hit_object(const RTCHit *hit)
 {
+#ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+  /* Rows of an instance array follow its first row; instPrimID is 0 for other instances. */
+  if (hit->instID[0] != RTC_INVALID_GEOMETRY_ID) {
+    return hit->instID[0] / 2 + hit->instPrimID[0];
+  }
+#endif
   return (hit->instID[0] != RTC_INVALID_GEOMETRY_ID ? hit->instID[0] : hit->geomID) / 2;
+}
+
+/* The Embree geometry ID of an object is twice the object's (plus one for curves). An instance
+ * array is attached once, at its first row, which the leading entry of its attribute map holds. */
+ccl_device_inline int kernel_embree_geometry_object(KernelGlobals kg, const int object)
+{
+#ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+  const AttributeMap entry = kernel_data_fetch(attributes_map,
+                                               kernel_data_fetch(objects, object).attribute_map_offset);
+  if (entry.id == ATTR_STD_INSTANCE_BASE) {
+    return entry.offset;
+  }
+#endif
+  return object;
 }
 
 ccl_device_inline bool kernel_embree_is_self_intersection(const KernelGlobals kg,
@@ -271,6 +291,11 @@ ccl_device_forceinline void kernel_embree_filter_intersection_func_impl(
 ccl_device_forceinline int custom_intersect_get_object(const RTCRayQueryContext &ctx,
                                                        unsigned int geom_id)
 {
+#ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+  if (ctx.instID[0] != RTC_INVALID_GEOMETRY_ID) {
+    return ctx.instID[0] / 2 + ctx.instPrimID[0];
+  }
+#endif
   return ((ctx.instID[0] != RTC_INVALID_GEOMETRY_ID) ? ctx.instID[0] : geom_id) / 2;
 }
 
@@ -327,6 +352,9 @@ ccl_device_forceinline void kernel_embree_custom_intersection_func_impl(
   potential_hit.primID = args->primID;
   potential_hit.geomID = args->geomID;
   potential_hit.instID[0] = ctx->instID[0];
+#  ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+  potential_hit.instPrimID[0] = ctx->instPrimID[0];
+#  endif
 
   const float old_tfar = ray_hit->ray.tfar;
   ray_hit->ray.tfar = isect_t;
@@ -859,7 +887,7 @@ ccl_device_intersect bool kernel_embree_intersect_local(KernelGlobals kg,
     rtc_ray.tnear = ray->tmin;
     rtc_ray.tfar = ray->tmax;
     RTCTraversable scene = (RTCTraversable)rtcGetGeometryUserDataFromTraversable(
-        kernel_data.device_bvh, local_object * 2);
+        kernel_data.device_bvh, kernel_embree_geometry_object(kg, local_object) * 2);
     kernel_assert(scene);
     if (scene) {
       rtcTraversableOccluded1(scene, &rtc_ray, &args);

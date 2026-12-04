@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/node_util.h"
+#include "hydra/enum_tokens.h"
 #include "hydra/material.h"
 #include "kernel/types.h"
 #include "scene/shader_graph.h"
@@ -466,7 +467,14 @@ void SetNodeValue(Node *node, const SocketType &socket, const VtValue &value)
     case SocketType::ENUM:
       // Enum's can accept a string or an int
       if (value.IsHolding<TfToken>() || value.IsHolding<std::string>()) {
-        node->set(socket, convertToCycles<ustring>(value));
+        const ustring token = enum_token_from_wire(*socket.enum_values,
+                                                   convertToCycles<ustring>(value));
+        if (socket.enum_values->exists(token)) {
+          node->set(socket, token);
+        }
+        else {
+          t_conversionFailed = true; /* Unknown menu item: warned below, socket unchanged. */
+        }
       }
       else {
         node->set(socket, convertToCycles<int>(value));

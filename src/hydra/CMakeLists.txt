@@ -35,6 +35,7 @@ set(SRC_HD_CYCLES_HEADERS
   bake.h
   cylinder_light.h
   dome_texture.h
+  enum_tokens.h
   light.h
   material.h
   mesh.h

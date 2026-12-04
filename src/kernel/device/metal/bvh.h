@@ -75,7 +75,7 @@ ccl_device_forceinline bool curve_ribbon_accept(KernelGlobals kg,
 
   /* We can ignore motion blur here because we don't need the positions, and it doesn't affect the
    * radius. */
-  const int position_offset = kernel_data_fetch(objects, object).position_offset;
+  const int position_offset = kernel_object(object).position_offset;
   float radius[4];
   radius[0] = kernel_data_fetch(curve_keys, position_offset + ka).w;
   radius[1] = kernel_data_fetch(curve_keys, position_offset + k0).w;
@@ -125,7 +125,7 @@ ccl_device_forceinline float curve_ribbon_v(KernelGlobals kg,
 
   float4 curve[4];
   if (!is_motion) {
-    const int position_offset = kernel_data_fetch(objects, object).position_offset;
+    const int position_offset = kernel_object(object).position_offset;
     curve[0] = kernel_data_fetch(curve_keys, position_offset + ka);
     curve[1] = kernel_data_fetch(curve_keys, position_offset + k0);
     curve[2] = kernel_data_fetch(curve_keys, position_offset + k1);
@@ -215,7 +215,7 @@ ccl_device_intersect bool scene_intersect(KernelGlobals kg,
   isect->t = intersection.distance;
   if (intersection.type == metal::raytracing::intersection_type::triangle) {
     isect->prim = intersection.primitive_id + intersection.user_instance_id;
-    isect->type = kernel_data_fetch(objects, intersection.instance_id).primitive_type;
+    isect->type = kernel_object(intersection.instance_id).primitive_type;
     isect->u = intersection.triangle_barycentric_coord.x;
     isect->v = intersection.triangle_barycentric_coord.y;
   }
@@ -248,7 +248,7 @@ ccl_device_intersect bool scene_intersect(KernelGlobals kg,
            intersection.type == metal::raytracing::intersection_type::bounding_box)
   {
     isect->prim = intersection.primitive_id + intersection.user_instance_id;
-    isect->type = kernel_data_fetch(objects, intersection.instance_id).primitive_type;
+    isect->type = kernel_object(intersection.instance_id).primitive_type;
     isect->u = 0.0f;
     isect->v = 0.0f;
   }
@@ -321,7 +321,7 @@ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
 
   if (!(kernel_data_fetch(object_flag, local_object) & SD_OBJECT_TRANSFORM_APPLIED)) {
     /* Transform the ray into object's local space. */
-    Transform itfm = kernel_data_fetch(objects, local_object).itfm;
+    Transform itfm = kernel_object_row(local_object).itfm;
     r.origin = transform_point(&itfm, r.origin);
     r.direction = transform_direction(&itfm, r.direction);
   }
@@ -363,7 +363,7 @@ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
     }
 
     uint prim = intersection.primitive_id + primitive_id_offset;
-    int prim_type = kernel_data_fetch(objects, local_object).primitive_type;
+    int prim_type = kernel_object(local_object).primitive_type;
 
     local_isect->num_hits = 1;
     local_isect->hits[0].prim = prim;
@@ -373,7 +373,7 @@ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
     local_isect->hits[0].v = intersection.triangle_barycentric_coord.y;
     local_isect->hits[0].t = intersection.distance;
 
-    const int position_offset = kernel_data_fetch(objects, local_object).position_offset;
+    const int position_offset = kernel_object(local_object).position_offset;
     const packed_uint3 tri_vindex = kernel_data_fetch(tri_vindex, prim);
     const float3 tri_a = float3(kernel_data_fetch(tri_verts, position_offset + tri_vindex.x));
     const float3 tri_b = float3(kernel_data_fetch(tri_verts, position_offset + tri_vindex.y));
@@ -428,7 +428,7 @@ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
     if (local_isect) {
 
       /* Record geometric normal */
-      int prim_type = kernel_data_fetch(objects, local_object).primitive_type;
+      int prim_type = kernel_object(local_object).primitive_type;
 
       /* Number of hits counted can be higher than recorded due to reservoir sampling. */
       local_isect->num_hits = num_hits;
@@ -442,7 +442,7 @@ ccl_device_intersect bool scene_intersect_local(KernelGlobals kg,
         local_isect->hits[hit].object = local_object;
         local_isect->hits[hit].type = prim_type;
 
-        const int position_offset = kernel_data_fetch(objects, local_object).position_offset;
+        const int position_offset = kernel_object(local_object).position_offset;
         const packed_uint3 tri_vindex = kernel_data_fetch(tri_vindex, prim);
         const float3 tri_a = float3(kernel_data_fetch(tri_verts, position_offset + tri_vindex.x));
         const float3 tri_b = float3(kernel_data_fetch(tri_verts, position_offset + tri_vindex.y));
@@ -535,7 +535,7 @@ ccl_device_intersect bool scene_intersect_volume(KernelGlobals kg,
 
   if (intersection.type == metal::raytracing::intersection_type::triangle) {
     isect->prim = intersection.primitive_id + intersection.user_instance_id;
-    isect->type = kernel_data_fetch(objects, intersection.instance_id).primitive_type;
+    isect->type = kernel_object(intersection.instance_id).primitive_type;
     isect->u = intersection.triangle_barycentric_coord.x;
     isect->v = intersection.triangle_barycentric_coord.y;
     isect->object = intersection.instance_id;

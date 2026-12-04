@@ -319,6 +319,7 @@ void Scene::device_update(Device *device_, Progress &progress)
   /* Update object flags with final geometry. */
   progress.set_status("Updating Objects Flags");
   object_manager->device_update_flags(device, &dscene, this, progress);
+  object_manager->verify_object_table(device, &dscene, this, progress);
 
   if (progress.get_cancel() || device->have_error()) {
     return;

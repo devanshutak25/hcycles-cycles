@@ -3456,6 +3456,25 @@ class Translator {
   Val Image(const InputFn &input, const Kind kind, const std::string &outType)
   {
     const Val file = input("file");
+    /* UDIM tiles clamp to their edges whatever the address mode, like Karma: the other modes
+     * blend the opposite edge of the tile, or black, into the tile borders. */
+    const bool udim = file.str.find("<UDIM>") != std::string::npos ||
+                      file.str.find("<UVTILE>") != std::string::npos;
+    const std::string uaddress = udim ? "clamp" : input("uaddressmode").str;
+    const std::string vaddress = udim ? "clamp" : input("vaddressmode").str;
+    const std::string filter = input("filtertype").str;
+    const Val texcoord = input("texcoord");
+    /* A missing file reads the default value, as in Karma, instead of Cycles' magenta. Not
+     * checked: UDIM patterns, and Houdini's op: paths and other schemes (not a drive letter). */
+    const size_t colon = file.str.find(':');
+    if (!udim && (colon == std::string::npos || colon == 1) &&
+        !path_exists(ResolvePackagedFile(file.str)))
+    {
+      if (!file.str.empty()) {
+        Warn("image file \"" + file.str + "\" not found: the default value of the image");
+      }
+      return input("default");
+    }
     ShaderNode *image = Create("image_texture");
     SetString(image, "filename", file.str);
     /* MaterialX only color manages color images. Without a color space, detect it from the file
@@ -3466,33 +3485,47 @@ class Translator {
                !isColor                ? u_colorspace_data :
                file.colorspace.empty() ? u_colorspace_auto :
                                          ustring(CyclesColorSpace(file.colorspace)));
-    /* UDIM tiles clamp to their edges whatever the address mode, like Karma: the other modes
-     * blend the opposite edge of the tile, or black, into the tile borders. */
-    const bool udim = file.str.find("<UDIM>") != std::string::npos ||
-                      file.str.find("<UVTILE>") != std::string::npos;
-    const std::string address = udim ? "clamp" : input("uaddressmode").str;
     /* constant (black outside 0..1) clamps and masks below: Cycles' black extension also blends
      * black into the outer half texel inside 0..1, Karma does not. */
-    SetEnum(image,
-            "extension",
-            address == "clamp" || address == "constant" ? "clamp" :
-            address == "mirror"                         ? "mirror" :
-                                                          "periodic");
-    const std::string filter = input("filtertype").str;
+    const auto extension = [](const std::string &address) {
+      return address == "clamp" || address == "constant" ? "clamp" :
+             address == "mirror"                         ? "mirror" :
+                                                           "periodic";
+    };
+    const bool sameExtension = std::string(extension(uaddress)) == extension(vaddress);
+    SetEnum(image, "extension", sameExtension ? extension(uaddress) : "clamp");
     SetEnum(image,
             "interpolation",
             filter == "closest" ? "closest" :
             filter == "cubic"   ? "cubic" :
                                   "linear");
-    const Val texcoord = input("texcoord");
-    Link(texcoord, In(image, "Vector"));
-    Val color = ImageColor(image);
-    if (address == "constant") {
-      /* 1 where |u - 0.5| <= 0.5 and |v - 0.5| <= 0.5, else 0. */
-      const auto inside = [&](const int i) {
-        return Math("compare", Component(texcoord, i), Const(0.5f), Const(0.5f));
+    if (sameExtension) {
+      Link(texcoord, In(image, "Vector"));
+    }
+    else {
+      /* Cycles has one extension for both axes: wrap each coordinate before the lookup, and the
+       * image extends its edges. shortcut: periodic and mirror do not filter across the wrap
+       * then (half a texel at the image edges). */
+      const auto wrap = [&](const int i, const std::string &address) {
+        const Val x = Component(texcoord, i);
+        const std::string mode = extension(address);
+        return mode == "periodic" ? Math("fraction", x) :
+               mode == "mirror"   ? Math("pingpong", x, Const(1.0f)) :
+                                    x;
       };
-      color = Mul(Kind::Vec4, color, Math("multiply", inside(0), inside(1)));
+      Link(Combine(wrap(0, uaddress), wrap(1, vaddress), Const(0.0f)), In(image, "Vector"));
+    }
+    Val color = ImageColor(image);
+    if (uaddress == "constant" || vaddress == "constant") {
+      /* 1 where |u - 0.5| <= 0.5 (and |v - 0.5| <= 0.5) for the constant axes, else 0. */
+      const auto inside = [&](const int i, const std::string &address) {
+        return address != "constant" ?
+                   Const(1.0f) :
+                   Math("compare", Component(texcoord, i), Const(0.5f), Const(0.5f));
+      };
+      color = Mul(Kind::Vec4,
+                  color,
+                  Math("multiply", inside(0, uaddress), inside(1, vaddress)));
     }
     switch (kind) {
       case Kind::Float:

@@ -220,6 +220,55 @@ void PopulateIslandAttributes(Mesh *mesh,
     }
   }
 
+  /* Ptex coordinates of polygon meshes; the dicing writes them for subdivision meshes. Per face
+   * corner the quad (u, v) from corner 0 (0, 0) along edge 0-1 to corner 2 (1, 1), per triangle
+   * the Ptex face id, numbered like subd_ptex_offset (an n-gon takes n ids). Left-handed meshes
+   * need no swap here: the corners keep their authored order. */
+  if (!subdivision) {
+    attributes.remove(ATTR_STD_PTEX_UV);
+    attributes.remove(ATTR_STD_PTEX_FACE_ID);
+  }
+  if (!subdivision && mesh->need_attribute(scene, ATTR_STD_PTEX_UV)) {
+    VtVec2fArray corners;
+    corners.reserve(topology.GetFaceVertexIndices().size());
+    VtFloatArray faceIds;
+    faceIds.reserve(topology.GetNumFaces());
+    int ptexOffset = 0;
+    size_t nonQuads = 0;
+    for (const int count : topology.GetFaceVertexCounts()) {
+      for (int i = 0; i < count; ++i) {
+        corners.push_back(count == 4 ? GfVec2f(float(i == 1 || i == 2), float(i >= 2)) :
+                                       GfVec2f(0.0f));
+      }
+      /* shortcut: n-gon sub-faces need the subdivision, without it they read the Missing color
+       * (face id -1); split them here if polygon meshes with Ptex n-gons show up. */
+      faceIds.push_back(count == 4 ? float(ptexOffset) : -1.0f);
+      nonQuads += count != 4;
+      ptexOffset += (count == 4) ? 1 : count;
+    }
+    const VtValue uv = ComputeTriangulatedFaceVaryingPrimvar(
+        VtValue(corners), HdTypeFloatVec2, meshUtil);
+    if (uv.IsHolding<VtVec2fArray>() &&
+        uv.UncheckedGet<VtVec2fArray>().size() == primitiveParams.size() * 3)
+    {
+      const VtVec2fArray &uvs = uv.UncheckedGet<VtVec2fArray>();
+      float2 *dataUv = attributes.add(ATTR_STD_PTEX_UV)->data_for_write<float2>();
+      for (size_t i = 0; i < uvs.size(); ++i) {
+        dataUv[i] = make_float2(uvs[i][0], uvs[i][1]);
+      }
+      float *dataFace = attributes.add(ATTR_STD_PTEX_FACE_ID)->data_for_write<float>();
+      for (size_t i = 0; i < primitiveParams.size(); ++i) {
+        dataFace[i] = faceIds[HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam(primitiveParams[i])];
+      }
+    }
+    if (nonQuads) {
+      TF_WARN("%s: %zu non-quad faces render the Missing color with Ptex textures, they need "
+              "subdivision",
+              mesh->name.c_str(),
+              nonQuads);
+    }
+  }
+
   const bool needPointiness = mesh->need_attribute(scene, ATTR_STD_POINTINESS);
   const bool needIsland = mesh->need_attribute(scene, ATTR_STD_RANDOM_PER_ISLAND);
   const Attribute *attr_P = attributes.find(ATTR_STD_POSITION);
@@ -987,6 +1036,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
 
     int *subd_face_corners = _geom->get_subd_face_corners().data();
     std::copy_n(vertIndx.data(), vertIndx.size(), subd_face_corners);
+    _geom->subd_corners_reversed = orientation == HdTokens->leftHanded;
     if (orientation == HdTokens->leftHanded) {
       /* Triangulation takes the orientation into account, subdivision faces are passed as
        * authored: without this every face of a left-handed mesh is inside out. */

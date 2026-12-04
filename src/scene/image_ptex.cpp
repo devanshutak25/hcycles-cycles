@@ -125,6 +125,104 @@ bool ptex_atlas_layout(Ptex::PtexTexture *texture,
   return true;
 }
 
+/* Texel (x, y) of a face for index i along its edge, counter-clockwise like the Ptex edges
+ * (0 bottom, 1 right, 2 top, 3 left), in the first texel row inside the edge, or with `outside`
+ * in the border row next to it. */
+int2 ptex_edge_texel(const int edge, const int i, const int w, const int h, const bool outside)
+{
+  const int d = outside ? 1 : 0;
+  switch (edge) {
+    case 0:
+      return make_int2(i, -d);
+    case 1:
+      return make_int2(w - 1 + d, i);
+    case 2:
+      return make_int2(w - 1 - i, h - 1 + d);
+    default:
+      return make_int2(-d, h - 1 - i);
+  }
+}
+
+/* Replace the edge-replicated borders with the texels of the adjacent faces, so bilinear
+ * filtering blends across face edges like Ptex's own filters. The interiors of all faces are in
+ * the atlas already and borders only read interiors, so the face order does not matter. */
+template<typename StorageType>
+void ptex_fill_borders(Ptex::PtexTexture *texture,
+                       const PtexAtlasLayout &layout,
+                       const int channels,
+                       const int64_t row_stride,
+                       StorageType *pixels)
+{
+  const int num_faces = int(layout.rects.size());
+  auto texel = [&](const PtexAtlasRect &rect, const int2 xy) {
+    const int border = rect.constant ? 0 : 1;
+    return pixels + (int64_t(rect.y) + border + xy.y) * row_stride +
+           (int64_t(rect.x) + border + xy.x) * channels;
+  };
+
+  for (int f = 0; f < num_faces; f++) {
+    const PtexAtlasRect &rect = layout.rects[f];
+    if (rect.constant) {
+      continue;
+    }
+    const Ptex::FaceInfo &info = texture->getFaceInfo(f);
+    const int w = rect.w - 2;
+    const int h = rect.h - 2;
+
+    for (int edge = 0; edge < 4; edge++) {
+      const int nf = info.adjface(edge);
+      if (nf < 0 || nf >= num_faces) {
+        continue;
+      }
+      /* shortcut: a quad next to an n-gon sub-face shares only half its edge; that border
+       * stays replicated, upgrade if seams show there. */
+      const Ptex::FaceInfo &ninfo = texture->getFaceInfo(nf);
+      if (ninfo.isSubface() != info.isSubface()) {
+        continue;
+      }
+      const int nedge = info.adjedge(edge);
+      const PtexAtlasRect &nrect = layout.rects[nf];
+      const int nw = nrect.constant ? 1 : nrect.w - 2;
+      const int nh = nrect.constant ? 1 : nrect.h - 2;
+      const int len = (edge % 2 == 0) ? w : h;
+      const int nlen = (nedge % 2 == 0) ? nw : nh;
+
+      for (int i = 0; i < len; i++) {
+        /* The shared edge runs the other way in the neighbor; resample to its resolution. */
+        const float pos = std::clamp((1.0f - (float(i) + 0.5f) / float(len)) * float(nlen) - 0.5f,
+                                     0.0f,
+                                     float(nlen - 1));
+        const int i0 = int(pos);
+        const int i1 = std::min(i0 + 1, nlen - 1);
+        const float t = pos - float(i0);
+        const StorageType *a = texel(nrect, ptex_edge_texel(nedge, i0, nw, nh, false));
+        const StorageType *b = texel(nrect, ptex_edge_texel(nedge, i1, nw, nh, false));
+        StorageType *dst = texel(rect, ptex_edge_texel(edge, i, w, h, true));
+        for (int c = 0; c < channels; c++) {
+          dst[c] = util_image_cast_from_float<StorageType>(
+              (1.0f - t) * util_image_cast_to_float(a[c]) + t * util_image_cast_to_float(b[c]));
+        }
+      }
+    }
+
+    /* Corners: the mean of the two border texels next to them (around extraordinary vertices
+     * there is no single right value). */
+    const int2 corners[4][3] = {{make_int2(-1, -1), make_int2(0, -1), make_int2(-1, 0)},
+                                {make_int2(w, -1), make_int2(w - 1, -1), make_int2(w, 0)},
+                                {make_int2(w, h), make_int2(w - 1, h), make_int2(w, h - 1)},
+                                {make_int2(-1, h), make_int2(0, h), make_int2(-1, h - 1)}};
+    for (const auto &corner : corners) {
+      StorageType *dst = texel(rect, corner[0]);
+      const StorageType *a = texel(rect, corner[1]);
+      const StorageType *b = texel(rect, corner[2]);
+      for (int c = 0; c < channels; c++) {
+        dst[c] = util_image_cast_from_float<StorageType>(
+            0.5f * (util_image_cast_to_float(a[c]) + util_image_cast_to_float(b[c])));
+      }
+    }
+  }
+}
+
 template<typename StorageType>
 void ptex_fill_atlas(Ptex::PtexTexture *texture,
                      const PtexAtlasLayout &layout,
@@ -168,6 +266,8 @@ void ptex_fill_atlas(Ptex::PtexTexture *texture,
       }
     }
   }
+
+  ptex_fill_borders(texture, layout, channels, row_stride, pixels);
 
   metadata.conform_pixels(pixels);
 }

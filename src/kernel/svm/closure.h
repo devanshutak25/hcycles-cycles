@@ -78,6 +78,9 @@ ccl_device_inline int svm_node_closure_bsdf_skip(int offset, const uint type)
     case CLOSURE_BSDF_HAIR_TRANSMISSION_ID:
       offset += sizeof(SVMNodeHairBsdfData) / sizeof(uint);
       break;
+    case CLOSURE_BSDF_LAYERED_ID:
+      offset += sizeof(SVMNodeLayeredBsdfData) / sizeof(uint);
+      break;
     case CLOSURE_BSSRDF_BURLEY_ID:
     case CLOSURE_BSSRDF_RANDOM_WALK_ID:
     case CLOSURE_BSSRDF_RANDOM_WALK_LEGACY_ID:
@@ -1286,6 +1289,31 @@ ccl_device
 
       const float roughness = saturatef(stack_load(stack, bsdf_data.param1));
       bsdf_sheen_setup(kg, sd, make_spectrum(mix_weight), closure_weight, N, roughness);
+      break;
+    }
+    case CLOSURE_BSDF_LAYERED_ID: {
+      const ccl_global SVMNodeLayeredBsdfData &bsdf_data = svm_node_get<SVMNodeLayeredBsdfData>(
+          kg, &offset);
+      /* No caustics filter: the base can be diffuse, so the closure is needed after any bounce. */
+      float3 N = stack_load_float3_default(stack, bsdf_data.normal_offset, sd->N);
+      N = safe_normalize_fallback(N, sd->N);
+
+      const Spectrum weight = closure_weight * mix_weight;
+      ccl_private LayeredBsdf *bsdf = (ccl_private LayeredBsdf *)bsdf_alloc(
+          sd, sizeof(LayeredBsdf), weight);
+      if (bsdf) {
+        bsdf->N = maybe_ensure_valid_specular_reflection(sd, N);
+        sd->runtime_flag |= bsdf_layered_setup(
+            bsdf,
+            sd->wi,
+            rgb_to_spectrum(stack_load(stack, bsdf_data.base_color)),
+            bsdf_data.base_metal != 0,
+            stack_load(stack, bsdf_data.base_roughness),
+            stack_load(stack, bsdf_data.coat_roughness),
+            stack_load(stack, bsdf_data.coat_ior),
+            rgb_to_spectrum(stack_load(stack, bsdf_data.coat_tint)),
+            stack_load(stack, bsdf_data.coat_scatter));
+      }
       break;
     }
     case CLOSURE_BSDF_GLOSSY_TOON_ID:

@@ -3908,7 +3908,22 @@ class Translator {
       ShaderNode *emission = Create("emission");
       Link(input("emission_color"), In(emission, "Color"));
       Link(input("emission"), In(emission, "Strength"));
-      return Opacity(Of(Out(emission, "Emission"), Kind::Closure), input("opacity"));
+      const Val closure = Of(Out(emission, "Emission"), Kind::Closure);
+      const Val opacity = input("opacity"), transmission = input("transmission");
+      const Val transmissionColor = input("transmission_color");
+      if (IsZero(transmission)) {
+        return Opacity(closure, opacity);
+      }
+      /* As MaterialX's GLSL and Karma (mxpbr_unlit): the emission times the opacity, seen
+       * through mix(1, transmission * transmission_color, opacity). */
+      ShaderNode *transparent = Create("transparent_bsdf");
+      Link(Mix(Kind::Vec3,
+               opacity,
+               Const(1.0f, 1.0f, 1.0f),
+               Mul(Kind::Vec3, transmissionColor, transmission)),
+           In(transparent, "Color"));
+      return AddClosures(Weighted(closure, opacity),
+                         Of(Out(transparent, "BSDF"), Kind::Closure));
     }
     if (category == "displacement") {
       const Val displacement = input("displacement");

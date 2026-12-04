@@ -31,6 +31,8 @@
 #include "util/vector.h"
 
 #include "kernel/geom/attribute.h"
+#include <algorithm>
+#include <cstring>
 
 #include <cstdlib>
 
@@ -944,11 +946,72 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   state.object_motion = nullptr;
   state.object_motion_pass = nullptr;
 
+  /* When only some objects changed their own settings or transforms, and nothing else the object
+   * table depends on changed (geometry, an object's geometry, light groups, particles, motion
+   * type, motion sizes, object count or order), write and copy only those objects: the other
+   * entries of the host tables are the ones on the device. CYCLES_FULL_OBJECT_TABLE_UPDATE writes
+   * every object as before, as a reference. */
+  static const bool full_table = getenv("CYCLES_FULL_OBJECT_TABLE_UPDATE") != nullptr;
+  vector<Object *> partial_objects;
+  bool partial = !full_table && !object_table_force_full && object_table_complete &&
+                 !object_indices_changed && !dscene->objects.need_realloc() &&
+                 !dscene->object_motion.need_realloc() &&
+                 (update_flags & ~(OBJECT_MODIFIED | TRANSFORM_MODIFIED | VISIBILITY_MODIFIED |
+                                   HOLDOUT_MODIFIED)) == 0 &&
+                 object_table_need_motion == int(state.need_motion) &&
+                 object_table_lightgroups == scene->lightgroups;
+  if (partial) {
+    /* Light geometries add nothing to the object table, and a light edit does not run the
+     * geometry manager that clears their modified state. */
+    for (const Geometry *geom : scene->geometry) {
+      if (geom->is_modified() && !geom->is_light()) {
+        partial = false;
+        break;
+      }
+    }
+  }
+  if (partial) {
+    const size_t num_objects = scene->objects.size();
+    vector<uint8_t> modified(num_objects);
+    parallel_for(blocked_range<size_t>(0, num_objects, 4096), [&](const blocked_range<size_t> &r) {
+      for (size_t i = r.begin(); i != r.end(); i++) {
+        modified[i] = scene->objects[i]->is_modified() ? 1 : 0;
+      }
+    });
+    for (size_t i = 0; i < num_objects && partial; i++) {
+      if (modified[i]) {
+        Object *ob = scene->objects[i];
+        partial = !ob->geometry_is_modified();
+        partial_objects.push_back(ob);
+      }
+    }
+    if (partial && state.need_motion == Scene::MOTION_BLUR) {
+      /* The motion offsets of the previous write hold only when no object changes its number of
+       * motion steps (written as num_tfm_steps). */
+      for (Object *ob : partial_objects) {
+        ob->update_motion(state.need_motion);
+        if (ob->motion.size() != state.objects[ob->index].num_tfm_steps) {
+          partial = false;
+          break;
+        }
+      }
+    }
+  }
+  object_table_complete = false;
+
   if (state.need_motion == Scene::MOTION_PASS ||
       state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
   {
     state.object_motion_pass = dscene->object_motion_pass.alloc(OBJECT_MOTION_PASS_SIZE *
                                                                 num_object_rows);
+  }
+  else if (state.need_motion == Scene::MOTION_BLUR && partial) {
+    /* Instance arrays have no motion: only first rows have an offset. */
+    uint *motion_offsets = state.motion_offset.resize(num_object_rows);
+    for (Object *ob : partial_objects) {
+      motion_offsets[ob->index] = state.objects[ob->index].motion_offset;
+    }
+    state.object_motion = dscene->object_motion.alloc(previous_motion_size);
   }
   else if (state.need_motion == Scene::MOTION_BLUR) {
     /* Set object offsets into global object motion array. */
@@ -981,31 +1044,131 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
    * Rebuild every decomposition when storage changes; unchanged-size layouts
    * are handled by checking each object's previous motion offset above. */
   const bool update_all = dscene->objects.need_realloc() || dscene->object_motion.need_realloc() ||
-                          previous_motion_size != dscene->object_motion.size();
+                          previous_motion_size != dscene->object_motion.size() ||
+                          object_table_force_full;
+  /* Cannot happen by the conditions above. */
+  assert(!(partial && update_all));
 
   /* Parallel object update, with grain size to avoid too much threading overhead
    * for individual objects. */
   static const int OBJECTS_PER_TASK = 32;
-  parallel_for(blocked_range<size_t>(0, scene->objects.size(), OBJECTS_PER_TASK),
-               [&](const blocked_range<size_t> &r) {
-                 for (size_t i = r.begin(); i != r.end(); i++) {
-                   Object *ob = state.scene->objects[i];
-                   device_update_object_transform(&state, ob, update_all, scene);
-                 }
-               });
+  if (partial) {
+    parallel_for(
+        blocked_range<size_t>(0, partial_objects.size(), OBJECTS_PER_TASK),
+        [&](const blocked_range<size_t> &r) {
+          for (size_t i = r.begin(); i != r.end(); i++) {
+            Object *ob = partial_objects[i];
+            /* The attribute update restores the attribute offsets from the attribute map, which
+             * did not change: keep the current ones. The rows of an instance array share them. */
+            const KernelObject previous = state.objects[ob->index];
+            device_update_object_transform(&state, ob, false, scene);
+            const Geometry *geom = ob->geometry;
+            const bool gsplat = geom->is_pointcloud() &&
+                                (static_cast<const PointCloud *>(geom)->primitive_type() &
+                                 PRIMITIVE_GSPLAT);
+            for (size_t k = 0; k < ob->num_rows(); k++) {
+              KernelObject &kobject = state.objects[ob->get_device_index(k)];
+              kobject.attribute_map_offset = previous.attribute_map_offset;
+              kobject.position_offset = previous.position_offset;
+              if (geom->is_mesh() || geom->is_volume()) {
+                kobject.mesh_volume.normal_offset = previous.mesh_volume.normal_offset;
+              }
+              else if (gsplat) {
+                kobject.gsplat = previous.gsplat;
+              }
+            }
+          }
+        });
+    /* No geometry changed and every modified object keeps its motion steps, so the flags that
+     * describe all objects are those of the previous write. */
+    state.have_motion = dscene->data.bvh.have_motion;
+    state.have_curves = dscene->data.bvh.have_curves;
+    state.have_points = dscene->data.bvh.have_points;
+    state.have_volumes = dscene->data.bvh.have_volumes;
+  }
+  else {
+    parallel_for(blocked_range<size_t>(0, scene->objects.size(), OBJECTS_PER_TASK),
+                 [&](const blocked_range<size_t> &r) {
+                   for (size_t i = r.begin(); i != r.end(); i++) {
+                     Object *ob = state.scene->objects[i];
+                     device_update_object_transform(&state, ob, update_all, scene);
+                   }
+                 });
+  }
 
   if (progress.get_cancel()) {
     return;
   }
 
-  dscene->objects.copy_to_device_if_modified();
-  if (state.need_motion == Scene::MOTION_PASS ||
-      state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
-  {
-    dscene->object_motion_pass.copy_to_device();
+  if (partial) {
+    /* Byte ranges of the written entries in index order, adjacent ones merged. Falls back to
+     * copying the whole buffer where the device cannot copy ranges. */
+    const auto copy_ranges = [&](auto &buffer, const auto &range_of) {
+      vector<DeviceMemoryRange> rows;
+      rows.reserve(partial_objects.size());
+      for (const Object *ob : partial_objects) {
+        const DeviceMemoryRange row = range_of(ob);
+        if (row.size) {
+          rows.push_back(row);
+        }
+      }
+      std::sort(rows.begin(), rows.end(), [](const DeviceMemoryRange &a, const DeviceMemoryRange &b) {
+        return a.offset < b.offset;
+      });
+      vector<DeviceMemoryRange> ranges;
+      for (const DeviceMemoryRange &row : rows) {
+        if (!ranges.empty() && ranges.back().offset + ranges.back().size >= row.offset) {
+          ranges.back().size = std::max(ranges.back().offset + ranges.back().size,
+                                        row.offset + row.size) -
+                               ranges.back().offset;
+        }
+        else {
+          ranges.push_back(row);
+        }
+      }
+      if (!buffer.copy_to_device_ranges(ranges)) {
+        buffer.copy_to_device();
+      }
+    };
+    copy_ranges(dscene->objects, [](const Object *ob) {
+      return DeviceMemoryRange{size_t(ob->index) * sizeof(KernelObject),
+                               ob->num_rows() * sizeof(KernelObject)};
+    });
+    if (state.need_motion == Scene::MOTION_PASS ||
+        state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
+    {
+      copy_ranges(dscene->object_motion_pass, [](const Object *ob) {
+        return DeviceMemoryRange{size_t(ob->index) * OBJECT_MOTION_PASS_SIZE * sizeof(Transform),
+                                 ob->num_rows() * OBJECT_MOTION_PASS_SIZE * sizeof(Transform)};
+      });
+    }
+    else if (state.need_motion == Scene::MOTION_BLUR) {
+      copy_ranges(dscene->object_motion, [&](const Object *ob) {
+        return ob->use_motion() ?
+                   DeviceMemoryRange{size_t(state.motion_offset[ob->index]) *
+                                         sizeof(DecomposedTransform),
+                                     ob->motion.size() * sizeof(DecomposedTransform)} :
+                   DeviceMemoryRange{0, 0};
+      });
+    }
+    if (scene->update_stats) {
+      /* A count, not a time: the objects of a partial write, for tests and profiles. */
+      scene->update_stats->object.times.add_entry(
+          {"partial object table objects (count)", double(partial_objects.size())});
+    }
+    static const bool verify = getenv("CYCLES_VERIFY_OBJECT_TABLE") != nullptr;
+    object_table_verify_pending = verify;
   }
-  else if (state.need_motion == Scene::MOTION_BLUR) {
-    dscene->object_motion.copy_to_device();
+  else {
+    dscene->objects.copy_to_device_if_modified();
+    if (state.need_motion == Scene::MOTION_PASS ||
+        state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
+    {
+      dscene->object_motion_pass.copy_to_device();
+    }
+    else if (state.need_motion == Scene::MOTION_BLUR) {
+      dscene->object_motion.copy_to_device();
+    }
   }
 
   /* Trace sets, uploaded only when used. Bit 31 is reserved (the OptiX local query flag). */
@@ -1039,6 +1202,95 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   dscene->objects.clear_modified();
   dscene->object_motion_pass.clear_modified();
   dscene->object_motion.clear_modified();
+
+  object_table_complete = true;
+  object_table_need_motion = int(state.need_motion);
+  object_table_lightgroups = scene->lightgroups;
+}
+
+void ObjectManager::verify_object_table(Device *device,
+                                        DeviceScene *dscene,
+                                        Scene *scene,
+                                        Progress &progress)
+{
+  if (!object_table_verify_pending) {
+    return;
+  }
+  object_table_verify_pending = false;
+  const char *prefix = "Object table verification failed: ";
+
+  /* The host tables of the partial write, then a full rewrite of every object. The device copies
+   * are not read back: CYCLES_FULL_OBJECT_TABLE_UPDATE renders compare those. */
+  const size_t rows = dscene->objects.size();
+  const vector<KernelObject> objects(dscene->objects.data(), dscene->objects.data() + rows);
+  const vector<uint> flags(dscene->object_flag.data(), dscene->object_flag.data() + rows);
+  const vector<DecomposedTransform> motion(dscene->object_motion.data(),
+                                           dscene->object_motion.data() +
+                                               dscene->object_motion.size());
+  const vector<Transform> motion_pass(dscene->object_motion_pass.data(),
+                                      dscene->object_motion_pass.data() +
+                                          dscene->object_motion_pass.size());
+  const KernelBVH bvh = dscene->data.bvh;
+
+  object_table_force_full = true;
+  device_update_transforms(dscene, scene, progress);
+  object_table_force_full = false;
+  device_update_geom_offsets(device, dscene, scene);
+  need_flags_update = true;
+  device_update_flags(device, dscene, scene, progress);
+  if (progress.get_cancel()) {
+    return;
+  }
+
+  for (const Object *ob : scene->objects) {
+    for (size_t k = 0; k < ob->num_rows(); k++) {
+      const size_t row = ob->get_device_index(k);
+      if (std::memcmp(&objects[row], dscene->objects.data() + row, sizeof(KernelObject)) != 0) {
+        const char *a = reinterpret_cast<const char *>(&objects[row]);
+        const char *b = reinterpret_cast<const char *>(dscene->objects.data() + row);
+        size_t byte = 0;
+        while (a[byte] == b[byte]) {
+          byte++;
+        }
+        progress.set_error(prefix + string_printf("object %s row %zu differs at byte %zu",
+                                                  ob->name.c_str(),
+                                                  row,
+                                                  byte));
+        return;
+      }
+      if (flags[row] != dscene->object_flag.data()[row]) {
+        progress.set_error(prefix + string_printf("object %s row %zu flags %x instead of %x",
+                                                  ob->name.c_str(),
+                                                  row,
+                                                  flags[row],
+                                                  dscene->object_flag.data()[row]));
+        return;
+      }
+    }
+  }
+  if (motion.size() != dscene->object_motion.size() ||
+      (!motion.empty() && std::memcmp(motion.data(),
+                                      dscene->object_motion.data(),
+                                      motion.size() * sizeof(DecomposedTransform)) != 0))
+  {
+    progress.set_error(string(prefix) + "object motion table");
+    return;
+  }
+  if (motion_pass.size() != dscene->object_motion_pass.size() ||
+      (!motion_pass.empty() && std::memcmp(motion_pass.data(),
+                                           dscene->object_motion_pass.data(),
+                                           motion_pass.size() * sizeof(Transform)) != 0))
+  {
+    progress.set_error(string(prefix) + "object motion pass table");
+    return;
+  }
+  if (bvh.have_motion != dscene->data.bvh.have_motion ||
+      bvh.have_curves != dscene->data.bvh.have_curves ||
+      bvh.have_points != dscene->data.bvh.have_points ||
+      bvh.have_volumes != dscene->data.bvh.have_volumes)
+  {
+    progress.set_error(string(prefix) + "scene object flags (motion, curves, points, volumes)");
+  }
 }
 
 void ObjectManager::device_update(Device *device,
@@ -1113,7 +1365,9 @@ void ObjectManager::device_update(Device *device,
     });
 
     int index = 0;
+    object_indices_changed = false;
     for (Object *object : scene->objects) {
+      object_indices_changed |= object->index != index;
       object->index = index;
       index += int(object->num_rows());
 
@@ -1467,6 +1721,9 @@ void ObjectManager::device_update_geom_offsets(Device * /*unused*/,
 
 void ObjectManager::device_free(Device * /*unused*/, DeviceScene *dscene, bool force_free)
 {
+  if (force_free) {
+    object_table_complete = false;
+  }
   dscene->objects.free_if_need_realloc(force_free);
   dscene->object_motion_pass.free_if_need_realloc(force_free);
   dscene->object_motion.free_if_need_realloc(force_free);

@@ -328,10 +328,9 @@ class Translator {
         {"UsdPreviewSurface", "displacement"},
         {"gltf_pbr", "dispersion"},
         {"surfacematerial", "displacementshader"},
-        /* Cycles' diffuse always compensates and its sheen is Zeltner's: only the defaults
-         * (false, conty_kulla) differ, and defaults are not authored. */
+        /* Cycles' diffuse always compensates: only the default (false) differs, and defaults
+         * are not authored. */
         {"oren_nayar_diffuse_bsdf", "energy_compensation"},
-        {"sheen_bsdf", "mode"},
         /* Only for a missing file: library graphs set it (hmtlxpbrtextureset). */
         {"image", "default"},
         /* Only ggx exists. */
@@ -1000,6 +999,28 @@ class Translator {
     const Val e = Math(
         "add", Math("divide", gauss, Math("multiply", s, Const(sqrtf(M_2PI_F)))), o);
     return Math("minimum", Math("maximum", e, Const(0.0f)), Const(1.0f));
+  }
+
+  /* MaterialX's directional albedo of the Imageworks (Conty-Kulla) sheen, the "more robust"
+   * version of mx_imageworks_sheen_directional_albedo, as Karma's mxpbr.h. */
+  Val ImageworksSheenAlbedo(const Val &normal, const Val &roughness)
+  {
+    const Val c = NdotV(normal);
+    const Val a = Math("minimum", Math("maximum", roughness, Const(1e-6f)), Const(1.0f));
+    const Val rx = Poly(c,
+                        {Poly(a, {13.67300f, 799.08825f, 1086.96473f}),
+                         Poly(a, {-68.78018f, -905.00061f}),
+                         Const(60.28956f)});
+    const Val ry = Poly(c,
+                        {Poly(a, {1.0f, 442.78211f, 3045.55075f}),
+                         Poly(a, {61.57746f, 2597.49308f}),
+                         Const(121.81241f)});
+    const Val fit = Math("maximum", Math("divide", rx, ry), Const(0.0f));
+    const Val grazing = Math(
+        "multiply", Math("power", Math("subtract", Const(1.0f), c), Const(16.0f)), Const(4.0f));
+    const Val t = Math("minimum", Math("divide", a, Const(0.02f)), Const(1.0f));
+    return Math("minimum", Math("maximum", Mix(Kind::Float, t, grazing, fit), Const(0.0f)),
+                Const(1.0f));
   }
 
   Val Average(const Val &v)
@@ -3725,6 +3746,18 @@ class Translator {
           reflection, Refraction(input("weight"), ior, input("roughness"), input("normal"), _thin)));
     }
     if (category == "sheen_bsdf") {
+      if (input("mode").str != "zeltner") {
+        /* conty_kulla (the default) as Karma's mxpbr_sheen: a diffuse BSDF of twice the color,
+         * weighted by the Imageworks sheen albedo, over the base weighted by 1 - that albedo. */
+        const Val albedo = Math("multiply",
+                                Cast(input("weight"), Kind::Float),
+                                ImageworksSheenAlbedo(input("normal"), input("roughness")));
+        ShaderNode *bsdf = Create("diffuse_bsdf");
+        Link(Scale(input("color"), Math("multiply", albedo, Const(2.0f))), In(bsdf, "Color"));
+        LinkGeom(input("normal"), In(bsdf, "Normal"));
+        return WithThroughput(Of(Out(bsdf, "BSDF"), Kind::Closure),
+                              Math("subtract", Const(1.0f), albedo));
+      }
       ShaderNode *bsdf = Create("sheen_bsdf");
       SetEnum(bsdf, "distribution", "microfiber");
       Link(Mul(Kind::Vec3, input("color"), input("weight")), In(bsdf, "Color"));

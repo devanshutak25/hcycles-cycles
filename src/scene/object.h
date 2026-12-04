@@ -238,6 +238,16 @@ class ObjectManager {
    * scene update (see verify_object_table). */
   bool object_table_verify_pending = false;
   bool object_table_force_full = false;
+  /* Device copies of a full object table write still to be made (UPLOAD_* bits), see
+   * device_upload_row_tables. Kept until made, also over a cancelled scene update. */
+  enum : uint32_t { UPLOAD_ROWS = 1, UPLOAD_MOTION_PASS = 2, UPLOAD_MOTION = 4 };
+  uint32_t pending_row_uploads = 0;
+
+  /* Copy the per row tables of the last full object table write (object_rows and the motion
+   * tables) to the device. With instance arrays they are the largest object tables, so the scene
+   * update makes this copy after the scene BVH build, unless a shader kernel needs them earlier.
+   * CYCLES_DEFER_OBJECT_UPLOAD=0 copies them in device_update_transforms as before. */
+  void device_upload_row_tables(DeviceScene *dscene);
 
   /* Verification only, after the object flags of a scene update: when the object table was
    * written partially, rewrite every object and report any difference as a scene update error. */

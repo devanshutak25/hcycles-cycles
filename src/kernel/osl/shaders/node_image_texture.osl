@@ -102,6 +102,11 @@ shader node_image_texture(int use_mapping = 0,
                           int ignore_alpha = 0,
                           int unassociate_alpha = 0,
                           int is_float = 1,
+                          string ptex_table = "",
+                          int ptex_table_width = 1,
+                          int ptex_num_faces = 0,
+                          string bump_offset = "center",
+                          float bump_filter_width = BUMP_FILTER_WIDTH,
                           output color Color = 0.0,
                           output float Alpha = 1.0)
 {
@@ -238,6 +243,47 @@ shader node_image_texture(int use_mapping = 0,
                                                 Missing,
                                                 MissingAlpha);
       Alpha += weight[2] * tmp_alpha;
+    }
+  }
+  else if (projection == "ptex") {
+    /* Same lookup as svm_node_tex_ptex: the face table gives the face's rectangle in the atlas,
+     * the face id and (u, v) come from the ptex_face_id and ptex_uv attributes. */
+    float face_attr = -1.0;
+    vector uv = vector(0.0);
+    int face = -1;
+    if (getattribute("geom:ptex_face_id", face_attr) && getattribute("geom:ptex_uv", uv)) {
+      face = (int)face_attr;
+    }
+    if (face >= 0 && face < ptex_num_faces) {
+      if (bump_offset == "dx") {
+        uv += Dx(uv) * bump_filter_width;
+      }
+      else if (bump_offset == "dy") {
+        uv += Dy(uv) * bump_filter_width;
+      }
+      int table_height = (ptex_num_faces + ptex_table_width - 1) / ptex_table_width;
+      float rect_h;
+      color rect = (color)texture(ptex_table,
+                                  (float(face % ptex_table_width) + 0.5) / float(ptex_table_width),
+                                  (float(face / ptex_table_width) + 0.5) / float(table_height),
+                                  "alpha",
+                                  rect_h);
+      Color = image_texture_lookup(filename,
+                                   rect[0] + clamp(uv[0], 0.0, 1.0) * rect[2],
+                                   rect[1] + clamp(uv[1], 0.0, 1.0) * rect_h,
+                                   Alpha,
+                                   compress_as_srgb,
+                                   ignore_alpha,
+                                   unassociate_alpha,
+                                   is_float,
+                                   interpolation,
+                                   extension,
+                                   Missing,
+                                   MissingAlpha);
+    }
+    else {
+      Color = Missing;
+      Alpha = MissingAlpha;
     }
   }
   else if (projection == "sphere") {

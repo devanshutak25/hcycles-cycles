@@ -464,29 +464,40 @@ ShaderNodeType ImageTextureNode::shader_node_type() const
   return NODE_TEX_IMAGE_BOX;
 }
 
+#ifdef WITH_PTEX
+/* Ptex atlas + face table images, shared by the SVM and OSL compilers. */
+static void ptex_add_images(ImageTextureNode &node, ImageManager *image_manager)
+{
+  if (!node.handle.empty()) {
+    return;
+  }
+  /* No UDIM tiles, no texture cache. Cubic would need a wider atlas border. */
+  ImageParams params = node.image_params();
+  params.interpolation = (node.get_interpolation() == INTERPOLATION_CLOSEST) ?
+                             INTERPOLATION_CLOSEST :
+                             INTERPOLATION_LINEAR;
+  params.extension = EXTENSION_EXTEND;
+  node.handle = image_manager->add_image(
+      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::ATLAS),
+      params,
+      false);
+
+  ImageParams table_params;
+  table_params.interpolation = INTERPOLATION_CLOSEST;
+  table_params.extension = EXTENSION_EXTEND;
+  table_params.colorspace = u_colorspace_data;
+  node.ptex_table_handle = image_manager->add_image(
+      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::TABLE),
+      table_params,
+      false);
+}
+#endif
+
 void ImageTextureNode::update_images(const SVMCompiler &compiler)
 {
 #ifdef WITH_PTEX
   if (is_ptex()) {
-    if (handle.empty()) {
-      ImageManager *image_manager = compiler.scene->image_manager.get();
-      /* No UDIM tiles, no texture cache. Cubic would need a wider atlas border. */
-      ImageParams params = image_params();
-      params.interpolation = (interpolation == INTERPOLATION_CLOSEST) ? INTERPOLATION_CLOSEST :
-                                                                         INTERPOLATION_LINEAR;
-      params.extension = EXTENSION_EXTEND;
-      handle = image_manager->add_image(
-          make_unique<PtexImageLoader>(filename.string(), PtexImageLoader::ATLAS), params, false);
-
-      ImageParams table_params;
-      table_params.interpolation = INTERPOLATION_CLOSEST;
-      table_params.extension = EXTENSION_EXTEND;
-      table_params.colorspace = u_colorspace_data;
-      ptex_table_handle = image_manager->add_image(
-          make_unique<PtexImageLoader>(filename.string(), PtexImageLoader::TABLE),
-          table_params,
-          false);
-    }
+    ptex_add_images(*this, compiler.scene->image_manager.get());
     return;
   }
 #endif
@@ -612,7 +623,23 @@ void ImageTextureNode::compile(OSLCompiler &compiler)
 
   tex_mapping.compile(compiler);
 
-  if (handle.empty()) {
+  if (is_ptex()) {
+    /* Same images and lookup as NODE_TEX_PTEX, done by the shader (projection "ptex"). */
+#ifdef WITH_PTEX
+    ptex_add_images(*this, compiler.scene->image_manager.get());
+#endif
+    const ImageMetaData table = ptex_table_handle.metadata(*compiler.progress);
+    compiler.parameter_texture("ptex_table", ptex_table_handle);
+    compiler.parameter("ptex_table_width", std::max(int(table.width), 1));
+    /* A table that failed to load gives 0 faces: the Missing color everywhere. */
+    compiler.parameter("ptex_num_faces", int(table.width * table.height));
+    compiler.parameter("bump_offset",
+                       (bump == SHADER_BUMP_DX) ? "dx" :
+                       (bump == SHADER_BUMP_DY) ? "dy" :
+                                                  "center");
+    compiler.parameter("bump_filter_width", bump_filter_width);
+  }
+  else if (handle.empty()) {
     cull_tiles(compiler.scene, compiler.current_graph);
     ImageManager *image_manager = compiler.scene->image_manager.get();
     const bool use_cache = image_manager->get_use_texture_cache();
@@ -642,7 +669,12 @@ void ImageTextureNode::compile(OSLCompiler &compiler)
                                    alpha_type == IMAGE_ALPHA_AUTO_SCENE_LINEAR ||
                                    alpha_type == IMAGE_ALPHA_IGNORE);
 
-  compiler.parameter(this, "projection");
+  if (is_ptex()) {
+    compiler.parameter("projection", "ptex");
+  }
+  else {
+    compiler.parameter(this, "projection");
+  }
   compiler.parameter(this, "projection_blend");
   compiler.parameter("compress_as_srgb", compress_as_srgb);
   compiler.parameter("ignore_alpha", alpha_type == IMAGE_ALPHA_IGNORE);

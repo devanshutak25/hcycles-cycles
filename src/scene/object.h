@@ -94,6 +94,24 @@ class Object : public Node {
   NODE_SOCKET_API(uint, trace_set_membership)
   NODE_SOCKET_API(uint, sss_trace_set)
 
+  /* Instance array: when not empty, the object is instance_tfm.size() instances ("rows") of its
+   * geometry, row k with device index index + k and transform instance_tfm[k] (tfm and motion are
+   * not used), sharing all other sockets. Only for the Embree and OptiX BVH layouts, without
+   * motion and volumes. Per row: random_id is hash_uint2(random_id, k), and color and alpha are
+   * instance_color[k] and instance_alpha[k] when not empty. */
+  NODE_SOCKET_API_ARRAY(array<Transform>, instance_tfm)
+  NODE_SOCKET_API_ARRAY(array<packed_float3>, instance_color)
+  NODE_SOCKET_API_ARRAY(array<float>, instance_alpha)
+
+  /* Object attributes with a value per row, like attributes (same update rules). values holds
+   * num_rows() values of type: TypeFloat, TypeFloat2, a 3 float type, TypeFloat4 or TypeRGBA. */
+  struct InstanceAttribute {
+    ustring name;
+    TypeDesc type;
+    array<float> values;
+  };
+  vector<InstanceAttribute> instance_attributes;
+
   /* Set during device update. */
   bool intersects_volume;
 
@@ -131,6 +149,21 @@ class Object : public Node {
 
   /* Returns the index that is used in the kernel for this object. */
   int get_device_index() const;
+  /* Device index of row k of an instance array (k = 0 for other objects). */
+  int get_device_index(const size_t k) const
+  {
+    return index + int(k);
+  }
+
+  bool is_instance_array() const
+  {
+    return !instance_tfm.empty();
+  }
+  /* Number of kernel objects (rows), 1 unless an instance array. */
+  size_t num_rows() const
+  {
+    return instance_tfm.empty() ? 1 : instance_tfm.size();
+  }
 
   /* Compute step size from attributes, shaders, transforms. */
   float compute_volume_step_size(Progress &progress) const;
@@ -162,6 +195,9 @@ class Object : public Node {
 
 class ObjectManager {
   uint32_t update_flags;
+  /* Number of kernel objects, set in device_update. */
+  size_t num_object_rows = 0;
+  bool have_instance_arrays = false;
 
  public:
   enum : uint32_t {
@@ -206,6 +242,19 @@ class ObjectManager {
   void tag_update(Scene *scene, const uint32_t flag, const bool notify_geometry = true);
 
   bool need_update() const;
+
+  /* Size of the per kernel object tables (sum of Object::num_rows()), valid after device_update.
+   * Equals the object count when no object is an instance array. */
+  size_t get_num_object_rows() const
+  {
+    return num_object_rows;
+  }
+  bool get_have_instance_arrays() const
+  {
+    return have_instance_arrays;
+  }
+  /* The object of a kernel object index (row), nullptr if out of range. */
+  static Object *object_for_row(Scene *scene, const int row);
 
   void apply_static_transforms(DeviceScene *dscene, Scene *scene, Progress &progress);
 

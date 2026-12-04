@@ -187,11 +187,18 @@ void GeometryManager::update_svm_attributes(Device * /*unused*/,
     attr_map_size += (attr_count + 1) * ATTR_PRIM_TYPES;
   }
 
+  bool have_instance_arrays = false;
   for (size_t i = 0; i < scene->objects.size(); i++) {
     Object *object = scene->objects[i];
 
     /* only allocate a table for the object if it actually has attributes */
-    if (object_attributes[i].size() == 0) {
+    if (object->is_instance_array()) {
+      /* Instance arrays always have one, it starts with an entry holding the first row. */
+      object->attr_map_offset = attr_map_size;
+      attr_map_size += (object_attributes[i].size() + 2) * ATTR_PRIM_TYPES;
+      have_instance_arrays = true;
+    }
+    else if (object_attributes[i].size() == 0) {
       object->attr_map_offset = 0;
     }
     else {
@@ -204,7 +211,10 @@ void GeometryManager::update_svm_attributes(Device * /*unused*/,
     return;
   }
 
-  if ((attr_map_size == dscene->attributes_map.size()) && !dscene->attributes_map.need_realloc()) {
+  /* The first row of an instance array can change without changing the size. */
+  if ((attr_map_size == dscene->attributes_map.size()) && !dscene->attributes_map.need_realloc() &&
+      !have_instance_arrays)
+  {
     return;
   }
 
@@ -249,8 +259,14 @@ void GeometryManager::update_svm_attributes(Device * /*unused*/,
     AttributeRequestSet &attributes = object_attributes[i];
 
     /* set object attributes */
-    if (attributes.size() > 0) {
+    if (attributes.size() > 0 || object->is_instance_array()) {
       size_t index = object->attr_map_offset;
+
+      if (object->is_instance_array()) {
+        attr_map[index].id = ATTR_STD_INSTANCE_BASE;
+        attr_map[index].offset = object->get_device_index();
+        index += ATTR_PRIM_TYPES;
+      }
 
       for (AttributeRequest &req : attributes.requests) {
         uint64_t id;
@@ -513,6 +529,81 @@ class AttributeTableBuilder {
     }
   }
 
+  /* Instance array attribute, one value per row. 0 components: unsupported type or size. */
+  static int instance_attribute_components(const Object::InstanceAttribute &attr,
+                                           const size_t rows)
+  {
+    const TypeDesc type = attr.type;
+    const int components = (type == TypeFloat)                      ? 1 :
+                           (type == TypeFloat2)                     ? 2 :
+                           (type == TypeFloat4 || type == TypeRGBA) ? 4 :
+                           (type.basetype == TypeDesc::FLOAT && type.aggregate == TypeDesc::VEC3 &&
+                            type.arraylen == 0) ?
+                                                                      3 :
+                                                                      0;
+    return attr.values.size() == rows * components ? components : 0;
+  }
+
+  void reserve_instance(const Object::InstanceAttribute &attr, const size_t rows)
+  {
+    switch (instance_attribute_components(attr, rows)) {
+      case 1:
+        attr_float.reserve(rows);
+        break;
+      case 2:
+        attr_float2.reserve(rows);
+        break;
+      case 3:
+        attr_float3.reserve(rows);
+        break;
+      case 4:
+        attr_float4.reserve(rows);
+        break;
+    }
+  }
+
+  void add_instance(const Object::InstanceAttribute &attr,
+                    const size_t rows,
+                    TypeDesc &type,
+                    AttributeDescriptor &desc)
+  {
+    const int components = instance_attribute_components(attr, rows);
+    if (components == 0) {
+      desc.element = ATTR_ELEMENT_NONE;
+      desc.offset = 0;
+      return;
+    }
+
+    /* Freshly written every update, like other object attributes. */
+    const float *v = attr.values.data();
+    switch (components) {
+      case 1:
+        desc.offset = attr_float.add(v, rows, true);
+        type = TypeFloat;
+        break;
+      case 2:
+        desc.offset = attr_float2.add(reinterpret_cast<const float2 *>(v), rows, true);
+        type = TypeFloat2;
+        break;
+      case 3:
+        desc.offset = attr_float3.add(reinterpret_cast<const packed_float3 *>(v), rows, true);
+        type = attr.type;
+        break;
+      case 4:
+        /* The values are not float4 aligned. */
+        desc.offset = int(attr_float4.offset);
+        for (size_t k = 0; k < rows; k++) {
+          attr_float4.data[attr_float4.offset + k] = make_float4(
+              v[k * 4], v[k * 4 + 1], v[k * 4 + 2], v[k * 4 + 3]);
+        }
+        attr_float4.offset += rows;
+        attr_float4.data.tag_modified();
+        type = attr.type;
+        break;
+    }
+    desc.element = AttributeElement(ATTR_ELEMENT_OBJECT | ATTR_ELEMENT_IS_INSTANCED);
+  }
+
   /* Pack combined position + radius for hair and point cloud. */
   void add_position_radius(Geometry *geom,
                            Attribute *attr_P,
@@ -650,6 +741,17 @@ void GeometryManager::device_update_attributes(Device *device,
 
   object_attribute_values.reserve(scene->objects.size());
 
+  /* The per row attribute of an instance array for a request, if any. */
+  const auto find_instance_attribute = [](const Object *object,
+                                          const AttributeRequest &req) {
+    for (const Object::InstanceAttribute &attr : object->instance_attributes) {
+      if (req.std == ATTR_STD_NONE && attr.name == req.name) {
+        return &attr;
+      }
+    }
+    return static_cast<const Object::InstanceAttribute *>(nullptr);
+  };
+
   for (size_t i = 0; i < scene->objects.size(); i++) {
     Object *object = scene->objects[i];
     Geometry *geom = object->geometry;
@@ -667,12 +769,20 @@ void GeometryManager::device_update_attributes(Device *device,
       const ParamValue &param = object->attributes[j];
 
       /* add attributes that are requested and not already handled by the mesh */
-      if (geom_requests.find(param.name()) && !geom->attributes.find(param.name())) {
+      if (geom_requests.find(param.name()) && !geom->attributes.find(param.name()) &&
+          !find_instance_attribute(object, AttributeRequest(param.name())))
+      {
         attributes.add(param.name());
 
         Attribute *attr = values.add(param.name(), param.type(), ATTR_ELEMENT_OBJECT);
         assert(param.nvalues() == attr->size);
         memcpy(attr->data_for_write(), param.data(), param.datasize());
+      }
+    }
+
+    for (const Object::InstanceAttribute &attr : object->instance_attributes) {
+      if (geom_requests.find(attr.name) && !geom->attributes.find(attr.name)) {
+        attributes.add(attr.name);
       }
     }
   }
@@ -745,6 +855,11 @@ void GeometryManager::device_update_attributes(Device *device,
 
     for (Attribute &attr : object_attribute_values[i].attributes) {
       builder.reserve(object->geometry, &attr, ATTR_PRIM_GEOMETRY);
+    }
+    for (const AttributeRequest &req : object_attributes[i].requests) {
+      if (const Object::InstanceAttribute *attr = find_instance_attribute(object, req)) {
+        builder.reserve_instance(*attr, object->num_rows());
+      }
     }
   }
 
@@ -850,6 +965,11 @@ void GeometryManager::device_update_attributes(Device *device,
     unordered_map<const Attribute *, const AttributeRequest *> added;
 
     for (AttributeRequest &req : attributes.requests) {
+      if (const Object::InstanceAttribute *instance_attr = find_instance_attribute(object, req)) {
+        builder.add_instance(*instance_attr, object->num_rows(), req.type, req.desc);
+        continue;
+      }
+
       Attribute *attr = values.find(req);
 
       if (attr) {

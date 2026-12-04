@@ -4,6 +4,7 @@
 
 #include "scene/object.h"
 
+#include "bvh/params.h"
 #include "device/device.h"
 #include "kernel/types.h"
 #include "scene/camera.h"
@@ -122,6 +123,10 @@ NODE_DEFINE(Object)
   SOCKET_UINT(trace_set_membership, "Trace Set Membership", 0);
   SOCKET_UINT(sss_trace_set, "SSS Trace Set", 0);
 
+  SOCKET_TRANSFORM_ARRAY(instance_tfm, "Instance Transforms", array<Transform>());
+  SOCKET_COLOR_ARRAY(instance_color, "Instance Colors", array<packed_float3>());
+  SOCKET_FLOAT_ARRAY(instance_alpha, "Instance Alphas", array<float>());
+
   return type;
 }
 
@@ -182,7 +187,23 @@ void Object::compute_bounds(bool motion_blur)
 {
   const BoundBox mbounds = geometry->bounds;
 
-  if (motion_blur && use_motion()) {
+  if (is_instance_array()) {
+    /* Union of the rows, which have no motion. */
+    bounds = parallel_reduce(
+        blocked_range<size_t>(0, instance_tfm.size(), 4096),
+        BoundBox(BoundBox::empty),
+        [&](const blocked_range<size_t> &r, BoundBox rows_bounds) {
+          for (size_t k = r.begin(); k != r.end(); k++) {
+            rows_bounds.grow(mbounds.transformed(&instance_tfm[k]));
+          }
+          return rows_bounds;
+        },
+        [](BoundBox a, const BoundBox &b) {
+          a.grow(b);
+          return a;
+        });
+  }
+  else if (motion_blur && use_motion()) {
     array<DecomposedTransform> decomp(motion.size());
     transform_motion_decompose(decomp.data(), motion.data(), motion.size());
 
@@ -266,7 +287,7 @@ void Object::tag_update(Scene *scene)
   }
 
   if (geometry) {
-    if (tfm_is_modified() || motion_is_modified()) {
+    if (tfm_is_modified() || motion_is_modified() || instance_tfm_is_modified()) {
       flag |= ObjectManager::TRANSFORM_MODIFIED;
       if (geometry->has_volume) {
         scene->volume_manager->tag_update({this}, flag);
@@ -824,6 +845,45 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
   else {
     kobject.lightgroup = LIGHTGROUP_NONE;
   }
+
+  if (ob->is_instance_array()) {
+    /* The rows share the object's data, except for the transform and what depends on it, the
+     * random number, color and alpha. No volumes: the volume density would depend on the row. */
+    assert(!ob->use_motion() && !geom->has_volume);
+    const KernelObject base = kobject;
+    const uint base_flag = flag & ~SD_OBJECT_NEGATIVE_SCALE;
+    const bool vertex_motion = (flag & SD_OBJECT_HAS_VERTEX_MOTION) != 0;
+    parallel_for(
+        blocked_range<size_t>(0, ob->num_rows(), 1024), [&](const blocked_range<size_t> &r) {
+          for (size_t k = r.begin(); k != r.end(); k++) {
+            const int row = ob->get_device_index(k);
+            const Transform &row_tfm = ob->instance_tfm[k];
+            KernelObject &krow = state->objects[row];
+            krow = base;
+            krow.tfm = row_tfm;
+            krow.itfm = transform_inverse(row_tfm);
+            krow.random_number = (float)hash_uint2(ob->random_id, uint(k)) *
+                                 (1.0f / (float)0xFFFFFFFF);
+            if (k < ob->instance_color.size()) {
+              krow.color[0] = ob->instance_color[k].x;
+              krow.color[1] = ob->instance_color[k].y;
+              krow.color[2] = ob->instance_color[k].z;
+            }
+            if (k < ob->instance_alpha.size()) {
+              krow.alpha = ob->instance_alpha[k];
+            }
+            state->object_flag[row] = base_flag | (transform_negative_scale(row_tfm) ?
+                                                       SD_OBJECT_NEGATIVE_SCALE :
+                                                       0);
+            if (object_motion_pass) {
+              /* Without object motion, like the code above. */
+              const Transform motion_tfm = vertex_motion ? row_tfm : transform_identity();
+              object_motion_pass[row * OBJECT_MOTION_PASS_SIZE + 0] = motion_tfm;
+              object_motion_pass[row * OBJECT_MOTION_PASS_SIZE + 1] = motion_tfm;
+            }
+          }
+        });
+  }
 }
 
 void ObjectManager::device_update_prim_offsets(Device * /*device*/,
@@ -847,7 +907,7 @@ void ObjectManager::device_update_prim_offsets(Device * /*device*/,
 
   /* On MetalRT, primitive / curve segment offsets can't be baked at BVH build time. Intersection
    * handlers need to apply the offset manually. */
-  uint *object_prim_offset = dscene->object_prim_offset.alloc(scene->objects.size());
+  uint *object_prim_offset = dscene->object_prim_offset.alloc(num_object_rows);
   for (Object *ob : scene->objects) {
     uint32_t prim_offset = 0;
     if (Geometry *const geom = ob->geometry) {
@@ -858,8 +918,9 @@ void ObjectManager::device_update_prim_offsets(Device * /*device*/,
         prim_offset = geom->prim_offset;
       }
     }
-    const uint obj_index = ob->get_device_index();
-    object_prim_offset[obj_index] = prim_offset;
+    for (size_t k = 0; k < ob->num_rows(); k++) {
+      object_prim_offset[ob->get_device_index(k)] = prim_offset;
+    }
   }
 
   dscene->object_prim_offset.copy_to_device();
@@ -878,8 +939,8 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   state.scene = scene;
   state.queue_start_object = 0;
 
-  state.objects = dscene->objects.alloc(scene->objects.size());
-  state.object_flag = dscene->object_flag.alloc(scene->objects.size());
+  state.objects = dscene->objects.alloc(num_object_rows);
+  state.object_flag = dscene->object_flag.alloc(num_object_rows);
   state.object_motion = nullptr;
   state.object_motion_pass = nullptr;
 
@@ -887,16 +948,16 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
       state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
   {
     state.object_motion_pass = dscene->object_motion_pass.alloc(OBJECT_MOTION_PASS_SIZE *
-                                                                scene->objects.size());
+                                                                num_object_rows);
   }
   else if (state.need_motion == Scene::MOTION_BLUR) {
     /* Set object offsets into global object motion array. */
-    uint *motion_offsets = state.motion_offset.resize(scene->objects.size());
+    uint *motion_offsets = state.motion_offset.resize(num_object_rows);
     uint motion_offset = 0;
 
     for (Object *ob : scene->objects) {
-      *motion_offsets = motion_offset;
-      motion_offsets++;
+      /* Indexed by the first row: instance arrays have no motion. */
+      motion_offsets[ob->index] = motion_offset;
 
       /* Clear motion array if there is no actual motion. */
       ob->update_motion(state.need_motion);
@@ -956,10 +1017,12 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
     }
   }
   if (have_trace_sets) {
-    uint2 *trace_sets = dscene->object_trace_sets.alloc(scene->objects.size());
+    uint2 *trace_sets = dscene->object_trace_sets.alloc(num_object_rows);
     for (const Object *ob : scene->objects) {
-      trace_sets[ob->index] = make_uint2(ob->trace_set_membership & 0x7fffffffu,
-                                         ob->sss_trace_set & 0x7fffffffu);
+      for (size_t k = 0; k < ob->num_rows(); k++) {
+        trace_sets[ob->get_device_index(k)] = make_uint2(ob->trace_set_membership & 0x7fffffffu,
+                                                         ob->sss_trace_set & 0x7fffffffu);
+      }
     }
     dscene->object_trace_sets.copy_to_device();
   }
@@ -987,7 +1050,27 @@ void ObjectManager::device_update(Device *device,
     return;
   }
 
-  if (update_flags & (OBJECT_ADDED | OBJECT_REMOVED)) {
+  /* Kernel objects: one per object, or per instance of an instance array. */
+  size_t num_rows = 0;
+  bool have_arrays = false;
+  for (const Object *object : scene->objects) {
+    num_rows += object->num_rows();
+    have_arrays |= object->is_instance_array();
+  }
+
+  if (have_arrays) {
+    const BVHLayout bvh_layout = BVHParams::best_bvh_layout(
+        scene->params.bvh_layout, device->get_bvh_layout_mask(dscene->data.kernel_features));
+    if (!(bvh_layout & (BVH_LAYOUT_EMBREE | BVH_LAYOUT_OPTIX | BVH_LAYOUT_MULTI_OPTIX |
+                        BVH_LAYOUT_MULTI_OPTIX_EMBREE)))
+    {
+      progress.set_error(string_printf("Instance arrays are not supported by the %s BVH layout",
+                                       bvh_layout_name(bvh_layout)));
+      return;
+    }
+  }
+
+  if ((update_flags & (OBJECT_ADDED | OBJECT_REMOVED)) || num_rows != num_object_rows) {
     dscene->objects.tag_realloc();
     dscene->object_motion_pass.tag_realloc();
     dscene->object_motion.tag_realloc();
@@ -1007,7 +1090,13 @@ void ObjectManager::device_update(Device *device,
     dscene->objects.tag_modified();
   }
 
+  num_object_rows = num_rows;
+  have_instance_arrays = have_arrays;
+
   LOG_INFO << "Total " << scene->objects.size() << " objects.";
+  if (have_arrays) {
+    LOG_INFO << "Total " << num_rows << " kernel objects with instance arrays.";
+  }
 
   device_free(device, dscene, false);
 
@@ -1025,7 +1114,8 @@ void ObjectManager::device_update(Device *device,
 
     int index = 0;
     for (Object *object : scene->objects) {
-      object->index = index++;
+      object->index = index;
+      index += int(object->num_rows());
 
       /* this is a bit too broad, however a bigger refactor might be needed to properly separate
        * update each type of data (transform, flags, etc.) */
@@ -1171,6 +1261,18 @@ void ObjectManager::device_update_flags(Device * /*unused*/,
        * of bounds not being up to date.
        */
       object_flag[object->index] |= SD_OBJECT_INTERSECTS_VOLUME;
+    }
+
+    if (object->is_instance_array()) {
+      /* The rows differ only in SD_OBJECT_NEGATIVE_SCALE, set with the transforms. */
+      const uint mask = SD_OBJECT_HAS_VOLUME | SD_OBJECT_HAS_VOLUME_ATTRIBUTES |
+                        SD_OBJECT_SHADOW_CATCHER | SD_OBJECT_HAS_CORNER_NORMALS |
+                        SD_OBJECT_INTERSECTS_VOLUME;
+      const uint row_flag = object_flag[object->index] & mask;
+      for (size_t k = 1; k < object->num_rows(); k++) {
+        uint &flag = object_flag[object->get_device_index(k)];
+        flag = (flag & ~mask) | row_flag;
+      }
     }
   }
 
@@ -1338,6 +1440,24 @@ void ObjectManager::device_update_geom_offsets(Device * /*unused*/,
       kobject.numverts = numverts;
       update = true;
     }
+
+    if (object->is_instance_array()) {
+      /* The rows share these, and the transform update rewrites them in all rows at once. */
+      for (size_t k = 1; k < object->num_rows(); k++) {
+        KernelObject &krow = kobjects[object->get_device_index(k)];
+        if (krow.attribute_map_offset != kobject.attribute_map_offset ||
+            krow.position_offset != kobject.position_offset ||
+            krow.numverts != kobject.numverts ||
+            memcmp(&krow.mesh_volume, &kobject.mesh_volume, sizeof(krow.mesh_volume)) != 0)
+        {
+          krow.attribute_map_offset = kobject.attribute_map_offset;
+          krow.position_offset = kobject.position_offset;
+          krow.numverts = kobject.numverts;
+          krow.mesh_volume = kobject.mesh_volume;
+          update = true;
+        }
+      }
+    }
   }
 
   if (update) {
@@ -1366,8 +1486,6 @@ void ObjectManager::apply_static_transforms(DeviceScene *dscene, Scene *scene, P
   const bool motion_blur = need_motion == Scene::MOTION_BLUR;
   const bool apply_to_motion = need_motion != Scene::MOTION_PASS &&
                                need_motion != Scene::MOTION_PASS_INTERACTIVE;
-  int i = 0;
-
   for (Object *object : scene->objects) {
     const map<Geometry *, int>::iterator it = geometry_users.find(object->geometry);
 
@@ -1394,7 +1512,7 @@ void ObjectManager::apply_static_transforms(DeviceScene *dscene, Scene *scene, P
      */
     Geometry *geom = object->geometry;
     bool apply = (geometry_users[geom] == 1) && !geom->has_surface_bssrdf &&
-                 !geom->has_true_displacement();
+                 !geom->has_true_displacement() && !object->is_instance_array();
 
     if (geom->is_mesh()) {
       Mesh *mesh = static_cast<Mesh *>(geom);
@@ -1425,11 +1543,9 @@ void ObjectManager::apply_static_transforms(DeviceScene *dscene, Scene *scene, P
           }
         }
 
-        object_flag[i] |= SD_OBJECT_TRANSFORM_APPLIED;
+        object_flag[object->index] |= SD_OBJECT_TRANSFORM_APPLIED;
       }
     }
-
-    i++;
   }
 }
 
@@ -1474,6 +1590,21 @@ void ObjectManager::tag_update(Scene *scene, const uint32_t flag, const bool not
 bool ObjectManager::need_update() const
 {
   return update_flags != UPDATE_NONE;
+}
+
+Object *ObjectManager::object_for_row(Scene *scene, const int row)
+{
+  /* Objects are in index order, see device_update. */
+  auto &objects = scene->objects;
+  const auto it = std::upper_bound(
+      objects.begin(), objects.end(), row, [](const int row, const Object *object) {
+        return row < object->index;
+      });
+  if (row < 0 || it == objects.begin()) {
+    return nullptr;
+  }
+  Object *object = *(it - 1);
+  return size_t(row - object->index) < object->num_rows() ? object : nullptr;
 }
 
 string ObjectManager::get_cryptomatte_objects(Scene *scene)

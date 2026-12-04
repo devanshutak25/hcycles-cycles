@@ -565,6 +565,8 @@ class OpenPBRBsdfNode : public BsdfBaseNode {
   NODE_SOCKET_API(float, specular_roughness)
   NODE_SOCKET_API(float, specular_roughness_anisotropy)
   NODE_SOCKET_API(float, specular_ior)
+  NODE_SOCKET_API(float, specular_haze)
+  NODE_SOCKET_API(float, specular_haze_spread)
   NODE_SOCKET_API(float, specular_retroreflectivity)
   /* Transmission Component */
   NODE_SOCKET_API(float, transmission_weight)
@@ -619,6 +621,8 @@ class OpenPBRBsdfNode : public BsdfBaseNode {
   void expand(ShaderGraph *graph) override;
   bool has_bump() override;
   bool has_bssrdf_bump() override;
+  /* OpenPBR 1.2 specular haze: extra closures (ShaderGraph::get_num_closures). */
+  bool has_specular_haze();
 
  protected:
   /* Checks whether the given weight input is potentially non-zero. */

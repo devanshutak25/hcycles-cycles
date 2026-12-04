@@ -59,6 +59,9 @@ struct Specular {
   color tint;
   /* OpenPBR 1.2 specular_retroreflectivity, base lobes only. */
   float retroreflectivity;
+  /* OpenPBR 1.2 specular haze weight and roughness (before coat roughening). */
+  float haze;
+  float haze_roughness;
 };
 
 /* OpenPBR Surface Specification v1.1, Eq. (11). */
@@ -218,10 +221,43 @@ BSDF_T openpbr_subsurface(Subsurface sss, int thin_walled, float roughness, norm
 #endif
 }
 
+/* Thin glass with and without the thin film. */
+BSDF_T openpbr_thin_glass(normal N,
+                          color reflection_tint,
+                          color transmission_tint,
+                          float ior,
+                          float alpha,
+                          float retroreflectivity,
+                          ThinFilm thin_film)
+{
+  BSDF_T ThinGlass = thin_glass(N,
+                                reflection_tint,
+                                transmission_tint,
+                                ior,
+                                alpha,
+                                0.0,
+                                1.0,
+                                1,
+                                "retroreflectivity",
+                                retroreflectivity);
+  BSDF_T ThinGlass_film = thin_glass(N,
+                                     reflection_tint,
+                                     transmission_tint,
+                                     ior,
+                                     alpha,
+                                     thin_film.thickness,
+                                     thin_film.ior,
+                                     1,
+                                     "retroreflectivity",
+                                     retroreflectivity);
+  return mix(ThinGlass, ThinGlass_film, thin_film.weight);
+}
+
 /* Translucent base. OpenPBR Surface Specification, Section 3.2.4. */
 BSDF_T openpbr_translucent(Specular specular,
                            Transmission transmission,
                            vector2 roughness,
+                           vector2 haze_roughness,
                            ThinFilm thin_film,
                            int thin_walled,
                            normal N,
@@ -229,34 +265,38 @@ BSDF_T openpbr_translucent(Specular specular,
 {
   if (thin_walled) {
     /* OpenPBR Surface Specification v1.1, Section 3.9. */
-    BSDF_T ThinGlass = thin_glass(N,
-                                  specular.tint,
-                                  transmission.tint,
-                                  specular.ior,
-                                  sqr(specular.roughness),
-                                  0.0,
-                                  1.0,
-                                  1,
-                                  "retroreflectivity",
-                                  specular.retroreflectivity);
-    BSDF_T ThinGlass_film = thin_glass(N,
-                                       specular.tint,
-                                       transmission.tint,
-                                       specular.ior,
-                                       sqr(specular.roughness),
-                                       thin_film.thickness,
-                                       thin_film.ior,
-                                       1,
-                                       "retroreflectivity",
-                                       specular.retroreflectivity);
-    return mix(ThinGlass, ThinGlass_film, thin_film.weight);
+    if (specular.haze > 0.0) {
+      /* The haze lobe reflects only. Thin glass is isotropic and not coat roughened. */
+      return openpbr_thin_glass(N,
+                                (1.0 - specular.haze) * specular.tint,
+                                transmission.tint,
+                                specular.ior,
+                                sqr(specular.roughness),
+                                specular.retroreflectivity,
+                                thin_film) +
+             openpbr_thin_glass(N,
+                                specular.haze * specular.tint,
+                                color(0.0),
+                                specular.ior,
+                                sqr(specular.haze_roughness),
+                                specular.retroreflectivity,
+                                thin_film);
+    }
+    return openpbr_thin_glass(N,
+                              specular.tint,
+                              transmission.tint,
+                              specular.ior,
+                              sqr(specular.roughness),
+                              specular.retroreflectivity,
+                              thin_film);
   }
 
   color specular_tint = backfacing() ? color(1.0) : specular.tint;
+  color core_tint = (1.0 - specular.haze) * specular_tint;
   float inv_abbe = transmission.dispersion_scale / transmission.dispersion_abbe_number;
   BSDF_T Glass_no_film = dielectric_bsdf(N,
                                          T,
-                                         specular_tint,
+                                         core_tint,
                                          transmission.tint,
                                          roughness.x,
                                          roughness.y,
@@ -268,7 +308,7 @@ BSDF_T openpbr_translucent(Specular specular,
                                          specular.retroreflectivity);
   BSDF_T Glass_film = dielectric_bsdf(N,
                                       T,
-                                      specular_tint,
+                                      core_tint,
                                       transmission.tint,
                                       roughness.x,
                                       roughness.y,
@@ -283,6 +323,17 @@ BSDF_T openpbr_translucent(Specular specular,
                                       "retroreflectivity",
                                       specular.retroreflectivity);
   BSDF_T Glass = mix(Glass_no_film, Glass_film, thin_film.weight);
+  if (specular.haze > 0.0) {
+    /* The haze lobe reflects only, the refraction keeps the core roughness. */
+    Glass += specular.haze * openpbr_gloss(specular_tint,
+                                           haze_roughness,
+                                           specular.ior,
+                                           specular.retroreflectivity,
+                                           thin_film,
+                                           0,
+                                           N,
+                                           T);
+  }
   return Glass;
 }
 
@@ -400,6 +451,8 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
                                float SpecularRoughness = 0.3,
                                float SpecularRoughnessAnisotropy = 0.0,
                                float SpecularIOR = 1.5,
+                               float SpecularHaze = 0.0,
+                               float SpecularHazeSpread = 0.3,
                                float SpecularRetroreflectivity = 0.0,
                                float TransmissionWeight = 0.0,
                                color TransmissionColor = 1.0,
@@ -451,6 +504,8 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
   specular.anisotropy = saturate(SpecularRoughnessAnisotropy);
   specular.ior = max(SpecularIOR, EPS);
   specular.retroreflectivity = saturate(SpecularRetroreflectivity);
+  specular.haze = saturate(SpecularHaze);
+  specular.haze_roughness = mix(specular.roughness, 1.0, saturate(SpecularHazeSpread));
   /* Transmission. */
   Transmission transmission;
   transmission.weight = saturate(TransmissionWeight);
@@ -494,6 +549,7 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
   base.metalness = closure_weight_cutoff(base.metalness);
   transmission.weight = closure_weight_cutoff(transmission.weight);
   specular.weight = closure_weight_cutoff(specular.weight);
+  specular.haze = closure_weight_cutoff(specular.haze);
   sss.weight = closure_weight_cutoff(sss.weight);
   base.weight = closure_weight_cutoff(base.weight);
   coat.weight = closure_weight_cutoff(coat.weight);
@@ -503,6 +559,9 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
   specular.ior = openpbr_specular_ior(specular.ior, specular.weight, coat.weight, coat.ior);
   base.tint = base.weight * base.tint;
   vector2 alpha = openpbr_specular_roughness(specular.roughness, specular.anisotropy, coat);
+  /* OpenPBR 1.2 specular haze: the core anisotropy and coat roughening (dev_1.2 graph). */
+  vector2 haze_alpha = openpbr_specular_roughness(
+      specular.haze_roughness, specular.anisotropy, coat);
   color coat_darkening = openpbr_coat_darkening(I, base, coat, transmission, specular, sss);
 
   /* Slabs. */
@@ -515,10 +574,22 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
                                  thin_walled,
                                  GeometryNormal,
                                  T);
+  if (specular.haze > 0.0) {
+    S_gloss = mix(S_gloss,
+                  openpbr_gloss(specular.tint,
+                                haze_alpha,
+                                specular.ior,
+                                specular.retroreflectivity,
+                                thin_film,
+                                thin_walled,
+                                GeometryNormal,
+                                T),
+                  specular.haze);
+  }
   BSDF_T S_subsurface = openpbr_subsurface(
       sss, thin_walled, base.diffuse_roughness, GeometryNormal);
   BSDF_T S_translucent_base = openpbr_translucent(
-      specular, transmission, alpha, thin_film, thin_walled, GeometryNormal, T);
+      specular, transmission, alpha, haze_alpha, thin_film, thin_walled, GeometryNormal, T);
   BSDF_T S_metal = openpbr_metal(base.tint,
                                  specular.weight,
                                  specular.tint,
@@ -527,6 +598,18 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
                                  thin_film,
                                  GeometryNormal,
                                  T);
+  if (specular.haze > 0.0) {
+    S_metal = mix(S_metal,
+                  openpbr_metal(base.tint,
+                                specular.weight,
+                                specular.tint,
+                                haze_alpha,
+                                specular.retroreflectivity,
+                                thin_film,
+                                GeometryNormal,
+                                T),
+                  specular.haze);
+  }
   BSDF_T S_coat = openpbr_coat(coat);
   BSDF_T S_emission = uniform_edf(emission_luminance * emission_color);
   BSDF_T S_fuzz = openpbr_fuzz(coat.weight, coat.N, fuzz_color, fuzz_roughness, GeometryNormal);

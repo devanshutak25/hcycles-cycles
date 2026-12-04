@@ -1274,8 +1274,9 @@ int ShaderGraph::get_num_closures()
        * Transmission: 2
        * Specular: 2
        * Subsurface: 2
-       * Diffuse: 1. */
-      num_closures += 12;
+       * Diffuse: 1.
+       * Specular haze (OpenPBR 1.2): metal 2, specular 2, transmission reflection 2. */
+      num_closures += 12 + (static_cast<OpenPBRBsdfNode *>(node)->has_specular_haze() ? 6 : 0);
     }
     else if (CLOSURE_IS_VOLUME(closure_type)) {
       /* Volume closures are allocated separate to surface closures, and the max size is affected

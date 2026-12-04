@@ -1318,9 +1318,7 @@ void ObjectManager::device_update(Device *device,
   if (have_arrays) {
     const BVHLayout bvh_layout = BVHParams::best_bvh_layout(
         scene->params.bvh_layout, device->get_bvh_layout_mask(dscene->data.kernel_features));
-    if (!(bvh_layout & (BVH_LAYOUT_EMBREE | BVH_LAYOUT_OPTIX | BVH_LAYOUT_MULTI_OPTIX |
-                        BVH_LAYOUT_MULTI_OPTIX_EMBREE)))
-    {
+    if (!bvh_layout_supports_instance_arrays(bvh_layout)) {
       progress.set_error(string_printf("Instance arrays are not supported by the %s BVH layout",
                                        bvh_layout_name(bvh_layout)));
       return;

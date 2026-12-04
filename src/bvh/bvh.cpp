@@ -62,6 +62,16 @@ const char *bvh_layout_name(BVHLayout layout)
   return "";
 }
 
+bool bvh_layout_supports_instance_arrays(const BVHLayout layout)
+{
+  BVHLayoutMask supported = BVH_LAYOUT_OPTIX | BVH_LAYOUT_MULTI_OPTIX;
+#if defined(WITH_EMBREE) && defined(RTC_GEOMETRY_INSTANCE_ARRAY)
+  /* Embree before 4.3 has no instance array geometry. */
+  supported |= BVH_LAYOUT_EMBREE | BVH_LAYOUT_MULTI_OPTIX_EMBREE;
+#endif
+  return (layout & supported) != 0;
+}
+
 BVHLayout BVHParams::best_bvh_layout(BVHLayout requested_layout, BVHLayoutMask supported_layouts)
 {
   const BVHLayoutMask requested_layout_mask = (BVHLayoutMask)requested_layout;

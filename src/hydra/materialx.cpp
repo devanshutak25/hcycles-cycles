@@ -1162,14 +1162,16 @@ class Translator {
         v = Transform(v, "normal", "world", "object");
       }
     }
-    else if (prop == "tangent") {
-      v = Geometry("Tangent");
+    else if (prop == "tangent" || prop == "bitangent") {
+      /* MaterialX's tangent frame is the UV map's (as Karma), not the Geometry node's radial
+       * tangent. */
+      v = UvTangent();
+      if (prop == "bitangent") {
+        v = UvBitangent(Geometry("Normal"), v);
+      }
       if (object) {
         v = Transform(v, "vector", "world", "object");
       }
-    }
-    else if (prop == "bitangent") {
-      v = VMath("cross_product", Geometry("Normal"), Geometry("Tangent"));
     }
     else {
       ShaderNode *node = Create("attribute");

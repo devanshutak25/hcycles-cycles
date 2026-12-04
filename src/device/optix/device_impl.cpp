@@ -1853,21 +1853,29 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
     }
   }
   else {
-    unsigned int max_num_instances = 0xFFFFFFFF;
+    /* The instance ID is the kernel object index, with no bits reserved, so the limits are the
+     * largest ID plus one and the instance count of one structure (both 2^28 on current GPUs). */
+    unsigned int max_instance_id = 0xFFFFFFFF;
+    unsigned int max_instances = 0xFFFFFFFF;
     optixDeviceContextGetProperty(context,
                                   OPTIX_DEVICE_PROPERTY_LIMIT_MAX_INSTANCE_ID,
-                                  &max_num_instances,
-                                  sizeof(max_num_instances));
-    /* Do not count first bit, which is used to distinguish instanced and non-instanced objects. */
-    max_num_instances >>= 1;
+                                  &max_instance_id,
+                                  sizeof(max_instance_id));
+    optixDeviceContextGetProperty(context,
+                                  OPTIX_DEVICE_PROPERTY_LIMIT_MAX_INSTANCES_PER_IAS,
+                                  &max_instances,
+                                  sizeof(max_instances));
+    const size_t max_rows = std::min(size_t(max_instance_id) + 1, size_t(max_instances));
     /* One instance per kernel object: instance arrays have one per row. */
     size_t num_rows = 0;
     for (const Object *ob : bvh->objects) {
       num_rows += ob->num_rows();
     }
-    if (num_rows > max_num_instances) {
-      progress.set_error(
-          "Failed to build OptiX acceleration structure because there are too many instances");
+    if (num_rows > max_rows) {
+      progress.set_error(string_printf(
+          "Failed to build OptiX acceleration structure: %zu instances, the device supports %zu",
+          num_rows,
+          max_rows));
       return;
     }
 

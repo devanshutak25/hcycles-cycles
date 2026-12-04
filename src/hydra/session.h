@@ -706,6 +706,22 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
                            bool distanceCull);
   void CullObjects(CCL_NS::Scene *scene);
 
+  /* Point instancer prototypes with `count` instances may be one instance array object (render
+   * settings cycles:instance_arrays and cycles:instance_array_min, overridden by the env
+   * HD_CYCLES_INSTANCE_ARRAYS: 0 never, 1 from one instance), on devices whose BVH has them
+   * (Embree, OptiX, multi OptiX). The prototype checks its own conditions (HdCyclesGeometry). */
+  bool UseInstanceArray(size_t count) const;
+  // True when changed: the rprims must sync again
+  bool SetInstanceArrays(bool use, int minimum)
+  {
+    if (use == _instanceArrays && minimum == _instanceArrayMin) {
+      return false;
+    }
+    _instanceArrays = use;
+    _instanceArrayMin = minimum;
+    return true;
+  }
+
   // Simplify's Camera Culling and Distance Culling settings (final renders), read by CullObjects
   struct CullSettings {
     bool simplify = false;
@@ -1224,6 +1240,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   uint64_t _cullPass = 0;
   // Written and read with the scene locked
   CullSettings _culling;
+  // UseInstanceArray()
+  bool _instanceArrays = true;
+  int _instanceArrayMin = 1024;
   CCL_NS::set<CCL_NS::Object *> _deletedObjects;
   CCL_NS::set<CCL_NS::Geometry *> _deletedGeometry;
   CCL_NS::set<CCL_NS::Shader *> _deletedShaders;

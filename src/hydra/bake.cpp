@@ -65,8 +65,9 @@ Object *FindBakeObject(Scene *scene, const std::string &name, const int instance
   Object *found = nullptr;
   int matches = 0;
   for (Object *object : scene->objects) {
+    /* Instance arrays are never baked (HdCyclesGeometry makes none while baking). */
     if (!object->get_geometry() || !object->get_geometry()->is_mesh() ||
-        InstanceIndex(object) != instance)
+        object->is_instance_array() || InstanceIndex(object) != instance)
     {
       continue;
     }
@@ -220,7 +221,8 @@ std::shared_ptr<const BakeSources> SnapshotBakeSources(
   for (const Object *object : scene->objects) {
     /* Not the cage. */
     if (object == target || object == cage || (allMeshes && object->get_visibility() == 0) ||
-        !object->get_geometry() || !object->get_geometry()->is_mesh() ||
+        object->is_instance_array() || !object->get_geometry() ||
+        !object->get_geometry()->is_mesh() ||
         !names.count(object->name.string()))
     {
       continue;

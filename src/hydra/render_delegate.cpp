@@ -1931,6 +1931,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   Scene *const scene = _renderParam->session->scene.get();
   Session *const session = _renderParam->session;
   const std::vector<float> motionTimes = _renderParam->GetMotionTimes();
+  static const TfToken instanceArraysSetting("cycles:instance_arrays");
+  static const TfToken instanceArrayMinSetting("cycles:instance_array_min");
 
   /* Every setting the host sends, with its value type: what a viewer tool sends (Render Region,
    * click-to-focus, Lighting) without a debugger. */
@@ -2150,6 +2152,20 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
            key == HdCyclesRenderSettingsTokens->distanceCullMargin)
   {
     UpdateDicing();
+  }
+  else if (key == instanceArraysSetting || key == instanceArrayMinSetting) {
+    const auto get = [&](const TfToken &setting, const auto fallback) {
+      const auto it = _settingsMap.find(setting);
+      return it == _settingsMap.end() ?
+                 fallback :
+                 VtValue::Cast<decltype(fallback)>(it->second).GetWithDefault(fallback);
+    };
+    /* The prototypes build their objects again in the other kind. */
+    if (_renderParam->SetInstanceArrays(get(instanceArraysSetting, true),
+                                        std::max(1, get(instanceArrayMinSetting, 1024))))
+    {
+      _renderParam->RequestResync(false, true);
+    }
   }
   else if (key == HdCyclesRenderSettingsTokens->samplingPattern ||
            key == HdCyclesRenderSettingsTokens->scramblingDistance ||

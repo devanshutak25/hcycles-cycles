@@ -9,8 +9,10 @@
 #include "hydra/material.h"
 #include "hydra/render_buffer.h"
 #include "hydra/util.h"
+#include "bvh/params.h"
 #include "scene/camera.h"
 #include "scene/object.h"
+#include "scene/scene.h"
 #include "scene/shader.h"
 // Have to include shader.h before background.h so that 'set_shader' uses the correct 'set'
 // overload taking a 'Node *', rather than the one taking a 'bool'
@@ -543,7 +545,9 @@ void HdCyclesSession::SetObjectVisibility(Object *object,
                                           const bool cameraCull,
                                           const bool distanceCull)
 {
-  if (!cameraCull && !distanceCull) {
+  /* shortcut: instance arrays are never culled (CullObjects tests the object transform, rows
+   * have their own); cull per row or the bounds of all rows if scenes need it. */
+  if ((!cameraCull && !distanceCull) || object->is_instance_array()) {
     _cullObjects.erase(object);
     object->set_visibility(visibility);
     return;
@@ -675,6 +679,21 @@ void HdCyclesSession::CullObjects(Scene *scene)
       object->tag_update(scene);
     }
   }
+}
+
+bool HdCyclesSession::UseInstanceArray(const size_t count) const
+{
+  static const int env = TfGetenvInt("HD_CYCLES_INSTANCE_ARRAYS", -1);
+  if (env == 0 || (env < 0 && (!_instanceArrays || count < size_t(_instanceArrayMin)))) {
+    return false;
+  }
+  /* The layouts ObjectManager::device_update accepts arrays for. */
+  const Scene *const scene = session->scene.get();
+  const BVHLayout layout = BVHParams::best_bvh_layout(
+      scene->params.bvh_layout,
+      session->device->get_bvh_layout_mask(scene->dscene.data.kernel_features));
+  return (layout & (BVH_LAYOUT_EMBREE | BVH_LAYOUT_OPTIX | BVH_LAYOUT_MULTI_OPTIX |
+                    BVH_LAYOUT_MULTI_OPTIX_EMBREE)) != 0;
 }
 
 void HdCyclesSession::DeleteNode(Geometry *node)

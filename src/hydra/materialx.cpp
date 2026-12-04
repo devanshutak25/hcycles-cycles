@@ -1394,6 +1394,9 @@ class Translator {
         return in && in->hasNodeName() ? node->getConnectedNode(name) : nullptr;
       };
       const mx::NodePtr top = named("top");
+      if (std::optional<Val> exact = LayerExact(top, named("base"), scope, input)) {
+        return std::move(*exact);
+      }
       const bool film = top && top->getCategory() == "thin_film_bsdf";
       const mx::NodePtr base = film ? named("base") : nullptr;
       if (film && !base) {
@@ -3996,6 +3999,67 @@ class Translator {
   static bool IsWhite(const Val &v)
   {
     return v.isConstant() && v.c.x == 1.0f && v.c.y == 1.0f && v.c.z == 1.0f;
+  }
+
+  /* HD_CYCLES_MTLX_LAYER_EXACT=1 (ROADMAP 36 L2): layer(dielectric_bsdf R, a diffuse or conductor
+   * base) as Cycles' exact layered BSDF, which simulates the light bouncing between coat and base
+   * instead of weighting the base by the coat's throughput. Other stacks, and coats with a tint
+   * (a reflection tint in MaterialX), thin film, retroreflection or a normal of their own, keep
+   * the approximate layering. The base's roughness (Oren-Nayar, Burley) is ignored: Lambert. */
+  template<typename InputFn>
+  std::optional<Val> LayerExact(const mx::NodePtr &top,
+                                const mx::NodePtr &base,
+                                const Scope *scope,
+                                const InputFn &input)
+  {
+    static const bool exact = TfGetenvBool("HD_CYCLES_MTLX_LAYER_EXACT", false);
+    if (!exact || !top || !base || top->getCategory() != "dielectric_bsdf") {
+      return std::nullopt;
+    }
+    const std::string &baseCategory = base->getCategory();
+    const bool metal = baseCategory == "conductor_bsdf";
+    if (!metal && baseCategory != "oren_nayar_diffuse_bsdf" &&
+        baseCategory != "burley_diffuse_bsdf")
+    {
+      return std::nullopt;
+    }
+    const auto coat = [&](const char *name) { return Input(top, name, scope); };
+    const auto under = [&](const char *name) { return Input(base, name, scope); };
+    if (coat("scatter_mode").str != "R" || !IsWhite(coat("tint")) ||
+        !IsZero(coat("thinfilm_thickness")) || !IsZero(coat("retroreflective")) ||
+        !coat("normal").geomDefault || (metal && !IsZero(under("thinfilm_thickness"))))
+    {
+      return std::nullopt;
+    }
+
+    ShaderNode *bsdf = Create("layered_bsdf");
+    Link(coat("ior"), In(bsdf, "Coat IOR"));
+    Link(RoughnessFromAlpha(coat("roughness")), In(bsdf, "Coat Roughness"));
+    LinkGeom(under("normal"), In(bsdf, "Normal"));
+    if (metal) {
+      /* Normal incidence reflectance of the complex IOR, for the closure's Schlick conductor.
+       * shortcut: the base weight scales F0, not the whole base lobe; exact for weight 1. */
+      const Val one = Const(1.0f), n = under("ior"), k = under("extinction");
+      const Val k2 = VMath("multiply", k, k);
+      const Val nm1 = VMath("subtract", n, one), np1 = VMath("add", n, one);
+      const Val f0 = VMath("divide",
+                           VMath("multiply_add", nm1, nm1, k2),
+                           VMath("multiply_add", np1, np1, k2));
+      SetEnum(bsdf, "base_type", "metal");
+      Link(Mul(Kind::Vec3, f0, under("weight")), In(bsdf, "Base Color"));
+      Link(RoughnessFromAlpha(under("roughness")), In(bsdf, "Base Roughness"));
+    }
+    else {
+      Link(Mul(Kind::Vec3, under("color"), under("weight")), In(bsdf, "Base Color"));
+    }
+    /* A coat of weight w covers that part of the base: the base alone shows under the rest. The
+     * stack is opaque (throughput 0), as its base. */
+    const Val layered = Of(Out(bsdf, "BSDF"), Kind::Closure);
+    const Val weight = coat("weight");
+    return WithThroughput(weight.isConstant() && weight.c.x == 1.0f ?
+                              layered :
+                              Mix(Kind::Closure, weight, input("base"), layered),
+                          Const(0.0f));
   }
 
   /* Principled BSDF inputs set by the surface shader translations. */

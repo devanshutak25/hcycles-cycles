@@ -971,7 +971,7 @@ void GeometryManager::device_update(Device *device,
           i++;
         }
 
-        SubdParams subd_params(mesh);
+        SubdParams subd_params(mesh, mesh->need_attribute(scene, ATTR_STD_PTEX_UV));
         subd_params.dicing_rate = mesh->get_subd_dicing_rate();
         subd_params.max_level = mesh->get_subd_max_level();
         if (mesh->get_subd_adaptive_space() == Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL) {

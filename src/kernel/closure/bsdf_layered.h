@@ -22,6 +22,8 @@
 #include "kernel/sample/mapping.h"
 #include "kernel/sample/mis.h"
 
+#include "kernel/util/lookup_table.h"
+
 #include "util/hash.h"
 
 CCL_NAMESPACE_BEGIN
@@ -39,7 +41,8 @@ struct LayeredBsdf {
   Spectrum base_color;
   /* Absorption of the layer medium, as optical depth at normal incidence (-log of the tint). */
   Spectrum sigma_a;
-  /* GGX alpha and relative IOR of the coat interface. */
+  /* GGX alpha and relative IOR of the coat interface. A negative IOR selects the multiple
+   * scattering energy compensation of the coat. */
   float coat_alpha;
   float coat_ior;
   /* GGX alpha of the conductor base. A negative value selects the Lambert base. */
@@ -277,16 +280,174 @@ ccl_device bool layered_base_sample(const ccl_private LayeredBsdf *bsdf,
   return *pdf > 0.0f;
 }
 
+/* Coat interface with its optional multiple scattering energy compensation, in the style of
+ * "Revisiting Physically Based Shading at Imageworks" (Kulla, Conty 2017): the GGX coat loses the
+ * energy of light that bounces more than once between its microfacets, at every coat event of the
+ * walk. The compensation adds cosine lobes k (1 - E(wo)) (1 - E(wi)) for the four side pairs,
+ * with E the dielectric albedo tables (both sides) that Cycles' glass already uses. The
+ * coefficients make every incident direction lossless on both sides and keep the reciprocity of
+ * refraction (k_io = k_oi / eta^2). The transmitted share of the missing energy from outside is
+ * the hemispherical average of the smooth Fresnel transmittance. */
+struct LayeredCoat {
+  float alpha;
+  float alpha2;
+  float eta;
+  bool ms;
+  /* Lobe coefficients in importance mode: outside-outside, inside-inside, outside-inside and
+   * inside-outside (first index: side of `wo`). */
+  float k_oo, k_ii, k_oi, k_io;
+  /* Roughness and IOR coordinates of the lookup tables. */
+  float rough;
+  float z;
+};
+
+/* Energy missing from the single scattering coat for a direction on either side. */
+ccl_device_inline float layered_coat_missing(KernelGlobals kg,
+                                             const ccl_private LayeredCoat *coat,
+                                             const float cos_theta)
+{
+  const int ofs = (cos_theta > 0.0f) ? kernel_data.tables.ggx_glass_E :
+                                       kernel_data.tables.ggx_glass_inv_E;
+  return fmaxf(0.0f,
+               1.0f - lookup_table_read_3D(kg,
+                                           coat->rough,
+                                           mu_to_y_index(fabsf(cos_theta)),
+                                           coat->z,
+                                           ofs,
+                                           GGX_GLASS_E_RES_ROUGH,
+                                           GGX_GLASS_E_RES_MU,
+                                           GGX_GLASS_E_RES_IOR));
+}
+
+ccl_device LayeredCoat layered_coat_init(KernelGlobals kg, const ccl_private LayeredBsdf *bsdf)
+{
+  LayeredCoat coat;
+  coat.alpha = bsdf->coat_alpha;
+  coat.alpha2 = sqr(bsdf->coat_alpha);
+  coat.eta = fabsf(bsdf->coat_ior);
+  coat.ms = false;
+  coat.k_oo = coat.k_ii = coat.k_oi = coat.k_io = 0.0f;
+  coat.rough = sqrtf(bsdf->coat_alpha);
+  coat.z = ior_to_z_index(coat.eta);
+  if (bsdf->coat_ior > 0.0f) {
+    return coat;
+  }
+
+  /* Cosine weighted integrals of the missing energy, pi (1 - E_avg), outside and inside. */
+  const float a_o = M_PI_F * (1.0f - lookup_table_read_2D(kg,
+                                                          coat.rough,
+                                                          coat.z,
+                                                          kernel_data.tables.ggx_glass_Eavg,
+                                                          GGX_GLASS_E_RES_ROUGH,
+                                                          GGX_GLASS_E_RES_IOR));
+  const float a_i = M_PI_F * (1.0f - lookup_table_read_2D(kg,
+                                                          coat.rough,
+                                                          coat.z,
+                                                          kernel_data.tables.ggx_glass_inv_Eavg,
+                                                          GGX_GLASS_E_RES_ROUGH,
+                                                          GGX_GLASS_E_RES_IOR));
+  /* A near smooth coat loses nothing; the table noise must not blow up the coefficients. */
+  if (a_o < 1e-4f || a_i < 1e-4f) {
+    return coat;
+  }
+  /* Average Fresnel reflectance of the smooth interface (Kulla-Conty fit), bounded so that the
+   * inside-inside lobe stays non-negative. */
+  const float F_avg = (coat.eta - 1.0f) / (4.08567f + 1.00071f * coat.eta);
+  const float t = fminf(1.0f - F_avg, sqr(coat.eta) * a_i / a_o);
+  coat.ms = true;
+  coat.k_oo = (1.0f - t) / a_o;
+  coat.k_oi = t / a_i;
+  coat.k_io = coat.k_oi / sqr(coat.eta);
+  coat.k_ii = (1.0f - coat.k_io * a_o) / a_i;
+  return coat;
+}
+
+/* Value of the multiple scattering lobes (see layered_coat_f() for the transport modes). */
+ccl_device float layered_coat_ms(KernelGlobals kg,
+                                 const ccl_private LayeredCoat *coat,
+                                 const float3 wo,
+                                 const float3 wi,
+                                 const bool radiance)
+{
+  if (!coat->ms || wo.z == 0.0f || wi.z == 0.0f) {
+    return 0.0f;
+  }
+  const bool o_out = wo.z > 0.0f;
+  const bool i_out = wi.z > 0.0f;
+  /* Radiance mode transmission is the importance mode value with swapped directions. */
+  const float k = (o_out == i_out) ? (o_out ? coat->k_oo : coat->k_ii) :
+                                     ((o_out != radiance) ? coat->k_oi : coat->k_io);
+  return k * layered_coat_missing(kg, coat, wo.z) * layered_coat_missing(kg, coat, wi.z);
+}
+
+/* Full coat value: single scattering GGX plus the compensation. */
+ccl_device_inline float layered_coat_full_f(KernelGlobals kg,
+                                            const ccl_private LayeredCoat *coat,
+                                            const float3 wo,
+                                            const float3 wi,
+                                            const bool radiance)
+{
+  return layered_coat_f(coat->alpha2, coat->eta, wo, wi, radiance) +
+         layered_coat_ms(kg, coat, wo, wi, radiance);
+}
+
+/* Pdf of a transmitted direction `wi` sampled from `wo` with layered_coat_full_sample(). */
+ccl_device float layered_coat_full_pdf_transmit(KernelGlobals kg,
+                                                const ccl_private LayeredCoat *coat,
+                                                const float3 wo,
+                                                const float3 wi)
+{
+  const float pdf = layered_coat_pdf_transmit(coat->alpha2, coat->eta, wo, wi);
+  if (!coat->ms) {
+    return pdf;
+  }
+  const float p = layered_coat_missing(kg, coat, wo.z);
+  return (1.0f - p) * pdf + p * fabsf(wi.z) * M_1_PI_F;
+}
+
+/* Sample only the reflection or only the transmission of the coat, including the compensation:
+ * a mixture of the GGX lobe and a cosine lobe chosen with the missing energy of `wo`. */
+ccl_device bool layered_coat_full_sample(KernelGlobals kg,
+                                         const ccl_private LayeredCoat *coat,
+                                         const float3 wo,
+                                         ccl_private uint *rng,
+                                         const bool radiance,
+                                         const bool transmit,
+                                         ccl_private float *f,
+                                         ccl_private float3 *wi,
+                                         ccl_private float *pdf)
+{
+  const float2 rand = layered_rand2(rng);
+  if (!coat->ms) {
+    return layered_coat_sample(coat->alpha, coat->eta, wo, rand, radiance, transmit, f, wi, pdf);
+  }
+  const float p = layered_coat_missing(kg, coat, wo.z);
+  if (lcg_step_float(rng) < p) {
+    const float2 d = sample_uniform_disk(rand);
+    const float z = safe_sqrtf(1.0f - len_squared(d));
+    *wi = make_float3(d.x, d.y, (transmit == (wo.z > 0.0f)) ? -z : z);
+  }
+  else if (!layered_coat_sample(
+               coat->alpha, coat->eta, wo, rand, radiance, transmit, f, wi, pdf))
+  {
+    return false;
+  }
+  const float pdf_ggx = transmit ? layered_coat_pdf_transmit(coat->alpha2, coat->eta, wo, *wi) :
+                                   layered_ggx_reflect_pdf(coat->alpha, wo, *wi);
+  *pdf = (1.0f - p) * pdf_ggx + p * fabsf(wi->z) * M_1_PI_F;
+  *f = layered_coat_full_f(kg, coat, wo, *wi, radiance);
+  return *pdf > 0.0f;
+}
+
 /* Unbiased one-sample estimate of the layered BSDF value (no cosine) for `wo` and `wi` above the
  * surface. Not inlined, so the walk does not raise the register count of the callers. */
-ccl_device_noinline Spectrum bsdf_layered_f(const ccl_private LayeredBsdf *bsdf,
+ccl_device_noinline Spectrum bsdf_layered_f(KernelGlobals kg,
+                                            const ccl_private LayeredBsdf *bsdf,
                                             const float3 wo,
                                             const float3 wi,
                                             uint rng)
 {
-  const float alpha = bsdf->coat_alpha;
-  const float alpha2 = sqr(alpha);
-  const float eta = bsdf->coat_ior;
+  const LayeredCoat coat = layered_coat_init(kg, bsdf);
   const float sigma_s = bsdf->sigma_s;
   const Spectrum sigma_a = bsdf->sigma_a;
   const Spectrum sigma_t = sigma_a + make_spectrum(sigma_s);
@@ -294,14 +455,14 @@ ccl_device_noinline Spectrum bsdf_layered_f(const ccl_private LayeredBsdf *bsdf,
   const float phase = 0.25f * M_1_PI_F;
 
   /* Reflection at the top interface. */
-  Spectrum f = make_spectrum(layered_coat_f(alpha2, eta, wo, wi, true));
+  Spectrum f = make_spectrum(layered_coat_full_f(kg, &coat, wo, wi, true));
 
   /* Refraction into the layer from the viewer, and from the light (as a virtual light source for
    * next event estimation; importance mode makes its value the radiance mode exit value). */
   float f_o, pdf_o, f_l, pdf_l;
   float3 w, w_l;
-  if (!layered_coat_sample(alpha, eta, wo, layered_rand2(&rng), true, true, &f_o, &w, &pdf_o) ||
-      !layered_coat_sample(alpha, eta, wi, layered_rand2(&rng), false, true, &f_l, &w_l, &pdf_l))
+  if (!layered_coat_full_sample(kg, &coat, wo, &rng, true, true, &f_o, &w, &pdf_o) ||
+      !layered_coat_full_sample(kg, &coat, wi, &rng, false, true, &f_l, &w_l, &pdf_l))
   {
     return f;
   }
@@ -339,10 +500,10 @@ ccl_device_noinline Spectrum bsdf_layered_f(const ccl_private LayeredBsdf *bsdf,
 
         /* Exit through the top along the sampled direction. */
         if (w.z > 0.0f) {
-          const float f_exit = layered_coat_f(alpha2, eta, -w, wi, true);
+          const float f_exit = layered_coat_full_f(kg, &coat, -w, wi, true);
           if (f_exit > 0.0f) {
             const float mis = power_heuristic(phase,
-                                              layered_coat_pdf_transmit(alpha2, eta, wi, -w));
+                                              layered_coat_full_pdf_transmit(kg, &coat, wi, -w));
             f += beta * layered_tr(sigma_t, 1.0f - zp, w) * (f_exit * mis);
           }
         }
@@ -361,8 +522,7 @@ ccl_device_noinline Spectrum bsdf_layered_f(const ccl_private LayeredBsdf *bsdf,
       /* Internal reflection at the coat, including total internal reflection. */
       float f_r, pdf_r;
       float3 w_r;
-      if (!layered_coat_sample(
-              alpha, eta, -w, layered_rand2(&rng), true, false, &f_r, &w_r, &pdf_r))
+      if (!layered_coat_full_sample(kg, &coat, -w, &rng, true, false, &f_r, &w_r, &pdf_r))
       {
         break;
       }
@@ -390,9 +550,10 @@ ccl_device_noinline Spectrum bsdf_layered_f(const ccl_private LayeredBsdf *bsdf,
       w = w_s;
 
       /* Exit through the top along the sampled direction. */
-      const float f_exit = layered_coat_f(alpha2, eta, -w, wi, true);
+      const float f_exit = layered_coat_full_f(kg, &coat, -w, wi, true);
       if (f_exit > 0.0f) {
-        const float mis = power_heuristic(pdf_s, layered_coat_pdf_transmit(alpha2, eta, wi, -w));
+        const float mis = power_heuristic(pdf_s,
+                                          layered_coat_full_pdf_transmit(kg, &coat, wi, -w));
         f += beta * layered_tr(sigma_t, 1.0f, w) * (f_exit * mis);
       }
     }
@@ -406,7 +567,8 @@ ccl_device_noinline Spectrum bsdf_layered_f(const ccl_private LayeredBsdf *bsdf,
  * be evaluated exactly. */
 ccl_device_inline float4 layered_proxy_lobes(const ccl_private LayeredBsdf *bsdf, const float cos_o)
 {
-  const float F = fresnel_dielectric_cos(cos_o, bsdf->coat_ior);
+  const float eta = fabsf(bsdf->coat_ior);
+  const float F = fresnel_dielectric_cos(cos_o, eta);
   const float base = (1.0f - F) * average(bsdf->base_color) * average(exp(-bsdf->sigma_a));
   const float scatter = 1.0f - expf(-2.0f * bsdf->sigma_s);
   float c_base = 0.0f;
@@ -415,7 +577,7 @@ ccl_device_inline float4 layered_proxy_lobes(const ccl_private LayeredBsdf *bsdf
   if (bsdf->base_alpha >= 0.0f) {
     c_base = base * (1.0f - scatter);
     c_cos = base * scatter;
-    alpha = clamp(sqrtf(sqr(bsdf->coat_ior * bsdf->base_alpha) + 2.0f * sqr(bsdf->coat_alpha)),
+    alpha = clamp(sqrtf(sqr(eta * bsdf->base_alpha) + 2.0f * sqr(bsdf->coat_alpha)),
                   1e-3f,
                   1.0f);
   }
@@ -447,7 +609,7 @@ ccl_device_inline uint layered_seed(const uint lcg_state, const float3 wo)
 /* Rough estimate of the directional albedo, for the closure sample weight and passes. */
 ccl_device_inline Spectrum bsdf_layered_albedo(const ccl_private LayeredBsdf *bsdf, const float3 wi)
 {
-  const float F = fresnel_dielectric_cos(dot(bsdf->N, wi), bsdf->coat_ior);
+  const float F = fresnel_dielectric_cos(dot(bsdf->N, wi), fabsf(bsdf->coat_ior));
   return make_spectrum(F) + (1.0f - F) * bsdf->base_color * exp(-bsdf->sigma_a);
 }
 
@@ -461,7 +623,8 @@ ccl_device int bsdf_layered_setup(ccl_private LayeredBsdf *bsdf,
                                   const float coat_roughness,
                                   const float coat_ior,
                                   const Spectrum coat_tint,
-                                  const float coat_scatter)
+                                  const float coat_scatter,
+                                  const bool coat_energy_compensation)
 {
   bsdf->type = CLOSURE_BSDF_LAYERED_ID;
   bsdf->base_color = saturate(base_color);
@@ -475,11 +638,15 @@ ccl_device int bsdf_layered_setup(ccl_private LayeredBsdf *bsdf,
   bsdf->sigma_s = clamp(coat_scatter, 0.0f, 4.0f);
 
   bsdf->sample_weight *= average(bsdf_layered_albedo(bsdf, wi));
+  if (coat_energy_compensation) {
+    bsdf->coat_ior = -bsdf->coat_ior;
+  }
 
   return SR_BSDF | SR_BSDF_HAS_EVAL;
 }
 
-ccl_device Spectrum bsdf_layered_eval(const ccl_private ShaderClosure *sc,
+ccl_device Spectrum bsdf_layered_eval(KernelGlobals kg,
+                                      const ccl_private ShaderClosure *sc,
                                       const float3 wi,
                                       const float3 wo,
                                       const uint lcg_state,
@@ -496,10 +663,11 @@ ccl_device Spectrum bsdf_layered_eval(const ccl_private ShaderClosure *sc,
   }
 
   *pdf = layered_proxy_pdf(bsdf, layered_proxy_lobes(bsdf, local_o.z), local_o, local_i);
-  return bsdf_layered_f(bsdf, local_o, local_i, layered_seed(lcg_state, wo)) * local_i.z;
+  return bsdf_layered_f(kg, bsdf, local_o, local_i, layered_seed(lcg_state, wo)) * local_i.z;
 }
 
-ccl_device int bsdf_layered_sample(const ccl_private ShaderClosure *sc,
+ccl_device int bsdf_layered_sample(KernelGlobals kg,
+                                   const ccl_private ShaderClosure *sc,
                                    const float3 Ng,
                                    const float3 wi,
                                    const float3 rand,
@@ -540,7 +708,7 @@ ccl_device int bsdf_layered_sample(const ccl_private ShaderClosure *sc,
     return LABEL_NONE;
   }
   *pdf = layered_proxy_pdf(bsdf, lobes, local_o, local_e);
-  *eval = bsdf_layered_f(bsdf, local_o, local_e, layered_seed(lcg_state, *wo)) * local_e.z;
+  *eval = bsdf_layered_f(kg, bsdf, local_o, local_e, layered_seed(lcg_state, *wo)) * local_e.z;
   return LABEL_REFLECT | LABEL_GLOSSY;
 }
 

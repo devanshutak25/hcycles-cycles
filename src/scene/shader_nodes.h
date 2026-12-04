@@ -124,6 +124,10 @@ class ImageTextureNode : public ImageSlotTextureNode {
 
   ShaderNodeType shader_node_type() const override;
 
+  /* A .ptx file in a build with Ptex: `handle` is the atlas, this the face table. */
+  bool is_ptex() const;
+  ImageHandle ptex_table_handle;
+
   /* Parameters. */
   NODE_SOCKET_API(ustring, filename)
   NODE_SOCKET_API(ustring, colorspace)

@@ -185,10 +185,13 @@ class OptiXDevice : public CUDADevice {
 
   bool load_osl_kernels() override;
 
+  /* free_instances: top level instances the caller does not keep, freed once the build copied
+   * them, before the compaction allocates the compacted structure. */
   bool build_optix_bvh(BVHOptiX *bvh,
                        OptixBuildOperation operation,
                        const OptixBuildInput &build_input,
-                       uint16_t num_motion_steps);
+                       uint16_t num_motion_steps,
+                       device_vector<OptixInstance> *free_instances = nullptr);
 
   void build_bvh(BVH *bvh, Progress &progress, bool refit) override;
 

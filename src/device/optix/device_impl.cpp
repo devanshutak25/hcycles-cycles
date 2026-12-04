@@ -1864,7 +1864,12 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
                                   sizeof(max_num_instances));
     /* Do not count first bit, which is used to distinguish instanced and non-instanced objects. */
     max_num_instances >>= 1;
-    if (bvh->objects.size() > max_num_instances) {
+    /* One instance per kernel object: instance arrays have one per row. */
+    size_t num_rows = 0;
+    for (const Object *ob : bvh->objects) {
+      num_rows += ob->num_rows();
+    }
+    if (num_rows > max_num_instances) {
       progress.set_error(
           "Failed to build OptiX acceleration structure because there are too many instances");
       return;
@@ -1872,7 +1877,7 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
 
     /* Fill instance descriptions. */
     device_vector<OptixInstance> instances(this, "optix tlas instances", MEM_READ_ONLY);
-    instances.alloc(bvh->objects.size());
+    instances.alloc(num_rows);
 
     /* Calculate total motion transform size and allocate memory for them. */
     size_t motion_transform_offset = 0;
@@ -1903,6 +1908,8 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
       Object *ob;
       OptixTraversableHandle handle;
       size_t motion_transform_offset;
+      /* Index in instances, the rows of an instance array follow. */
+      size_t first_instance;
     };
     vector<InstanceSlot> slots;
     slots.reserve(bvh->objects.size());
@@ -1927,16 +1934,16 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
         motion_transform_offset = offset + motion_transform_size;
         assert(motion_transform_offset <= motion_transform_host.size());
       }
-      slots.push_back({ob, handle, offset});
+      slots.push_back({ob, handle, offset, num_instances});
+      num_instances += (unsigned int)ob->num_rows();
     }
-    num_instances = (unsigned int)slots.size();
 
     parallel_for(blocked_range<size_t>(0, slots.size(), 64), [&](const blocked_range<size_t> &r) {
       for (size_t slot_index = r.begin(); slot_index != r.end(); slot_index++) {
         const InstanceSlot &slot = slots[slot_index];
         Object *ob = slot.ob;
         const OptixTraversableHandle handle = slot.handle;
-        OptixInstance &instance = instances[slot_index];
+        OptixInstance &instance = instances[slot.first_instance];
         memset(&instance, 0, sizeof(instance));
 
         /* Clear transform to identity matrix. */
@@ -2053,6 +2060,22 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
             memcpy(instance.transform, &ob->get_tfm(), sizeof(instance.transform));
           }
         }
+
+        if (ob->is_instance_array()) {
+          /* The rows share all but the transform and the object index, and have no motion. */
+          assert(slot.motion_transform_offset == SIZE_MAX);
+          const OptixInstance base = instance;
+          const array<Transform> &tfm = ob->get_instance_tfm();
+          parallel_for(blocked_range<size_t>(0, tfm.size(), 4096),
+                       [&](const blocked_range<size_t> &rows) {
+                         for (size_t k = rows.begin(); k != rows.end(); k++) {
+                           OptixInstance &row = instances[slot.first_instance + k];
+                           row = base;
+                           row.instanceId = ob->get_device_index(k);
+                           memcpy(row.transform, &tfm[k], sizeof(row.transform));
+                         }
+                       });
+        }
       }
     });
 
@@ -2066,7 +2089,8 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
                                                bvh_optix->motion_transform_data->device_pointer +
                                                    slots[slot_index].motion_transform_offset,
                                                OPTIX_TRAVERSABLE_TYPE_SRT_MOTION_TRANSFORM,
-                                               &instances[slot_index].traversableHandle);
+                                               &instances[slots[slot_index].first_instance]
+                                                    .traversableHandle);
       }
     }
 

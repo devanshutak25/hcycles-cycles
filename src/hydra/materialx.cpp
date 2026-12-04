@@ -1935,7 +1935,13 @@ class Translator {
       ShaderNode *bump = Create("bump");
       Link(Cast(input("in"), Kind::Float), In(bump, "Height"));
       Link(Cast(input("scale"), Kind::Float), In(bump, "Distance"));
-      return Of(Out(bump, "Normal"), Kind::Vec3);
+      /* MaterialX's output is a tangent space normal encoded to 0..1 (flat = 0.5, 0.5, 1), made
+       * for a normalmap node: express the bumped normal in the UV frame normalmap decodes with. */
+      const Val nb = Of(Out(bump, "Normal"), Kind::Vec3), n = Geometry("Normal"), t = UvTangent();
+      return VMath("multiply_add",
+                   Combine(Dot(nb, t), Dot(nb, UvBitangent(n, t)), Dot(nb, n)),
+                   Const(0.5f, 0.5f, 0.5f),
+                   Const(0.5f, 0.5f, 0.5f));
     }
     if (category == "noise2d" || category == "noise3d" || category == "fractal3d" ||
         category == "fractal2d")

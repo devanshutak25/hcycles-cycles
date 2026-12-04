@@ -13,44 +13,44 @@ CCL_NAMESPACE_BEGIN
 
 ccl_device_forceinline int gsplat_attr_radiance_base_offset(KernelGlobals kg, const int object)
 {
-  kernel_assert(kernel_data_fetch(objects, object).gsplat.radiance_base_offset_and_flag !=
+  kernel_assert(kernel_object(object).gsplat.radiance_base_offset_and_flag !=
                 ATTR_STD_NOT_FOUND);
-  return kernel_data_fetch(objects, object).gsplat.radiance_base_offset_and_flag >> 1;
+  return kernel_object(object).gsplat.radiance_base_offset_and_flag >> 1;
 }
 
 ccl_device_forceinline int gsplat_attr_radiance_base_has_motion(KernelGlobals kg, const int object)
 {
-  kernel_assert(kernel_data_fetch(objects, object).gsplat.radiance_base_offset_and_flag !=
+  kernel_assert(kernel_object(object).gsplat.radiance_base_offset_and_flag !=
                 ATTR_STD_NOT_FOUND);
-  return kernel_data_fetch(objects, object).gsplat.radiance_base_offset_and_flag & 1;
+  return kernel_object(object).gsplat.radiance_base_offset_and_flag & 1;
 }
 
 ccl_device_forceinline int gsplat_attr_rotation_offset(KernelGlobals kg, const int object)
 {
-  kernel_assert(kernel_data_fetch(objects, object).gsplat.rotation_offset_and_flag !=
+  kernel_assert(kernel_object(object).gsplat.rotation_offset_and_flag !=
                 ATTR_STD_NOT_FOUND);
-  return kernel_data_fetch(objects, object).gsplat.rotation_offset_and_flag >> 1;
+  return kernel_object(object).gsplat.rotation_offset_and_flag >> 1;
 }
 
 ccl_device_forceinline int gsplat_attr_rotation_has_motion(KernelGlobals kg, const int object)
 {
-  kernel_assert(kernel_data_fetch(objects, object).gsplat.rotation_offset_and_flag !=
+  kernel_assert(kernel_object(object).gsplat.rotation_offset_and_flag !=
                 ATTR_STD_NOT_FOUND);
-  return kernel_data_fetch(objects, object).gsplat.rotation_offset_and_flag & 1;
+  return kernel_object(object).gsplat.rotation_offset_and_flag & 1;
 }
 
 ccl_device_forceinline int gsplat_attr_scale_offset(KernelGlobals kg, const int object)
 {
-  kernel_assert(kernel_data_fetch(objects, object).gsplat.scale_offset_and_flag !=
+  kernel_assert(kernel_object(object).gsplat.scale_offset_and_flag !=
                 ATTR_STD_NOT_FOUND);
-  return kernel_data_fetch(objects, object).gsplat.scale_offset_and_flag >> 1;
+  return kernel_object(object).gsplat.scale_offset_and_flag >> 1;
 }
 
 ccl_device_forceinline int gsplat_attr_scale_has_motion(KernelGlobals kg, const int object)
 {
-  kernel_assert(kernel_data_fetch(objects, object).gsplat.scale_offset_and_flag !=
+  kernel_assert(kernel_object(object).gsplat.scale_offset_and_flag !=
                 ATTR_STD_NOT_FOUND);
-  return kernel_data_fetch(objects, object).gsplat.scale_offset_and_flag & 1;
+  return kernel_object(object).gsplat.scale_offset_and_flag & 1;
 }
 
 /* Motion Gaussian Splat Primitive
@@ -79,7 +79,7 @@ ccl_device_forceinline void motion_gsplat_compute_info(KernelGlobals kg,
                                                        ccl_private int *step,
                                                        ccl_private float *t)
 {
-  *num_steps = kernel_data_fetch(objects, object).num_geom_steps;
+  *num_steps = kernel_object(object).num_geom_steps;
 
   const int max_step = *num_steps - 1;
   *step = min((int)(time * max_step), max_step - 1);
@@ -122,7 +122,7 @@ ccl_device_inline Quaternion motion_gsplat_rotation(KernelGlobals kg,
   }
 
   /* Get motion info. */
-  const int num_verts = kernel_data_fetch(objects, object).numverts;
+  const int num_verts = kernel_object(object).numverts;
   int step, num_steps;
   float t;
   motion_gsplat_compute_info(kg, object, time, &num_steps, &step, &t);
@@ -159,7 +159,7 @@ ccl_device_inline float4 motion_gsplat_radiance_base(KernelGlobals kg,
   }
 
   /* Get motion info. */
-  const int num_verts = kernel_data_fetch(objects, object).numverts;
+  const int num_verts = kernel_object(object).numverts;
   int step, num_steps;
   float t;
   motion_gsplat_compute_info(kg, object, time, &num_steps, &step, &t);
@@ -196,7 +196,7 @@ ccl_device_inline float3 motion_gsplat_scale(KernelGlobals kg,
   }
 
   /* Get motion info. */
-  const int num_verts = kernel_data_fetch(objects, object).numverts;
+  const int num_verts = kernel_object(object).numverts;
   int step, num_steps;
   float t;
   motion_gsplat_compute_info(kg, object, time, &num_steps, &step, &t);
@@ -235,7 +235,7 @@ ccl_device_forceinline GSplatMotionInfo motion_gsplat_compute_motion_info(Kernel
 {
   GSplatMotionInfo prim_motion_info;
 
-  const int num_verts = kernel_data_fetch(objects, object).numverts;
+  const int num_verts = kernel_object(object).numverts;
   int step, num_steps;
   motion_gsplat_compute_info(kg, object, time, &num_steps, &step, &prim_motion_info.t);
 

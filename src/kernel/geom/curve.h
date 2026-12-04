@@ -109,7 +109,7 @@ ccl_device float curve_thickness(KernelGlobals kg, const ccl_private ShaderData 
   else
 #  endif
   {
-    const int position_offset = kernel_data_fetch(objects, sd->object).position_offset;
+    const int position_offset = kernel_object(sd->object).position_offset;
     P_curve[0] = kernel_data_fetch(curve_keys, position_offset + k0);
     P_curve[1] = kernel_data_fetch(curve_keys, position_offset + k1);
   }
@@ -148,7 +148,7 @@ ccl_device float3 curve_motion_center_location(KernelGlobals kg, const ccl_priva
 
   float4 P_curve[2];
 
-  const int position_offset = kernel_data_fetch(objects, sd->object).position_offset;
+  const int position_offset = kernel_object(sd->object).position_offset;
   P_curve[0] = kernel_data_fetch(curve_keys, position_offset + k0);
   P_curve[1] = kernel_data_fetch(curve_keys, position_offset + k1);
 

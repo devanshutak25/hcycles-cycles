@@ -145,7 +145,7 @@ ccl_device_inline int kernel_embree_geometry_object(KernelGlobals kg, const int 
 {
 #ifdef RTC_GEOMETRY_INSTANCE_ARRAY
   const AttributeMap entry = kernel_data_fetch(attributes_map,
-                                               kernel_data_fetch(objects, object).attribute_map_offset);
+                                               kernel_object(object).attribute_map_offset);
   if (entry.id == ATTR_STD_INSTANCE_BASE) {
     return entry.offset;
   }
@@ -193,7 +193,7 @@ ccl_device_inline bool kernel_embree_is_backface(const KernelGlobals kg,
       return false;
     }
   }
-  else if (!(kernel_data_fetch(objects, object).primitive_type & PRIMITIVE_POINT)) {
+  else if (!(kernel_object(object).primitive_type & PRIMITIVE_POINT)) {
     return false;
   }
   return ray->dir_x * hit->Ng_x + ray->dir_y * hit->Ng_y + ray->dir_z * hit->Ng_z > 0.0f;
@@ -220,7 +220,7 @@ ccl_device_inline void kernel_embree_convert_hit(KernelGlobals kg,
     isect->v = hit->v;
   }
   else {
-    isect->type = kernel_data_fetch(objects, isect->object).primitive_type;
+    isect->type = kernel_object(isect->object).primitive_type;
     isect->u = hit->u;
     isect->v = hit->v;
   }
@@ -236,7 +236,7 @@ ccl_device_inline void kernel_embree_convert_sss_hit(
   isect->t = ray->tfar;
   isect->prim = hit->primID + prim_offset;
   isect->object = object;
-  isect->type = kernel_data_fetch(objects, object).primitive_type;
+  isect->type = kernel_object(object).primitive_type;
 }
 
 /* Ray filter functions. */
@@ -262,7 +262,7 @@ ccl_device_forceinline void kernel_embree_filter_intersection_func_impl(
 
 #ifdef __POINTCLOUD__
   const int object = kernel_embree_get_hit_object(hit);
-  if ((kernel_data_fetch(objects, object).primitive_type & PRIMITIVE_POINT) &&
+  if ((kernel_object(object).primitive_type & PRIMITIVE_POINT) &&
       !point_is_alive(kg,
                       object,
                       hit->primID + kernel_data_fetch(object_prim_offset, object),
@@ -327,7 +327,7 @@ ccl_device_forceinline void kernel_embree_custom_intersection_func_impl(
   const int prim = args->primID + prim_offset;
 
   /* Currently only gaussian splats are handled via the custom geometry. */
-  const int primitive_type = kernel_data_fetch(objects, object).primitive_type;
+  const int primitive_type = kernel_object(object).primitive_type;
   kernel_assert(primitive_type & PRIMITIVE_GSPLAT);
 
   float isect_t;
@@ -410,7 +410,7 @@ ccl_device_forceinline void kernel_embree_custom_occluded_func_impl(
   const int prim = args->primID + prim_offset;
 
   /* Currently only gaussian splats are handled via the custom geometry. */
-  const int primitive_type = kernel_data_fetch(objects, object).primitive_type;
+  const int primitive_type = kernel_object(object).primitive_type;
   kernel_assert(primitive_type & PRIMITIVE_GSPLAT);
 
   Intersection isect;

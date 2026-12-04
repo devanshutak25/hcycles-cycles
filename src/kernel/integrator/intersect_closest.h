@@ -368,7 +368,7 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
     ray.tmax = kernel_data.integrator.ao_bounces_distance;
 
     if (last_isect_object != OBJECT_NONE) {
-      const float object_ao_distance = kernel_data_fetch(objects, last_isect_object).ao_distance;
+      const float object_ao_distance = kernel_object(last_isect_object).ao_distance;
       if (object_ao_distance != 0.0f) {
         ray.tmax = object_ao_distance;
       }

@@ -37,6 +37,7 @@ set(SRC_KERNEL_CLOSURE_HEADERS
   closure/bsdf_util.h
   closure/bsdf_ashikhmin_shirley.h
   closure/bsdf_hair.h
+  closure/bsdf_layered.h
   closure/bssrdf.h
   closure/emissive.h
   closure/openpbr_util.h

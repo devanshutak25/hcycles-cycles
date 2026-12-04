@@ -1143,6 +1143,7 @@ class LayeredBsdfNode : public BsdfNode {
   NODE_SOCKET_API(float, coat_ior)
   NODE_SOCKET_API(float3, coat_tint)
   NODE_SOCKET_API(float, coat_scatter)
+  NODE_SOCKET_API(bool, coat_energy_compensation)
 };
 
 class GeometryNode : public ShaderNode {

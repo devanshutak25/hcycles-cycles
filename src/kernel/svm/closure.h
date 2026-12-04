@@ -1407,7 +1407,7 @@ ccl_device
             stack_load(stack, bsdf_data.coat_ior),
             rgb_to_spectrum(stack_load(stack, bsdf_data.coat_tint)),
             stack_load(stack, bsdf_data.coat_scatter),
-            false);
+            bsdf_data.coat_energy_compensation != 0);
       }
       break;
     }

@@ -24,6 +24,7 @@
 #include "hydra/render_pass.h"
 #include "hydra/render_settings.h"
 #include "hydra/session.h"
+#include "hydra/si_observer.h"
 #include "hydra/util.h"
 #include "hydra/volume.h"
 #include "integrator/denoiser.h"
@@ -1521,6 +1522,15 @@ void HdCyclesDelegate::CommitLocked(const SceneLock &lock)
   _renderParam->UpdateScene();
 }
 
+void HdCyclesDelegate::SetTerminalSceneIndex(const HdSceneIndexBaseRefPtr &terminalSceneIndex)
+{
+  _observer.reset();
+  if (GetSceneIndexObserverFlags() && terminalSceneIndex) {
+    _observer = std::make_unique<HdCyclesSceneIndexObserver>(_renderParam.get(),
+                                                             terminalSceneIndex);
+  }
+}
+
 /* Called at the start of HdRenderIndex::SyncAll, which syncs the prims SendResync() dirtied. */
 void HdCyclesDelegate::Update()
 {
@@ -1530,6 +1540,10 @@ void HdCyclesDelegate::Update()
     ++_settingsVersion;
   }
   _renderParam->deferredPending = false;
+  /* Before the render index syncs its prims: geometry binds the materials synced here. */
+  if (_observer) {
+    _observer->Process();
+  }
 }
 
 void HdCyclesDelegate::SendResync()
@@ -1555,20 +1569,32 @@ void HdCyclesDelegate::SendResync()
 
   const SdfPath &root = SdfPath::AbsoluteRootPath();
   HdSceneIndexObserver::DirtiedPrimEntries entries;
+  /* Materials of the scene index observer sync again through it, without a notice. */
+  HdSceneIndexObserver::DirtiedPrimEntries observerEntries;
   const HdDataSourceLocatorSet materialLocators = {HdMaterialSchema::GetDefaultLocator()};
   if (materials) {
     for (const SdfPath &id : _renderIndex->GetSprimSubtree(HdPrimTypeTokens->material, root)) {
       entries.emplace_back(id, materialLocators);
+    }
+    if (_observer) {
+      for (const SdfPath &id : _observer->GetMaterialPaths()) {
+        observerEntries.emplace_back(id, materialLocators);
+      }
     }
     _renderParam->materialsResyncing = true;
   }
   else {
     for (const std::string &material : materialIds) {
       /* A world material may not be synced yet: its first sync sees its world. */
-      if (SdfPath::IsValidPathString(material) &&
-          _renderIndex->GetSprim(HdPrimTypeTokens->material, SdfPath(material)))
-      {
-        entries.emplace_back(SdfPath(material), materialLocators);
+      if (!SdfPath::IsValidPathString(material)) {
+        continue;
+      }
+      const SdfPath id(material);
+      if (_observer && _observer->FindMaterial(id)) {
+        observerEntries.emplace_back(id, materialLocators);
+      }
+      else if (_renderIndex->GetSprim(HdPrimTypeTokens->material, id)) {
+        entries.emplace_back(id, materialLocators);
       }
     }
   }
@@ -1630,6 +1656,9 @@ void HdCyclesDelegate::SendResync()
         listed > 8 ? " ..." : "");
   }
   resyncSceneIndex->Resync(entries);
+  if (!observerEntries.empty()) {
+    _observer->Dirty(observerEntries);
+  }
   /* One restart per round for the resync requests, none for deferred prims only. */
   if (materials || rprims || !materialIds.empty()) {
     _renderParam->resyncPending = true;

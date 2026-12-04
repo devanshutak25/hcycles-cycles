@@ -480,9 +480,15 @@ void HdCyclesSceneIndexObserver::Process()
   }
   _materialsPending = !_prims[MATERIALS].empty();
   const ScopedSceneIndex scope(get_pointer(_sceneIndex));
-  for (int phase = 0; phase < MATERIALS; ++phase) {
-    for (auto &[path, prim] : _prims[phase]) {
-      if (prim.dirtyBits == HdChangeTracker::Clean) {
+  /* By type in MovedTypes() order, then by path, like the render index syncs (and so creates)
+   * them: the Cycles light order changes the samples (a distant light and a dome light).
+   * shortcut: one pass over the phase per type; fine for thousands of lights. */
+  for (const MovedType &type : MovedTypes()) {
+    if (type.phase >= MATERIALS) {
+      continue;
+    }
+    for (auto &[path, prim] : _prims[type.phase]) {
+      if (prim.primType != type.primType || prim.dirtyBits == HdChangeTracker::Clean) {
         continue;
       }
       if (prim.sprim) {

@@ -1171,14 +1171,15 @@ class UsdToCyclesKarmaFur : public UsdToCyclesKarmaHair {
                               melanin * redness * make_float3(0.343f, 0.733f, 1.924f);
     /* Mean cortex path in and out of rays through the medulla, in fiber radii:
      * (2 / r) integral_0^r sqrt(1 - x^2) - sqrt(r^2 - x^2) dx (1.13 at r 0.5, 0 at r 1). The fit
-     * gives Medulla Pigment a path of 1.8 medulla radii. */
+     * gives Medulla Pigment a path of 1.8 medulla radii and Medulla Diffuse 1.5 fiber radii more
+     * (Karma's reflected medulla light is redder) and a darkening of 0.2. */
     const float chord = (2.0f / radius) *
                         (0.5f * (radius * sqrtf(1.0f - radius * radius) + asinf(radius)) -
                          M_PI_4_F * radius * radius);
     const float pigment = param(CyclesMaterialTokens->medulla_pigment, 1.0f);
     const float diffuse = param(CyclesMaterialTokens->medulla_diffuse, 0.0f);
-    const float3 color = exp(-absorption * (chord + 1.8f * pigment * radius)) *
-                         (1.0f - 0.6f * diffuse) * hair->get_tint();
+    const float3 color = exp(-absorption * (chord + 1.8f * pigment * radius + 1.5f * diffuse)) *
+                         (1.0f - 0.2f * diffuse) * hair->get_tint();
 
     const float g = std::clamp(GetParameter(params, CyclesMaterialTokens->medulla_phase, 0.0f),
                                -1.0f,

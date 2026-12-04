@@ -1875,12 +1875,35 @@ class Translator {
       return Image(input, kind, outType);
     }
     if (category == "normalmap" || category == "normalmap_1_38") {
-      ShaderNode *normalMap = Create("normal_map");
       /* Only MaterialX 1.38 has a space input; its object space maps ignore the scale. */
       const bool object = input("space").str == "object";
+      const bool v138 = category == "normalmap_1_38";
+      const Val n = input("normal"), t0 = input("tangent"), scale = input("scale");
+      const Val b0 = v138 ? Val() : input("bitangent");
+      const bool uniform = scale.kind == Kind::Float ||
+                           (scale.isConstant() && scale.c.x == scale.c.y);
+      if (!object &&
+          (!n.geomDefault || !t0.geomDefault || (!v138 && !b0.geomDefault) || !uniform))
+      {
+        /* A frame of its own, or a scale per axis: normalize(T x sx + B y sy + N z) of the
+         * decoded map, as MaterialX's GLSL. The defaults are the UV map's frame, as Cycles'
+         * Normal Map node's. */
+        const Val t = t0.geomDefault ? UvTangent() : t0;
+        const Val b = !v138 && !b0.geomDefault ? b0 :
+                      t0.geomDefault          ? UvBitangent(n, t) :
+                                                VMath("cross_product", n, t);
+        const Val m = VMath(
+            "multiply_add", input("in"), Const(2.0f, 2.0f, 2.0f), Const(-1.0f, -1.0f, -1.0f));
+        return VMath("normalize",
+                     RowTimes({Math("multiply", Component(m, 0), Component(scale, 0)),
+                               Math("multiply", Component(m, 1), Component(scale, 1)),
+                               Component(m, 2)},
+                              Matrix(Kind::Mat3, {t, b, n})));
+      }
+      ShaderNode *normalMap = Create("normal_map");
       SetEnum(normalMap, "space", object ? "object" : "tangent");
       if (!object) {
-        Link(Component(input("scale"), 0), In(normalMap, "Strength"));
+        Link(Component(scale, 0), In(normalMap, "Strength"));
       }
       Link(Cast(input("in"), Kind::Vec3), In(normalMap, "Color"));
       return Of(Out(normalMap, "Normal"), Kind::Vec3);

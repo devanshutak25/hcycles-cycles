@@ -110,6 +110,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 TF_DECLARE_PUBLIC_TOKENS(HdCyclesRenderSettingsTokens, HD_CYCLES_RENDER_SETTINGS_TOKENS);
 
 struct SceneLock;
+class HdCyclesSceneIndexObserver;
 
 class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
  public:
@@ -165,7 +166,16 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
 
   void CommitResources(PXR_NS::HdChangeTracker *tracker) override;
 
+  /* Observes it with HdCyclesSceneIndexObserver when HD_CYCLES_SCENE_INDEX_OBSERVER is set. */
+  void SetTerminalSceneIndex(const PXR_NS::HdSceneIndexBaseRefPtr &terminalSceneIndex) override;
+
   void Update() override;
+
+  /* Null unless HD_CYCLES_SCENE_INDEX_OBSERVER is set. */
+  const HdCyclesSceneIndexObserver *GetSceneIndexObserver() const
+  {
+    return _observer.get();
+  }
 
   /* Mark the prims that HdCyclesSession::RequestResync asked for dirty, so that the next sync
    * syncs them. Scene indices must not send notices during a sync: called after setting changes,
@@ -193,6 +203,8 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
  private:
   PXR_NS::Hgi *_hgi = nullptr;
   std::unique_ptr<HdCyclesSession> _renderParam;
+  /* After _renderParam: its prims finalize with the session. */
+  std::unique_ptr<HdCyclesSceneIndexObserver> _observer;
   /* The resync scene index of the render index, once the render pass is created. */
   HdCyclesResyncSceneIndexPtr GetResyncSceneIndex();
 

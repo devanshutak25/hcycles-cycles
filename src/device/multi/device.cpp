@@ -505,6 +505,56 @@ class MultiDevice : public Device {
     stats.mem_alloc(mem.device_size - existing_size);
   }
 
+  bool mem_copy_to_range_supported(device_memory &mem) override
+  {
+    /* One owner per peer island is copied to; per-device allocations need the full copy to
+     * reach every device. */
+    if (!mem.device_pointer || peer_islands.empty() || (mem.flags & MEM_FLAG_PER_DEVICE)) {
+      return false;
+    }
+    const device_ptr key = mem.device_pointer;
+    bool supported = true;
+    for (const vector<SubDevice *> &island : peer_islands) {
+      SubDevice *owner_sub = find_suitable_mem_device(key, island);
+      const device_ptr pointer = ptr_map_find(*owner_sub, key);
+      if (!pointer) {
+        supported = false;
+        break;
+      }
+      mem.device = owner_sub->device.get();
+      mem.device_pointer = pointer;
+      if (!owner_sub->device->mem_copy_to_range_supported(mem)) {
+        supported = false;
+        break;
+      }
+    }
+    mem.device = this;
+    mem.device_pointer = key;
+    return supported;
+  }
+
+  void mem_copy_to_range(device_memory &mem, const size_t offset, const size_t size) override
+  {
+    const device_ptr key = mem.device_pointer;
+    for (const vector<SubDevice *> &island : peer_islands) {
+      SubDevice *owner_sub = find_suitable_mem_device(key, island);
+      const device_ptr pointer = ptr_map_find(*owner_sub, key);
+      if (!pointer) {
+        owner_sub->device->set_error("Missing device allocation for a range copy");
+        break;
+      }
+      mem.device = owner_sub->device.get();
+      mem.device_pointer = pointer;
+      owner_sub->device->mem_copy_to_range(mem, offset, size);
+      if (owner_sub->device->have_error()) {
+        break;
+      }
+    }
+    /* No allocation changed, so the kernel globals of the peers stay valid. */
+    mem.device = this;
+    mem.device_pointer = key;
+  }
+
   void mem_move_to_host(device_memory &mem) override
   {
     assert(mem.type == MEM_GLOBAL || mem.type == MEM_IMAGE_TEXTURE);

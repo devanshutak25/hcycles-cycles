@@ -78,6 +78,24 @@ struct UpdateObjectTransformState {
   int queue_start_object;
 };
 
+/* Kernel object records: one per Object, shared by the rows of an instance array (the rows only
+ * differ in their KernelObjectRow). CYCLES_OBJECT_CLASSES=0 writes one record per row instead, as
+ * a reference for the shared layout (same kernel, same images). */
+static bool use_object_classes()
+{
+  static const bool use = [] {
+    const char *env = getenv("CYCLES_OBJECT_CLASSES");
+    return !(env && env[0] == '0');
+  }();
+  return use;
+}
+
+/* Number of KernelObject records of an object, from Object::class_index on. */
+static size_t object_num_classes(const Object *ob)
+{
+  return use_object_classes() ? 1 : ob->num_rows();
+}
+
 /* Object */
 
 NODE_DEFINE(Object)
@@ -629,7 +647,7 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
                                                    bool update_all,
                                                    const Scene *scene)
 {
-  KernelObject &kobject = state->objects[ob->index];
+  KernelObject &kobject = state->objects[ob->class_index];
   KernelObjectRow &krow = state->object_rows[ob->index];
   const uint previous_motion_offset = update_all ? 0 : krow.motion_offset;
   Transform *object_motion_pass = state->object_motion_pass;
@@ -650,7 +668,7 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
 
   krow.tfm = tfm;
   krow.itfm = itfm;
-  krow.klass = ob->index;
+  krow.klass = ob->class_index;
   krow.random_number = random_number;
   krow.motion_offset = 0;
   krow.alpha = ob->alpha;
@@ -859,6 +877,7 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
     assert(!ob->use_motion());
     const KernelObject base = kobject;
     const KernelObjectRow base_row = krow;
+    const bool class_per_row = object_num_classes(ob) > 1;
     const uint base_flag = flag & ~SD_OBJECT_NEGATIVE_SCALE;
     const bool vertex_motion = (flag & SD_OBJECT_HAS_VERTEX_MOTION) != 0;
     parallel_for(
@@ -866,12 +885,14 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
           for (size_t k = r.begin(); k != r.end(); k++) {
             const int row = ob->get_device_index(k);
             const Transform &row_tfm = ob->instance_tfm[k];
-            state->objects[row] = base;
             KernelObjectRow &krow = state->object_rows[row];
             krow = base_row;
             krow.tfm = row_tfm;
             krow.itfm = transform_inverse(row_tfm);
-            krow.klass = row;
+            if (class_per_row) {
+              krow.klass = ob->class_index + uint(k);
+              state->objects[krow.klass] = base;
+            }
             krow.random_number = (float)hash_uint2(ob->random_id, uint(k)) *
                                  (1.0f / (float)0xFFFFFFFF);
             if (k < ob->instance_color.size()) {
@@ -949,7 +970,7 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   state.scene = scene;
   state.queue_start_object = 0;
 
-  state.objects = dscene->objects.alloc(num_object_rows);
+  state.objects = dscene->objects.alloc(num_object_classes);
   state.object_rows = dscene->object_rows.alloc(num_object_rows);
   state.object_flag = dscene->object_flag.alloc(num_object_rows);
   state.object_motion = nullptr;
@@ -999,7 +1020,7 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
        * motion steps (written as num_tfm_steps). */
       for (Object *ob : partial_objects) {
         ob->update_motion(state.need_motion);
-        if (ob->motion.size() != state.objects[ob->index].num_tfm_steps) {
+        if (ob->motion.size() != state.objects[ob->class_index].num_tfm_steps) {
           partial = false;
           break;
         }
@@ -1069,14 +1090,14 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
             Object *ob = partial_objects[i];
             /* The attribute update restores the attribute offsets from the attribute map, which
              * did not change: keep the current ones. The rows of an instance array share them. */
-            const KernelObject previous = state.objects[ob->index];
+            const KernelObject previous = state.objects[ob->class_index];
             device_update_object_transform(&state, ob, false, scene);
             const Geometry *geom = ob->geometry;
             const bool gsplat = geom->is_pointcloud() &&
                                 (static_cast<const PointCloud *>(geom)->primitive_type() &
                                  PRIMITIVE_GSPLAT);
-            for (size_t k = 0; k < ob->num_rows(); k++) {
-              KernelObject &kobject = state.objects[ob->get_device_index(k)];
+            for (size_t k = 0; k < object_num_classes(ob); k++) {
+              KernelObject &kobject = state.objects[ob->class_index + k];
               kobject.attribute_map_offset = previous.attribute_map_offset;
               kobject.position_offset = previous.position_offset;
               if (geom->is_mesh() || geom->is_volume()) {
@@ -1140,8 +1161,8 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
       }
     };
     copy_ranges(dscene->objects, [](const Object *ob) {
-      return DeviceMemoryRange{size_t(ob->index) * sizeof(KernelObject),
-                               ob->num_rows() * sizeof(KernelObject)};
+      return DeviceMemoryRange{size_t(ob->class_index) * sizeof(KernelObject),
+                               object_num_classes(ob) * sizeof(KernelObject)};
     });
     copy_ranges(dscene->object_rows, [](const Object *ob) {
       return DeviceMemoryRange{size_t(ob->index) * sizeof(KernelObjectRow),
@@ -1236,8 +1257,9 @@ void ObjectManager::verify_object_table(Device *device,
 
   /* The host tables of the partial write, then a full rewrite of every object. The device copies
    * are not read back: CYCLES_FULL_OBJECT_TABLE_UPDATE renders compare those. */
-  const size_t rows = dscene->objects.size();
-  const vector<KernelObject> objects(dscene->objects.data(), dscene->objects.data() + rows);
+  const size_t rows = dscene->object_rows.size();
+  const vector<KernelObject> objects(dscene->objects.data(),
+                                     dscene->objects.data() + dscene->objects.size());
   const vector<KernelObjectRow> object_rows(dscene->object_rows.data(),
                                             dscene->object_rows.data() + rows);
   const vector<uint> flags(dscene->object_flag.data(), dscene->object_flag.data() + rows);
@@ -1260,21 +1282,24 @@ void ObjectManager::verify_object_table(Device *device,
   }
 
   for (const Object *ob : scene->objects) {
-    for (size_t k = 0; k < ob->num_rows(); k++) {
-      const size_t row = ob->get_device_index(k);
-      if (std::memcmp(&objects[row], dscene->objects.data() + row, sizeof(KernelObject)) != 0) {
-        const char *a = reinterpret_cast<const char *>(&objects[row]);
-        const char *b = reinterpret_cast<const char *>(dscene->objects.data() + row);
+    for (size_t k = 0; k < object_num_classes(ob); k++) {
+      const size_t c = ob->class_index + k;
+      if (std::memcmp(&objects[c], dscene->objects.data() + c, sizeof(KernelObject)) != 0) {
+        const char *a = reinterpret_cast<const char *>(&objects[c]);
+        const char *b = reinterpret_cast<const char *>(dscene->objects.data() + c);
         size_t byte = 0;
         while (a[byte] == b[byte]) {
           byte++;
         }
-        progress.set_error(prefix + string_printf("object %s row %zu differs at byte %zu",
+        progress.set_error(prefix + string_printf("object %s record %zu differs at byte %zu",
                                                   ob->name.c_str(),
-                                                  row,
+                                                  c,
                                                   byte));
         return;
       }
+    }
+    for (size_t k = 0; k < ob->num_rows(); k++) {
+      const size_t row = ob->get_device_index(k);
       if (std::memcmp(&object_rows[row], dscene->object_rows.data() + row, sizeof(KernelObjectRow)))
       {
         progress.set_error(prefix + string_printf("object %s row %zu row record differs",
@@ -1328,6 +1353,7 @@ void ObjectManager::device_update(Device *device,
 
   /* Kernel objects: one per object, or per instance of an instance array. */
   size_t num_rows = 0;
+  size_t num_classes = 0;
   bool have_arrays = false;
   /* A row count change of an array shifts the indices of the objects after it, with no object
    * added or removed: their tables (cryptomatte, volume roots and step sizes) need a full update. */
@@ -1335,6 +1361,7 @@ void ObjectManager::device_update(Device *device,
   for (const Object *object : scene->objects) {
     indices_changed |= object->index != int(num_rows);
     num_rows += object->num_rows();
+    num_classes += object_num_classes(object);
     have_arrays |= object->is_instance_array();
   }
 
@@ -1349,7 +1376,7 @@ void ObjectManager::device_update(Device *device,
   }
 
   if ((update_flags & (OBJECT_ADDED | OBJECT_REMOVED)) || indices_changed ||
-      num_rows != num_object_rows)
+      num_rows != num_object_rows || num_classes != num_object_classes)
   {
     dscene->objects.tag_realloc();
     dscene->object_rows.tag_realloc();
@@ -1372,6 +1399,7 @@ void ObjectManager::device_update(Device *device,
   }
 
   num_object_rows = num_rows;
+  num_object_classes = num_classes;
   have_instance_arrays = have_arrays;
 
   LOG_INFO << "Total " << scene->objects.size() << " objects.";
@@ -1394,10 +1422,13 @@ void ObjectManager::device_update(Device *device,
     });
 
     int index = 0;
+    int class_index = 0;
     object_indices_changed = indices_changed;
     for (Object *object : scene->objects) {
       object->index = index;
       index += int(object->num_rows());
+      object->class_index = class_index;
+      class_index += int(object_num_classes(object));
 
       /* this is a bit too broad, however a bigger refactor might be needed to properly separate
        * update each type of data (transform, flags, etc.) */
@@ -1636,7 +1667,7 @@ void ObjectManager::device_update_geom_offsets(Device * /*unused*/,
   for (Object *object : scene->objects) {
     Geometry *geom = object->geometry;
 
-    KernelObject &kobject = kobjects[object->index];
+    KernelObject &kobject = kobjects[object->class_index];
 
     /* An object attribute map cannot have a zero offset because mesh maps come first. */
     size_t attr_map_offset = object->attr_map_offset;
@@ -1741,10 +1772,11 @@ void ObjectManager::device_update_geom_offsets(Device * /*unused*/,
       update = true;
     }
 
-    if (object->is_instance_array()) {
-      /* The rows share these, and the transform update rewrites them in all rows at once. */
-      for (size_t k = 1; k < object->num_rows(); k++) {
-        KernelObject &krow = kobjects[object->get_device_index(k)];
+    if (object_num_classes(object) > 1) {
+      /* CYCLES_OBJECT_CLASSES=0: the records of the rows are copies, and the transform update
+       * rewrites them in all rows at once. */
+      for (size_t k = 1; k < object_num_classes(object); k++) {
+        KernelObject &krow = kobjects[object->class_index + k];
         if (krow.attribute_map_offset != kobject.attribute_map_offset ||
             krow.position_offset != kobject.position_offset ||
             krow.numverts != kobject.numverts ||

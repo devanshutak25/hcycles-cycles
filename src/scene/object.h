@@ -118,6 +118,9 @@ class Object : public Node {
   /* Specifies the position of the object in scene->objects and
    * in the device vectors. Gets set in device_update. */
   int index = -1;
+  /* Position of the object's KernelObject record in the device objects table, shared by all rows
+   * (CYCLES_OBJECT_CLASSES=0: one record per row from here on). Set in device_update. */
+  int class_index = -1;
 
   /* Unique value set whenever the object manager writes a modified object (never 0 after the
    * first write), so a device can tell which objects changed since it last read them. */
@@ -201,6 +204,8 @@ class ObjectManager {
   uint32_t update_flags;
   /* Number of kernel objects, set in device_update. */
   size_t num_object_rows = 0;
+  /* Number of KernelObject records (object table size), set in device_update. */
+  size_t num_object_classes = 0;
   bool have_instance_arrays = false;
 
  public:

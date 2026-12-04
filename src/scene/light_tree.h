@@ -179,6 +179,11 @@ struct LightTreeLightLink {
 
 LightTreeLightLink operator+(const LightTreeLightLink &a, const LightTreeLightLink &b);
 
+/* Object of a kernel object row (the object index without instance arrays), and the transform
+ * of that row. Emitter object IDs are rows. */
+Object *light_tree_object_for_row(const Scene *scene, const int row);
+const Transform &light_tree_row_tfm(const Object *object, const int row);
+
 /* Light Tree Emitter
  * An emitter is a built-in light, an emissive mesh, or an emissive triangle. */
 struct LightTreeEmitter {
@@ -187,7 +192,7 @@ struct LightTreeEmitter {
 
   /* Primitive index. */
   int prim_id;
-  /* Object index. */
+  /* Object index (kernel object row). */
   int object_id;
   float3 centroid;
   uint64_t light_set_membership;

@@ -83,6 +83,9 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
 
   CyclesBase *_geom = nullptr;
   std::vector<CCL_NS::Object *> _instances;
+  /* _instances is one instance array object of all instances of the point instancer (rm64 M2d,
+   * HdCyclesSession::UseInstanceArray), not one object per instance. */
+  bool _instanceArray = false;
   // Ray visibility of the instances from the prim, and whether its render tag is drawn
   unsigned int _visibility = ~0u;
   // Per instance when the instancer has per-instance ray visibility settings, else empty
@@ -112,6 +115,9 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
 
   // Per-instance "cycles:object:<setting>" primvars of the instancer (Primvar::elements)
   std::vector<HdCyclesInstancer::Primvar> _instanceSettings;
+  // The instance primvars allow an instance array: no per-instance settings, the same light
+  // link categories for all instances
+  bool _instancePrimvarsAllowArray = false;
   // hash_string() of the prim path, the random number of its instances (InitializeInstance)
   unsigned int _nameHash = 0;
 

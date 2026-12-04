@@ -76,9 +76,28 @@ OrientationBounds merge(const OrientationBounds &cone_a, const OrientationBounds
   return OrientationBounds({new_axis, theta_o, theta_e});
 }
 
+Object *light_tree_object_for_row(const Scene *scene, const int row)
+{
+  /* Without instance arrays rows are object indices: keep the direct lookup. */
+  return scene->object_manager->get_have_instance_arrays() ?
+             /* object_for_row() only reads the scene. */
+             ObjectManager::object_for_row(const_cast<Scene *>(scene), row) :
+             scene->objects[row];
+}
+
+const Transform &light_tree_row_tfm(const Object *object, const int row)
+{
+  return object->is_instance_array() ? object->get_instance_tfm()[row - object->index] :
+                                       object->get_tfm();
+}
+
 LightTreeEmitter::LightTreeEmitter(Object *object, const int object_id) : object_id(object_id)
 {
-  centroid = object->bounds.center();
+  centroid = object->is_instance_array() ?
+                 object->get_geometry()
+                     ->bounds.transformed(&light_tree_row_tfm(object, object_id))
+                     .center() :
+                 object->bounds.center();
   light_set_membership = object->get_light_set_membership();
 }
 
@@ -88,7 +107,7 @@ LightTreeEmitter::LightTreeEmitter(Scene *scene,
                                    bool need_transformation)
     : prim_id(prim_id), object_id(object_id)
 {
-  Object *object = scene->objects[object_id];
+  Object *object = light_tree_object_for_row(scene, object_id);
 
   if (is_triangle()) {
     float3 vertices[3];
@@ -103,7 +122,7 @@ LightTreeEmitter::LightTreeEmitter(Scene *scene,
 
     if (need_transformation) {
       assert(!mesh->transform_applied);
-      const Transform &tfm = object->get_tfm();
+      const Transform &tfm = light_tree_row_tfm(object, object_id);
       for (int i = 0; i < 3; i++) {
         vertices[i] = transform_point(&tfm, vertices[i]);
       }
@@ -129,7 +148,7 @@ LightTreeEmitter::LightTreeEmitter(Scene *scene,
         measure.bcone.axis = -measure.bcone.axis;
       }
       if ((need_transformation || mesh->transform_applied) &&
-          transform_negative_scale(object->get_tfm()))
+          transform_negative_scale(light_tree_row_tfm(object, object_id)))
       {
         measure.bcone.axis = -measure.bcone.axis;
       }
@@ -297,7 +316,8 @@ LightTree::LightTree(Scene *scene,
     }
 
     if (object->get_geometry()->is_light()) {
-      /* Regular lights. */
+      /* Regular lights. Never instance arrays. */
+      assert(!object->is_instance_array());
       Light *light = static_cast<Light *>(object->get_geometry());
       if (light->is_enabled) {
         if (light->is_distant_light()) {
@@ -318,7 +338,10 @@ LightTree::LightTree(Scene *scene,
         continue;
       }
 
-      mesh_lights_.emplace_back(object, object->index);
+      /* One emitter per row of an instance array, all sharing the mesh subtree. */
+      for (size_t k = 0; k < object->num_rows(); k++) {
+        mesh_lights_.emplace_back(object, object->get_device_index(k));
+      }
 
       /* Only count unique meshes. */
       Mesh *mesh = static_cast<Mesh *>(object->get_geometry());
@@ -343,10 +366,11 @@ LightTreeNode *LightTree::build(Scene *scene, DeviceScene *dscene)
 
   /* Create a node for each mesh light, and keep track of unique mesh lights. */
   std::unordered_map<Mesh *, std::tuple<LightTreeNode *, int, int>> unique_mesh;
-  uint *object_offsets = dscene->object_lookup_offset.alloc(scene->objects.size());
+  uint *object_offsets = dscene->object_lookup_offset.alloc(
+      scene->object_manager->get_num_object_rows());
   emitters_.reserve(num_triangles + num_local_lights + num_distant_lights);
   for (LightTreeEmitter &emitter : mesh_lights_) {
-    Object *object = scene->objects[emitter.object_id];
+    Object *object = light_tree_object_for_row(scene, emitter.object_id);
     Mesh *mesh = static_cast<Mesh *>(object->get_geometry());
     emitter.root = create_node(LightTreeMeasure::empty, 0);
 
@@ -377,7 +401,7 @@ LightTreeNode *LightTree::build(Scene *scene, DeviceScene *dscene)
 
   /* Update measure. */
   parallel_for_each(mesh_lights_, [&](LightTreeEmitter &emitter) {
-    Object *object = scene->objects[emitter.object_id];
+    Object *object = light_tree_object_for_row(scene, emitter.object_id);
     Mesh *mesh = static_cast<Mesh *>(object->get_geometry());
 
     LightTreeNode *reference = std::get<0>(unique_mesh.find(mesh)->second);
@@ -390,7 +414,9 @@ LightTreeNode *LightTree::build(Scene *scene, DeviceScene *dscene)
      * and solving a cubic equation (https://doi.org/10.1016/j.nima.2009.11.075 section 3.4), then
      * the angle is derived from the major axis of the resulted right elliptic cone's base, which
      * can be an overestimation. */
-    if (!mesh->transform_applied && !emitter.measure.transform(object->get_tfm())) {
+    if (!mesh->transform_applied &&
+        !emitter.measure.transform(light_tree_row_tfm(object, emitter.object_id)))
+    {
       emitter.measure.reset();
       size_t const mesh_num_triangles = mesh->num_triangles();
       for (size_t i = 0; i < mesh_num_triangles; i++) {

@@ -14,6 +14,7 @@
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/base/work/loops.h>
+#include <pxr/base/work/withScopedParallelism.h>
 #include <pxr/imaging/hd/dirtyBitsTranslator.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
@@ -468,16 +469,18 @@ void HdCyclesSceneIndexObserver::Process()
     }
   }
 
-  /* The prims read their prim without a scene delegate (GetPrim), fields, then lights, then
-   * materials. A sync that found the scene locked keeps its dirty bits, like the render index
-   * does, and syncs again next time.
+  /* The prims read their prim without a scene delegate (GetPrim), fields, then lights here,
+   * before the render index syncs its materials; the materials in SyncMaterials(). A sync that
+   * found the scene locked keeps its dirty bits, like the render index does, and syncs again
+   * next time.
    * shortcut: visits every prim each sync; keep a dirty list if scenes with very many materials
    * or lights show this in the sync time. */
   if (!_sceneIndex) {
     return;
   }
+  _materialsPending = !_prims[MATERIALS].empty();
   const ScopedSceneIndex scope(get_pointer(_sceneIndex));
-  for (int phase = 0; phase < GEOMETRY; ++phase) {
+  for (int phase = 0; phase < MATERIALS; ++phase) {
     for (auto &[path, prim] : _prims[phase]) {
       if (prim.dirtyBits == HdChangeTracker::Clean) {
         continue;
@@ -490,6 +493,30 @@ void HdCyclesSceneIndexObserver::Process()
       }
     }
   }
+}
+
+void HdCyclesSceneIndexObserver::SyncMaterials()
+{
+  if (!_materialsPending) {
+    return;
+  }
+  const std::lock_guard<std::mutex> lock(_materialsMutex);
+  if (!_materialsPending) {
+    return;
+  }
+  /* On an rprim sync thread, a wait inside a material sync must not take another rprim sync,
+   * which would wait for this lock. */
+  WorkWithScopedParallelism(
+      [&] {
+        const ScopedSceneIndex scope(get_pointer(_sceneIndex));
+        for (auto &[path, prim] : _prims[MATERIALS]) {
+          if (prim.dirtyBits != HdChangeTracker::Clean) {
+            prim.sprim->Sync(nullptr, _session, &prim.dirtyBits);
+          }
+        }
+      },
+      false);
+  _materialsPending = false;
 }
 
 HdCyclesMaterial *HdCyclesSceneIndexObserver::FindMaterial(const SdfPath &id) const
@@ -623,6 +650,16 @@ HdCyclesField *FindField(const HdRenderIndex &renderIndex, const SdfPath &id)
     return static_cast<HdCyclesField *>(field);
   }
   return static_cast<HdCyclesField *>(renderIndex.GetBprim(_tokens->houdiniFieldAsset, id));
+}
+
+void SyncObserverMaterials(HdRenderIndex &renderIndex)
+{
+  if (HdCyclesSceneIndexObserver *observer =
+          static_cast<HdCyclesDelegate *>(renderIndex.GetRenderDelegate())
+              ->GetSceneIndexObserver())
+  {
+    observer->SyncMaterials();
+  }
 }
 
 /* HdCyclesHandleRprim */

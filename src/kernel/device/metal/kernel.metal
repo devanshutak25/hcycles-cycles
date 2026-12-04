@@ -193,7 +193,7 @@ inline Intersection get_intersection(constant KernelParamsMetal &launch_params_m
   isect.v = uv.y;
   isect.prim = prim;
   isect.object = object;
-  isect.type = kernel_data_fetch(objects, object).primitive_type;
+  isect.type = kernel_object(object).primitive_type;
 
 #  ifdef __HAIR__
   if (isect.type & PRIMITIVE_CURVE) {
@@ -321,7 +321,7 @@ inline TReturnType metalrt_visibility_test(
 {
   TReturnType result;
 
-  if ((kernel_data_fetch(objects, object).visibility & payload.visibility) == 0) {
+  if ((kernel_object(object).visibility & payload.visibility) == 0) {
     result.accept = false;
     result.continue_search = true;
     return result;
@@ -373,7 +373,7 @@ inline TReturnType metalrt_visibility_test_shadow(
 {
   TReturnType result;
 
-  if ((kernel_data_fetch(objects, object).visibility & payload.visibility) == 0) {
+  if ((kernel_object(object).visibility & payload.visibility) == 0) {
     result.accept = false;
     return result;
   }
@@ -442,7 +442,7 @@ __intersection__tri(constant KernelParamsMetal &launch_params_metal [[buffer(1)]
   PrimitiveIntersectionResult result;
   result.continue_search = true;
 
-  if ((kernel_data_fetch(objects, object).visibility & payload.visibility) == 0) {
+  if ((kernel_object(object).visibility & payload.visibility) == 0) {
     result.accept = false;
     return result;
   }
@@ -635,7 +635,7 @@ __intersection__point(constant KernelParamsMetal &launch_params_metal [[buffer(1
                       const float ray_tmax [[max_distance]])
 {
   const uint prim = primitive_id + primitive_id_offset;
-  const int type = kernel_data_fetch(objects, object).primitive_type;
+  const int type = kernel_object(object).primitive_type;
 
   BoundingBoxIntersectionResult result;
   result.accept = false;
@@ -683,7 +683,7 @@ __intersection__point_shadow(constant KernelParamsMetal &launch_params_metal [[b
                              const float ray_tmax [[max_distance]])
 {
   const uint prim = primitive_id + primitive_id_offset;
-  const int type = kernel_data_fetch(objects, object).primitive_type;
+  const int type = kernel_object(object).primitive_type;
 
   BoundingBoxIntersectionResult result;
   result.accept = false;
@@ -735,7 +735,7 @@ __intersection__point_shadow_all(constant KernelParamsMetal &launch_params_metal
                                  const float ray_tmax [[max_distance]])
 {
   const uint prim = primitive_id + primitive_id_offset;
-  const int type = kernel_data_fetch(objects, object).primitive_type;
+  const int type = kernel_object(object).primitive_type;
 
   BoundingBoxIntersectionResult result;
   result.accept = false;

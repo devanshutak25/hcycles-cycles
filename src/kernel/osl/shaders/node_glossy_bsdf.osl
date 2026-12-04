@@ -43,7 +43,8 @@ shader node_glossy_bsdf(color Color = 0.8,
     }
   }
 
-  if (distribution == "multi_ggx") {
+  /* "ggx" is the multi-scatter token since PR 165533, "multi_ggx" before it and in hand-written use. */
+  if (distribution == "ggx" || distribution == "multi_ggx") {
     BSDF = base_color * microfacet_multi_ggx_aniso(
         Normal, T, alpha_x, alpha_y, base_color, "retroreflectivity", Retroreflectivity);
   }

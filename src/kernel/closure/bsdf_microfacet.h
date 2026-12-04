@@ -957,14 +957,19 @@ ccl_device Spectrum bsdf_microfacet_eval(KernelGlobals kg,
 
   /* Compute half vector. */
   /* TODO: deal with the case when `bsdf->ior` is close to one. */
-  /* TODO: check if the refraction configuration is valid. See `btdf_ggx()` in
-   * `eevee_bxdf_lib.glsl`. */
   float3 H = is_transmission ? -(bsdf->ior * wo + wi) : (wi + wo);
   const float inv_len_H = safe_divide(1.0f, len(H));
   H *= inv_len_H;
 
-  /* Compute Fresnel coefficients. */
   const float cos_HI = dot(H, wi);
+  /* A refraction joins directions on opposite sides of a microfacet that faces the normal, as
+   * sampling produces them. Any other pair (deviating more than refraction can) is invalid: its
+   * evaluation added light that sampling never returns, e.g. light sampled behind rough glass. */
+  if (is_transmission && (cos_HI * dot(H, wo) >= 0.0f || cos_HI * dot(N, H) <= 0.0f)) {
+    return zero_spectrum();
+  }
+
+  /* Compute Fresnel coefficients. */
   const FresnelCoeff coeff = microfacet_fresnel(kg, bsdf, cos_HI, nullptr);
 
   if (iszero(coeff)) {

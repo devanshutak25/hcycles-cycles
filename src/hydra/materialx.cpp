@@ -1864,7 +1864,10 @@ class Translator {
       return Of(Out(time, category == "time" ? "Seconds" : "Frame"), Kind::Float);
     }
     if (category == "viewdirection") {
-      return Scale(Geometry("Incoming"), Const(-1.0f));
+      const Val view = Scale(Geometry("Incoming"), Const(-1.0f));
+      return IsSpace(input("space").str, "object") ?
+                 VMath("normalize", Transform(view, "vector", "world", "object")) :
+                 view;
     }
 
     /* Textures. */

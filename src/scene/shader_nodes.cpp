@@ -4498,6 +4498,57 @@ void HairBsdfNode::compile(OSLCompiler &compiler)
   compiler.add(this, "node_hair_bsdf");
 }
 
+/* Layered BSDF Closure */
+
+NODE_DEFINE(LayeredBsdfNode)
+{
+  NodeType *type = NodeType::add("layered_bsdf", create, NodeType::SHADER);
+
+  SOCKET_IN_COLOR(color, "Color", one_float3());
+  SOCKET_IN_NORMAL(normal, "Normal", zero_float3(), SocketType::LINK_NORMAL);
+  SOCKET_IN_FLOAT(surface_mix_weight, "SurfaceMixWeight", 0.0f, SocketType::SVM_INTERNAL);
+
+  static NodeEnum base_type_enum;
+  base_type_enum.insert("diffuse", 0);
+  base_type_enum.insert("metal", 1);
+  SOCKET_ENUM(base_type, "Base Type", base_type_enum, 0);
+  SOCKET_IN_COLOR(base_color, "Base Color", make_float3(0.8f, 0.8f, 0.8f));
+  SOCKET_IN_FLOAT(base_roughness, "Base Roughness", 0.5f);
+  SOCKET_IN_FLOAT(coat_roughness, "Coat Roughness", 0.1f);
+  SOCKET_IN_FLOAT(coat_ior, "Coat IOR", 1.5f);
+  SOCKET_IN_COLOR(coat_tint, "Coat Tint", one_float3());
+  SOCKET_IN_FLOAT(coat_scatter, "Coat Scatter", 0.0f);
+
+  SOCKET_OUT_CLOSURE(BSDF, "BSDF");
+
+  return type;
+}
+
+LayeredBsdfNode::LayeredBsdfNode() : BsdfNode(get_node_type())
+{
+  closure = CLOSURE_BSDF_LAYERED_ID;
+}
+
+void LayeredBsdfNode::compile(SVMCompiler &compiler)
+{
+  BsdfNode::compile(compiler,
+                    SVMNodeLayeredBsdfData{
+                        .base_color = compiler.input_float3("Base Color"),
+                        .base_roughness = compiler.input_float("Base Roughness"),
+                        .coat_roughness = compiler.input_float("Coat Roughness"),
+                        .coat_ior = compiler.input_float("Coat IOR"),
+                        .coat_tint = compiler.input_float3("Coat Tint"),
+                        .coat_scatter = compiler.input_float("Coat Scatter"),
+                        .normal_offset = compiler.input_link("Normal"),
+                        .base_metal = uint8_t(base_type == 1),
+                    });
+}
+
+void LayeredBsdfNode::compile(OSLCompiler & /*compiler*/)
+{
+  /* SVM only: no OSL closure yet, the output stays unconnected (black) with OSL shading. */
+}
+
 /* Geometry */
 
 NODE_DEFINE(GeometryNode)

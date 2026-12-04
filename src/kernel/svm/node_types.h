@@ -1170,6 +1170,21 @@ struct SVMNodeHairBsdfData {
 static_assert(alignof(SVMNodeHairBsdfData) <= alignof(uint));
 static_assert(sizeof(SVMNodeHairBsdfData) % sizeof(uint) == 0);
 
+/* Layered BSDF. */
+struct SVMNodeLayeredBsdfData {
+  SVMInputFloat3 base_color;
+  SVMInputFloat base_roughness;
+  SVMInputFloat coat_roughness;
+  SVMInputFloat coat_ior;
+  SVMInputFloat3 coat_tint;
+  SVMInputFloat coat_scatter;
+  SVMStackOffset normal_offset;
+  uint8_t base_metal;
+  uint8_t _pad[2];
+};
+static_assert(alignof(SVMNodeLayeredBsdfData) <= alignof(uint));
+static_assert(sizeof(SVMNodeLayeredBsdfData) % sizeof(uint) == 0);
+
 /* Bssrdf. */
 struct SVMNodeBssrdfData {
   SVMInputFloat3 radius;

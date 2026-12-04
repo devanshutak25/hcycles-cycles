@@ -1398,8 +1398,10 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
 {
   TF_UNUSED(tracker);
 
-  /* The scene index observer's geometry, after the render index synced its prims. */
+  /* The scene index observer's materials when no geometry synced (HdCyclesGeometry::Sync syncs
+   * them first), then its geometry, after the render index synced its prims. */
   if (_observer) {
+    _observer->SyncMaterials();
     _observer->SyncGeometry();
   }
 
@@ -1553,7 +1555,9 @@ void HdCyclesDelegate::Update()
     ++_settingsVersion;
   }
   _renderParam->deferredPending = false;
-  /* Before the render index syncs its prims: geometry binds the materials synced here. */
+  /* Before the render index syncs its prims: its materials see the lights synced here. The
+   * observer's materials sync after the render index's lights and render settings
+   * (SyncMaterials). */
   if (_observer) {
     _observer->Process();
   }

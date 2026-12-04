@@ -16,6 +16,7 @@
 #include <pxr/imaging/hd/types.h>
 #include <pxr/usd/sdf/path.h>
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -112,8 +113,16 @@ class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
   ~HdCyclesSceneIndexObserver() override;
 
   /* Creates, syncs and removes the prims as recorded since the last call; geometry is created
-   * and removed here, synced by SyncGeometry(). */
+   * and removed here, synced by SyncGeometry(), materials are synced by SyncMaterials(). */
   void Process();
+
+  /* Syncs the materials Process() left dirty, once per sync: after the render index synced its
+   * bprims and sprims, before any geometry binds them, like the render index syncs materials
+   * after render settings and lights (a world material knows its dome light, the material
+   * override skips it, primvar AOVs are known). Called by the first geometry sync
+   * (HdCyclesGeometry::Sync, on any rprim sync thread; the others wait), else by
+   * HdCyclesDelegate::CommitResources. */
+  void SyncMaterials();
 
   /* Syncs the geometry in parallel, after the render index synced its prims
    * (HdCyclesDelegate::CommitResources), like the render index syncs rprims after sprims. Only
@@ -204,6 +213,9 @@ class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
   std::map<PXR_NS::SdfPath, Prim> _prims[NUM_PHASES];
   /* Geometry that may need a sync. */
   std::set<PXR_NS::SdfPath> _dirtyGeometry;
+  /* Set by Process(), cleared by SyncMaterials(), which the mutex makes run once. */
+  std::atomic<bool> _materialsPending = false;
+  std::mutex _materialsMutex;
 };
 
 /* The render index rprim of a mesh, curves, points or volume prim that the scene index observer
@@ -245,5 +257,8 @@ HdCyclesMaterial *FindMaterial(PXR_NS::HdRenderIndex &renderIndex, const PXR_NS:
 /* The volume field `id` (openvdbAsset or houdiniFieldAsset), from the scene index observer when
  * it owns lights and fields, else the render index's bprim. */
 HdCyclesField *FindField(const PXR_NS::HdRenderIndex &renderIndex, const PXR_NS::SdfPath &id);
+
+/* HdCyclesSceneIndexObserver::SyncMaterials() when the render delegate has an observer. */
+void SyncObserverMaterials(PXR_NS::HdRenderIndex &renderIndex);
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

@@ -272,7 +272,7 @@ ccl_device_inline int bsdf_sample(KernelGlobals kg,
       *eta = 1.0f;
       break;
     case CLOSURE_BSDF_LAYERED_ID:
-      label = bsdf_layered_sample(sc, Ng, sd->wi, rand, sd->lcg_state, eval, wo, pdf);
+      label = bsdf_layered_sample(kg, sc, Ng, sd->wi, rand, sd->lcg_state, eval, wo, pdf);
       *sampled_roughness = one_float2();
       *eta = 1.0f;
       break;
@@ -633,7 +633,7 @@ ccl_device_inline
       eval = bsdf_glossy_toon_eval(sc, sd->wi, wo, pdf);
       break;
     case CLOSURE_BSDF_LAYERED_ID:
-      eval = bsdf_layered_eval(sc, sd->wi, wo, sd->lcg_state, pdf);
+      eval = bsdf_layered_eval(kg, sc, sd->wi, wo, sd->lcg_state, pdf);
       break;
 #  ifdef __PRINCIPLED_HAIR__
     case CLOSURE_BSDF_HAIR_CHIANG_ID:

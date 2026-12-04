@@ -611,7 +611,10 @@ void ImageManager::device_load_image(Device *device,
     /* Compute texture resolution scale factor from texture size limit. */
     float texture_resolution = scene->params.texture_resolution;
     const int texture_limit = scene->params.texture_limit;
-    if (texture_limit > 0 && max_dim > texture_limit) {
+    if (img->metadata.ignore_resolution_limit) {
+      texture_resolution = 1.0f;
+    }
+    else if (texture_limit > 0 && max_dim > texture_limit) {
       texture_resolution = std::min(texture_resolution, float(texture_limit) / float(max_dim));
     }
     img->vdb_memory = image_cache.load_image_full(

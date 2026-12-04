@@ -47,6 +47,9 @@ class ImageMetaData {
   bool use_transform_3d = false;
   Transform transform_3d = transform_identity();
 
+  /* Lookup table that must keep its resolution (texture limit, simplify). */
+  bool ignore_resolution_limit = false;
+
   /* Auto determined by finalize. */
   ustring colorspace = u_colorspace_scene_linear;
   bool is_compressible_as_srgb = false;

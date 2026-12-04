@@ -77,16 +77,14 @@ void BakeManager::device_update(Device * /*device*/,
 
     kbake->use = true;
 
-    int object_index = 0;
     for (Object *object : scene->objects) {
       const Geometry *geom = object->get_geometry();
       if (object->get_is_bake_target() && geom->is_mesh()) {
-        kbake->object_index = object_index;
+        /* Kernel object index, not the list position (they differ after instance arrays). */
+        kbake->object_index = object->get_device_index();
         kbake->tri_offset = geom->prim_offset;
         break;
       }
-
-      object_index++;
     }
   }
 

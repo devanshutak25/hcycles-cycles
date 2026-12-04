@@ -1101,7 +1101,8 @@ void VolumeManager::update_root_indices(DeviceScene *dscene, const Scene *scene)
   /* Keep track of the root index of the unique octrees. */
   std::map<const Octree *, int> octree_root_indices;
 
-  int *roots = dscene->volume_tree_root_ids.alloc(scene->objects.size());
+  /* Per kernel object row. Instance arrays have no volumes, their rows are not set. */
+  int *roots = dscene->volume_tree_root_ids.alloc(scene->object_manager->get_num_object_rows());
 
   int root_index = 0;
   for (const auto &it : object_octrees_) {
@@ -1227,7 +1228,7 @@ void VolumeManager::update_step_size(const Scene *scene, DeviceScene *dscene, Pr
   }
 
   if (dscene->volume_step_size.need_realloc()) {
-    dscene->volume_step_size.alloc(scene->objects.size());
+    dscene->volume_step_size.alloc(scene->object_manager->get_num_object_rows());
   }
 
   float *volume_step_size = dscene->volume_step_size.data();

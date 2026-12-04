@@ -383,9 +383,20 @@ void RenderStats::collect_profiling(Scene *scene, Profiler &prof)
 
   objects.entries.clear();
   for (Object *object : scene->objects) {
-    uint64_t samples;
-    uint64_t hits;
-    if (prof.get_object(object->get_device_index(), samples, hits)) {
+    /* Sum the kernel object rows of an instance array. */
+    uint64_t samples = 0;
+    uint64_t hits = 0;
+    bool found = false;
+    for (size_t k = 0; k < object->num_rows(); k++) {
+      uint64_t row_samples;
+      uint64_t row_hits;
+      if (prof.get_object(object->get_device_index(k), row_samples, row_hits)) {
+        samples += row_samples;
+        hits += row_hits;
+        found = true;
+      }
+    }
+    if (found) {
       objects.add(object->name, samples, hits);
     }
   }

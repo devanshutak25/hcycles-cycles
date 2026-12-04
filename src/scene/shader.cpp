@@ -169,6 +169,14 @@ static float3 output_estimate_emission(ShaderOutput *output, bool &is_constant)
       estimate *= node->get_float(strength_in->socket_type);
     }
 
+    if (is_openpbr) {
+      /* Linked, the weight is at most 1: the unweighted estimate bounds it. */
+      ShaderInput *weight_in = node->input("Emission Weight");
+      if (!weight_in->link) {
+        estimate *= saturatef(node->get_float(weight_in->socket_type));
+      }
+    }
+
     return estimate;
   }
   if (node->type == LightFalloffNode::get_node_type() ||

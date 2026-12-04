@@ -294,7 +294,9 @@ ccl_device_inline Spectrum openpbr_bsdf_emission(KernelGlobals kg,
   }
 
   /* Emission (attenuated by fuzz and coat) */
-  const float emission_luminance = fmaxf(stack_load(stack, data.emission_luminance), 0.0f);
+  /* OpenPBR 1.2 emission_weight. */
+  const float emission_luminance = fmaxf(stack_load(stack, data.emission_luminance), 0.0f) *
+                                   saturatef(stack_load(stack, data.emission_weight));
   const float3 emission_color = max(stack_load(stack, data.emission_color), zero_float3());
   const float3 emission = emission_color * emission_luminance;
   if (!is_zero(emission)) {

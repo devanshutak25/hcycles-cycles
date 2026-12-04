@@ -429,6 +429,12 @@ void Scene::device_update(Device *device_, Progress &progress)
              << string_human_readable_size(mem_used) << ")\n"
              << "  Peak: " << string_human_readable_number(mem_peak) << " ("
              << string_human_readable_size(mem_peak) << ")";
+    /* Device memory allocated by Cycles, its peak includes the temporary BVH build memory. */
+    LOG_INFO << "Device memory statistics after full device sync:\n"
+             << "  Usage: " << device->stats.mem_used << " ("
+             << string_human_readable_size(device->stats.mem_used) << ")\n"
+             << "  Peak: " << device->stats.mem_peak << " ("
+             << string_human_readable_size(device->stats.mem_peak) << ")";
   }
 }
 

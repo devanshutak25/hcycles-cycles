@@ -893,8 +893,9 @@ enum AttributeStandard : int {
 
   ATTR_STD_NUM,
 
-  /* Never requested: the leading attribute map entry of an instance array, offset = first row. */
-  ATTR_STD_INSTANCE_BASE,
+  /* Never requested: the leading attribute map entry of an instance array, offset = first row.
+   * Not ATTR_STD_NUM + n: ShaderManager::get_attribute_id() gives those to named attributes. */
+  ATTR_STD_INSTANCE_BASE = 0x7ffffffe,
 
   ATTR_STD_NOT_FOUND = -0x7fffffff
 };

@@ -1643,9 +1643,9 @@ struct KernelObjectRow {
 static_assert_align(KernelObjectRow, 16);
 
 /* Kernel object accessors, by kernel object id (row). `kernel_object_row()` reads the row record,
- * `kernel_object()` the object record, one per row for now. */
+ * `kernel_object()` the object record of the row (shared by the rows of an instance array). */
 #define kernel_object_row(object) kernel_data_fetch(object_rows, (object))
-#define kernel_object(object) kernel_data_fetch(objects, (object))
+#define kernel_object(object) kernel_data_fetch(objects, kernel_object_row(object).klass)
 
 struct KernelCurve {
   int shader_id;

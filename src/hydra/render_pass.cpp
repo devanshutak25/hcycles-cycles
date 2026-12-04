@@ -11,6 +11,7 @@
 #include "hydra/render_buffer.h"
 #include "hydra/render_delegate.h"
 #include "hydra/session.h"
+#include "hydra/si_observer.h"
 
 #ifdef WITH_HYDRA_DISPLAY_DRIVER
 #  include "hydra/display_driver.h"
@@ -355,10 +356,13 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
        * display driver draws only a render of the whole buffer. So does the light mix, which
        * adds the light group passes to it. */
       // From the render index: the scene's light state lags one reset behind
+      const HdCyclesSceneIndexObserver *observer = renderDelegate->GetSceneIndexObserver();
       const bool hasDomeLight = !GetRenderIndex()
                                      ->GetSprimSubtree(HdPrimTypeTokens->domeLight,
                                                        SdfPath::AbsoluteRootPath())
-                                     .empty();
+                                     .empty() ||
+                                (observer &&
+                                 !observer->GetPaths(HdPrimTypeTokens->domeLight).empty());
       const bool hasDepthAov = std::any_of(
           aovBindings.begin(), aovBindings.end(), [](const HdRenderPassAovBinding &aovBinding) {
             return aovBinding.aovName == HdAovTokens->depth && aovBinding.renderBuffer;

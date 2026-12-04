@@ -4652,6 +4652,12 @@ class Translator {
    * volume of transmission_depth itself. */
   template<typename InputFn> Val OpenPbrBsdf(const InputFn &input)
   {
+    /* OpenPBR 1.2 inputs (unreleased spec, Houdini 22 ships 1.1.1): mapped only with
+     * HD_CYCLES_MTLX_OPENPBR_12=1, so a USD from a 1.2 exporter renders like Karma meanwhile.
+     * Without the flag an authored one is not read, so it warns as ignored. */
+    static const bool openpbr12 = TfGetenvBool("HD_CYCLES_MTLX_OPENPBR_12", false);
+    static const std::set<std::string> v12 = {
+        "specular_haze", "specular_haze_spread", "specular_retroreflectivity", "emission_weight"};
     ShaderNode *bsdf = Create("open_pbr_bsdf");
     for (ShaderInput *in : bsdf->inputs) {
       if (in->flags() & SocketType::SVM_INTERNAL) {
@@ -4660,6 +4666,9 @@ class Translator {
       std::string name = in->name().string();
       for (char &c : name) {
         c = (c == ' ') ? '_' : char(std::tolower(static_cast<unsigned char>(c)));
+      }
+      if (!openpbr12 && v12.count(name)) {
+        continue;
       }
       LinkGeom(input(name.c_str()), in);
     }

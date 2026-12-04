@@ -1789,6 +1789,8 @@ void LightManager::device_update_background(Device *device,
                             min(M_PI_F / res.y, M_2PI_F / res.x) :
                             FLT_MAX;
 
+  /* Shader evaluation reads the per row object tables: upload them if still pending. */
+  scene->object_manager->device_upload_row_tables(dscene);
   vector<float3> pixels;
   shade_background_pixels(device, dscene, res.x, res.y, pixels, progress);
 

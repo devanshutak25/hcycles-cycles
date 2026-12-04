@@ -832,6 +832,9 @@ enum AttributeElement {
   ATTR_ELEMENT_IS_MOTION = (1 << 8),
   ATTR_ELEMENT_IS_NORMAL = (1 << 9),
   ATTR_ELEMENT_IS_BYTE = (1 << 10),
+  /* Object attribute of an instance array: one value per row, the first at the offset. Only in
+   * the attribute map: find_attribute() resolves it to the value of the row. */
+  ATTR_ELEMENT_IS_INSTANCED = (1 << 11),
 
   /* Only these combinations are supported by the kernel and can be
    * created on geometry. */
@@ -889,6 +892,9 @@ enum AttributeStandard : int {
   ATTR_STD_POINT_LIFETIME,
 
   ATTR_STD_NUM,
+
+  /* Never requested: the leading attribute map entry of an instance array, offset = first row. */
+  ATTR_STD_INSTANCE_BASE,
 
   ATTR_STD_NOT_FOUND = -0x7fffffff
 };

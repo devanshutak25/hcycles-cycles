@@ -16,10 +16,13 @@
 #include "scene/scene.h"
 #include "session/session.h"
 #include "util/hash.h"
+#include "util/log.h"
+#include "util/tbb.h"
 #include "util/time.h"
 
 #include <pxr/base/tf/getenv.h>
 #include <pxr/imaging/hd/categoriesSchema.h>
+#include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/materialBindingSchema.h>
 #include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
@@ -224,9 +227,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
 
   /* Shader and AOV changes (DirtyMaterialId, DirtyPrimvar) change which instance primvars are
    * needed. */
-  const bool instancePrimvarsDirty = HdChangeTracker::IsInstancerDirty(*dirtyBits, id) ||
-                                     (*dirtyBits & (HdChangeTracker::DirtyPrimvar |
-                                                    HdChangeTracker::DirtyMaterialId));
+  bool instancePrimvarsDirty = HdChangeTracker::IsInstancerDirty(*dirtyBits, id) ||
+                               (*dirtyBits &
+                                (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyMaterialId));
   if (HdChangeTracker::IsTransformDirty(*dirtyBits, id) || instancePrimvarsDirty) {
     auto *const instancer = static_cast<HdCyclesInstancer *>(
         sceneDelegate->GetRenderIndex().GetInstancer(Base::GetInstancerId()));
@@ -235,20 +238,84 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
      * frame. */
     std::vector<VtMatrix4dArray> stepTransforms;
     std::vector<HdCyclesInstancer::Primvar> instancePrimvars;
-    if (instancer) {
-      stepTransforms = instancer->ComputeInstanceTransforms(
-          id,
-          GetObjectMotionTimes(HdXformSchema::GetFromParent(primDs).GetMatrix()),
-          instancePrimvarsDirty ? &instancePrimvars : nullptr);
+    const auto computeTransforms = [&] {
+      if (instancer) {
+        stepTransforms = instancer->ComputeInstanceTransforms(
+            id,
+            GetObjectMotionTimes(HdXformSchema::GetFromParent(primDs).GetMatrix()),
+            instancePrimvarsDirty ? &instancePrimvars : nullptr);
+      }
+      else {
+        // Default to a single instance with an identity transform
+        stepTransforms.assign(1, VtMatrix4dArray(1, GfMatrix4d(1.0)));
+      }
+    };
+    computeTransforms();
+    const size_t numInstances = stepTransforms[stepTransforms.size() / 2].size();
+
+    /* All instances of a point instancer as one instance array object (rm64 M2d) when they
+     * differ only in transform, random number, color, alpha and primvars: no motion blur, no
+     * per-instance object settings, the same light link categories, no volume, no geometry
+     * light, no texture bake. Else one object per instance.
+     * shortcut: a material that gains a volume, or a geometry light added, without a sync of
+     * the prototype keeps the array; resync the users of materials if that shows. */
+    if (instancePrimvarsDirty) {
+      _instancePrimvarsAllowArray = std::all_of(
+          instancePrimvars.begin(),
+          instancePrimvars.end(),
+          [&](const HdCyclesInstancer::Primvar &pv) {
+            if (pv.elements.empty()) {
+              return true;
+            }
+            if (pv.name != HdCyclesInstancer::CategoriesPrimvar()) {
+              return false; /* Per-instance object settings. */
+            }
+            /* The instances of a point instancer share one list (no comparison of tokens). */
+            return pv.elements.size() == numInstances &&
+                   std::all_of(pv.elements.begin(),
+                               pv.elements.end(),
+                               [&](const VtValue &value) { return value == pv.elements.front(); });
+          });
     }
-    else {
-      // Default to a single instance with an identity transform
-      stepTransforms.push_back(VtMatrix4dArray(1, GfMatrix4d(1.0)));
+    const auto hasVolume = [&] {
+      if (_geom->is_volume()) {
+        return true;
+      }
+      for (const Node *node : _geom->get_used_shaders()) {
+        /* has_volume is set when the shader compiles, after this for new materials. */
+        const Shader *shader = static_cast<const Shader *>(node);
+        if (shader->has_volume || shader->has_volume_connected) {
+          return true;
+        }
+      }
+      return false;
+    };
+    const bool useArray = instancer && numInstances > 0 && _instancePrimvarsAllowArray &&
+                          stepTransforms.size() == 1 && _geomTransformMotion.empty() &&
+                          !HdLightSchema::GetFromParent(primDs).GetContainer() &&
+                          session->GetBakeObject().empty() && !hasVolume() &&
+                          session->UseInstanceArray(numInstances);
+    if (useArray != _instanceArray) {
+      for (Object *instance : _instances) {
+        session->DeleteNode(instance);
+      }
+      _instances.clear();
+      _instanceArray = useArray;
+      /* The new objects need the instance primvars, the object settings and the prototype's
+       * own color and alpha (Populate) again. */
+      *dirtyBits |= HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyVisibility;
+      if (!instancePrimvarsDirty) {
+        instancePrimvarsDirty = true;
+        computeTransforms();
+      }
+      LOG_INFO << "hdCycles: " << id << ": "
+               << (useArray ? "instance array of " : "one object per instance, ") << numInstances
+               << " instances";
     }
     const VtMatrix4dArray &transforms = stepTransforms[stepTransforms.size() / 2];
 
     const size_t oldSize = _instances.size();
-    const size_t newSize = transforms.size();
+    const size_t newSize = useArray ? 1 : transforms.size();
 
     // Resize instance list
     for (size_t i = newSize; i < oldSize; ++i) {
@@ -263,29 +330,64 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       static_cast<HdCyclesSession *>(renderParam)->TagLightLinking();
     }
 
-    // Update transforms and instance IDs of all instances. The prototype and the instances move over the same
-    // motion steps, or one of them does not move.
-    const size_t numSteps = std::max(_geomTransformMotion.size(),
-                                     stepTransforms.size() > 1 ? stepTransforms.size() : 0);
-    for (size_t i = 0; i < transforms.size(); ++i) {
-      Object *const instance = _instances[i];
-      instance->set_tfm(convert_transform(_geomTransform * transforms[i]));
-
-      // The first object attribute is the instanceId, see InitializeInstance()
-      static const ustring instanceIdName(HdAovTokens->instanceId.GetString());
-      const float instanceId = instancer ? static_cast<float>(i) : -1.0f;
-      instance->attributes.front() = ParamValue(instanceIdName, TypeFloat, 1, &instanceId);
-
-      array<Transform> motion(numSteps);
-      for (size_t step = 0; step < numSteps; ++step) {
-        const GfMatrix4d &geomTransform = _geomTransformMotion.empty() ?
-                                              _geomTransform :
-                                              _geomTransformMotion[step];
-        const GfMatrix4d &instanceTransform = stepTransforms.size() > 1 ? stepTransforms[step][i] :
-                                                                          transforms[i];
-        motion[step] = convert_transform(geomTransform * instanceTransform);
+    static const ustring instanceIdName(HdAovTokens->instanceId.GetString());
+    if (useArray) {
+      /* Row i is instance i: its transform, the instanceId i and, from the object's random_id,
+       * the random number hash_uint2(_nameHash, i) of InitializeInstance. */
+      Object *const instance = _instances.front();
+      array<Transform> rows(transforms.size());
+      /* Isolated: while waiting, this thread must not run another prim's sync, which would wait
+       * for the scene lock this one holds. */
+      isolate_task([&] {
+        parallel_for(blocked_range<size_t>(0, transforms.size(), 4096),
+                     [&](const blocked_range<size_t> &range) {
+                       for (size_t i = range.begin(); i != range.end(); ++i) {
+                         rows[i] = convert_transform(_geomTransform * transforms[i]);
+                       }
+                     });
+      });
+      instance->set_instance_tfm(rows);
+      instance->set_random_id(_nameHash);
+      /* The first instance attribute, before the instance primvars (SetInstancePrimvars). */
+      vector<Object::InstanceAttribute> &attributes = instance->instance_attributes;
+      if (attributes.empty()) {
+        attributes.push_back({instanceIdName, TypeFloat, array<float>()});
       }
-      instance->set_motion(motion);
+      if (attributes.front().values.size() != transforms.size()) {
+        array<float> &ids = attributes.front().values;
+        ids.resize(transforms.size());
+        for (size_t i = 0; i < ids.size(); ++i) {
+          ids[i] = float(i);
+        }
+        /* Object attributes are no sockets: upload them again. */
+        lock.scene->object_manager->tag_update(lock.scene, ObjectManager::OBJECT_MODIFIED);
+      }
+    }
+    else {
+      // Update transforms and instance IDs of all instances. The prototype and the instances move
+      // over the same motion steps, or one of them does not move.
+      const size_t numSteps = std::max(_geomTransformMotion.size(),
+                                       stepTransforms.size() > 1 ? stepTransforms.size() : 0);
+      for (size_t i = 0; i < transforms.size(); ++i) {
+        Object *const instance = _instances[i];
+        instance->set_tfm(convert_transform(_geomTransform * transforms[i]));
+
+        // The first object attribute is the instanceId, see InitializeInstance()
+        const float instanceId = instancer ? static_cast<float>(i) : -1.0f;
+        instance->attributes.front() = ParamValue(instanceIdName, TypeFloat, 1, &instanceId);
+
+        array<Transform> motion(numSteps);
+        for (size_t step = 0; step < numSteps; ++step) {
+          const GfMatrix4d &geomTransform = _geomTransformMotion.empty() ?
+                                                _geomTransform :
+                                                _geomTransformMotion[step];
+          const GfMatrix4d &instanceTransform = stepTransforms.size() > 1 ?
+                                                    stepTransforms[step][i] :
+                                                    transforms[i];
+          motion[step] = convert_transform(geomTransform * instanceTransform);
+        }
+        instance->set_motion(motion);
+      }
     }
 
     if (instancePrimvarsDirty) {
@@ -732,10 +834,12 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
     const std::vector<HdCyclesInstancer::Primvar> &primvars)
 {
   static const TfToken Cd("Cd");
+  const size_t numInstances = _instanceArray ? _instances.front()->get_instance_tfm().size() :
+                                               _instances.size();
   const auto find = [&](const TfToken &name) -> const HdCyclesInstancer::Primvar * {
     for (const HdCyclesInstancer::Primvar &pv : primvars) {
       if (pv.name == name && pv.width > 0) {
-        assert(pv.values.size() == _instances.size() * pv.width);
+        assert(pv.values.size() == numInstances * pv.width);
         return &pv;
       }
     }
@@ -777,6 +881,49 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
   const bool ownAlpha = ReadPrimvarInterpolation(ownPrimvars, HdTokens->displayOpacity) ==
                         HdInterpolationConstant;
   const HdCyclesInstancer::Primvar *alpha = find(HdTokens->displayOpacity);
+
+  if (_instanceArray) {
+    /* The same values per row. Empty color and alpha arrays: the object's, for all rows. */
+    Object *const instance = _instances.front();
+    array<packed_float3> colors;
+    array<float> alphas;
+    if (!ownColor) {
+      if (color && color->width == 3) {
+        static_assert(sizeof(packed_float3) == 3 * sizeof(float));
+        colors.resize(numInstances);
+        memcpy(colors.data(), color->values.data(), numInstances * sizeof(packed_float3));
+      }
+      else {
+        instance->set_color(make_float3(0.8f, 0.8f, 0.8f));
+      }
+    }
+    if (!ownAlpha) {
+      if (alpha && alpha->width == 1) {
+        alphas.resize(numInstances);
+        std::copy_n(alpha->values.data(), numInstances, alphas.data());
+      }
+      else {
+        instance->set_alpha(1.0f);
+      }
+    }
+    instance->set_instance_color(colors);
+    instance->set_instance_alpha(alphas);
+
+    /* After the instanceId (Sync). */
+    static const TypeDesc types[] = {TypeFloat, TypeFloat2, TypeVector, TypeFloat4};
+    vector<Object::InstanceAttribute> &instanceAttributes = instance->instance_attributes;
+    instanceAttributes.resize(1);
+    for (const auto &[name, pv] : attributes) {
+      Object::InstanceAttribute &attribute = instanceAttributes.emplace_back();
+      attribute.name = name;
+      attribute.type = types[pv->width - 1];
+      attribute.values.resize(pv->values.size());
+      std::copy_n(pv->values.data(), pv->values.size(), attribute.values.data());
+    }
+    /* Object attributes are no sockets: upload them again. */
+    scene->object_manager->tag_update(scene, ObjectManager::OBJECT_MODIFIED);
+    return;
+  }
 
   for (size_t i = 0; i < _instances.size(); ++i) {
     Object *instance = _instances[i];

@@ -1577,7 +1577,7 @@ void HdCyclesDelegate::SendResync()
       entries.emplace_back(id, materialLocators);
     }
     if (_observer) {
-      for (const SdfPath &id : _observer->GetMaterialPaths()) {
+      for (const SdfPath &id : _observer->GetPaths(HdPrimTypeTokens->material)) {
         observerEntries.emplace_back(id, materialLocators);
       }
     }
@@ -1618,7 +1618,8 @@ void HdCyclesDelegate::SendResync()
     _renderParam->rprimsResyncing = true;
   }
   /* Prims whose sync found the scene locked (DeferSync). They keep their dirty bits themselves:
-   * any locator syncs them again. Skips prims removed since. */
+   * any locator syncs them again. Skips prims removed since. The scene index observer's lights
+   * sync again through it, without a notice. */
   const HdDataSourceLocatorSet deferredLocators = {HdXformSchema::GetDefaultLocator()};
   /* HD_CYCLES_TIMING_LOCK: which deferred prims and materials are sent to sync again (the
    * first few), to tell a lost edit from one that was never deferred. */
@@ -1632,10 +1633,11 @@ void HdCyclesDelegate::SendResync()
   };
   int sentDeferred = 0;
   for (const auto &[id, sprimType] : deferred) {
-    if (sprimType.IsEmpty() ? _renderIndex->GetRprim(id) != nullptr :
-                              _renderIndex->GetSprim(sprimType, id) != nullptr)
+    const bool observed = _observer && _observer->Owns(id);
+    if (observed || (sprimType.IsEmpty() ? _renderIndex->GetRprim(id) != nullptr :
+                                           _renderIndex->GetSprim(sprimType, id) != nullptr))
     {
-      entries.emplace_back(id, deferredLocators);
+      (observed ? observerEntries : entries).emplace_back(id, deferredLocators);
       ++sentDeferred;
       if (timeLock) {
         listId(id.GetString());
@@ -2214,6 +2216,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
         for (const SdfPath &id : _renderIndex->GetSprimSubtree(type, SdfPath::AbsoluteRootPath()))
         {
           _renderParam->DeferSync(id, type);
+        }
+        if (_observer) {
+          for (const SdfPath &id : _observer->GetPaths(type)) {
+            _renderParam->DeferSync(id, type);
+          }
         }
       }
     }

@@ -138,8 +138,8 @@ void EdgeDice::set_triangle(const SubPatch &sub,
   }
   if (mesh_ptex_uv) {
     mesh_ptex_uv[triangle_index * 3 + 0] = uv0;
-    mesh_ptex_uv[triangle_index * 3 + 0] = uv1;
-    mesh_ptex_uv[triangle_index * 3 + 0] = uv2;
+    mesh_ptex_uv[triangle_index * 3 + 1] = uv1;
+    mesh_ptex_uv[triangle_index * 3 + 2] = uv2;
   }
 
   /* TODO: batch together multiple triangles. */

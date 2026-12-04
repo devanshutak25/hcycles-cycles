@@ -1162,6 +1162,13 @@ class Translator {
         v = Transform(v, "normal", "world", "object");
       }
     }
+    else if (prop == "viewdirection") {
+      /* From the camera to the shading point (nprlib's Vworld, the viewdirection node). */
+      v = Scale(Geometry("Incoming"), Const(-1.0f));
+      if (object) {
+        v = VMath("normalize", Transform(v, "vector", "world", "object"));
+      }
+    }
     else if (prop == "tangent" || prop == "bitangent") {
       /* MaterialX's tangent frame is the UV map's (as Karma), not the Geometry node's radial
        * tangent. */
@@ -1887,10 +1894,7 @@ class Translator {
       return Of(Out(time, category == "time" ? "Seconds" : "Frame"), Kind::Float);
     }
     if (category == "viewdirection") {
-      const Val view = Scale(Geometry("Incoming"), Const(-1.0f));
-      return IsSpace(input("space").str, "object") ?
-                 VMath("normalize", Transform(view, "vector", "world", "object")) :
-                 view;
+      return GeomProp(category, input("space").str, kind);
     }
 
     /* Textures. */

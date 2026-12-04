@@ -257,8 +257,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
      * differ only in transform, random number, color, alpha and primvars: no motion blur, no
      * per-instance object settings, the same light link categories, no volume, no geometry
      * light, no texture bake. Else one object per instance.
-     * shortcut: a material that gains a volume, or a geometry light added, without a sync of
-     * the prototype keeps the array; resync the users of materials if that shows. */
+     * A material that gains or loses a volume resyncs the rprims (HdCyclesMaterial::Sync); the
+     * core ignores the volume of an array until then.
+     * shortcut: a geometry light added without a sync of the prototype keeps the array. */
     if (instancePrimvarsDirty) {
       _instancePrimvarsAllowArray = std::all_of(
           instancePrimvars.begin(),

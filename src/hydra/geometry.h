@@ -112,6 +112,8 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
 
   // Per-instance "cycles:object:<setting>" primvars of the instancer (Primvar::elements)
   std::vector<HdCyclesInstancer::Primvar> _instanceSettings;
+  // hash_string() of the prim path, the random number of its instances (InitializeInstance)
+  unsigned int _nameHash = 0;
 
   // UsdLux LightAPI / MeshLightAPI on the prim (Houdini's Geometry Light LOP)
   HdCyclesGeometryLight _light;

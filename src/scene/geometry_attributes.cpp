@@ -263,8 +263,13 @@ void GeometryManager::update_svm_attributes(Device * /*unused*/,
       size_t index = object->attr_map_offset;
 
       if (object->is_instance_array()) {
-        attr_map[index].id = ATTR_STD_INSTANCE_BASE;
-        attr_map[index].offset = object->get_device_index();
+        for (int j = 0; j < ATTR_PRIM_TYPES; j++) {
+          attr_map[index + j].id = ATTR_STD_INSTANCE_BASE;
+          attr_map[index + j].offset = object->get_device_index();
+          attr_map[index + j].element = ATTR_ELEMENT_NONE;
+          attr_map[index + j].type = 0;
+          attr_map[index + j].pad = 0;
+        }
         index += ATTR_PRIM_TYPES;
       }
 

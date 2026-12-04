@@ -290,11 +290,11 @@ void GeometryManager::update_osl_globals(Device *device, Scene *scene)
   og->object_name_map.clear();
   og->object_names.clear();
 
-  for (size_t i = 0; i < scene->objects.size(); i++) {
-    /* set object name to object index map */
-    Object *object = scene->objects[i];
-    og->object_name_map[object->name] = i;
-    og->object_names.push_back(object->name);
+  for (const Object *object : scene->objects) {
+    /* Set object name to object index map. The names are per kernel object row, an instance
+     * array maps to its first row. */
+    og->object_name_map[object->name] = int(og->object_names.size());
+    og->object_names.insert(og->object_names.end(), object->num_rows(), object->name);
   }
 #else
   (void)device;

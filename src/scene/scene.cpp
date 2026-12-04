@@ -320,6 +320,9 @@ void Scene::device_update(Device *device_, Progress &progress)
   progress.set_status("Updating Objects Flags");
   object_manager->device_update_flags(device, &dscene, this, progress);
   object_manager->verify_object_table(device, &dscene, this, progress);
+  /* After the scene BVH build, so the device never holds the large per row object tables
+   * together with the temporary build memory and the top level instances. */
+  object_manager->device_upload_row_tables(&dscene);
 
   if (progress.get_cancel() || device->have_error()) {
     return;

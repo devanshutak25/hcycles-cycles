@@ -1062,6 +1062,8 @@ void GeometryManager::device_update(Device *device,
                                           curve_need_update_shadow_transparency;
 
   if (need_attributes_before_bvh) {
+    /* The shader evaluation also reads the per row object tables. */
+    scene->object_manager->device_upload_row_tables(dscene);
     const scoped_callback_timer timer([scene](double time) {
       if (scene->update_stats) {
         scene->update_stats->geometry.times.add_entry({"device_update (attributes)", time});

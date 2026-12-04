@@ -36,8 +36,22 @@ CCL_NAMESPACE_END
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
-/* Prim data source from the scene index, or empty if none is reachable. */
+/* Prim data source from the scene index, or empty if none is reachable. Without a scene
+ * delegate: from the scene index of the current ScopedSceneIndex. */
 PXR_NS::HdSceneIndexPrim GetPrim(PXR_NS::HdSceneDelegate *delegate, const PXR_NS::SdfPath &id);
+
+/* The scene index GetPrim() reads without a scene delegate on this thread while in scope: prims
+ * of the scene index observer (si_observer.h) sync without one. */
+class ScopedSceneIndex {
+ public:
+  explicit ScopedSceneIndex(const PXR_NS::HdSceneIndexBase *sceneIndex);
+  ~ScopedSceneIndex();
+  ScopedSceneIndex(const ScopedSceneIndex &) = delete;
+  ScopedSceneIndex &operator=(const ScopedSceneIndex &) = delete;
+
+ private:
+  const PXR_NS::HdSceneIndexBase *_previous;
+};
 
 /* Typed child data source, or null if missing or of a different type. */
 template<typename T>

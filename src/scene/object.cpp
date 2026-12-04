@@ -984,8 +984,8 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   static const bool full_table = getenv("CYCLES_FULL_OBJECT_TABLE_UPDATE") != nullptr;
   vector<Object *> partial_objects;
   bool partial = !full_table && !object_table_force_full && object_table_complete &&
-                 !object_indices_changed && !dscene->objects.need_realloc() &&
-                 !dscene->object_motion.need_realloc() &&
+                 pending_row_uploads == 0 && !object_indices_changed &&
+                 !dscene->objects.need_realloc() && !dscene->object_motion.need_realloc() &&
                  (update_flags & ~(OBJECT_MODIFIED | TRANSFORM_MODIFIED | VISIBILITY_MODIFIED |
                                    HOLDOUT_MODIFIED)) == 0 &&
                  object_table_need_motion == int(state.need_motion) &&
@@ -1195,14 +1195,21 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   }
   else {
     dscene->objects.copy_to_device_if_modified();
-    dscene->object_rows.copy_to_device_if_modified();
+    if (dscene->object_rows.is_modified()) {
+      pending_row_uploads |= UPLOAD_ROWS;
+    }
     if (state.need_motion == Scene::MOTION_PASS ||
         state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
     {
-      dscene->object_motion_pass.copy_to_device();
+      pending_row_uploads |= UPLOAD_MOTION_PASS;
     }
     else if (state.need_motion == Scene::MOTION_BLUR) {
-      dscene->object_motion.copy_to_device();
+      pending_row_uploads |= UPLOAD_MOTION;
+    }
+    static const bool defer = getenv("CYCLES_DEFER_OBJECT_UPLOAD") == nullptr ||
+                              string(getenv("CYCLES_DEFER_OBJECT_UPLOAD")) != "0";
+    if (!defer) {
+      device_upload_row_tables(dscene);
     }
   }
 
@@ -1242,6 +1249,20 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   object_table_complete = true;
   object_table_need_motion = int(state.need_motion);
   object_table_lightgroups = scene->lightgroups;
+}
+
+void ObjectManager::device_upload_row_tables(DeviceScene *dscene)
+{
+  if (pending_row_uploads & UPLOAD_ROWS) {
+    dscene->object_rows.copy_to_device();
+  }
+  if (pending_row_uploads & UPLOAD_MOTION_PASS) {
+    dscene->object_motion_pass.copy_to_device();
+  }
+  if (pending_row_uploads & UPLOAD_MOTION) {
+    dscene->object_motion.copy_to_device();
+  }
+  pending_row_uploads = 0;
 }
 
 void ObjectManager::verify_object_table(Device *device,
@@ -1801,6 +1822,7 @@ void ObjectManager::device_free(Device * /*unused*/, DeviceScene *dscene, bool f
 {
   if (force_free) {
     object_table_complete = false;
+    pending_row_uploads = 0;
   }
   dscene->objects.free_if_need_realloc(force_free);
   dscene->object_rows.free_if_need_realloc(force_free);

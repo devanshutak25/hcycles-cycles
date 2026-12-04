@@ -317,8 +317,8 @@ ccl_device_inline float3 object_color(KernelGlobals kg, const int object)
     return make_float3(0.0f, 0.0f, 0.0f);
   }
 
-  const ccl_global KernelObject *kobject = &kernel_object_row(object);
-  return make_float3(kobject->color[0], kobject->color[1], kobject->color[2]);
+  const ccl_global KernelObjectRow *krow = &kernel_object_row(object);
+  return make_float3(krow->color[0], krow->color[1], krow->color[2]);
 }
 
 /* Alpha of the object */

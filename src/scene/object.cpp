@@ -61,6 +61,7 @@ struct UpdateObjectTransformState {
   uint *object_flag;
   uint *object_visibility;
   KernelObject *objects;
+  KernelObjectRow *object_rows;
   Transform *object_motion_pass;
   DecomposedTransform *object_motion;
 
@@ -629,7 +630,8 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
                                                    const Scene *scene)
 {
   KernelObject &kobject = state->objects[ob->index];
-  const uint previous_motion_offset = update_all ? 0 : kobject.motion_offset;
+  KernelObjectRow &krow = state->object_rows[ob->index];
+  const uint previous_motion_offset = update_all ? 0 : krow.motion_offset;
   Transform *object_motion_pass = state->object_motion_pass;
 
   Geometry *geom = ob->geometry;
@@ -646,16 +648,18 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
                                  ob->particle_index + state->particle_offset[ob->particle_system] :
                                  0;
 
-  kobject.tfm = tfm;
-  kobject.itfm = itfm;
-  kobject.color[0] = color.x;
-  kobject.color[1] = color.y;
-  kobject.color[2] = color.z;
-  kobject.alpha = ob->alpha;
+  krow.tfm = tfm;
+  krow.itfm = itfm;
+  krow.klass = ob->index;
+  krow.random_number = random_number;
+  krow.motion_offset = 0;
+  krow.alpha = ob->alpha;
+  krow.color[0] = color.x;
+  krow.color[1] = color.y;
+  krow.color[2] = color.z;
+  krow.spare = 0;
   kobject.pass_id = pass_id;
-  kobject.random_number = random_number;
   kobject.particle_index = particle_index;
-  kobject.motion_offset = 0;
   kobject.position_offset = ATTR_STD_NOT_FOUND;
   kobject.ao_distance = ob->ao_distance;
   kobject.receiver_light_set = ob->receiver_light_set >= LIGHT_LINK_SET_MAX ?
@@ -762,13 +766,13 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
   }
   else if (state->need_motion == Scene::MOTION_BLUR) {
     if (ob->use_motion()) {
-      kobject.motion_offset = state->motion_offset[ob->index];
+      krow.motion_offset = state->motion_offset[ob->index];
 
       /* Decompose transforms for interpolation. */
       if (ob->tfm_is_modified() || ob->motion_is_modified() || update_all ||
-          previous_motion_offset != kobject.motion_offset)
+          previous_motion_offset != krow.motion_offset)
       {
-        DecomposedTransform *decomp = state->object_motion + kobject.motion_offset;
+        DecomposedTransform *decomp = state->object_motion + krow.motion_offset;
         transform_motion_decompose(decomp, ob->motion.data(), ob->motion.size());
       }
 
@@ -854,6 +858,7 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
      * random number, color and alpha. No volumes (see device_update_flags). */
     assert(!ob->use_motion());
     const KernelObject base = kobject;
+    const KernelObjectRow base_row = krow;
     const uint base_flag = flag & ~SD_OBJECT_NEGATIVE_SCALE;
     const bool vertex_motion = (flag & SD_OBJECT_HAS_VERTEX_MOTION) != 0;
     parallel_for(
@@ -861,10 +866,12 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
           for (size_t k = r.begin(); k != r.end(); k++) {
             const int row = ob->get_device_index(k);
             const Transform &row_tfm = ob->instance_tfm[k];
-            KernelObject &krow = state->objects[row];
-            krow = base;
+            state->objects[row] = base;
+            KernelObjectRow &krow = state->object_rows[row];
+            krow = base_row;
             krow.tfm = row_tfm;
             krow.itfm = transform_inverse(row_tfm);
+            krow.klass = row;
             krow.random_number = (float)hash_uint2(ob->random_id, uint(k)) *
                                  (1.0f / (float)0xFFFFFFFF);
             if (k < ob->instance_color.size()) {
@@ -943,6 +950,7 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   state.queue_start_object = 0;
 
   state.objects = dscene->objects.alloc(num_object_rows);
+  state.object_rows = dscene->object_rows.alloc(num_object_rows);
   state.object_flag = dscene->object_flag.alloc(num_object_rows);
   state.object_motion = nullptr;
   state.object_motion_pass = nullptr;
@@ -1010,7 +1018,7 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
     /* Instance arrays have no motion: only first rows have an offset. */
     uint *motion_offsets = state.motion_offset.resize(num_object_rows);
     for (Object *ob : partial_objects) {
-      motion_offsets[ob->index] = state.objects[ob->index].motion_offset;
+      motion_offsets[ob->index] = state.object_rows[ob->index].motion_offset;
     }
     state.object_motion = dscene->object_motion.alloc(previous_motion_size);
   }
@@ -1135,6 +1143,10 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
       return DeviceMemoryRange{size_t(ob->index) * sizeof(KernelObject),
                                ob->num_rows() * sizeof(KernelObject)};
     });
+    copy_ranges(dscene->object_rows, [](const Object *ob) {
+      return DeviceMemoryRange{size_t(ob->index) * sizeof(KernelObjectRow),
+                               ob->num_rows() * sizeof(KernelObjectRow)};
+    });
     if (state.need_motion == Scene::MOTION_PASS ||
         state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
     {
@@ -1162,6 +1174,7 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   }
   else {
     dscene->objects.copy_to_device_if_modified();
+    dscene->object_rows.copy_to_device_if_modified();
     if (state.need_motion == Scene::MOTION_PASS ||
         state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
     {
@@ -1201,6 +1214,7 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   dscene->data.bvh.have_volumes = state.have_volumes;
 
   dscene->objects.clear_modified();
+  dscene->object_rows.clear_modified();
   dscene->object_motion_pass.clear_modified();
   dscene->object_motion.clear_modified();
 
@@ -1224,6 +1238,8 @@ void ObjectManager::verify_object_table(Device *device,
    * are not read back: CYCLES_FULL_OBJECT_TABLE_UPDATE renders compare those. */
   const size_t rows = dscene->objects.size();
   const vector<KernelObject> objects(dscene->objects.data(), dscene->objects.data() + rows);
+  const vector<KernelObjectRow> object_rows(dscene->object_rows.data(),
+                                            dscene->object_rows.data() + rows);
   const vector<uint> flags(dscene->object_flag.data(), dscene->object_flag.data() + rows);
   const vector<DecomposedTransform> motion(dscene->object_motion.data(),
                                            dscene->object_motion.data() +
@@ -1257,6 +1273,13 @@ void ObjectManager::verify_object_table(Device *device,
                                                   ob->name.c_str(),
                                                   row,
                                                   byte));
+        return;
+      }
+      if (std::memcmp(&object_rows[row], dscene->object_rows.data() + row, sizeof(KernelObjectRow)))
+      {
+        progress.set_error(prefix + string_printf("object %s row %zu row record differs",
+                                                  ob->name.c_str(),
+                                                  row));
         return;
       }
       if (flags[row] != dscene->object_flag.data()[row]) {
@@ -1329,6 +1352,7 @@ void ObjectManager::device_update(Device *device,
       num_rows != num_object_rows)
   {
     dscene->objects.tag_realloc();
+    dscene->object_rows.tag_realloc();
     dscene->object_motion_pass.tag_realloc();
     dscene->object_motion.tag_realloc();
     dscene->object_flag.tag_realloc();
@@ -1382,6 +1406,7 @@ void ObjectManager::device_update(Device *device,
         static std::atomic<uint64_t> generation{0};
         object->update_generation = ++generation;
         dscene->objects.tag_modified();
+        dscene->object_rows.tag_modified();
         dscene->object_motion_pass.tag_modified();
         dscene->object_motion.tag_modified();
         dscene->object_flag.tag_modified();
@@ -1746,6 +1771,7 @@ void ObjectManager::device_free(Device * /*unused*/, DeviceScene *dscene, bool f
     object_table_complete = false;
   }
   dscene->objects.free_if_need_realloc(force_free);
+  dscene->object_rows.free_if_need_realloc(force_free);
   dscene->object_motion_pass.free_if_need_realloc(force_free);
   dscene->object_motion.free_if_need_realloc(force_free);
   dscene->object_flag.free_if_need_realloc(force_free);

@@ -1859,8 +1859,8 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
     }
   }
   else {
-    /* The instance ID is the kernel object index, with no bits reserved, so the limits are the
-     * largest ID plus one and the instance count of one structure (both 2^28 on current GPUs). */
+    /* The instance ID is the kernel object index, so the limits are the largest ID plus one and
+     * the instance count of one structure (both 2^28 on current GPUs). */
     unsigned int max_instance_id = 0xFFFFFFFF;
     unsigned int max_instances = 0xFFFFFFFF;
     optixDeviceContextGetProperty(context,
@@ -1871,7 +1871,9 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
                                   OPTIX_DEVICE_PROPERTY_LIMIT_MAX_INSTANCES_PER_IAS,
                                   &max_instances,
                                   sizeof(max_instances));
-    const size_t max_rows = std::min(size_t(max_instance_id) + 1, size_t(max_instances));
+    size_t max_rows = std::min(size_t(max_instance_id) + 1, size_t(max_instances));
+    /* Bit 31 of the local query payload p4 marks a trace set mask (kernel/device/optix/bvh.h). */
+    max_rows = std::min(max_rows, size_t(0x80000000u));
     /* One instance per kernel object: instance arrays have one per row. */
     size_t num_rows = 0;
     for (const Object *ob : bvh->objects) {

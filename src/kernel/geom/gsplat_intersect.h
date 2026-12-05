@@ -104,11 +104,24 @@ ccl_device_forceinline bool gsplat_intersect_response(KernelGlobals kg,
   /* Intersect with the bounding sphere.
    * Equivalent to IsNegligible() check in Algorithm 1 of [sun2025].
    *
-   * Disable backface culling so that we can intersect splats with the ray origin which is inside
-   * of the bounding sphere. */
-  float sphere_t;
-  if (!point_intersect_test<false>(point, ray_P, ray_D, ray_tmin, ray_tmax, &sphere_t)) {
-    return false;
+   * Test the overlap of the ray range with the sphere, not a crossing of its surface: the range
+   * can lie entirely inside the sphere (a ray that starts inside it and is short, like the
+   * segments of depth peeling). */
+  {
+    const float3 center = make_float3(point);
+    const float rd2 = 1.0f / dot(ray_D, ray_D);
+    const float3 c0 = center - ray_P;
+    const float projC0 = dot(c0, ray_D) * rd2;
+    const float3 perp = c0 - projC0 * ray_D;
+    const float l2 = dot(perp, perp);
+    const float r2 = point.w * point.w;
+    if (!(l2 <= r2)) {
+      return false;
+    }
+    const float td = sqrtf((r2 - l2) * rd2);
+    if (!(projC0 - td <= ray_tmax && projC0 + td >= ray_tmin)) {
+      return false;
+    }
   }
 
   const GSplatIsectParams params = gsplat_intersect_get_params(

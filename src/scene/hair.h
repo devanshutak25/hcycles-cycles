@@ -75,6 +75,8 @@ class Hair : public Geometry {
   /* BVH */
   size_t curve_segment_offset;
   CurveShapeType curve_shape;
+  /* Ribbons facing the vertex normals (ATTR_STD_VERTEX_NORMAL) instead of the ray. */
+  bool curve_oriented;
 
   /* Constructor/Destructor */
   Hair();
@@ -128,6 +130,10 @@ class Hair : public Geometry {
   void pack_curves(Scene *scene, KernelCurve *curve, KernelCurveSegment *curve_segments);
 
   PrimitiveType primitive_type() const override;
+
+  /* Whether the BVH and kernel trace ribbons facing the normals: oriented ribbons with vertex
+   * normals. Oriented ribbons without them face the ray. */
+  bool traced_oriented() const;
 
   /* Attributes */
   bool need_shadow_transparency() const;

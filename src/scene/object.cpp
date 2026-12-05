@@ -1773,6 +1773,17 @@ void ObjectManager::device_update_geom_offsets(Device * /*unused*/,
                                        ATTR_STD_POSITION)
                             .offset;
       assert(position_offset != ATTR_STD_NOT_FOUND || static_cast<Hair *>(geom)->num_keys() == 0);
+      const int normal_offset = static_cast<Hair *>(geom)->traced_oriented() ?
+                                    find_attribute(dscene->attributes_map.data(),
+                                                   attr_map_offset,
+                                                   PRIMITIVE_CURVE_RIBBON,
+                                                   ATTR_STD_VERTEX_NORMAL)
+                                        .offset :
+                                    ATTR_STD_NOT_FOUND;
+      if (kobject.curve.normal_offset != normal_offset) {
+        kobject.curve.normal_offset = normal_offset;
+        update = true;
+      }
     }
     else if (geom->is_pointcloud()) {
       const PointCloud *pointcloud = static_cast<const PointCloud *>(geom);
@@ -1932,6 +1943,10 @@ void ObjectManager::apply_static_transforms(DeviceScene *dscene, Scene *scene, P
       apply = apply && ((pointcloud->primitive_type() & PRIMITIVE_GSPLAT) == 0);
       /* The kernel transforms the object space normals of oriented discs. */
       apply = apply && pointcloud->traced_point_shape() != POINT_DISC_ORIENTED;
+    }
+    /* Hair::apply_transform() does not transform the normals of oriented ribbons. */
+    if (geom->is_hair()) {
+      apply = apply && !static_cast<const Hair *>(geom)->traced_oriented();
     }
 
     if (apply) {

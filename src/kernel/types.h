@@ -1644,6 +1644,13 @@ struct KernelObject {
       /* ATTR_STD_VERTEX_NORMAL in attributes_float3, for POINT_DISC_ORIENTED. */
       int normal_offset;
     } point;
+
+    /* Information about curve objects. */
+    struct {
+      /* ATTR_STD_VERTEX_NORMAL in attributes_normal for ribbons facing their normals, else
+       * ATTR_STD_NOT_FOUND (ribbons facing the ray). */
+      int normal_offset;
+    } curve;
   };
 
   float cryptomatte_object;

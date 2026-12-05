@@ -233,6 +233,7 @@ Hair::Hair() : Geometry(get_node_type(), Geometry::HAIR)
 {
   curve_segment_offset = 0;
   curve_shape = CURVE_RIBBON;
+  curve_oriented = false;
 
   add_builtin_attributes();
 }
@@ -455,6 +456,15 @@ PrimitiveType Hair::primitive_type() const
              ((curve_shape == CURVE_RIBBON)       ? PRIMITIVE_CURVE_RIBBON :
               (curve_shape == CURVE_THICK_LINEAR) ? PRIMITIVE_CURVE_THICK_LINEAR :
                                                     PRIMITIVE_CURVE_THICK);
+}
+
+bool Hair::traced_oriented() const
+{
+  if (!curve_oriented || curve_shape != CURVE_RIBBON) {
+    return false;
+  }
+  const Attribute *attr_N = attributes.find(ATTR_STD_VERTEX_NORMAL);
+  return attr_N && attr_N->element == ATTR_ELEMENT_CURVE_KEY_NORMAL;
 }
 
 /* Fill in coordinates for curve transparency shader evaluation on device. */

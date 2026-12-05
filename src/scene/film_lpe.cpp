@@ -263,6 +263,11 @@ void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
       const int index = static_cast<const OSL::AccumRule *>(state_rules[i])->getOutputIndex();
       tables.rule.push_back(rules[index]);
     }
+    /* By pass offset: the kernel merges the lists of several lobes per pass
+     * (film_write_lpe_direct_light). */
+    std::sort(tables.rule.end() - count, tables.rule.end(), [](const int2 &a, const int2 &b) {
+      return a.x < b.x;
+    });
   }
 
   tables.start = start;

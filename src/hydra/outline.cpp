@@ -208,8 +208,12 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
       graph, NODE_MATH_SUBTRACT, 1.0f, in("Crease Threshold", outline->get_crease_threshold()));
 
   /* Per stencil ray: 1 for a hit on the same object, and for those hits whether they are off the
-   * tangent plane of the shading point or have another normal. Missed rays return 0. */
-  Value selfHits = 0.0f;
+   * tangent plane of the shading point or have another normal. Missed rays return 0.
+   * A ray that hits a surface clearly in front of the tangent plane leaves the edge to that
+   * surface, so lines are drawn on the near side only, like Karma. The margin keeps both sides of
+   * concave corners (ground meets wall), whose hits are only a little nearer. */
+  constexpr float nearMargin = 0.9f;
+  Value blockedHits = 0.0f;
   Value depthHits = 0.0f;
   Value creaseHits = 0.0f;
   for (int i = 0; i < max(primaryRays, secondaryRays); ++i) {
@@ -246,34 +250,43 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
     graph->connect(isPrimary ? (isSecondary ? lengthBoth : lengthPrimary) : lengthSecondary,
                    ray->input("Length"));
     ShaderOutput *selfHit = ray->output("Self Hit");
+    ShaderOutput *hitDistance = ray->output("Hit Distance");
 
     /* Distance along the ray to the tangent plane of the shading point. */
     ShaderOutput *plane = math(graph, NODE_MATH_DIVIDE, planeDistance, dot(direction, normal));
-    ShaderOutput *depthEdge = math(
-        graph,
-        NODE_MATH_GREATER_THAN,
-        math(graph,
-             NODE_MATH_ABSOLUTE,
-             math(graph, NODE_MATH_SUBTRACT, ray->output("Hit Distance"), plane),
-             0.0f),
-        math(graph, NODE_MATH_MULTIPLY, depthThreshold, plane));
+    ShaderOutput *nearer = math(graph,
+                                NODE_MATH_LESS_THAN,
+                                hitDistance,
+                                math(graph, NODE_MATH_MULTIPLY, plane, nearMargin));
+    /* Depth lines only where the hit is behind the plane: on the near side of the step. */
+    ShaderOutput *depthEdge = math(graph,
+                                   NODE_MATH_GREATER_THAN,
+                                   math(graph, NODE_MATH_SUBTRACT, hitDistance, plane),
+                                   math(graph, NODE_MATH_MULTIPLY, depthThreshold, plane));
     ShaderOutput *creaseEdge = math(
-        graph, NODE_MATH_LESS_THAN, dot(ray->output("Hit Normal"), normal), creaseCosine);
+        graph,
+        NODE_MATH_MULTIPLY,
+        math(graph, NODE_MATH_LESS_THAN, dot(ray->output("Hit Normal"), normal), creaseCosine),
+        math(graph, NODE_MATH_SUBTRACT, 1.0f, nearer));
 
-    selfHits = math(graph, NODE_MATH_ADD, selfHits, selfHit);
+    blockedHits = math(graph,
+                       NODE_MATH_MULTIPLY_ADD,
+                       ray->output("Is Hit"),
+                       math(graph, NODE_MATH_MAXIMUM, selfHit, nearer),
+                       blockedHits);
     depthHits = math(graph, NODE_MATH_MULTIPLY_ADD, selfHit, depthEdge, depthHits);
     creaseHits = math(graph, NODE_MATH_MULTIPLY_ADD, selfHit, creaseEdge, creaseHits);
   }
 
-  /* Full line where half of the rays traced find an edge, so lines are on the near side of it.
-   * Where no rays are traced, the count is 0 and so are the lines. */
+  /* Full line where half of the rays traced find an edge. Where no rays are traced, the count is
+   * 0 and so are the lines. */
   const auto coverage = [&](const Value &hits) {
     ShaderOutput *out = math(graph, NODE_MATH_DIVIDE, hits, halfCount);
     static_cast<MathNode *>(out->parent)->set_use_clamp(true);
     return out;
   };
-  ShaderOutput *contour = coverage(
-      math(graph, NODE_MATH_SUBTRACT, math(graph, NODE_MATH_MULTIPLY, halfCount, 2.0f), selfHits));
+  ShaderOutput *contour = coverage(math(
+      graph, NODE_MATH_SUBTRACT, math(graph, NODE_MATH_MULTIPLY, halfCount, 2.0f), blockedHits));
   ShaderOutput *crease = coverage(creaseHits);
   ShaderOutput *depth = coverage(depthHits);
   ShaderOutput *results[] = {

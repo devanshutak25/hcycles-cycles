@@ -2101,7 +2101,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   }
 
   /* A render var whose light path expression the LPE engine cannot compile, or drops above its
-   * caps, stays black: one warning naming it. Checked on the passes, as Film compiles them. */
+   * caps, stays black: one warning naming it. Checked on the passes, as Film compiles them. Those
+   * passes are removed (the AOV has none, the output driver leaves it black): they would still
+   * take memory, readback and the LPE kernel features. */
   std::unordered_map<string, string> lpeOfPass;
   std::set<string> lpeSet;
   for (const Pass *pass : scene->passes) {
@@ -2129,9 +2131,24 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         if (!error.empty()) {
           aovWarning(string("AOV ") + aovBinding.aovName.GetText() + " (light path expression " +
                      GetLpe(aovBinding) + ") is black: " + error);
+          _passNames[aovBinding.aovName] = string();
+          _lpeShadowUnoccluded.erase(aovBinding.aovName);
           break;
         }
       }
+    }
+    set<Pass *> blackPasses;
+    for (Pass *pass : scene->passes) {
+      if (pass->get_type() == PASS_LPE &&
+          !errors[std::lower_bound(lpes.begin(), lpes.end(), pass->get_lpe().string()) -
+                  lpes.begin()]
+               .empty())
+      {
+        blackPasses.insert(pass);
+      }
+    }
+    if (!blackPasses.empty()) {
+      scene->delete_nodes(blackPasses);
     }
   }
 

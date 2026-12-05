@@ -170,6 +170,15 @@ void convert_lpe_shadow(float *data,
   }
 }
 
+/* Karma's `holdout;X` in 4 channels: alpha = the coverage of holdouts (the average of the coverage
+ * pass), not the beauty's (lpeprobe_impl.md P2). In place. */
+void convert_lpe_holdout_alpha(float *data, const float *coverage, const size_t num_pixels)
+{
+  for (size_t i = 0; i < num_pixels; ++i) {
+    data[i * 4 + 3] = (coverage[i * 3] + coverage[i * 3 + 1] + coverage[i * 3 + 2]) / 3.0f;
+  }
+}
+
 /* Karma's `!X`: 1 - X per color channel, unclamped, and the alpha inverted too (measured with
  * husk, notes/session59/lpeprobe_impl.md P1). In place. */
 void convert_lpe_negate(float *data, const size_t num_pixels, const size_t channels)
@@ -499,6 +508,13 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         std::vector<float> unoccluded(readChannels * tile.size.x * tile.size.y);
         if (tile.get_pass_pixels(unoccludedPass, readChannels, unoccluded.data())) {
           convert_lpe_shadow(data, unoccluded.data(), tile.size.x * tile.size.y, channels);
+        }
+      }
+      const string coveragePass = _renderParam->GetLpeHoldoutCoveragePass(aovBinding.aovName);
+      if (!coveragePass.empty() && channels == 4) {
+        std::vector<float> coverage(3 * tile.size.x * tile.size.y);
+        if (tile.get_pass_pixels(coveragePass, 3, coverage.data())) {
+          convert_lpe_holdout_alpha(data, coverage.data(), tile.size.x * tile.size.y);
         }
       }
       if (_renderParam->IsLpeNegated(aovBinding.aovName)) {

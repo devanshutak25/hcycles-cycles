@@ -81,10 +81,13 @@ void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
 {
   tables = LpeTables();
 
-  auto fail = [&](const ustring &lpe, const string &error) {
-    LOG_WARNING << "Light path expression " << lpe << " ignored: " << error;
+  if (errors) {
+    errors->assign(lpes.size(), string());
+  }
+  auto fail = [&](const size_t i, const string &error) {
+    LOG_WARNING << "Light path expression " << lpes[i].first << " ignored: " << error;
     if (errors) {
-      errors->push_back(error);
+      (*errors)[i] = error;
     }
   };
 
@@ -96,29 +99,42 @@ void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
   dfa.addEventType(event_a);
 
   vector<int2> rules;
-  for (const auto &[lpe, offset] : lpes) {
+  /* The expression of each rule. */
+  vector<size_t> rule_lpe;
+  /* The expressions above the cap, in one warning. */
+  string over_cap;
+  for (size_t i = 0; i < lpes.size(); i++) {
+    const auto &[lpe, offset] = lpes[i];
     string expr;
     string error;
     int flags;
     if (!lpe_split_prefix(lpe.string(), expr, flags, error)) {
-      fail(lpe, error);
+      fail(i, error);
       continue;
     }
     if (rules.size() >= LPE_MAX_RULES) {
-      fail(lpe, "more than " + std::to_string(LPE_MAX_RULES) + " expressions");
+      if (errors) {
+        (*errors)[i] = "more than " + std::to_string(LPE_MAX_RULES) + " expressions";
+      }
+      over_cap += (over_cap.empty() ? "" : ", ") + lpe.string();
       continue;
     }
     if (dfa.addRule(expr.c_str(), int(rules.size())) == nullptr) {
-      fail(lpe, "parse error");
+      fail(i, "parse error");
       continue;
     }
     rules.push_back(make_int2(offset, flags));
+    rule_lpe.push_back(i);
 
     for (const ustring &tag : lpe_quoted_tags(lpe)) {
       if (std::find(tables.tags.begin(), tables.tags.end(), tag) == tables.tags.end()) {
         tables.tags.push_back(tag);
       }
     }
+  }
+  if (!over_cap.empty()) {
+    LOG_WARNING << "Light path expressions above the limit of " << LPE_MAX_RULES
+                << " ignored: " << over_cap;
   }
   if (rules.empty()) {
     return;
@@ -181,14 +197,14 @@ void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
   for (size_t i = 0; i < states.size(); i++) {
     for (int cls = 0; cls < num_classes; cls++) {
       tables.transition.push_back(index_of(feed(states[i], cls)));
-    }
-    /* Index LPE_STATE_DEAD and above do not fit. */
-    if (states.size() > LPE_MAX_STATES) {
-      for (const auto &lpe : lpes) {
-        fail(lpe.first, "more than " + std::to_string(LPE_MAX_STATES) + " states");
+      /* Index LPE_STATE_DEAD and above do not fit: stop before the table grows any further. */
+      if (states.size() > LPE_MAX_STATES) {
+        for (const size_t lpe : rule_lpe) {
+          fail(lpe, "more than " + std::to_string(LPE_MAX_STATES) + " states");
+        }
+        tables = LpeTables();
+        return;
       }
-      tables = LpeTables();
-      return;
     }
   }
 
@@ -205,8 +221,8 @@ void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
   tables.start = start;
   tables.num_rules = int(rules.size());
 #else
-  for (const auto &lpe : lpes) {
-    fail(lpe.first, "Cycles was built without OSL");
+  for (size_t i = 0; i < lpes.size(); i++) {
+    fail(i, "Cycles was built without OSL");
   }
 #endif
 }

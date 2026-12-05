@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "kernel/film/deep_passes.h"
 #include "kernel/film/lpe.h"
 #include "kernel/film/write.h"
 
@@ -610,12 +611,23 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
       const Spectrum ao_weight = INTEGRATOR_STATE(state, shadow_path, unshadowed_throughput);
       film_write_combined_pass(
           kg, path_visibility, path_flag, sample, contribution * ao_weight, buffer);
+      if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+        film_write_deep_light(kg,
+                              INTEGRATOR_STATE(state, shadow_path, deep_slot),
+                              path_flag,
+                              contribution * ao_weight,
+                              buffer);
+      }
     }
     return;
   }
 
   /* Direct light shadow. */
   film_write_combined_pass(kg, path_visibility, path_flag, sample, contribution, buffer);
+  if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+    film_write_deep_light(
+        kg, INTEGRATOR_STATE(state, shadow_path, deep_slot), path_flag, contribution, buffer);
+  }
 
 #ifdef __PASSES__
   if (kernel_data.film.light_pass_flag & PASS_ANY) {
@@ -788,6 +800,11 @@ ccl_device_inline void film_write_background(KernelGlobals kg,
     const int sample = INTEGRATOR_STATE(state, path, sample);
     film_write_combined_transparent_pass(
         kg, path_visibility, path_flag, sample, contribution, transparent, buffer);
+    /* Camera rays that miss have no slot: the background is no deep sample. */
+    if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+      film_write_deep_light(
+          kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
+    }
   }
   /* A transparent background is not in the combined pass, so not a visible light either. */
   if (!is_transparent_background_ray) {
@@ -825,6 +842,10 @@ ccl_device_inline void film_write_volume_emission(KernelGlobals kg,
   const int sample = INTEGRATOR_STATE(state, path, sample);
 
   film_write_combined_pass(kg, path_visibility, path_flag, sample, contribution, buffer);
+  if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+    film_write_deep_light(
+        kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
+  }
   film_write_lpe_hit(kg, state, LPE_EVENT_O, lightgroup, contribution, buffer);
   film_write_emission_or_background_pass(
       kg, state, contribution, buffer, kernel_data.film.pass_emission, lightgroup);
@@ -848,6 +869,10 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
   const int sample = INTEGRATOR_STATE(state, path, sample);
 
   film_write_combined_pass(kg, path_visibility, path_flag, sample, contribution, buffer);
+  if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+    film_write_deep_light(
+        kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
+  }
   film_write_lpe_hit(
       kg, state, is_light ? LPE_EVENT_L : LPE_EVENT_O, lightgroup, contribution, buffer, klight);
   film_write_emission_or_background_pass(kg,

@@ -45,6 +45,9 @@ KERNEL_STRUCT_MEMBER(path, uint8_t, mnee, KERNEL_FEATURE_PATH_TRACING)
 KERNEL_STRUCT_MEMBER(path, int, mnee_shadow_state, KERNEL_FEATURE_MNEE)
 /* Majorant volume optical depth. */
 KERNEL_STRUCT_MEMBER(path, float, optical_depth, KERNEL_FEATURE_PATH_TRACING)
+/* Deep output slot the light of this path goes to, DEEP_SLOT_NONE for none
+ * (film/deep_passes.h). */
+KERNEL_STRUCT_MEMBER(path, uint16_t, deep_slot, KERNEL_FEATURE_DEEP)
 /* Multiple importance sampling
  * The PDF of BSDF sampling at the last scatter point, which is at ray distance
  * zero and distance. Note that transparency and volume attenuation increase

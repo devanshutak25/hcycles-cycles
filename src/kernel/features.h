@@ -108,6 +108,10 @@ CCL_NAMESPACE_BEGIN
  * shaded for them (PATH_RAY_LPE_HOLDOUT). */
 #define KERNEL_FEATURE_LPE_HOLDOUT (1ULL << 40ULL)
 
+/* Deep output: camera layers in per-pixel slots of the render buffer (PASS_DEEP,
+ * film/deep_passes.h). hdCycles: bit 44, after the session 59 lanes (39-43). */
+#define KERNEL_FEATURE_DEEP (1ULL << 44ULL)
+
 /* Shader node feature mask, to specialize shader evaluation for kernels. */
 
 #define KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT \

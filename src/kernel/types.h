@@ -421,6 +421,8 @@ enum PassType {
   PASS_MOTION,
   PASS_MOTION_WEIGHT,
   PASS_CRYPTOMATTE,
+  /* Deep output slots, two passes per slot (film/deep_passes.h). */
+  PASS_DEEP,
   PASS_AOV_COLOR,
   PASS_AOV_VALUE,
   PASS_ADAPTIVE_AUX_BUFFER,

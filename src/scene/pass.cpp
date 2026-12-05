@@ -81,6 +81,7 @@ const NodeEnum *Pass::get_type_enum()
     pass_type_enum.insert("motion", PASS_MOTION);
     pass_type_enum.insert("motion_weight", PASS_MOTION_WEIGHT);
     pass_type_enum.insert("cryptomatte", PASS_CRYPTOMATTE);
+    pass_type_enum.insert("deep", PASS_DEEP);
     pass_type_enum.insert("aov_color", PASS_AOV_COLOR);
     pass_type_enum.insert("aov_value", PASS_AOV_VALUE);
     pass_type_enum.insert("adaptive_aux_buffer", PASS_ADAPTIVE_AUX_BUFFER);
@@ -330,6 +331,7 @@ PassInfo Pass::get_info(const PassType type,
       break;
 
     case PASS_CRYPTOMATTE:
+    case PASS_DEEP:
       pass_info.num_components = 4;
       break;
 

@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "kernel/camera/camera.h"
 #include "kernel/film/light_passes.h"
 
 #include "kernel/integrator/guiding.h"
@@ -84,6 +85,34 @@ ccl_device_forceinline bool integrator_intersect_terminate(KernelGlobals kg,
   }
 
   return false;
+}
+
+/* Deep output: a camera chain path ending at a surface without shading it (Russian roulette, the
+ * transparent bounce limit) leaves its throughput in the beauty's alpha: the surface takes it as
+ * coverage, without light (film/deep_passes.h). Not inlined: rare, and kept out of the registers
+ * of the intersect kernel. */
+ccl_device_noinline void integrator_intersect_deep_terminate(
+    KernelGlobals kg,
+    ConstIntegratorState state,
+    const ccl_private Intersection *ccl_restrict isect,
+    ccl_global float *ccl_restrict render_buffer)
+{
+  if (INTEGRATOR_STATE(state, path, bounce) != 0) {
+    return;
+  }
+  const uint object_flags = intersection_get_object_flags(kg, isect);
+  if ((object_flags & SD_OBJECT_SHADOW_CATCHER) ||
+      ((object_flags & SD_OBJECT_HOLDOUT_MASK) && kernel_data.film.deep_exclude_holdouts))
+  {
+    return;
+  }
+  const float3 P = INTEGRATOR_STATE(state, ray, P) + INTEGRATOR_STATE(state, ray, D) * isect->t;
+  film_write_deep_hit(kg,
+                      film_pass_pixel_render_buffer(kg, state, render_buffer),
+                      isect->object,
+                      object_pass_id(kg, isect->object),
+                      camera_z_depth(kg, P),
+                      average(INTEGRATOR_STATE(state, path, throughput)));
 }
 
 #ifdef __SHADOW_CATCHER__
@@ -280,6 +309,9 @@ ccl_device_forceinline void integrator_intersect_next_kernel(
 #endif
       }
       else {
+        if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+          integrator_intersect_deep_terminate(kg, state, isect, render_buffer);
+        }
         integrator_path_terminate(kg, state, render_buffer, current_kernel);
       }
     }

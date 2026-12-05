@@ -132,8 +132,8 @@ ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
 }
 
 /* Deep output: a hit the camera sees directly or through transparency (bounce 0) takes a slot for
- * the coverage it takes, its holdout part included, and the light its path brings back. Before
- * the holdout, which removes the holdout closures. */
+ * the throughput reaching it, its holdout part included, and the light its path brings back. A
+ * transparent continuation gives back what it carries on (integrate_surface). */
 ccl_device_forceinline void integrate_surface_deep(KernelGlobals kg,
                                                    IntegratorState state,
                                                    const ccl_private ShaderData *sd,
@@ -148,14 +148,12 @@ ccl_device_forceinline void integrate_surface_deep(KernelGlobals kg,
   if (!(sd->object_flag & SD_OBJECT_SHADOW_CATCHER) &&
       !(holdout && kernel_data.film.deep_exclude_holdouts))
   {
-    const float coverage = average(INTEGRATOR_STATE(state, path, throughput)) *
-                           (1.0f - average(surface_shader_transparency(sd)));
     slot = film_write_deep_hit(kg,
                                film_pass_pixel_render_buffer(kg, state, render_buffer),
                                sd->object,
                                object_pass_id(kg, sd->object),
                                camera_z_depth(kg, sd->P),
-                               coverage);
+                               average(INTEGRATOR_STATE(state, path, throughput)));
   }
   INTEGRATOR_STATE_WRITE(state, path, deep_slot) = slot;
 }
@@ -1035,10 +1033,15 @@ ccl_device int integrate_surface(KernelGlobals kg,
     dielectric_stack_enter_exit(kg, state, &sd, continue_path_label);
   }
 
-  /* Deep output: what the camera sees through a transparent hit is the next layer. */
+  /* Deep output: what the camera sees through a transparent hit is the next layer, which the
+   * throughput carried on is coverage of. */
   if ((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) &&
       (continue_path_label & LABEL_TRANSPARENT) && INTEGRATOR_STATE(state, path, bounce) == 0)
   {
+    film_write_deep_continue(kg,
+                             INTEGRATOR_STATE(state, path, deep_slot),
+                             average(INTEGRATOR_STATE(state, path, throughput)),
+                             film_pass_pixel_render_buffer(kg, state, render_buffer));
     INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
   }
 

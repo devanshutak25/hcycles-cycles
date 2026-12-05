@@ -527,10 +527,12 @@ ccl_device
                     shadow_state,
                     &bsdf_eval,
                     is_transmission || subsurface_exit,
+                    subsurface_exit,
                     object_lightgroup(kg, sd->object),
                     mnee_vertex_count,
                     lpe_light_kind(kg, ls.type, ls.object),
-                    ls.group);
+                    ls.group,
+                    path_state_rng_1D(kg, rng_state, PRNG_SURFACE_LPE_NEE));
   }
 
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(
@@ -677,6 +679,7 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
                        state,
                        &bsdf_eval,
                        subsurface_exit || dot(bsdf_wo, sd->N) < 0.0f,
+                       subsurface_exit,
                        object_lightgroup(kg, sd->object),
                        path_state_rng_1D(kg, rng_state, PRNG_SURFACE_LPE));
   }

@@ -143,6 +143,9 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   };
   bool _useMotionBlur = true;
   MotionSettings _motion;
+  /* The last transform sync of the objects had no motion steps (none of their motion is a
+   * shutter sample). */
+  bool _noMotionSteps = true;
 
   PXR_NS::GfMatrix4d _geomTransform;
   // Transforms at the motion steps when moving over the shutter, else empty

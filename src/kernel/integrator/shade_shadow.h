@@ -289,10 +289,10 @@ ccl_device_inline void integrate_shadow_color_occluded(KernelGlobals kg,
                                                        ccl_global float *ccl_restrict
                                                            render_buffer)
 {
+  film_write_direct_light_unoccluded(kg, state, render_buffer, true);
   if (integrate_shadow_color(kg, state, true)) {
     film_write_direct_light(kg, state, render_buffer);
   }
-  film_write_direct_light_unoccluded(kg, state, render_buffer);
   integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
 }
 
@@ -341,9 +341,9 @@ ccl_device void integrator_shade_shadow(KernelGlobals kg,
 
   /* Path guiding learns the light without its shadow color. */
   guiding_record_direct_light(kg, state);
+  film_write_direct_light_unoccluded(kg, state, render_buffer, false);
   integrate_shadow_color(kg, state, false);
   film_write_direct_light(kg, state, render_buffer);
-  film_write_direct_light_unoccluded(kg, state, render_buffer);
   integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW);
 }
 

@@ -660,13 +660,15 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
 #endif
 }
 
-/* hdCycles: the `unoccluded;` light path expressions of a shadow path, blocked or not: the light
- * before any blocker (integrator_intersect_shadow). Called once at the end of every direct light
- * shadow path. */
+/* hdCycles: the `unoccluded;` light path expressions of a shadow path, once at its end, before
+ * the shadow color: the light that passed the blockers (MIS weighted, the bounce rays that reach
+ * the light add the rest), and the light they stopped without the MIS weight (bounce rays cannot
+ * reach it). `light` is the throughput before any blocker (integrator_intersect_shadow). */
 ccl_device_inline void film_write_direct_light_unoccluded(KernelGlobals kg,
                                                           ConstIntegratorShadowState state,
                                                           ccl_global float *ccl_restrict
-                                                              render_buffer)
+                                                              render_buffer,
+                                                          const bool opaque)
 {
 #ifdef __PASSES__
   if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) ||
@@ -675,7 +677,11 @@ ccl_device_inline void film_write_direct_light_unoccluded(KernelGlobals kg,
   {
     return;
   }
-  Spectrum contribution = INTEGRATOR_STATE(state, shadow_path, unshadowed_throughput);
+  const Spectrum light = INTEGRATOR_STATE(state, shadow_path, unshadowed_throughput);
+  const Spectrum passed = opaque ? zero_spectrum() :
+                                   Spectrum(INTEGRATOR_STATE(state, shadow_path, throughput));
+  Spectrum contribution = passed + max(light - passed, zero_spectrum()) *
+                                       INTEGRATOR_STATE(state, shadow_path, lpe_unoccluded_weight);
   film_clamp_light(kg, &contribution, INTEGRATOR_STATE(state, shadow_path, bounce));
   ccl_global float *buffer = film_pass_pixel_render_buffer_shadow(kg, state, render_buffer);
   film_write_lpe_direct_light(kg, state, contribution, buffer, LPE_RULE_UNOCCLUDED);

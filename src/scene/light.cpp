@@ -635,12 +635,16 @@ void LightManager::test_enabled_lights(Scene *scene)
      * - If we don't need it (no HDRs etc.)
      */
     Shader *shader = scene->background->get_shader(scene);
+    /* hdCycles: so do `unoccluded;` light path expressions: only light samples see the world
+     * behind a blocker. */
+    const bool lpe_unoccluded = scene->dscene.data.kernel_features &
+                                KERNEL_FEATURE_LPE_UNOCCLUDED;
     for (const auto &[light, object] : background_lights) {
       /* Shadow Color only tints light sampling, so a shadow-colored world needs it even when
        * the world is uniform. */
       const bool has_shadow_color = reduce_max(object->get_shadow_color()) > 0.0f;
       light->is_enabled = has_portal || (light->use_mis && (shader->has_surface_spatial_varying ||
-                                                            has_shadow_color));
+                                                            has_shadow_color || lpe_unoccluded));
       if (light->is_enabled) {
         background_enabled = true;
         background_resolution = light->get_map_resolution();

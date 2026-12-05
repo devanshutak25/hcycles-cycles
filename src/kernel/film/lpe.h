@@ -513,7 +513,10 @@ ccl_device_inline void lpe_shadow_single(ConstIntegratorState state,
   }
 }
 
-/* Shadow path that reached its light: one write per live lobe, to the passes of rule_mask. */
+/* Shadow path that reached its light: every live lobe state writes its share to the passes of
+ * rule_mask. A pass that several lobes reach gets their sum, one atomic add per pass: the rule
+ * lists are walked together by pass offset (the host sorts each list, an unsorted one still
+ * writes every rule once). */
 ccl_device_inline void film_write_lpe_direct_light(KernelGlobals kg,
                                                    ConstIntegratorShadowState state,
                                                    const Spectrum contribution,
@@ -521,32 +524,51 @@ ccl_device_inline void film_write_lpe_direct_light(KernelGlobals kg,
                                                    const int rule_mask)
 {
   const uint64_t states = INTEGRATOR_STATE(state, shadow_path, lpe_states);
-  const uint s_diffuse = uint(states & 0xFFFF);
-  const uint s_glossy = uint((states >> 16) & 0xFFFF);
-  const uint s_transmission = uint((states >> 32) & 0xFFFF);
-  if (s_diffuse != LPE_STATE_DEAD) {
-    film_write_lpe(kg,
-                   s_diffuse,
-                   contribution *
-                       Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_diffuse_weight)),
-                   buffer,
-                   rule_mask);
+  uint next[3];
+  uint end[3];
+  Spectrum value[3];
+  for (int k = 0; k < 3; k++) {
+    const uint s = uint((states >> (16 * k)) & 0xFFFF);
+    const uint2 range = (s != LPE_STATE_DEAD) ? kernel_data_fetch(lpe_rule_range, s) :
+                                                make_uint2(0, 0);
+    next[k] = range.x;
+    end[k] = range.x + range.y;
   }
-  if (s_glossy != LPE_STATE_DEAD) {
-    film_write_lpe(kg,
-                   s_glossy,
-                   contribution *
-                       Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_glossy_weight)),
-                   buffer,
-                   rule_mask);
-  }
-  if (s_transmission != LPE_STATE_DEAD) {
-    film_write_lpe(kg,
-                   s_transmission,
-                   contribution *
-                       Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_transmission_weight)),
-                   buffer,
-                   rule_mask);
+  value[0] = (next[0] < end[0]) ?
+                 contribution * Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_diffuse_weight)) :
+                 zero_spectrum();
+  value[1] = (next[1] < end[1]) ?
+                 contribution * Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_glossy_weight)) :
+                 zero_spectrum();
+  value[2] = (next[2] < end[2]) ? contribution * Spectrum(INTEGRATOR_STATE(
+                                                     state, shadow_path, lpe_transmission_weight)) :
+                                  zero_spectrum();
+
+  for (;;) {
+    int offset = INT_MAX;
+    for (int k = 0; k < 3; k++) {
+      if (next[k] < end[k]) {
+        offset = min(offset, kernel_data_fetch(lpe_rule, next[k]).x);
+      }
+    }
+    if (offset == INT_MAX) {
+      break;
+    }
+    Spectrum sum = zero_spectrum();
+    for (int k = 0; k < 3; k++) {
+      if (next[k] < end[k]) {
+        const int2 rule = kernel_data_fetch(lpe_rule, next[k]);
+        if (rule.x == offset) {
+          if (rule.y & rule_mask) {
+            sum += value[k];
+          }
+          next[k]++;
+        }
+      }
+    }
+    if (!is_zero(sum)) {
+      film_write_pass_spectrum(buffer + offset, sum);
+    }
   }
 }
 

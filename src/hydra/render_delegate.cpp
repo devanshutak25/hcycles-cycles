@@ -90,6 +90,9 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (productType)
     (saveFrequency)
     (resume)
+    ((deepSlots, "deep_slots"))
+    ((deepZTolerance, "deep_z_tolerance"))
+    ((deepExcludeHoldouts, "deep_exclude_holdouts"))
     ((viewportLightMix, "cycles:viewport_light_mix"))
     ((viewportLightMixWeights, "cycles:viewport_light_mix_weights"))
 );
@@ -2430,7 +2433,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     /* Karma's checkpoint product, or ours (rm38d). Off unless one is authored. Karma's defaults
      * for missing properties; a save frequency <= 0 writes none but still resumes. */
     HdCyclesSession::Checkpoint checkpoint;
-    for (const HdAovSettingsMap &product : GetDelegateRenderProducts(value)) {
+    const std::vector<HdAovSettingsMap> products = GetDelegateRenderProducts(value);
+    for (const HdAovSettingsMap &product : products) {
       const std::string type = GetStringSetting(GetProductValue(product, _tokens->productType),
                                                 "");
       if (type != "cycles:checkpoint" && type != "karma:checkpoint") {
@@ -2452,6 +2456,37 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
                               .GetWithDefault(true);
     }
     _renderParam->SetCheckpoint(checkpoint);
+
+    /* A deep product: ours, Karma's Deep Camera Map or USD's deep raster. Off unless one is
+     * authored. Its deep_* properties in any namespace, else 8 slots, a relative depth tolerance
+     * of 1e-3 and holdouts in the deep samples (Karma's default). */
+    HdCyclesSession::DeepOutput deep;
+    for (const HdAovSettingsMap &product : products) {
+      const std::string type = GetStringSetting(GetProductValue(product, _tokens->productType),
+                                                "");
+      if (type != "cycles:deep" && type != "karma:deep" && type != "deepRaster") {
+        continue;
+      }
+      if (deep.slots > 0) {
+        static std::once_flag warned;
+        std::call_once(warned,
+                       [] { LOG_WARNING << "Several deep render products, using the first one"; });
+        break;
+      }
+      deep.path = GetStringSetting(GetProductValue(product, _tokens->productName), "");
+      deep.slots = std::clamp(
+          VtValue::Cast<int>(GetProductValue(product, _tokens->deepSlots)).GetWithDefault(8),
+          1,
+          64);
+      deep.zTolerance = std::max(
+          1e-6f,
+          VtValue::Cast<float>(GetProductValue(product, _tokens->deepZTolerance))
+              .GetWithDefault(1e-3f));
+      deep.excludeHoldouts = VtValue::Cast<bool>(
+                                 GetProductValue(product, _tokens->deepExcludeHoldouts))
+                                 .GetWithDefault(false);
+    }
+    _renderParam->SetDeepOutput(deep);
   }
   else if (key == HdCyclesRenderSettingsTokens->transparentBackground) {
     _renderParam->SetTransparentBackground(

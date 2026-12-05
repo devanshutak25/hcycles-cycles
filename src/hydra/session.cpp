@@ -47,6 +47,7 @@
 #include <cctype>
 #include <cfloat>
 #include <cstring>
+#include <numeric>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -506,6 +507,8 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
   _cullBounds.clear();
   _instanceCategories.clear();
   _headlight = nullptr; /* UpdateScene() makes it again in the new scene. */
+  _lastObjectCount = 0;
+  _lastGeometryCount = 0;
   _studioWorld = nullptr;
   _studioObject = nullptr;
   {
@@ -591,27 +594,33 @@ bool DistanceCulled(const Camera *camera, const float3 bb[8], const float margin
   return len_squared(camera_position - closest_point) > margin * margin;
 }
 
-/* Stable sort of scene nodes, only when they are out of order. Returns whether the order changed. */
+/* Stable sort of scene nodes, only when they are out of order. Returns whether it sorted. */
 template<typename T, typename Less> bool SortNodes(unique_ptr_vector<T> &nodes, const Less &less)
 {
-  for (size_t i = 1; i < nodes.size(); ++i) {
-    if (less(nodes[i], nodes[i - 1])) {
-      std::vector<unique_ptr<T>> sorted(nodes.size());
-      for (size_t j = 0; j < sorted.size(); ++j) {
-        sorted[j] = nodes.steal(j);
-      }
-      std::stable_sort(sorted.begin(),
-                       sorted.end(),
-                       [&](const unique_ptr<T> &a, const unique_ptr<T> &b) {
-                         return less(a.get(), b.get());
-                       });
-      for (size_t j = 0; j < sorted.size(); ++j) {
-        nodes.replace(j, std::move(sorted[j]));
-      }
-      return true;
-    }
+  const size_t num = nodes.size();
+  size_t i = 1;
+  while (i < num && !less(nodes[i], nodes[i - 1])) {
+    ++i;
   }
-  return false;
+  if (i >= num) {
+    return false;
+  }
+  /* Sort indices and allocate first: if either throws, no node has moved. The nodes before i are
+   * in order (after an addition all but the new ones): sort the others and merge, which gives the
+   * order of a stable sort of all of them. */
+  std::vector<size_t> order(num);
+  std::iota(order.begin(), order.end(), size_t(0));
+  const auto lessIndex = [&](const size_t a, const size_t b) { return less(nodes[a], nodes[b]); };
+  std::stable_sort(order.begin() + i, order.end(), lessIndex);
+  std::inplace_merge(order.begin(), order.begin() + i, order.end(), lessIndex);
+  std::vector<unique_ptr<T>> sorted(num);
+  for (size_t j = 0; j < num; ++j) {
+    sorted[j] = nodes.steal(order[j]);
+  }
+  for (size_t j = 0; j < num; ++j) {
+    nodes.replace(j, std::move(sorted[j]));
+  }
+  return true;
 }
 
 bool IsLightGeometry(const Geometry *geom)
@@ -619,8 +628,9 @@ bool IsLightGeometry(const Geometry *geom)
   return geom && geom->is_light();
 }
 
-/* Lights first, in their order (Hydra syncs the light prims one after the other), then by name
- * (the prim path). */
+/* Lights first, in their order, then by name (the prim path). The render index and the scene
+ * index observer sync the light prims one after the other, by type and path, and that order
+ * decides the samples and the first dome light of UpdateScene(): keep it. */
 bool LightsFirstThenName(const Geometry *a,
                          const Geometry *b,
                          const ustring nameA,
@@ -641,25 +651,32 @@ void HdCyclesSession::SortSceneNodes()
   /* Hydra syncs the rprims in parallel, so their geometry and objects are created in a different
    * order in each run. The order gives the object and primitive indices, the BVH and the light
    * tree (the emitters of a leaf are sampled in this order), so renders with emissive meshes
-   * were not reproducible. Sort them by prim path and instance (random_id) instead. */
+   * were not reproducible. Sort them by prim path and instance (random_id) instead. Objects of
+   * one prim with the same random_id (a hash collision) keep the order of their prim's sync,
+   * which is sequential. Additions already tag a full object and geometry update. */
   Scene *const scene = session->scene.get();
-  if (SortNodes(scene->geometry, [](const Geometry *a, const Geometry *b) {
-        return LightsFirstThenName(a, b, a->name, b->name);
-      }))
-  {
+  const double start = time_dt();
+  const bool geometrySorted = SortNodes(scene->geometry, [](const Geometry *a, const Geometry *b) {
+    return LightsFirstThenName(a, b, a->name, b->name);
+  });
+  if (geometrySorted) {
     scene->geometry_manager->tag_update(scene, GeometryManager::GEOMETRY_ADDED);
   }
-  if (SortNodes(scene->objects, [](const Object *a, const Object *b) {
-        if (a->name == b->name && !IsLightGeometry(a->get_geometry()) &&
-            !IsLightGeometry(b->get_geometry()))
-        {
-          return a->get_random_id() < b->get_random_id();
-        }
-        return LightsFirstThenName(a->get_geometry(), b->get_geometry(), a->name, b->name);
-      }))
-  {
+  const bool objectsSorted = SortNodes(scene->objects, [](const Object *a, const Object *b) {
+    if (a->name == b->name && !IsLightGeometry(a->get_geometry()) &&
+        !IsLightGeometry(b->get_geometry()))
+    {
+      return a->get_random_id() < b->get_random_id();
+    }
+    return LightsFirstThenName(a->get_geometry(), b->get_geometry(), a->name, b->name);
+  });
+  if (objectsSorted) {
     scene->object_manager->tag_update(scene, ObjectManager::OBJECT_ADDED);
   }
+  LOG_INFO << "hdCycles: scene order checked" << (geometrySorted ? ", geometry sorted" : "")
+           << (objectsSorted ? ", objects sorted" : "") << " (" << scene->geometry.size()
+           << " geometry, " << scene->objects.size() << " objects) in " << time_dt() - start
+           << " s";
 }
 
 void HdCyclesSession::CullObjects(Scene *scene)
@@ -785,8 +802,14 @@ void HdCyclesSession::UpdateScene()
 {
   Scene *const scene = session->scene.get();
 
+  /* Nodes created since the last update: the scene only shrinks in FlushDeletedNodes() (and the
+   * headlight / studio light below). Deletions alone keep a reproducible order (erase by swap). */
+  const bool added = scene->objects.size() > _lastObjectCount ||
+                     scene->geometry.size() > _lastGeometryCount;
   FlushDeletedNodes();
-  SortSceneNodes();
+  if (added) {
+    SortSceneNodes();
+  }
 
   // Update background depending on presence of a background light. The session thread may have
   // cleared the light manager's tags since a light was added or removed.
@@ -914,6 +937,9 @@ void HdCyclesSession::UpdateScene()
   }
 
   UpdateLightLinking();
+
+  _lastObjectCount = scene->objects.size();
+  _lastGeometryCount = scene->geometry.size();
 }
 
 void HdCyclesSession::UpdateHeadlightNode(Scene *scene, const bool enable)

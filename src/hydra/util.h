@@ -228,11 +228,16 @@ CCL_NS::ustring UsdImageColorSpace(const std::string &colorSpace);
  * -1 when empty or unknown. */
 int VelocityBlurMode(const PXR_NS::VtValue &value);
 
-/* Cycles curve shape (CurveShapeType) of Karma's Render Curves As (karma:object:curve_style),
- * from the menu index or its label like VelocityBlurMode: Flat Ribbons are ribbons, Rounded
- * Curves, Oriented Ribbons (warned once per prim `id`, or once without one, Cycles has no
- * oriented ribbons) and USD Default Behaviour are 3D curves. -1 when empty or unknown. */
-int KarmaCurveShape(const PXR_NS::VtValue &value, const PXR_NS::SdfPath &id = PXR_NS::SdfPath());
+/* Cycles curve shape (CurveShapeType) of Karma's Render Curves As (karma:object:curve_style) as a
+ * render setting, from the menu index or its label like VelocityBlurMode: Flat Ribbons are
+ * ribbons, Rounded Curves, Oriented Ribbons (warned once: only curves have oriented ribbons) and
+ * USD Default Behaviour are 3D curves. -1 when empty or unknown. */
+int KarmaCurveShape(const PXR_NS::VtValue &value);
+
+/* The same for curves, which have oriented ribbons: Oriented Ribbons, and USD Default Behaviour
+ * with normals, are ribbons facing the normals (`oriented`; without normals, the object's +Z
+ * axis, like Karma). */
+int KarmaCurveShape(const PXR_NS::VtValue &value, bool hasNormals, bool &oriented);
 
 /* Cycles point shape of Karma's Render Points As (karma:object:point_style), from the menu index
  * or its label: Discs face the ray, Oriented Discs their normals (without normals they face the

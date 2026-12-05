@@ -604,17 +604,29 @@ static void KarmaObjectWarning(const SdfPath &id, const char *setting, const std
   }
 }
 
-int KarmaCurveShape(const VtValue &value, const SdfPath &id)
+static int KarmaCurveStyle(const VtValue &value)
 {
-  const int style = KarmaMenuIndex(
+  return KarmaMenuIndex(
       value, {"Flat Ribbons", "Rounded Curves", "Oriented Ribbons", "USD Default Behaviour"});
+}
+
+int KarmaCurveShape(const VtValue &value)
+{
+  const int style = KarmaCurveStyle(value);
   if (style == 2) {
-    KarmaObjectWarning(id,
+    KarmaObjectWarning(SdfPath(),
                        "curve_style",
-                       "Karma Render Curves As Oriented Ribbons is not supported: rendered as "
-                       "round curves");
+                       "Karma Render Curves As Oriented Ribbons is not supported as a render "
+                       "setting: curves render round, set it on the curves");
   }
   return style == 0 ? CURVE_RIBBON : style > 0 ? CURVE_THICK : -1;
+}
+
+int KarmaCurveShape(const VtValue &value, const bool hasNormals, bool &oriented)
+{
+  const int style = KarmaCurveStyle(value);
+  oriented = style == 2 || (style == 3 && hasNormals);
+  return (style == 0 || oriented) ? CURVE_RIBBON : style > 0 ? CURVE_THICK : -1;
 }
 
 PointShapeType KarmaPointShape(const VtValue &value, const bool hasNormals, const SdfPath &id)

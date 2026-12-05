@@ -160,8 +160,9 @@ void BVHEmbree::build(Progress &progress,
         ++i;
         continue;
       }
-      /* The kernel object index, which differs from i after an instance array. */
-      const int index = ob->get_device_index();
+      /* Geometry ID by the object's first KernelObject record (one per object, also for an
+       * instance array), see kernel_embree_get_hit_object(). */
+      const int index = ob->class_index;
       if (ob->is_instance_array()) {
         add_instance_array(ob, index);
       }
@@ -321,8 +322,8 @@ void BVHEmbree::add_instance(Object *ob, const int i)
   rtcReleaseGeometry(geom_id);
 }
 
-/* One geometry for all rows of an instance array, attached at its first row: the kernel adds the
- * array index (instPrimID) to the object index. Rows without motion. */
+/* One geometry for all rows of an instance array: the kernel adds the array index (instPrimID) to
+ * the first row. Rows without motion. */
 void BVHEmbree::add_instance_array(Object *ob, const int i)
 {
 #  ifdef RTC_GEOMETRY_INSTANCE_ARRAY
@@ -845,7 +846,7 @@ void BVHEmbree::refit(Progress &progress)
   for (Object *ob : objects) {
     if (params.top_level) {
       /* As in build(). */
-      geom_id = ob->get_device_index() * 2;
+      geom_id = ob->class_index * 2;
     }
     if (!params.top_level || (ob->is_traceable() && !ob->get_geometry()->is_instanced())) {
       Geometry *geom = ob->get_geometry();

@@ -170,6 +170,15 @@ void convert_lpe_shadow(float *data,
   }
 }
 
+/* Karma's `!X`: 1 - X per color channel, unclamped, and the alpha inverted too (measured with
+ * husk, notes/session59/lpeprobe_impl.md P1). In place. */
+void convert_lpe_negate(float *data, const size_t num_pixels, const size_t channels)
+{
+  for (size_t i = 0; i < num_pixels * channels; ++i) {
+    data[i] = 1.0f - data[i];
+  }
+}
+
 }  // namespace
 
 HdCyclesOutputDriver::HdCyclesOutputDriver(HdCyclesSession *renderParam)
@@ -500,6 +509,9 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         if (tile.get_pass_pixels(unoccludedPass, readChannels, unoccluded.data())) {
           convert_lpe_shadow(data, unoccluded.data(), tile.size.x * tile.size.y, channels);
         }
+      }
+      if (_renderParam->IsLpeNegated(aovBinding.aovName)) {
+        convert_lpe_negate(data, tile.size.x * tile.size.y, channels);
       }
       if (motionVector) {
         const HdCyclesSession::RenderCamera camera = _renderParam->GetRenderCamera();

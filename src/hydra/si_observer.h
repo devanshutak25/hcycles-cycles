@@ -34,9 +34,10 @@ class HdCyclesField;
 class HdCyclesMaterial;
 class HdCyclesSession;
 
-/* Hydra 2.0 prim management (ROADMAP 44), opt-in with the environment variable
- * HD_CYCLES_SCENE_INDEX_OBSERVER: a comma separated list of `materials`, `lights`, `geometry`, or
- * `1` for all of them; unset or `0` keeps every prim a Hydra 1.0 prim synced by the render index.
+/* Hydra 2.0 prim management (ROADMAP 44), on by default. The environment variable
+ * HD_CYCLES_SCENE_INDEX_OBSERVER picks what it manages: a comma separated list of `materials`,
+ * `lights`, `geometry`, or `1` for all of them (the default when unset); `0` keeps every prim a
+ * Hydra 1.0 prim synced by the render index.
  *
  * The prim types it moves are renamed at the end of the Cycles scene index chain
  * (HdCyclesRetypeSceneIndex), so the render index no longer inserts them, and the scene index

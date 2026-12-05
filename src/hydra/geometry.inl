@@ -704,8 +704,8 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
                         VtValue(KarmaDielectricPriority(priority.UncheckedGet<int>())));
   }
   _session->SetKarmaDielectricPriority(Base::GetId(), !priority.IsEmpty());
-  /* Karma's LPE tag, as the light group of emissive objects: Karma's per-light AOVs are light
-   * groups (HdCyclesSession::SyncAovBindings). */
+  /* Karma's LPE tag, as the light group: light path expressions name tags as light groups
+   * (Film::update_lightgroups). */
   static const TfToken karmaLpeTag("karma:object:lpetag");
   const VtValue lpeTag = ReadPrimvar(primvars, karmaLpeTag);
   if ((lpeTag.IsHolding<std::string>() || lpeTag.IsHolding<TfToken>()) &&

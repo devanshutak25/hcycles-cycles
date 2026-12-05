@@ -2998,6 +2998,72 @@ volume_integrate_ray_marching(KernelGlobals kg,
 #endif
 
 #ifdef __VOLUME__
+/* Deep output (film/deep_passes.h): a volume segment the camera sees directly or through
+ * transparency takes a slot spanning its depths for the throughput entering it, and the light its
+ * path brings back from it. The throughput it lets through to the next hit is given back. Not the
+ * world volume, which has no end. */
+struct DeepVolumeHit {
+  int slot;
+  float throughput, z, z_back;
+};
+
+ccl_device_inline DeepVolumeHit integrate_volume_deep_begin(KernelGlobals kg,
+                                                            IntegratorState state,
+                                                            const ccl_private Ray *ccl_restrict ray,
+                                                            ccl_global float *ccl_restrict
+                                                                render_buffer)
+{
+  DeepVolumeHit hit = {DEEP_SLOT_NONE, 0.0f, 0.0f, 0.0f};
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_DEEP) ||
+      INTEGRATOR_STATE(state, path, bounce) != 0 ||
+      (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_LPE_HOLDOUT) || ray->tmax == FLT_MAX ||
+      integrator_state_volume_stack_is_empty(kg, state))
+  {
+    return hit;
+  }
+  hit.throughput = average(INTEGRATOR_STATE(state, path, throughput));
+  hit.z = camera_z_depth(kg, ray->P + ray->D * ray->tmin);
+  hit.z_back = fmaxf(camera_z_depth(kg, ray->P + ray->D * ray->tmax), hit.z);
+  hit.slot = film_write_deep_hit(kg,
+                                 film_pass_pixel_render_buffer(kg, state, render_buffer),
+                                 OBJECT_NONE,
+                                 0.0f,
+                                 hit.z,
+                                 hit.throughput,
+                                 hit.z_back);
+  INTEGRATOR_STATE_WRITE(state, path, deep_slot) = hit.slot;
+  return hit;
+}
+
+ccl_device_inline void integrate_volume_deep_end(KernelGlobals kg,
+                                                 IntegratorState state,
+                                                 const ccl_private DeepVolumeHit &hit,
+                                                 const ccl_private Intersection *ccl_restrict isect,
+                                                 const VolumeIntegrateEvent event,
+                                                 ccl_global float *ccl_restrict render_buffer)
+{
+  if (hit.slot == DEEP_SLOT_NONE) {
+    return;
+  }
+  ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
+  if (event == VOLUME_PATH_CACHE_MISS) {
+    film_write_deep_volume_undo(kg, hit.slot, hit.throughput, hit.z, hit.z_back, buffer);
+    INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
+  }
+  else if (event == VOLUME_PATH_ATTENUATED) {
+    film_write_deep_continue(
+        kg, hit.slot, average(INTEGRATOR_STATE(state, path, throughput)), buffer);
+    /* A volume boundary next keeps the slot for its Russian roulette share
+     * (integrate_surface_deep_volume_boundary), anything else starts the next layer. */
+    const bool boundary = isect->prim != PRIM_NONE && !(isect->type & PRIMITIVE_LAMP) &&
+                          (kernel_data_fetch(shaders, intersection_get_shader(kg, isect)).flags &
+                           SD_HAS_ONLY_VOLUME);
+    if (!boundary) {
+      INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
+    }
+  }
+}
+
 ccl_device_inline void integrator_shade_volume_setup(KernelGlobals kg,
                                                      IntegratorState state,
                                                      ccl_private Ray *ccl_restrict ray,
@@ -3065,7 +3131,9 @@ ccl_device void integrator_shade_volume(KernelGlobals kg,
   Intersection isect ccl_optional_struct_init;
   integrator_shade_volume_setup(kg, state, &ray, &isect);
 
+  const DeepVolumeHit deep = integrate_volume_deep_begin(kg, state, &ray, render_buffer);
   const VolumeIntegrateEvent event = volume_integrate(kg, state, &ray, render_buffer);
+  integrate_volume_deep_end(kg, state, deep, &isect, event, render_buffer);
   if (event == VOLUME_PATH_CACHE_MISS) {
     integrator_path_cache_miss(state, DEVICE_KERNEL_INTEGRATOR_SHADE_VOLUME);
     return;
@@ -3085,7 +3153,9 @@ ccl_device void integrator_shade_volume_ray_marching(KernelGlobals kg,
   Intersection isect ccl_optional_struct_init;
   integrator_shade_volume_setup(kg, state, &ray, &isect);
 
+  const DeepVolumeHit deep = integrate_volume_deep_begin(kg, state, &ray, render_buffer);
   const VolumeIntegrateEvent event = volume_integrate_ray_marching(kg, state, &ray, render_buffer);
+  integrate_volume_deep_end(kg, state, deep, &isect, event, render_buffer);
   if (event == VOLUME_PATH_CACHE_MISS) {
     integrator_path_cache_miss(state, DEVICE_KERNEL_INTEGRATOR_SHADE_VOLUME_RAY_MARCHING);
     return;

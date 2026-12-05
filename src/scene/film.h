@@ -90,8 +90,10 @@ class Film : public Node {
   NODE_SOCKET_API(int, cryptomatte_depth)
 
   /* Deep output (PASS_DEEP): relative depth within which hits of an object share a deep sample,
-   * and holdouts left out of the deep samples. */
+   * or an absolute depth when deep_z_bias > 0 (Karma's DCM Z-Bias), and holdouts left out of the
+   * deep samples. */
   NODE_SOCKET_API(float, deep_z_tolerance)
+  NODE_SOCKET_API(float, deep_z_bias)
   NODE_SOCKET_API(bool, deep_exclude_holdouts)
 
   /* Approximate shadow catcher pass into its matte pass, so that both artificial objects and

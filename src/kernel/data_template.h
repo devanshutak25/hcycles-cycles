@@ -127,8 +127,9 @@ KERNEL_STRUCT_MEMBER(film, int, pass_render_time)
 KERNEL_STRUCT_MEMBER(film, int, cryptomatte_passes)
 KERNEL_STRUCT_MEMBER(film, int, cryptomatte_depth)
 KERNEL_STRUCT_MEMBER(film, int, pass_cryptomatte)
-/* Deep output: first pass, number of slots, depth bucket scale 1 / log2(1 + tolerance), and
- * holdouts left out of the slots (film/deep_passes.h). */
+/* Deep output: first pass, number of slots, depth bucket scale 1 / log2(1 + tolerance) (or
+ * -1 / bucket size for absolute buckets), and holdouts left out of the slots
+ * (film/deep_passes.h). */
 KERNEL_STRUCT_MEMBER(film, int, pass_deep)
 KERNEL_STRUCT_MEMBER(film, int, deep_slots)
 KERNEL_STRUCT_MEMBER(film, float, deep_bucket_scale)

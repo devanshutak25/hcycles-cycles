@@ -100,19 +100,22 @@ ccl_device_noinline void integrator_intersect_deep_terminate(
   if (INTEGRATOR_STATE(state, path, bounce) != 0) {
     return;
   }
-  const uint object_flags = intersection_get_object_flags(kg, isect);
-  if ((object_flags & SD_OBJECT_SHADOW_CATCHER) ||
-      ((object_flags & SD_OBJECT_HOLDOUT_MASK) && kernel_data.film.deep_exclude_holdouts))
-  {
+  /* Also an excluded holdout: unshaded, it writes no transparency, so the beauty counts it. */
+  if (intersection_get_object_flags(kg, isect) & SD_OBJECT_SHADOW_CATCHER) {
     return;
   }
   const float3 P = INTEGRATOR_STATE(state, ray, P) + INTEGRATOR_STATE(state, ray, D) * isect->t;
-  film_write_deep_hit(kg,
-                      film_pass_pixel_render_buffer(kg, state, render_buffer),
-                      isect->object,
-                      object_pass_id(kg, isect->object),
-                      camera_z_depth(kg, P),
-                      average(INTEGRATOR_STATE(state, path, throughput)));
+  const float z = camera_z_depth(kg, P);
+  ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
+  const float throughput = average(INTEGRATOR_STATE(state, path, throughput));
+  /* A volume boundary: coverage of the volume segment starting there, which the survivors give
+   * their share to (integrate_surface_deep_volume_boundary). */
+  if (kernel_data_fetch(shaders, intersection_get_shader(kg, isect)).flags & SD_HAS_ONLY_VOLUME) {
+    film_write_deep_hit(kg, buffer, OBJECT_NONE, 0.0f, z, throughput, z, true);
+    return;
+  }
+  film_write_deep_hit(
+      kg, buffer, isect->object, object_cryptomatte_id(kg, isect->object), z, throughput);
 }
 
 #ifdef __SHADOW_CATCHER__
@@ -270,6 +273,9 @@ ccl_device_forceinline void integrator_intersect_next_kernel(
       }
     }
     else {
+      if ((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) && hit_surface) {
+        integrator_intersect_deep_terminate(kg, state, isect, render_buffer);
+      }
       integrator_path_terminate(kg, state, render_buffer, current_kernel);
     }
     return;

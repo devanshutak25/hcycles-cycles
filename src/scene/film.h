@@ -61,6 +61,8 @@ void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
                  vector<string> *errors = nullptr);
 /* The quoted tags ('key') of an expression. */
 vector<ustring> lpe_quoted_tags(const ustring &lpe);
+/* Whether a valid prefix of the expression is `unoccluded;` (KERNEL_FEATURE_LPE_UNOCCLUDED). */
+bool lpe_is_unoccluded(const ustring &lpe);
 
 class Film : public Node {
  public:

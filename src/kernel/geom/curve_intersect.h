@@ -1055,7 +1055,8 @@ ccl_device_inline void curve_shader_setup(KernelGlobals kg,
     /* Rounded smooth normals for ribbons, to approximate thick curve shape. */
     const float3 tangent = normalize(dPdu);
     const float3 bitangent = normalize(cross(tangent, -D));
-    const float sine = sd->v;
+    /* Flat normals: the normal of the ribbon's plane, the rounded normal at its center. */
+    const float sine = kernel_object(sd->object).curve.flat_normals ? 0.0f : sd->v;
     const float cosine = cos_from_sin(sine);
 
     sd->N = normalize(sine * bitangent - cosine * normalize(cross(tangent, bitangent)));

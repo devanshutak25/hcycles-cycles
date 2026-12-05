@@ -77,6 +77,9 @@ class Hair : public Geometry {
   CurveShapeType curve_shape;
   /* Ribbons facing the vertex normals (ATTR_STD_VERTEX_NORMAL) instead of the ray. */
   bool curve_oriented;
+  /* Ribbons facing the ray shade with the normal of their plane instead of rounded normals
+   * (Karma's Flat Ribbons). */
+  bool curve_flat_normals;
 
   /* Constructor/Destructor */
   Hair();

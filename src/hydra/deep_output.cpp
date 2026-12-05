@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <filesystem>
 #include <vector>
 
@@ -25,8 +26,9 @@ const char *const kDeepSampleCountPass = "DeepSampleCount";
 
 namespace {
 
-/* DEEP_KEY_VOLUME of kernel/film/deep_passes.h. */
+/* DEEP_KEY_VOLUME and DEEP_KEY_BACKGROUND of kernel/film/deep_passes.h. */
 const uint32_t kDeepKeyVolume = 0x00400000u;
+const uint32_t kDeepKeyBackground = 0x3F800000u;
 
 struct DeepSample {
   float z, zBack, coverage, rgb[3], id;
@@ -52,11 +54,21 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
     }
     uint32_t key;
     std::memcpy(&key, &a[0], sizeof(key));
+    const float rgb[3] = {b[0] / samples, b[1], b[2] / samples};
+    /* Nothing seen there (an empty volume bin, a black light): no sample. */
+    if (a[1] == 0.0f && rgb[0] == 0.0f && rgb[1] == 0.0f && rgb[2] == 0.0f) {
+      continue;
+    }
+    if (key == kDeepKeyBackground) {
+      /* The background and distant lights, at infinite depth like Karma's and Nuke's. */
+      const float inf = std::numeric_limits<float>::infinity();
+      out.push_back({inf, inf, a[1], {rgb[0], rgb[1], rgb[2]}, 0.0f});
+      continue;
+    }
     const float z = a[3] / weight;
     const bool volume = (key & kDeepKeyVolume) != 0;
     const float zBack = volume ? std::max(z, a[2] / (weight * samples)) : z;
-    out.push_back(
-        {z, zBack, a[1], {b[0] / samples, b[1], b[2] / samples}, volume ? 0.0f : a[2]});
+    out.push_back({z, zBack, a[1], {rgb[0], rgb[1], rgb[2]}, volume ? 0.0f : a[2]});
   }
   std::sort(out.begin(), out.end(), [](const DeepSample &x, const DeepSample &y) {
     return x.z < y.z;

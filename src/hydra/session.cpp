@@ -84,9 +84,8 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {TfToken("material_index"), PASS_MATERIAL_ID},
 };
 
-// Light path expressions of Karma's AOVs that a Cycles pass holds exactly (or, for the albedo,
-// which the LPE engine has no event for yet, approximately). Every other expression is a PASS_LPE
-// pass, written by the LPE engine (scene/film_lpe.cpp, kernel/film/lpe.h).
+// Light path expressions of Karma's AOVs that a Cycles pass holds exactly. Every other expression
+// is a PASS_LPE pass, written by the LPE engine (scene/film_lpe.cpp, kernel/film/lpe.h).
 const std::unordered_map<string, PassType> kLpeToPass = {
     {"C.*[LO]", PASS_COMBINED},
     // Seen directly: lights, geometry lights and the dome (visible lights pass), and the other
@@ -95,10 +94,6 @@ const std::unordered_map<string, PassType> kLpeToPass = {
     {"C<L>", PASS_VISIBLE_LIGHTS},
     {"CO", PASS_EMISSION},
     {"C<O>", PASS_EMISSION},
-    {"CDA", PASS_DIFFUSE_COLOR},
-    {"C[DV]A", PASS_DIFFUSE_COLOR},
-    {"C<RG>A", PASS_GLOSSY_COLOR},
-    {"C<TG>A", PASS_TRANSMISSION_COLOR},
 };
 
 // A light path expression without spaces, but in quoted tags, which keep them (tag "key light"):
@@ -1908,7 +1903,6 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       motionPassBound = true;
     }
 
-    const bool includeAlbedo = !GetLpe(aovBinding).empty();
     string lightgroup;
     LightgroupOf(sourceName, sceneLightgroups, lightgroup);
     const string lpe = type == PASS_LPE ? NormalizeLpe(GetLpe(aovBinding)) : string();
@@ -1943,17 +1937,6 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     {
       const auto existing = passesOfType.find(type);
       if (existing != passesOfType.end()) {
-        // Color passes are the albedo, with or without the include albedo setting, and the
-        // shadow catcher has no albedo
-        const bool sameWithAlbedo = type == PASS_DIFFUSE_COLOR || type == PASS_GLOSSY_COLOR ||
-                                    type == PASS_TRANSMISSION_COLOR ||
-                                    type == PASS_SHADOW_CATCHER;
-        if (!sameWithAlbedo && existing->second->get_include_albedo() != includeAlbedo) {
-          TF_WARN("AOV %s uses the same Cycles pass as %s, with%s albedo",
-                  aovBinding.aovName.GetText(),
-                  existing->second->get_name().c_str(),
-                  existing->second->get_include_albedo() ? "" : "out");
-        }
         _passNames[aovBinding.aovName] = existing->second->get_name().string();
         continue;
       }
@@ -2010,7 +1993,6 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     pass->set_type(type);
     pass->set_mode(mode);
     pass->set_name(ustring(aovBinding.aovName.GetString()));
-    pass->set_include_albedo(includeAlbedo);
     /* ustring("") is not the null ustring(): Film merges passes by light group pointer. */
     pass->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     if (type == PASS_LPE) {

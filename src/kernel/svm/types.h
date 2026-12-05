@@ -78,7 +78,8 @@ enum NodeGeometry : uint8_t {
   NODE_GEOM_T,
   NODE_GEOM_I,
   NODE_GEOM_Ng,
-  NODE_GEOM_uv
+  NODE_GEOM_uv,
+  NODE_GEOM_ray_origin
 };
 
 enum NodeObjectInfo : uint {

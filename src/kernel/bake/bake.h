@@ -81,6 +81,9 @@ ccl_device void kernel_background_evaluate(KernelGlobals kg,
   /* Setup shader data. */
   ShaderData sd;
   shader_setup_from_background(kg, &sd, ray_P, ray_D, ray_dD, ray_time);
+  /* The importance map is for every lit point: a Ray Origin far away from the scene, so that a
+   * shader shaping the light by the lit point (a light blocker) does not black out the map. */
+  sd.ray_P = make_float3(1e15f, 1e15f, 1e15f);
 
   /* Evaluate shader.
    * This is being evaluated for all BSDFs, so path flag does not contain a specific type.

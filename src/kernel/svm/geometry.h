@@ -49,6 +49,12 @@ ccl_device_inline Float3Type svm_node_geometry_eval(KernelGlobals kg,
         data.dy = make_float3(-sd->du.dy - sd->dv.dy, sd->du.dy, 0.0f);
       }
       break;
+    case NODE_GEOM_ray_origin:
+      /* Where the shaded ray started: in a light shader the lit point. Rays without a length
+       * (background, distant lights) store their origin. */
+      data = Float3Type((sd->ray_length == FLT_MAX) ? sd->ray_P :
+                                                      sd->P + sd->wi * sd->ray_length);
+      break;
     default:
       data = Float3Type(make_float3(0.0f, 0.0f, 0.0f));
   }

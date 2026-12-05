@@ -73,6 +73,9 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {TfToken("ray:motionvector"), PASS_MOTION},
     {TfToken("st"), PASS_UV},
     {TfToken("ray:pixelsamples"), PASS_SAMPLE_COUNT},
+    // Karma's CPU Time (Cycles: milliseconds) and Indirect Ray Count, sums over the samples
+    {TfToken("stat:cputime"), PASS_RENDER_TIME},
+    {TfToken("stat:indirectraycount"), PASS_INDIRECT_RAY_COUNT},
     {TfToken("AO"), PASS_AO},
     // Karma Texture Baker's normals (world, tangent space) and position
     {TfToken("N"), PASS_NORMAL},
@@ -1979,6 +1982,10 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       aovWarning(string("AOV ") + aovBinding.aovName.GetText() +
                  " is written noisy: light groups and light passes are not denoised with DLSS "
                  "or the denoiser upscale");
+    }
+    if (type == PASS_RENDER_TIME && session->device->info.type != DEVICE_CPU) {
+      aovWarning(string("AOV ") + aovBinding.aovName.GetText() +
+                 " is 0 where the GPU renders: Cycles times CPU rendering only");
     }
     _syncedLightgroupWantsDenoise |= denoise && onRequest;
     const bool denoiseOnRequest = denoise && onRequest && lightgroupDenoise;

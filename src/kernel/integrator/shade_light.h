@@ -6,6 +6,8 @@
 
 #include "kernel/film/light_passes.h"
 
+#include "kernel/camera/camera.h"
+
 #include "kernel/integrator/path_state.h"
 #include "kernel/integrator/state_flow.h"
 #include "kernel/light/light.h"
@@ -69,6 +71,27 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
   const float mis_weight = light_sample_mis_weight_forward_lamp(
       kg, state, path_visibility, path_flag, isect.object, light_eval.pdf, ray_P);
 
+  /* Deep output (film/deep_passes.h): a light the camera sees directly or through transparency is
+   * a deep sample at its depth with its light and no coverage, as lights are transparent. */
+  const bool deep = (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) &&
+                    INTEGRATOR_STATE(state, path, bounce) == 0 &&
+                    !(path_flag & PATH_RAY_LPE_HOLDOUT);
+  if (deep) {
+    ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
+    const float z = camera_z_depth(kg, ray_P + ray_D * isect.t);
+    const int slot = z > 0.0f ? film_deep_slot(kg, buffer, film_deep_key(kg, klight->object_id, z, false)) :
+                                DEEP_SLOT_NONE;
+    film_deep_add(kg,
+                  buffer,
+                  slot,
+                  0.0f,
+                  average(INTEGRATOR_STATE(state, path, throughput)),
+                  z,
+                  0.0f,
+                  object_cryptomatte_id(kg, klight->object_id));
+    INTEGRATOR_STATE_WRITE(state, path, deep_slot) = slot;
+  }
+
   /* Write to render buffer. */
   guiding_record_surface_emission(kg, state, eval, mis_weight);
   film_write_surface_emission(kg,
@@ -79,6 +102,10 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
                               object_lightgroup(kg, klight->object_id),
                               true,
                               klight);
+  if (deep) {
+    /* The path goes on past the light: what it sees next is the next layer. */
+    INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
+  }
   return SHADER_EVAL_OK;
 }
 

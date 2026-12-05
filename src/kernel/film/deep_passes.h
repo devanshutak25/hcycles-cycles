@@ -33,6 +33,9 @@ CCL_NAMESPACE_BEGIN
 #define DEEP_SLOT_NONE 0xFFFF
 #define DEEP_SLOT_SIZE 8
 #define DEEP_KEY_VOLUME 0x00400000u
+/* The background (and distant lights) seen by the camera: the host writes it at infinite depth.
+ * 1.0f, which no other key is (they have the lowest mantissa bit set). */
+#define DEEP_KEY_BACKGROUND 0x3F800000u
 
 ccl_device_inline bool film_deep_key_is_volume(const float key)
 {
@@ -48,27 +51,15 @@ ccl_device_inline float film_deep_key(KernelGlobals kg,
   const float scale = kernel_data.film.deep_bucket_scale;
   const int bucket = int(floorf(scale > 0.0f ? log2f(z) * scale : -z * scale));
   /* A float in [1, 2): never 0, NaN or denormal, compared bitwise by the atomic below. */
-  return __uint_as_float((hash_uint2(uint(object), uint(bucket)) & 0x003FFFFFu) | 0x3F800000u |
+  return __uint_as_float((hash_uint2(uint(object), uint(bucket)) & 0x003FFFFFu) | 0x3F800001u |
                          (volume ? DEEP_KEY_VOLUME : 0u));
 }
 
-/* Add a camera chain hit at depth z (a volume segment from z to z_back, z_back > 0) with the
- * throughput reaching it to its slot, return the slot or DEEP_SLOT_NONE. With `coverage_only`,
- * add the throughput (of either sign) to the coverage only, not to the depth weight. */
-ccl_device_inline int film_write_deep_hit(KernelGlobals kg,
-                                          ccl_global float *ccl_restrict buffer,
-                                          const int object,
-                                          const float id,
-                                          const float z,
-                                          const float throughput,
-                                          const float z_back = 0.0f,
-                                          const bool coverage_only = false)
+/* The slot of a key in the pixel, taken if new; the last slot when all are taken. */
+ccl_device_inline int film_deep_slot(KernelGlobals kg,
+                                     ccl_global float *ccl_restrict buffer,
+                                     const float key)
 {
-  if (!(z > 0.0f) || (coverage_only ? throughput == 0.0f : !(throughput > 0.0f))) {
-    return DEEP_SLOT_NONE;
-  }
-  const bool volume = z_back > 0.0f;
-  const float key = film_deep_key(kg, object, z, volume);
   const int num_slots = kernel_data.film.deep_slots;
   ccl_global float *slots = buffer + kernel_data.film.pass_deep;
   for (int slot = 0; slot < num_slots; slot++) {
@@ -95,45 +86,64 @@ ccl_device_inline int film_write_deep_hit(KernelGlobals kg,
       s[0] = key;
 #endif
     }
-    film_write_pass_float(s + 1, throughput);
-    if (coverage_only) {
-      return slot;
-    }
-    film_write_pass_float(s + 3, throughput * z);
-    film_write_pass_float(s + 7, throughput);
-    /* The last slot may hold another kind of key: then neither. */
-    if (film_deep_key_is_volume(s[0])) {
-      if (volume) {
-        film_write_pass_float(s + 2, throughput * z_back);
-      }
-    }
-    else if (!volume) {
-      /* Same object for the same key: a race writes the same value. */
-      s[2] = id;
-    }
     return slot;
   }
   return DEEP_SLOT_NONE;
 }
 
-/* Take back a volume segment's hit when its shading is run again (texture cache miss). */
-ccl_device_inline void film_write_deep_volume_undo(KernelGlobals kg,
-                                                   const int slot,
-                                                   const float throughput,
-                                                   const float z,
-                                                   const float z_back,
-                                                   ccl_global float *ccl_restrict buffer)
+/* Add coverage and a depth weight for depth z (a volume range z to z_back, z_back > 0) to a
+ * slot. */
+ccl_device_inline void film_deep_add(KernelGlobals kg,
+                                     ccl_global float *ccl_restrict buffer,
+                                     const int slot,
+                                     const float coverage,
+                                     const float weight,
+                                     const float z,
+                                     const float z_back,
+                                     const float id)
 {
   if (slot == DEEP_SLOT_NONE) {
     return;
   }
   ccl_global float *s = buffer + kernel_data.film.pass_deep + slot * DEEP_SLOT_SIZE;
-  film_write_pass_float(s + 1, -throughput);
-  film_write_pass_float(s + 3, -throughput * z);
-  film_write_pass_float(s + 7, -throughput);
-  if (film_deep_key_is_volume(s[0])) {
-    film_write_pass_float(s + 2, -throughput * z_back);
+  if (coverage != 0.0f) {
+    film_write_pass_float(s + 1, coverage);
   }
+  if (weight == 0.0f) {
+    return;
+  }
+  film_write_pass_float(s + 3, weight * z);
+  film_write_pass_float(s + 7, weight);
+  /* The last slot may hold another kind of key: then neither. */
+  if (film_deep_key_is_volume(s[0])) {
+    if (z_back > 0.0f) {
+      film_write_pass_float(s + 2, weight * z_back);
+    }
+  }
+  else if (z_back <= 0.0f) {
+    /* Same object for the same key: a race writes the same value. */
+    s[2] = id;
+  }
+}
+
+/* Add a camera chain hit at depth z (a volume segment from z to z_back, z_back > 0) with the
+ * throughput reaching it to its slot, return the slot or DEEP_SLOT_NONE. With `coverage_only`,
+ * add the throughput (of either sign) to the coverage only, not to the depth weight. */
+ccl_device_inline int film_write_deep_hit(KernelGlobals kg,
+                                          ccl_global float *ccl_restrict buffer,
+                                          const int object,
+                                          const float id,
+                                          const float z,
+                                          const float throughput,
+                                          const float z_back = 0.0f,
+                                          const bool coverage_only = false)
+{
+  if (!(z > 0.0f) || (coverage_only ? throughput == 0.0f : !(throughput > 0.0f))) {
+    return DEEP_SLOT_NONE;
+  }
+  const int slot = film_deep_slot(kg, buffer, film_deep_key(kg, object, z, z_back > 0.0f));
+  film_deep_add(kg, buffer, slot, throughput, coverage_only ? 0.0f : throughput, z, z_back, id);
+  return slot;
 }
 
 /* The throughput a transparent continuation from the slot's hit carries on: not its coverage. */

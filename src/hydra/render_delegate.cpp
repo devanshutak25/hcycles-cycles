@@ -57,6 +57,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/vec2d.h>
@@ -376,6 +377,82 @@ Node *FindSettingNode(Scene *scene, const std::string &key, ustring &socketName)
     }
   }
   return nullptr;
+}
+
+// Edit distance of two strings (Levenshtein)
+size_t EditDistance(const std::string &a, const std::string &b)
+{
+  std::vector<size_t> row(b.size() + 1);
+  for (size_t j = 0; j <= b.size(); ++j) {
+    row[j] = j;
+  }
+  for (size_t i = 1; i <= a.size(); ++i) {
+    size_t diagonal = row[0];
+    row[0] = i;
+    for (size_t j = 1; j <= b.size(); ++j) {
+      const size_t above = row[j];
+      row[j] = std::min({row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] != b[j - 1])});
+      diagonal = above;
+    }
+  }
+  return row[b.size()];
+}
+
+/* A "cycles:" render setting that nothing reads (a typo, a name of another tool) is ignored:
+ * warn once per name, with the closest known name ("cycles:seed" -> "cycles:integrator:seed",
+ * "cycles:max_bounces" -> "cycles:integrator:max_bounce"). */
+void WarnUnknownCyclesSetting(Scene *scene, const TfToken &key)
+{
+  const std::string &name = key.GetString();
+  if (!TfStringStartsWith(name, "cycles:") || TfStringStartsWith(name, "cycles:outline:") ||
+      TfStringStartsWith(name, "cycles:viewport_studio_"))
+  {
+    return;
+  }
+  /* The settings read outside HdCyclesRenderSettingsTokens and the scene node sockets. */
+  static const char *const kOtherSettings[] = {"cycles:checkpoint",
+                                               "cycles:instance_arrays",
+                                               "cycles:instance_array_min",
+                                               "cycles:viewport_light_mix",
+                                               "cycles:viewport_light_mix_weights"};
+  std::vector<std::string> known(std::begin(kOtherSettings), std::end(kOtherSettings));
+  for (const TfToken &token : HdCyclesRenderSettingsTokens->allTokens) {
+    known.push_back(token.GetString());
+  }
+  for (const auto &[prefix, node] : GetSettingNodes(scene)) {
+    for (const SocketType &socket : node->type->inputs) {
+      known.push_back(prefix + socket.name.string());
+    }
+  }
+  if (std::find(known.begin(), known.end(), name) != known.end()) {
+    return;
+  }
+
+  static std::mutex mutex;
+  static std::set<std::string> warned;
+  const std::lock_guard<std::mutex> lock(mutex);
+  if (!warned.insert(name).second) {
+    return;
+  }
+  /* Closest by the whole name or by its last part, the part after the last ':'. */
+  const auto tail = [](const std::string &s) { return s.substr(s.rfind(':') + 1); };
+  const std::string *best = nullptr;
+  size_t bestDistance = SIZE_MAX;
+  for (const std::string &candidate : known) {
+    const size_t distance = std::min(EditDistance(name, candidate),
+                                     EditDistance(tail(name), tail(candidate)));
+    if (distance < bestDistance) {
+      best = &candidate;
+      bestDistance = distance;
+    }
+  }
+  std::string message = "Unknown Cycles render setting " + name + " is ignored";
+  if (best && bestDistance <= std::max<size_t>(2, tail(name).size() / 4)) {
+    message += ", did you mean " + *best + "?";
+  }
+  /* Both: husk shows the Cycles log, Houdini the Hydra warnings. */
+  TF_WARN("%s", message.c_str());
+  LOG_WARNING << message;
 }
 
 // Integrator sockets of the denoiser that HdCyclesDelegate::UpdateDenoiser sets
@@ -2021,6 +2098,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   /* Authored or unset: no longer from Karma (unset gets Karma's value again at the end). */
   _karmaFallbacks.erase(key);
+  if (!value.IsEmpty()) {
+    WarnUnknownCyclesSetting(scene, key);
+  }
   /* Simplify also gates the Max Subdivision of meshes, which needs no new session. */
   if (key == HdCyclesRenderSettingsTokens->useSimplify) {
     UpdateDicing();

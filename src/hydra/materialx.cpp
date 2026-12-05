@@ -1628,6 +1628,9 @@ class Translator {
     return std::nullopt;
   }
 
+  /* A vector2 is a Vec3 whose z is 0, but float operands and results broadcast into z
+   * (subtract_vector2FA, cos, clamp, convert from vector3, ...), and dotproduct, magnitude or
+   * convert would read it: clear it. Values with a meaning of their own are kept. */
   template<typename InputFn>
   ccl_never_inline std::optional<Val> AtomicMath(const std::string &category,
                                                  const mx::NodePtr &node,
@@ -1636,6 +1639,30 @@ class Translator {
                                                  const std::string &outType,
                                                  const InputFn &input,
                                                  bool &supported)
+  {
+    std::optional<Val> v = AtomicMathXYZ(
+        category, node, output, kind, outType, input, supported);
+    if (v && outType == "vector2" && v->kind == Kind::Vec3 && !v->hairRoughness &&
+        !v->geomDefault)
+    {
+      if (v->isConstant()) {
+        v->c.z = 0.0f;
+      }
+      else {
+        *v = VMath("multiply", *v, Const(1.0f, 1.0f, 0.0f));
+      }
+    }
+    return v;
+  }
+
+  template<typename InputFn>
+  ccl_never_inline std::optional<Val> AtomicMathXYZ(const std::string &category,
+                                                    const mx::NodePtr &node,
+                                                    const std::string &output,
+                                                    const Kind kind,
+                                                    const std::string &outType,
+                                                    const InputFn &input,
+                                                    bool &supported)
   {
     /* Math. */
     static const std::map<std::string, std::pair<const char *, const char *>> unary = {

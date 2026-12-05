@@ -99,6 +99,25 @@ bool lpe_is_unoccluded(const ustring &lpe)
          (flags & (LPE_RULE_UNOCCLUDED | LPE_RULE_HOLDOUT_UNOCCLUDED));
 }
 
+bool lpe_is_valid(const ustring &lpe)
+{
+  string expr;
+  string error;
+  int flags;
+  if (!lpe_split_prefix(lpe.string(), expr, flags, error)) {
+    return false;
+  }
+#ifdef WITH_OSL
+  /* shortcut: a parse check, an expression that only fails the state limit at compile time still
+   * counts. */
+  OSL::AccumAutomata dfa;
+  dfa.addEventType(ustring("A"));
+  return dfa.addRule(expr.c_str(), 0) != nullptr;
+#else
+  return false;
+#endif
+}
+
 bool lpe_is_holdout(const ustring &lpe)
 {
   string expr;

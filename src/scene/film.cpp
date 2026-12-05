@@ -120,6 +120,9 @@ NODE_DEFINE(Film)
 
   SOCKET_INT(cryptomatte_depth, "Cryptomatte Depth", 0);
 
+  SOCKET_FLOAT(deep_z_tolerance, "Deep Z Tolerance", 1e-3f);
+  SOCKET_BOOLEAN(deep_exclude_holdouts, "Deep Exclude Holdouts", false);
+
   SOCKET_BOOLEAN(use_approximate_shadow_catcher, "Use Approximate Shadow Catcher", false);
 
   SOCKET_BOOLEAN(use_sample_count, "Use Sample Count Pass", false);
@@ -202,6 +205,8 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
   kfilm->pass_volume_majorant = PASS_UNUSED;
   kfilm->pass_lightgroup = PASS_UNUSED;
   kfilm->pass_bake_object = PASS_UNUSED;
+  kfilm->pass_deep = PASS_UNUSED;
+  kfilm->deep_slots = 0;
 
   /* Mark passes as unused so that the kernel knows the pass is inaccessible. */
   kfilm->pass_denoising_albedo = PASS_UNUSED;
@@ -400,6 +405,13 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
                                       kfilm->pass_stride;
         have_cryptomatte = true;
         break;
+      case PASS_DEEP:
+        /* Two passes per slot, in a row like the Cryptomatte ones. */
+        kfilm->pass_deep = kfilm->pass_deep == PASS_UNUSED ?
+                               kfilm->pass_stride :
+                               min(kfilm->pass_deep, kfilm->pass_stride);
+        kfilm->deep_slots++;
+        break;
 
       case PASS_DENOISING_ALBEDO:
         kfilm->pass_denoising_albedo = kfilm->pass_stride;
@@ -490,6 +502,10 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
 
   kfilm->cryptomatte_passes = cryptomatte_passes;
   kfilm->cryptomatte_depth = cryptomatte_depth;
+
+  kfilm->deep_slots /= 2;
+  kfilm->deep_bucket_scale = 1.0f / log2f(1.0f + max(deep_z_tolerance, 1e-6f));
+  kfilm->deep_exclude_holdouts = deep_exclude_holdouts;
 
   /* denoiser pass parameters */
   kfilm->denoising_pass_options_flag = 0;
@@ -716,8 +732,9 @@ void Film::update_passes(Scene *scene)
     }
   }
 
-  /* Add sample count pass for tiled rendering. */
-  if (use_sample_count) {
+  /* Add sample count pass for tiled rendering, and for deep output, whose slots the host
+   * divides by the samples of the pixel. */
+  if (use_sample_count || Pass::contains(scene->passes, PASS_DEEP)) {
     if (!Pass::contains(scene->passes, PASS_SAMPLE_COUNT)) {
       add_auto_pass(scene, PASS_SAMPLE_COUNT);
     }
@@ -934,6 +951,10 @@ uint64_t Film::get_kernel_features(const Scene *scene) const
 
     if (pass_type == PASS_AO) {
       kernel_features |= KERNEL_FEATURE_AO_PASS;
+    }
+
+    if (pass_type == PASS_DEEP) {
+      kernel_features |= KERNEL_FEATURE_DEEP;
     }
 
     /* An expression that does not parse leaves its pass black: no LPE kernel code for it. */

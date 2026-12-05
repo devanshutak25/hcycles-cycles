@@ -160,8 +160,8 @@ bool PassAccessor::get_render_tile_pixels(const RenderBuffers *render_buffers,
     DCHECK_EQ(destination.num_components, 4) << "Motion pass must have 4 components";
     get_pass_motion(render_buffers, buffer_params, destination);
   }
-  else if (type == PASS_CRYPTOMATTE) {
-    /* Cryptomatte pass. */
+  else if (type == PASS_CRYPTOMATTE || type == PASS_DEEP) {
+    /* Cryptomatte pass, and deep slots read the same way (film/deep_passes.h). */
     DCHECK_EQ(destination.num_components, 4) << "Cryptomatte pass must have 4 components";
     get_pass_cryptomatte(render_buffers, buffer_params, destination);
   }

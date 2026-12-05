@@ -131,6 +131,35 @@ ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
   return true;
 }
 
+/* Deep output: a hit the camera sees directly or through transparency (bounce 0) takes a slot for
+ * the coverage it takes, its holdout part included, and the light its path brings back. Before
+ * the holdout, which removes the holdout closures. */
+ccl_device_forceinline void integrate_surface_deep(KernelGlobals kg,
+                                                   IntegratorState state,
+                                                   const ccl_private ShaderData *sd,
+                                                   ccl_global float *ccl_restrict render_buffer)
+{
+  if (INTEGRATOR_STATE(state, path, bounce) != 0) {
+    return;
+  }
+  int slot = DEEP_SLOT_NONE;
+  const bool holdout = (sd->runtime_flag & SR_HOLDOUT) ||
+                       (sd->object_flag & SD_OBJECT_HOLDOUT_MASK);
+  if (!(sd->object_flag & SD_OBJECT_SHADOW_CATCHER) &&
+      !(holdout && kernel_data.film.deep_exclude_holdouts))
+  {
+    const float coverage = average(INTEGRATOR_STATE(state, path, throughput)) *
+                           (1.0f - average(surface_shader_transparency(sd)));
+    slot = film_write_deep_hit(kg,
+                               film_pass_pixel_render_buffer(kg, state, render_buffer),
+                               sd->object,
+                               object_pass_id(kg, sd->object),
+                               camera_z_depth(kg, sd->P),
+                               coverage);
+  }
+  INTEGRATOR_STATE_WRITE(state, path, deep_slot) = slot;
+}
+
 ccl_device_forceinline void integrate_surface_emission(KernelGlobals kg,
                                                        IntegratorState state,
                                                        const ccl_private ShaderData *sd,
@@ -314,6 +343,11 @@ integrate_direct_light_shadow_init_common(KernelGlobals kg,
 
   /* Write Light-group, +1 as light-group is int but we need to encode into a uint8_t. */
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lightgroup) = light_group + 1;
+
+  if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, deep_slot) = INTEGRATOR_STATE(
+        state, path, deep_slot);
+  }
 
 #if defined(__PATH_GUIDING__)
   if ((kernel_data.kernel_features & KERNEL_FEATURE_PATH_GUIDING)) {
@@ -825,6 +859,10 @@ ccl_device_forceinline void integrate_surface_ao(KernelGlobals kg,
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, flag) = shadow_flag;
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, bounce) = bounce;
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, transparent_bounce) = transparent_bounce;
+  if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, deep_slot) = INTEGRATOR_STATE(
+        state, path, deep_slot);
+  }
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, volume_bounds_bounce) = INTEGRATOR_STATE(
       state, path, volume_bounds_bounce);
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, throughput) = throughput;
@@ -898,6 +936,10 @@ ccl_device int integrate_surface(KernelGlobals kg,
     {
       /* Filter closures. */
       surface_shader_prepare_closures(kg, state, &sd, path_visibility);
+
+      if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+        integrate_surface_deep(kg, state, &sd, render_buffer);
+      }
 
       /* Evaluate holdout. */
       if (!integrate_surface_holdout(kg, state, &sd, render_buffer)) {
@@ -991,6 +1033,13 @@ ccl_device int integrate_surface(KernelGlobals kg,
 
   if (continue_path_label & LABEL_TRANSMIT) {
     dielectric_stack_enter_exit(kg, state, &sd, continue_path_label);
+  }
+
+  /* Deep output: what the camera sees through a transparent hit is the next layer. */
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) &&
+      (continue_path_label & LABEL_TRANSPARENT) && INTEGRATOR_STATE(state, path, bounce) == 0)
+  {
+    INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
   }
 
   return continue_path_label;

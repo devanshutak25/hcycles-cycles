@@ -127,6 +127,12 @@ KERNEL_STRUCT_MEMBER(film, int, pass_render_time)
 KERNEL_STRUCT_MEMBER(film, int, cryptomatte_passes)
 KERNEL_STRUCT_MEMBER(film, int, cryptomatte_depth)
 KERNEL_STRUCT_MEMBER(film, int, pass_cryptomatte)
+/* Deep output: first pass, number of slots, depth bucket scale 1 / log2(1 + tolerance), and
+ * holdouts left out of the slots (film/deep_passes.h). */
+KERNEL_STRUCT_MEMBER(film, int, pass_deep)
+KERNEL_STRUCT_MEMBER(film, int, deep_slots)
+KERNEL_STRUCT_MEMBER(film, float, deep_bucket_scale)
+KERNEL_STRUCT_MEMBER(film, int, deep_exclude_holdouts)
 /* Adaptive sampling. */
 KERNEL_STRUCT_MEMBER(film, int, pass_adaptive_aux_buffer)
 KERNEL_STRUCT_MEMBER(film, int, pass_sample_count)

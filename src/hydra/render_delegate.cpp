@@ -94,6 +94,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((deepZTolerance, "deep_z_tolerance"))
     ((deepExcludeHoldouts, "deep_exclude_holdouts"))
     ((karmaDcmExcludeHoldouts, "karma:global:dcm_excludeholdouts"))
+    (dcmzbias)
+    (dcmofsize)
     ((viewportLightMix, "cycles:viewport_light_mix"))
     ((viewportLightMixWeights, "cycles:viewport_light_mix_weights"))
 );
@@ -2486,10 +2488,16 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
           VtValue::Cast<int>(GetProductValue(product, _tokens->deepSlots)).GetWithDefault(8),
           1,
           64);
-      deep.zTolerance = std::max(
-          1e-6f,
-          VtValue::Cast<float>(GetProductValue(product, _tokens->deepZTolerance))
-              .GetWithDefault(1e-3f));
+      const VtValue tolerance = GetProductValue(product, _tokens->deepZTolerance);
+      deep.zTolerance = std::max(1e-6f, VtValue::Cast<float>(tolerance).GetWithDefault(1e-3f));
+      /* Karma's DCM Z-Bias merges samples within an absolute depth, unless a tolerance is set. */
+      if (tolerance.IsEmpty()) {
+        deep.zBias = std::max(
+            0.0f,
+            VtValue::Cast<float>(GetProductValue(product, _tokens->dcmzbias)).GetWithDefault(0.0f));
+      }
+      deep.colorOpacity =
+          VtValue::Cast<int>(GetProductValue(product, _tokens->dcmofsize)).GetWithDefault(1) == 3;
       const auto karmaExclude = _settingsMap.find(_tokens->karmaDcmExcludeHoldouts);
       deep.excludeHoldouts =
           VtValue::Cast<bool>(GetProductValue(product, _tokens->deepExcludeHoldouts))

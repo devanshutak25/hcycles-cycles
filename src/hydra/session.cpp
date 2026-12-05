@@ -2183,6 +2183,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   const DeepOutput deep = GetDeepOutput();
   const int deepSlots = IsViewport() ? 0 : deep.slots;
   scene->film->set_deep_z_tolerance(deep.zTolerance);
+  scene->film->set_deep_z_bias(deep.zBias);
   scene->film->set_deep_exclude_holdouts(deep.excludeHoldouts);
   _deepSlots = deepSlots;
   _deepSampleCountPass.clear();

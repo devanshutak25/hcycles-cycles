@@ -210,10 +210,16 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
       !_renderParam->session->progress.get_cancel() &&
       !_renderParam->session->progress.get_error())
   {
+    /* The tile's place in the camera's raster, as for add_near_clip. */
+    const HdCyclesSession::RenderWindow window = _renderParam->GetRenderWindow();
+    const bool hasWindow = window.size.x > 0 && window.size.y > 0;
     WriteDeepOutput(tile,
                     deepSlots,
                     _renderParam->GetDeepSampleCountPass(),
                     _renderParam->session->scene->film->get_exposure(),
+                    hasWindow ? window.offset + tile.offset : tile.offset,
+                    hasWindow ? window.size : tile.full_size,
+                    deep.colorOpacity,
                     deep.path);
   }
 

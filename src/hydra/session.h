@@ -961,13 +961,17 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     std::string path;
     int slots = 0;
     float zTolerance = 1e-3f;
+    // Karma's DCM Z-Bias: absolute depth buckets when > 0
+    float zBias = 0.0f;
     bool excludeHoldouts = false;
+    // Karma's DCM Of Size 3: colour opacity channels RA GA BA (all equal to A)
+    bool colorOpacity = false;
   };
   void SetDeepOutput(const DeepOutput &deep)
   {
     const std::lock_guard<std::mutex> lock(_deepMutex);
     if (deep.slots != _deep.slots || deep.zTolerance != _deep.zTolerance ||
-        deep.excludeHoldouts != _deep.excludeHoldouts)
+        deep.zBias != _deep.zBias || deep.excludeHoldouts != _deep.excludeHoldouts)
     {
       deepChanged = true;
     }

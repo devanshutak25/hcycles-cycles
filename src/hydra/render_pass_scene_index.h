@@ -13,6 +13,7 @@
 #include <optional>
 #include <shared_mutex>
 #include <unordered_map>
+#include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -60,6 +61,48 @@ class HdCyclesRenderPassSceneIndex final : public HdSingleInputFilteringSceneInd
   Collection _renderVisibility;
   Collection _cameraVisibility;
   Collection _matte;
+};
+
+TF_DECLARE_WEAK_AND_REF_PTRS(HdCyclesTraceSetSceneIndex);
+
+/* Karma's trace set collections "karma:traceset:<set>" on any prim, as Karma's
+ * BRAY_HdCollectionTracesetSceneIndexPlugin: the geometry in them gets their sets as its
+ * karma:object:custom_tracesets primvar, which replaces the prim's own, as in Karma. */
+class HdCyclesTraceSetSceneIndex final : public HdSingleInputFilteringSceneIndexBase {
+ public:
+  static HdCyclesTraceSetSceneIndexRefPtr New(const HdSceneIndexBaseRefPtr &inputSceneIndex);
+
+  HdSceneIndexPrim GetPrim(const SdfPath &primPath) const override;
+  SdfPathVector GetChildPrimPaths(const SdfPath &primPath) const override;
+
+ protected:
+  HdCyclesTraceSetSceneIndex(const HdSceneIndexBaseRefPtr &inputSceneIndex);
+
+  void _PrimsAdded(const HdSceneIndexBase &sender,
+                   const HdSceneIndexObserver::AddedPrimEntries &entries) override;
+  void _PrimsRemoved(const HdSceneIndexBase &sender,
+                     const HdSceneIndexObserver::RemovedPrimEntries &entries) override;
+  void _PrimsDirtied(const HdSceneIndexBase &sender,
+                     const HdSceneIndexObserver::DirtiedPrimEntries &entries) override;
+
+ private:
+  struct Collection {
+    SdfPath primPath;
+    std::string set;
+    HdCollectionExpressionEvaluator evaluator;
+  };
+
+  /* Reads the trace set collections of a prim again, false if it has and had none. */
+  bool UpdateCollections(const SdfPath &primPath);
+  /* Dirties the trace sets of all geometry. */
+  void DirtyGeometry();
+
+  /* Trace sets of a prim from collections, cached per path like the render pass membership. */
+  VtStringArray GetSets(const SdfPath &primPath) const;
+  mutable std::shared_mutex _setsMutex;
+  mutable std::unordered_map<SdfPath, VtStringArray, SdfPath::Hash> _sets;
+
+  std::vector<Collection> _collections;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

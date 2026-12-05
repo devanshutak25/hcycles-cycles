@@ -85,10 +85,9 @@ ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
   }
   const uint s = lpe_next(kg, INTEGRATOR_STATE(state, path, lpe_state), kind, lightgroup);
   if (s != LPE_STATE_DEAD) {
-    /* The path reached the light, nothing blocked it: also the `unoccluded;` passes.
-     * shortcut: they miss the MIS share of bounce rays that a blocker stopped, so shadows of
-     * large lights (the dome) stay darker in them; store the light sample's MIS weight in the
-     * shadow path and write the light sample without it if users need the exact value. */
+    /* The path reached the light, nothing blocked it: also the `unoccluded;` passes. Their
+     * share of the light behind blockers comes from the light samples
+     * (film_write_direct_light_unoccluded). */
     film_write_lpe(kg,
                    s,
                    contribution * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)),
@@ -171,6 +170,18 @@ ccl_device_inline uint lpe_nee_lobe(KernelGlobals kg,
     next = lpe_next(kg, next, LPE_EVENT_TG, LIGHTGROUP_NONE);
   }
   return lpe_next(kg, next, light_kind, light_lightgroup);
+}
+
+/* `unoccluded;` passes: one over the MIS weight of a light sample. Bounce rays cannot reach a
+ * light behind a blocker, so a blocked light sample gives the whole light, as shadow colors do
+ * (light_sample_shadow_color_init). MNEE has no MIS weight (1). */
+ccl_device_inline void lpe_unoccluded_init(KernelGlobals kg,
+                                           IntegratorShadowState shadow_state,
+                                           const float mis_weight)
+{
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) && mis_weight > 0.0f) {
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 1.0f / mis_weight;
+  }
 }
 
 /* Shadow lobe weight to store: the shadow weights are half floats on GPU and the path weight

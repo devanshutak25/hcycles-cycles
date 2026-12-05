@@ -665,6 +665,12 @@ void Scene::update_kernel_features()
   kernel_features |= integrator->get_kernel_features();
   kernel_features |= camera->get_kernel_features();
 
+  /* hdCycles: `unoccluded;` light path expressions need light sampling of a uniform world
+   * (LightManager::test_enabled_lights). */
+  if ((kernel_features ^ dscene.data.kernel_features) & KERNEL_FEATURE_LPE_UNOCCLUDED) {
+    light_manager->tag_update(this, LightManager::LIGHT_MODIFIED);
+  }
+
   dscene.data.kernel_features = kernel_features;
 
   /* Currently viewport render is faster with higher max_closures, needs

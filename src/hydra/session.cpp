@@ -121,6 +121,26 @@ string NormalizeLpe(const string &authored)
 // Karma's shadow of an expression X, made of the passes of X and `unoccluded;X`
 const char *const kLpeShadowPrefix = "shadow;";
 
+// Splits Karma's `shadow;X` and `holdout;shadow;X` (`holdouts;` is Karma's alias) into the
+// prefix before `shadow;` and X. False for other expressions.
+bool SplitLpeShadow(const string &lpe, string &prefix, string &expr)
+{
+  const size_t at = lpe.find(kLpeShadowPrefix);
+  if (at == string::npos) {
+    return false;
+  }
+  prefix = lpe.substr(0, at);
+  expr = lpe.substr(at + strlen(kLpeShadowPrefix));
+  return prefix.empty() || prefix == "holdout;" || prefix == "holdouts;";
+}
+
+// Karma's `!X` (after the prefixes), which the output driver writes as 1 - X
+bool IsNegatedLpe(const string &lpe)
+{
+  const size_t at = lpe.rfind(';');
+  return lpe.compare(at == string::npos ? 0 : at + 1, 1, "!") == 0;
+}
+
 PassType LpeToPassType(const string &lpe)
 {
   const auto it = kLpeToPass.find(NormalizeLpe(lpe));
@@ -1777,6 +1797,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   }
   _passNames.clear();
   _lpeShadowUnoccluded.clear();
+  _lpeNegated.clear();
 
   // Cryptomatte: the kernel writes every rank of the enabled types, in this order, so create all
   // those passes, also the ones no AOV reads.
@@ -1943,6 +1964,10 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         continue;
       }
     }
+    /* Karma's `!X`: a pass of `!X`, which the film accumulates as X. */
+    if (type == PASS_LPE && IsNegatedLpe(lpe)) {
+      _lpeNegated.insert(aovBinding.aovName);
+    }
     if (type == PASS_LPE) {
       const auto existing = passOfLpe.find(lpeKey);
       if (existing != passOfLpe.end()) {
@@ -1956,8 +1981,11 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     const PassMode mode = !onRequest || denoiseOnRequest ? PassMode::DENOISED : PassMode::NOISY;
 
     /* Karma's `shadow;X`: the passes of X and of `unoccluded;X`, which the output driver turns
-     * into the shadow (convert_lpe_shadow in output_driver.cpp). */
-    if (type == PASS_LPE && TfStringStartsWith(lpe, kLpeShadowPrefix)) {
+     * into the shadow (convert_lpe_shadow in output_driver.cpp). `holdout;shadow;X`: the passes
+     * of `holdout;X` and `holdout;unoccluded;X`. */
+    string shadowPrefix;
+    string shadowExpr;
+    if (type == PASS_LPE && SplitLpeShadow(lpe, shadowPrefix, shadowExpr)) {
       const auto lpePass = [&](const string &expr) {
         const Pass *&existing = passOfLpe[denoiseOnRequest ? expr + "\n(denoised)" : expr];
         if (!existing) {
@@ -1970,9 +1998,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         }
         return existing->get_name().string();
       };
-      const string expr = lpe.substr(strlen(kLpeShadowPrefix));
-      _passNames[aovBinding.aovName] = lpePass(expr);
-      _lpeShadowUnoccluded[aovBinding.aovName] = lpePass("unoccluded;" + expr);
+      _passNames[aovBinding.aovName] = lpePass(shadowPrefix + shadowExpr);
+      _lpeShadowUnoccluded[aovBinding.aovName] = lpePass(shadowPrefix + "unoccluded;" +
+                                                         shadowExpr);
       continue;
     }
 
@@ -2250,6 +2278,12 @@ string HdCyclesSession::GetLpeShadowUnoccludedPass(const TfToken &aovName) const
   const auto lock = LockAovBindings();
   const auto it = _lpeShadowUnoccluded.find(aovName);
   return it != _lpeShadowUnoccluded.end() ? it->second : string();
+}
+
+bool HdCyclesSession::IsLpeNegated(const TfToken &aovName) const
+{
+  const auto lock = LockAovBindings();
+  return _lpeNegated.count(aovName) != 0;
 }
 
 /* The short lock is enough to use the bound buffers: RemoveAovBinding() takes it too before a

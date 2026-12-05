@@ -1039,6 +1039,22 @@ class UsdToCyclesKarmaHair : public UsdToCyclesMapping {
         graph->connect(link, hair->input("Radial Roughness"));
       }
     }
+    /* Lit from behind, Karma's TT lobe covers more of the fiber width than Cycles' at low
+     * azimuthal roughness: azimuthal^1.25 fits Karma CPU (session 57 kmahair probe), front
+     * lighting moves by about 1 %. */
+    ShaderInput *radial = hair->input("Radial Roughness");
+    if (ShaderOutput *link = radial->link) {
+      MathNode *power = graph->create_node<MathNode>();
+      power->set_math_type(NODE_MATH_POWER);
+      power->set_value2(1.25f);
+      graph->disconnect(radial);
+      graph->connect(link, power->input("Value1"));
+      graph->connect(power->output("Value"), radial);
+    }
+    else {
+      const float azimuthal = std::clamp(hair->get_radial_roughness(), 0.0f, 1.0f);
+      hair->set_radial_roughness(powf(azimuthal, 1.25f));
+    }
     if (GetParameter(params, CyclesMaterialTokens->roughness_advanced, 0) != 0) {
       MaterialWarning("Karma Hair TT and TRT roughness scales are fixed at 0.25 and 4 in Cycles");
     }

@@ -583,7 +583,11 @@ void Scene::update_kernel_features()
   bool has_caustics_caster = false;
   bool has_caustics_light = false;
 
+  /* Kernel object rows (instance array rows count one each), for the OptiX top level split. */
+  size_t num_rows = 0;
+
   for (Object *object : objects) {
+    num_rows += object->num_rows();
     if (object->get_is_caustics_caster()) {
       has_caustics_caster = true;
     }
@@ -643,6 +647,16 @@ void Scene::update_kernel_features()
     if (object->has_shadow_linking()) {
       kernel_features |= KERNEL_FEATURE_SHADOW_LINKING;
     }
+  }
+
+  /* Above this many rows one OptiX top level build needs too much device memory (~336 bytes per
+   * instance on 24 GB cards), so the top level is split. CYCLES_TOP_LEVEL_SPLIT_ROWS overrides. */
+  static const size_t split_rows = [] {
+    const char *str = getenv("CYCLES_TOP_LEVEL_SPLIT_ROWS");
+    return str ? size_t(atoll(str)) : size_t(64000000);
+  }();
+  if (num_rows > split_rows) {
+    kernel_features |= KERNEL_FEATURE_TOP_LEVEL_SPLIT;
   }
 
   dscene.data.integrator.use_caustics = false;
@@ -745,6 +759,8 @@ static void log_kernel_features(const uint64_t features)
   LOG_INFO << "Use Hair " << string_from_bool(features & KERNEL_FEATURE_HAIR);
   LOG_INFO << "Use Pointclouds " << string_from_bool(features & KERNEL_FEATURE_POINTCLOUD);
   LOG_INFO << "Use Object Motion " << string_from_bool(features & KERNEL_FEATURE_OBJECT_MOTION);
+  LOG_INFO << "Use Top Level Split "
+           << string_from_bool(features & KERNEL_FEATURE_TOP_LEVEL_SPLIT);
   LOG_INFO << "Use Baking " << string_from_bool(features & KERNEL_FEATURE_BAKING);
   LOG_INFO << "Use Subsurface " << string_from_bool(features & KERNEL_FEATURE_SUBSURFACE);
   LOG_INFO << "Use Volume " << string_from_bool(features & KERNEL_FEATURE_VOLUME);

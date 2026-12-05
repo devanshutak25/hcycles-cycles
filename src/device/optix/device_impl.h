@@ -158,6 +158,8 @@ class OptiXDevice : public CUDADevice {
   unique_ptr<TopLevelCache> tlas_cache;
   /* The top level structure built last, to keep the buffers from its second build on. */
   const BVHOptiX *tlas_last_built = nullptr;
+  /* The pipelines allow a top level split into chunks (KERNEL_FEATURE_TOP_LEVEL_SPLIT). */
+  bool top_level_split = false;
 
   OptixTraversableHandle top_level_child_handle(const Object *ob) const;
   size_t top_level_motion_transform_size(const Object *ob) const;
@@ -166,6 +168,14 @@ class OptiXDevice : public CUDADevice {
   void convert_top_level_motion_handle(TopLevelCache &cache, size_t slot_index);
   bool update_top_level_instances(BVHOptiX *bvh_optix, size_t &rewritten);
   bool verify_top_level_instances(BVHOptiX *bvh_optix, string &difference);
+  bool build_top_level_chunks(BVHOptiX *bvh_optix,
+                              const TopLevelCache &cache,
+                              device_vector<OptixInstance> &roots);
+  /* Deepest traversable graph: instance -> BLAS, plus a motion transform and a split level. */
+  unsigned int max_traversable_graph_depth() const
+  {
+    return 2 + (pipeline_options.usesMotionBlur ? 1 : 0) + (top_level_split ? 1 : 0);
+  }
 
  public:
   OptiXDevice(const DeviceInfo &info, Stats &stats, Profiler &profiler, bool headless);

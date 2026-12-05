@@ -439,6 +439,11 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
      * It is no longer a two-level graph then, so need to set flags to allow any configuration. */
     pipeline_options.traversableGraphFlags = OPTIX_TRAVERSABLE_GRAPH_FLAG_ALLOW_ANY;
   }
+  /* A split top level is a three-level graph: root, chunk and object instances. */
+  top_level_split = (kernel_features & KERNEL_FEATURE_TOP_LEVEL_SPLIT) != 0;
+  if (top_level_split) {
+    pipeline_options.traversableGraphFlags = OPTIX_TRAVERSABLE_GRAPH_FLAG_ALLOW_ANY;
+  }
 
   { /* Load and compile PTX modules with OptiX kernels.
      * All in one TaskPool so the OptiX driver can compile them concurrently. */
@@ -905,7 +910,7 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
 
     /* Set stack size depending on pipeline options. */
     optix_assert(optixPipelineSetStackSize(
-        pipelines[PIP_SHADE], 0, dss, css, pipeline_options.usesMotionBlur ? 3 : 2));
+        pipelines[PIP_SHADE], 0, dss, css, max_traversable_graph_depth()));
   }
 
   { /* Create intersection-only pipeline. */
@@ -964,7 +969,7 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
         link_options.maxTraceDepth * trace_css;
 
     optix_assert(optixPipelineSetStackSize(
-        pipelines[PIP_INTERSECT], 0, 0, css, pipeline_options.usesMotionBlur ? 3 : 2));
+        pipelines[PIP_INTERSECT], 0, 0, css, max_traversable_graph_depth()));
   }
 
   return !have_error();
@@ -1286,7 +1291,7 @@ bool OptiXDevice::load_osl_kernels()
     }
 
     optix_assert(optixPipelineSetStackSize(
-        pipelines[PIP_SHADE], 0, dss, css, pipeline_options.usesMotionBlur ? 3 : 2));
+        pipelines[PIP_SHADE], 0, dss, css, max_traversable_graph_depth()));
   }
 
   /* Copy colorsystem data from OSL to the device. */
@@ -1908,7 +1913,9 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
       return str ? size_t(atoll(str)) : size_t(16000000);
     }();
     const bool above_kept_rows = num_rows > max_kept_rows;
-    const bool keep = !full_top_level && !above_kept_rows && tlas_last_built == bvh_optix;
+    /* A split top level writes all instances every time too (only a chunk is on the device). */
+    const bool keep = !full_top_level && !above_kept_rows && !top_level_split &&
+                      tlas_last_built == bvh_optix;
     if (above_kept_rows && tlas_last_built == bvh_optix) {
       LOG_DEBUG << "OptiX top level: " << num_rows << " instances above the kept limit "
                 << max_kept_rows << ", writing all of them.";
@@ -1958,28 +1965,36 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
         cache.motion_host.clear();
       }
 
-      /* Upload instance descriptions. */
-      cache.instances->copy_to_device();
+      /* Upload instance descriptions (a split top level uploads them one chunk at a time). */
+      if (!top_level_split) {
+        cache.instances->copy_to_device();
+      }
     }
 
     TopLevelCache &cache = *tlas_cache;
     cache.complete = false;
     bvh_optix->as_data->free();
+    bvh_optix->chunk_data.clear();
     bvh_optix->traversable_handle = 0;
+
+    /* Split top level: build the chunks first, then the root over them. */
+    device_vector<OptixInstance> roots(this, "optix tlas roots", MEM_READ_ONLY);
+    const bool split_ok = !top_level_split || build_top_level_chunks(bvh_optix, cache, roots);
+    device_vector<OptixInstance> &instances = top_level_split ? roots : *cache.instances;
 
     /* Build top-level acceleration structure (TLAS) */
     OptixBuildInput build_input = {};
     build_input.type = OPTIX_BUILD_INPUT_TYPE_INSTANCES;
-    build_input.instanceArray.instances = cache.instances->device_pointer;
-    build_input.instanceArray.numInstances = (unsigned int)cache.num_instances;
+    build_input.instanceArray.instances = instances.device_pointer;
+    build_input.instanceArray.numInstances = (unsigned int)instances.size();
 
     /* Instances that are not kept are freed before the compaction, which would otherwise hold
      * them together with the original and the compacted structure (the device memory peak). */
-    if (!build_optix_bvh(bvh_optix,
-                         OPTIX_BUILD_OPERATION_BUILD,
-                         build_input,
-                         0,
-                         keep ? nullptr : cache.instances.get()))
+    if (!split_ok || !build_optix_bvh(bvh_optix,
+                                      OPTIX_BUILD_OPERATION_BUILD,
+                                      build_input,
+                                      0,
+                                      keep ? nullptr : &instances))
     {
       progress.set_error("Failed to build OptiX acceleration structure");
     }
@@ -2001,6 +2016,73 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
       tlas_cache.reset();
     }
   }
+}
+
+bool OptiXDevice::build_top_level_chunks(BVHOptiX *bvh_optix,
+                                         const TopLevelCache &cache,
+                                         device_vector<OptixInstance> &roots)
+{
+  /* Build one structure per chunk of consecutive instances, uploading only that chunk's
+   * instances, and compact it before the next one, so the device memory peak is the compacted
+   * chunks plus one chunk build instead of one build over all instances. The root holds one
+   * instance per chunk. CYCLES_TOP_LEVEL_CHUNK_ROWS overrides the chunk size (tests). */
+  static const size_t chunk_rows = [] {
+    const char *str = getenv("CYCLES_TOP_LEVEL_CHUNK_ROWS");
+    return std::max(str ? size_t(atoll(str)) : size_t(4000000), size_t(1));
+  }();
+  const size_t num_instances = cache.num_instances;
+  const size_t num_chunks = divide_up(num_instances, chunk_rows);
+  const OptixInstance *instances = cache.instances->data();
+
+  device_only_memory<char> chunk_instances(this, "optix tlas chunk instances", false);
+  chunk_instances.alloc_to_device(std::min(chunk_rows, num_instances) * sizeof(OptixInstance));
+  if (num_instances && !chunk_instances.device_pointer) {
+    return false;
+  }
+
+  OptixInstance *root = roots.alloc(num_chunks);
+  unique_ptr<device_only_memory<char>> root_data = std::move(bvh_optix->as_data);
+  bool ok = true;
+  for (size_t chunk = 0; chunk < num_chunks && ok; chunk++) {
+    const size_t first = chunk * chunk_rows;
+    const size_t count = std::min(chunk_rows, num_instances - first);
+    {
+      const CUDAContextScope scope(this);
+      cuda_assert(cuMemcpyHtoD(
+          chunk_instances.device_pointer, instances + first, count * sizeof(OptixInstance)));
+    }
+
+    OptixBuildInput build_input = {};
+    build_input.type = OPTIX_BUILD_INPUT_TYPE_INSTANCES;
+    build_input.instanceArray.instances = chunk_instances.device_pointer;
+    build_input.instanceArray.numInstances = (unsigned int)count;
+    bvh_optix->as_data = make_unique<device_only_memory<char>>(this, "optix tlas chunk", false);
+    ok = build_optix_bvh(bvh_optix, OPTIX_BUILD_OPERATION_BUILD, build_input, 0);
+    bvh_optix->chunk_data.push_back(std::move(bvh_optix->as_data));
+
+    /* Identity transform, no flags and SBT offset 0 (OptiX adds the offsets of all levels), and
+     * every visibility bit of the chunk, the object instances below filter by their own. */
+    OptixInstance &chunk_instance = root[chunk];
+    memset(&chunk_instance, 0, sizeof(chunk_instance));
+    chunk_instance.transform[0] = 1.0f;
+    chunk_instance.transform[5] = 1.0f;
+    chunk_instance.transform[10] = 1.0f;
+    chunk_instance.traversableHandle = bvh_optix->traversable_handle;
+    for (size_t i = first; i < first + count; i++) {
+      chunk_instance.visibilityMask |= instances[i].visibilityMask;
+    }
+  }
+  bvh_optix->as_data = std::move(root_data);
+  bvh_optix->traversable_handle = 0;
+  chunk_instances.free();
+  if (!ok) {
+    return false;
+  }
+
+  LOG_DEBUG << "OptiX top level: split " << num_instances << " instances into " << num_chunks
+            << " chunks of up to " << chunk_rows << ".";
+  roots.copy_to_device();
+  return !have_error();
 }
 
 OptixTraversableHandle OptiXDevice::top_level_child_handle(const Object *ob) const
@@ -2383,6 +2465,10 @@ void OptiXDevice::release_bvh(BVH *bvh)
 
   delayed_free_bvh_memory.emplace_back(std::move(bvh_optix->as_data));
   delayed_free_bvh_memory.emplace_back(std::move(bvh_optix->motion_transform_data));
+  for (unique_ptr<device_only_memory<char>> &chunk : bvh_optix->chunk_data) {
+    delayed_free_bvh_memory.emplace_back(std::move(chunk));
+  }
+  bvh_optix->chunk_data.clear();
   bvh_optix->traversable_handle = 0;
 }
 

@@ -108,7 +108,8 @@ HdDirtyBits HdCyclesCurves::GetInitialDirtyBitsMask() const
 {
   HdDirtyBits bits = HdCyclesGeometry::GetInitialDirtyBitsMask();
   bits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths |
-          HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyTopology;
+          HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals |
+          HdChangeTracker::DirtyTopology;
   return bits;
 }
 
@@ -125,6 +126,10 @@ HdDirtyBits HdCyclesCurves::_PropagateDirtyBits(HdDirtyBits bits) const
 
 void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
 {
+  /* Normals edits only dirty the normals; PopulatePrimvars reads them (oriented ribbons, shaders). */
+  if (dirtyBits & HdChangeTracker::DirtyNormals) {
+    dirtyBits |= HdChangeTracker::DirtyPrimvar;
+  }
   /* The curve shape and Karma's Width Scale are constant primvars, whose edits only dirty the
    * primvars: a new shape builds the curves again, a new scale the radii. */
   if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
@@ -170,10 +175,15 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
   }
 
   rebuild = (_geom->position_is_modified()) || (_geom->radius_is_modified());
-  /* Embree copies the normals of oriented ribbons.
+  /* Embree copies the normals of oriented ribbons: rebuild their BVH, with the geometry tagged
+   * modified (an attribute edit alone builds no BVH).
    * shortcut: rebuild on every primvar edit of oriented ribbons; refit if that is slow. */
-  rebuild |= _geom->traced_oriented() &&
-             (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals));
+  if (_geom->traced_oriented() &&
+      (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals)))
+  {
+    rebuild = true;
+    _geom->tag_modified();
+  }
 }
 
 /* Curves Info Intercept, Length and Random, like Blender: the key's length along the curve

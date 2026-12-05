@@ -305,6 +305,10 @@ enum PathRayFlag : uint32_t {
 
   /* Path reached the transmission limit with thin wall on: refractive surfaces are transparent. */
   PATH_RAY_THIN_WALL = (1U << 28U),
+
+  /* hdCycles: the camera path hit a Matte holdout and goes on for the `holdout;` light path
+   * expressions only (KERNEL_FEATURE_LPE_HOLDOUT): it writes no other pass. */
+  PATH_RAY_LPE_HOLDOUT = (1U << 29U),
 };
 
 // 8bit enum, just in case we need to move more variables in it

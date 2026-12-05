@@ -97,7 +97,7 @@ ccl_device_forceinline float3 integrate_surface_ray_offset(KernelGlobals kg,
 }
 
 ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
-                                                      ConstIntegratorState state,
+                                                      IntegratorState state,
                                                       ccl_private ShaderData *sd,
                                                       ccl_global float *ccl_restrict render_buffer)
 {
@@ -112,6 +112,16 @@ ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
     const float transparent = average(holdout_weight * throughput);
     film_write_holdout(kg, state, path_flag, transparent, render_buffer);
     if (isequal(holdout_weight, one_spectrum())) {
+      /* hdCycles: Karma shades Matte holdouts for the `holdout;` light path expressions. The path
+       * goes on for them only: it leaves the camera's passes (data, denoising) and holdouts. */
+      if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE_HOLDOUT) &&
+          (sd->object_flag & SD_OBJECT_HOLDOUT_MASK))
+      {
+        INTEGRATOR_STATE_WRITE(state, path, flag) = (path_flag | PATH_RAY_LPE_HOLDOUT) &
+                                                    ~(PATH_RAY_TRANSPARENT_BACKGROUND |
+                                                      PATH_RAY_DENOISING_FEATURES);
+        return true;
+      }
       return false;
     }
   }
@@ -903,14 +913,17 @@ ccl_device int integrate_surface(KernelGlobals kg,
         return LABEL_NONE;
       }
 
-      /* Write render passes. */
+      /* Write render passes, not on a Matte holdout shaded for light path expressions. */
+      const uint32_t pass_path_flag = (kernel_data.kernel_features & KERNEL_FEATURE_LPE_HOLDOUT) ?
+                                          INTEGRATOR_STATE(state, path, flag) :
+                                          path_flag;
 #ifdef __PASSES__
       PROFILING_EVENT(PROFILING_SHADE_SURFACE_PASSES);
-      film_write_data_passes(kg, state, path_flag, &sd, render_buffer);
+      film_write_data_passes(kg, state, pass_path_flag, &sd, render_buffer);
 #endif
 
 #ifdef __DENOISING_FEATURES__
-      film_write_denoising_features_surface(kg, state, path_flag, &sd, render_buffer);
+      film_write_denoising_features_surface(kg, state, pass_path_flag, &sd, render_buffer);
 #endif
     }
 

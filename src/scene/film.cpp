@@ -941,6 +941,9 @@ uint64_t Film::get_kernel_features(const Scene *scene) const
       if (lpe_is_unoccluded(pass->get_lpe())) {
         kernel_features |= KERNEL_FEATURE_LPE_UNOCCLUDED;
       }
+      if (lpe_is_holdout(pass->get_lpe())) {
+        kernel_features |= KERNEL_FEATURE_LPE_HOLDOUT;
+      }
     }
   }
 

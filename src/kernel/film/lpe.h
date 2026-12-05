@@ -71,12 +71,13 @@ ccl_device_inline void film_write_lpe(KernelGlobals kg,
 
 /* The rules a path writes: paths that hit a shadow catcher write no light passes (see
  * film_write_emission_or_background_pass), only the `holdout;` ones, and only the path that
- * shades the catcher, not the one split off behind it (PATH_RAY_SHADOW_CATCHER_PASS). */
+ * shades the catcher, not the one split off behind it (PATH_RAY_SHADOW_CATCHER_PASS). So do the
+ * paths that hit a Matte holdout (PATH_RAY_LPE_HOLDOUT). */
 ccl_device_inline int lpe_rule_mask(const uint32_t path_flag, const int normal_mask)
 {
   return (path_flag & PATH_RAY_SHADOW_CATCHER_PASS) ? 0 :
-         (path_flag & PATH_RAY_SHADOW_CATCHER_HIT)  ? normal_mask << 2 :
-                                                      normal_mask;
+         (path_flag & (PATH_RAY_SHADOW_CATCHER_HIT | PATH_RAY_LPE_HOLDOUT)) ? normal_mask << 2 :
+                                                                               normal_mask;
 }
 
 /* A light hit by the path carries the mix of the light's diffuse and glossy multipliers over the
@@ -104,6 +105,13 @@ ccl_device_inline Spectrum lpe_light_multiplier(KernelGlobals kg,
                                (klight->glossy_fac - 1.0f) * glossy,
                            zero_spectrum());
   return safe_divide(make_spectrum(fac), mix);
+}
+
+/* A path that writes only the `holdout;` light path expressions (PATH_RAY_LPE_HOLDOUT). */
+ccl_device_inline bool film_lpe_holdout_only(KernelGlobals kg, const uint32_t path_flag)
+{
+  return (kernel_data.kernel_features & KERNEL_FEATURE_LPE_HOLDOUT) &&
+         (path_flag & PATH_RAY_LPE_HOLDOUT);
 }
 
 /* Light, emission or world hit by the path itself, or the background (B, contribution = the

@@ -75,6 +75,15 @@ bool lpe_is_unoccluded(const ustring &lpe)
          (flags & (LPE_RULE_UNOCCLUDED | LPE_RULE_HOLDOUT_UNOCCLUDED));
 }
 
+bool lpe_is_holdout(const ustring &lpe)
+{
+  string expr;
+  string error;
+  int flags;
+  return lpe_split_prefix(lpe.string(), expr, flags, error) &&
+         (flags & (LPE_RULE_HOLDOUT | LPE_RULE_HOLDOUT_UNOCCLUDED));
+}
+
 void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
                  LpeTables &tables,
                  vector<string> *errors)

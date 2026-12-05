@@ -87,6 +87,18 @@ TEST(scene_lpe, prefix)
     flags |= (tables.rule[i].x == 4) ? tables.rule[i].y : 0;
   }
   EXPECT_EQ(flags, LPE_RULE_UNOCCLUDED);
+
+  /* `holdout;` is a flag of its own, and does not combine with `unoccluded;`. */
+  LpeTables holdout;
+  vector<string> errors;
+  lpe_compile({{ustring("holdout;C.*[LO]"), 4}, {ustring("holdout;unoccluded;CL"), 8}},
+              holdout,
+              &errors);
+  ASSERT_EQ(holdout.num_rules, 1);
+  EXPECT_EQ(errors.size(), 1);
+  const uint lit = lpe_walk(holdout, lpe_walk(holdout, holdout.start, LPE_EVENT_RD), LPE_EVENT_L);
+  ASSERT_EQ(holdout.rule_range[lit].y, 1);
+  EXPECT_EQ(holdout.rule[holdout.rule_range[lit].x].y, LPE_RULE_HOLDOUT);
 }
 
 TEST(scene_lpe, errors)

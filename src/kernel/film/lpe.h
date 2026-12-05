@@ -69,8 +69,17 @@ ccl_device_inline void film_write_lpe(KernelGlobals kg,
   }
 }
 
-/* Light, emission or world hit by the path itself. Paths that hit a shadow catcher write no
- * light passes, see film_write_emission_or_background_pass. */
+/* The rules a path writes: paths that hit a shadow catcher write no light passes (see
+ * film_write_emission_or_background_pass), only the `holdout;` ones, and only the path that
+ * shades the catcher, not the one split off behind it (PATH_RAY_SHADOW_CATCHER_PASS). */
+ccl_device_inline int lpe_rule_mask(const uint32_t path_flag, const int normal_mask)
+{
+  return (path_flag & PATH_RAY_SHADOW_CATCHER_PASS) ? 0 :
+         (path_flag & PATH_RAY_SHADOW_CATCHER_HIT)  ? int(LPE_RULE_HOLDOUT) :
+                                                      normal_mask;
+}
+
+/* Light, emission or world hit by the path itself. */
 ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
                                           ConstIntegratorState state,
                                           const LpeEventKind kind,
@@ -78,21 +87,24 @@ ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
                                           const Spectrum contribution,
                                           ccl_global float *ccl_restrict buffer)
 {
-  if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE) ||
-      (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_HIT))
-  {
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE)) {
+    return;
+  }
+  /* The path reached the light, nothing blocked it: also the `unoccluded;` passes. Their share
+   * of the light behind blockers comes from the light samples
+   * (film_write_direct_light_unoccluded). */
+  const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag),
+                                      LPE_RULE_NORMAL | LPE_RULE_UNOCCLUDED);
+  if (rule_mask == 0) {
     return;
   }
   const uint s = lpe_next(kg, INTEGRATOR_STATE(state, path, lpe_state), kind, lightgroup);
   if (s != LPE_STATE_DEAD) {
-    /* The path reached the light, nothing blocked it: also the `unoccluded;` passes. Their
-     * share of the light behind blockers comes from the light samples
-     * (film_write_direct_light_unoccluded). */
     film_write_lpe(kg,
                    s,
                    contribution * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)),
                    buffer,
-                   LPE_RULE_NORMAL | LPE_RULE_UNOCCLUDED);
+                   rule_mask);
   }
 }
 

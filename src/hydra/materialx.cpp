@@ -2414,11 +2414,62 @@ class Translator {
       if (output != "roundMask") {
         return rounded;
       }
-      /* 1 where the rounded normal differs from the normal. */
+      /* Karma's mask, as Houdini's Rounded Edge VOP: 1 where one of `samples` rays traced along
+       * the surface (evenly spread, randomly rotated, just above and just below it) hits a face
+       * within the radius whose normal is outside the cusp angle. Bevel's own rays find an edge
+       * far less often, so "rounded normal != normal" fell off too fast (KNOWN_ISSUES #95). */
       const Val n = normal.geomDefault ? Geometry("Normal") : VMath("normalize", normal);
-      return Math("less_than",
-                  VMath("dot_product", rounded, n, Const(0.0f), true),
-                  Const(0.9999f));
+      const Val radius = input("radius");
+      const Val eps = Math("multiply", radius, Const(0.01f));
+      const Val flip = Math("greater_than", Math("absolute", Component(n, 0)), Const(0.9f));
+      const Val tanV = VMath(
+          "normalize",
+          VMath("cross_product",
+                n,
+                Combine(Math("subtract", Const(1.0f), flip), flip, Const(0.0f))));
+      const Val tanU = VMath("cross_product", tanV, n);
+      /* Bent away from the true normal so smooth-shaded rays leave the surface (VOP "push"). */
+      const Val cosNg = VMath("dot_product", Geometry("True Normal"), n, Const(0.0f), true);
+      const Val push = Scale(
+          n, Math("sqrt", Math("subtract", Const(1.0f), Math("multiply", cosNg, cosNg))));
+      const Val epsN = Scale(n, eps);
+      const Val cusp = Math("cosine", Math("radians", input("cuspangle")));
+      const Val halfEps = Math("multiply", eps, Const(0.5f));
+      const Val length = Math("add", radius, halfEps);
+      ShaderNode *noise = Create("white_noise_texture");
+      Link(Geometry("Position"), In(noise, "Vector"));
+      const Val rotation = Of(Out(noise, "Value"), Kind::Float);
+      const int samples = std::max(int(input("samples").c.x), 1);
+      Val hit = Const(0.0f);
+      for (int i = 0; i < samples; i++) {
+        const Val angle = Math(
+            "multiply", Math("add", rotation, Const(float(i))), Const(M_2PI_F / samples));
+        const Val dir = VMath(
+            "add", Scale(tanU, Math("sine", angle)), Scale(tanV, Math("cosine", angle)));
+        const Val org = VMath("subtract", Geometry("Position"), Scale(dir, halfEps));
+        for (const bool below : {false, true}) {
+          ShaderNode *ray = Create("raycast");
+          /* Local query: the object itself, or the scope's members. */
+          SetBool(ray, "only_local", true);
+          static_cast<RaycastNode *>(ray)->set_trace_set_mask(mask);
+          Link(VMath(below ? "subtract" : "add", org, epsN), In(ray, "Position"));
+          Link(VMath("normalize", VMath(below ? "subtract" : "add", dir, push)),
+               In(ray, "Direction"));
+          Link(length, In(ray, "Length"));
+          /* The VOP's front/back face test is left out: Cycles turns the hit normal to the ray. */
+          const Val hitN = Of(Out(ray, "Hit Normal"), Kind::Vec3);
+          const Val sharp = Math(
+              "less_than",
+              Math("absolute", VMath("dot_product", hitN, n, Const(0.0f), true)),
+              cusp);
+          const Val away = Math("greater_than", Of(Out(ray, "Hit Distance"), Kind::Float), halfEps);
+          hit = Math(
+              "maximum",
+              hit,
+              Math("multiply", Of(Out(ray, "Is Hit"), Kind::Float), Math("multiply", sharp, away)));
+        }
+      }
+      return hit;
     }
     if (category == "kma_voronoinoise2d" || category == "kma_voronoinoise3d") {
       const bool is2d = category == "kma_voronoinoise2d";

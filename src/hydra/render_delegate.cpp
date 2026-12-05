@@ -58,9 +58,11 @@
 #include <mutex>
 #include <optional>
 
+#include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/vec2d.h>
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/base/gf/vec2i.h>
+#include <pxr/base/gf/vec4d.h>
 #include <pxr/base/js/json.h>
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
@@ -1772,6 +1774,18 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
                               {"totalClockTime", VtValue(totalTime)},
                               {"totalMemory", VtValue(stats.mem_used)},
                               {"renderProgressAnnotation", VtValue(status)}};
+
+  /* The render camera, under Karma's names for husk.metadata (UsdRenderers.json): OpenEXR
+   * worldToCamera, worldToNDC, clipNear and clipFar, with Karma's values: camera space looks
+   * along +Z, and NDC has x and y in -1..1 and depth in 0..1 (z of the projection remapped). */
+  const HdCyclesSession::RenderCamera camera = _renderParam->GetRenderCamera();
+  GfMatrix4d depth01(1.0);
+  depth01[2][2] = depth01[3][2] = 0.5;
+  renderStats["world_to_camera"] = VtValue(camera.worldToCamera *
+                                           GfMatrix4d(GfVec4d(1.0, 1.0, -1.0, 1.0)));
+  renderStats["world_to_screen"] = VtValue(camera.worldToCamera *
+                                           _renderParam->GetProjectionMatrix() * depth01);
+  renderStats["camera_near_far"] = VtValue(GfVec2d(camera.nearclip, camera.farclip));
 
   /* Material translation warnings (MaterialWarning) for the viewport overlay and the image
    * metadata, which artists see rather than the console: the count (always, the overlay row) and,

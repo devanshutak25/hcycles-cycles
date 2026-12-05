@@ -816,7 +816,7 @@ ccl_device_inline void film_write_surface_emission(KernelGlobals kg,
 
   film_write_combined_pass(kg, path_visibility, path_flag, sample, contribution, buffer);
   film_write_lpe_hit(
-      kg, state, is_light ? LPE_EVENT_L : LPE_EVENT_O, lightgroup, contribution, buffer);
+      kg, state, is_light ? LPE_EVENT_L : LPE_EVENT_O, lightgroup, contribution, buffer, klight);
   film_write_emission_or_background_pass(kg,
                                          state,
                                          contribution,

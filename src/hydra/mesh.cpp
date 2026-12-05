@@ -262,10 +262,14 @@ void PopulateIslandAttributes(Mesh *mesh,
       }
     }
     if (nonQuads) {
-      TF_WARN("%s: %zu non-quad faces render the Missing color with Ptex textures, they need "
-              "subdivision",
-              mesh->name.c_str(),
-              nonQuads);
+      const std::string message = string_printf(
+          "%s: %zu non-quad faces render the Missing color with Ptex textures, they need "
+          "subdivision",
+          mesh->name.c_str(),
+          nonQuads);
+      TF_WARN("%s", message.c_str());
+      /* husk hides TF warnings, the Cycles log reaches its output. */
+      LOG_WARNING << message;
     }
   }
 

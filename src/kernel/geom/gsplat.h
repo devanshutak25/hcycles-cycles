@@ -30,15 +30,40 @@ CCL_NAMESPACE_BEGIN
 
 #if defined(__GSPLATS__)
 
+/* Radiance of a Gaussian splat as stored, in the sRGB encoded space of [3dgs2023] with the 1/2
+ * offset added, for a direction in the object space (normalized). */
+ccl_device_inline float3 gsplat_radiance_encoded(KernelGlobals kg,
+                                                 const int object,
+                                                 const int prim,
+                                                 const int primitive_type,
+                                                 const float time,
+                                                 const float3 direction)
+{
+  const int radiance_base_offset = gsplat_attr_radiance_base_offset(kg, object);
+  const float4 radiance_base = (primitive_type & PRIMITIVE_MOTION) ?
+                                   motion_gsplat_radiance_base(kg, object, prim, time) :
+                                   kernel_data_fetch(attributes_float4,
+                                                     radiance_base_offset + prim);
+
+  float3 color_srgb = spherical_harmonics_evaluate_band_L0(direction, make_float3(radiance_base));
+
+  /* TODO(sergey): Support motion blur for spherical harmonics. */
+  const int radiance_spherical_harmonics_rest_offset =
+      kernel_object(object).gsplat.radiance_spherical_harmonics_rest_offset;
+  if (radiance_spherical_harmonics_rest_offset != ATTR_STD_NOT_FOUND) {
+    const ccl_global PackedSphericalHarmonicsRest &packed_spherical_harmonics_rest =
+        kernel_data_fetch(attributes_spherical_harmonics_rest,
+                          radiance_spherical_harmonics_rest_offset + prim);
+    color_srgb += spherical_harmonics_evaluate_rest(packed_spherical_harmonics_rest, direction);
+  }
+
+  /* Add 1/2 offset to mirror source code of [3dgs2023]. */
+  return color_srgb + 0.5f;
+}
+
 ccl_device_inline float3 gsplat_radiance(KernelGlobals kg, const ccl_private ShaderData &sd)
 {
   kernel_assert(sd.type & PRIMITIVE_GSPLAT);
-
-  const int radiance_base_offset = gsplat_attr_radiance_base_offset(kg, sd.object);
-  const float4 radiance_base = (sd.type & PRIMITIVE_MOTION) ?
-                                   motion_gsplat_radiance_base(kg, sd.object, sd.prim, sd.time) :
-                                   kernel_data_fetch(attributes_float4,
-                                                     radiance_base_offset + sd.prim);
 
   /* Transform incident direction into the local pointcloud object.
    * This is easier than transforming spherical harmonics into the world space.
@@ -52,20 +77,11 @@ ccl_device_inline float3 gsplat_radiance(KernelGlobals kg, const ccl_private Sha
   direction = safe_normalize(direction);
   kernel_assert((kernel_data_fetch(object_flag, sd.object) & SD_OBJECT_TRANSFORM_APPLIED) == 0);
 
-  float3 color_srgb = spherical_harmonics_evaluate_band_L0(direction, make_float3(radiance_base));
+  const float3 color_srgb = gsplat_radiance_encoded(
+      kg, sd.object, sd.prim, sd.type, sd.time, direction);
 
-  /* TODO(sergey): Support motion blur for spherical harmonics. */
-  const int radiance_spherical_harmonics_rest_offset =
-      kernel_object(sd.object).gsplat.radiance_spherical_harmonics_rest_offset;
-  if (radiance_spherical_harmonics_rest_offset != ATTR_STD_NOT_FOUND) {
-    const ccl_global PackedSphericalHarmonicsRest &packed_spherical_harmonics_rest =
-        kernel_data_fetch(attributes_spherical_harmonics_rest,
-                          radiance_spherical_harmonics_rest_offset + sd.prim);
-    color_srgb += spherical_harmonics_evaluate_rest(packed_spherical_harmonics_rest, direction);
-  }
-
-  /* Map to linear color space, add 1/2 offset to mirror source code of [3dgs2023]. */
-  const float3 color_rec709 = color_srgb_to_linear_v3(color_srgb + 0.5f);
+  /* Map to linear color space. */
+  const float3 color_rec709 = color_srgb_to_linear_v3(color_srgb);
   return rec709_to_rgb(kg, color_rec709);
 }
 

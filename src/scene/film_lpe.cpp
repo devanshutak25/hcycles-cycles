@@ -39,23 +39,20 @@ vector<ustring> lpe_quoted_tags(const ustring &lpe)
   return tags;
 }
 
-/* Split the prefixes off. Only `unoccluded;` and `holdout;` are known to the kernel, one of them.
- * `shadow;` is bound by the caller as an X and unoccluded;X pass pair. */
+/* Split the prefixes off. Only `unoccluded;` and `holdout;` (Karma's alias `holdouts;`) are known
+ * to the kernel. `shadow;` is bound by the caller as an X and unoccluded;X pass pair. */
 static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string &error)
 {
-  flags = LPE_RULE_NORMAL;
+  bool unoccluded = false;
+  bool holdout = false;
   size_t begin = 0;
   for (size_t end = lpe.find(';'); end != string::npos; end = lpe.find(';', begin)) {
     const string prefix = lpe.substr(begin, end - begin);
-    if ((prefix == "unoccluded" || prefix == "holdout") && flags != LPE_RULE_NORMAL) {
-      error = "the prefixes unoccluded; and holdout; do not combine";
-      return false;
-    }
     if (prefix == "unoccluded") {
-      flags = LPE_RULE_UNOCCLUDED;
+      unoccluded = true;
     }
-    else if (prefix == "holdout") {
-      flags = LPE_RULE_HOLDOUT;
+    else if (prefix == "holdout" || prefix == "holdouts") {
+      holdout = true;
     }
     else {
       error = "the prefix " + prefix + "; is not supported";
@@ -65,6 +62,7 @@ static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string
   }
   /* `!X` (Karma's alpha form) accumulates X, the caller writes 1 - X (hydra/output_driver.cpp). */
   expr = lpe.substr((begin < lpe.size() && lpe[begin] == '!') ? begin + 1 : begin);
+  flags = (unoccluded ? LPE_RULE_UNOCCLUDED : LPE_RULE_NORMAL) << (holdout ? 2 : 0);
   return true;
 }
 
@@ -73,7 +71,8 @@ bool lpe_is_unoccluded(const ustring &lpe)
   string expr;
   string error;
   int flags;
-  return lpe_split_prefix(lpe.string(), expr, flags, error) && (flags & LPE_RULE_UNOCCLUDED);
+  return lpe_split_prefix(lpe.string(), expr, flags, error) &&
+         (flags & (LPE_RULE_UNOCCLUDED | LPE_RULE_HOLDOUT_UNOCCLUDED));
 }
 
 void lpe_compile(const vector<std::pair<ustring, int>> &lpes,

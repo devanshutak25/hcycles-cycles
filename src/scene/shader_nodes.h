@@ -1131,7 +1131,7 @@ class HairBsdfNode : public BsdfNode {
   NODE_SOCKET_API(float3, tangent)
 };
 
-/* Exact layered BSDF: rough dielectric coat over a diffuse or metal base (SVM only). */
+/* Exact layered BSDF: rough dielectric coat over a diffuse or metal base. */
 class LayeredBsdfNode : public BsdfNode {
  public:
   SHADER_NODE_CLASS(LayeredBsdfNode)

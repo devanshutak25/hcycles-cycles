@@ -4603,9 +4603,11 @@ void LayeredBsdfNode::compile(SVMCompiler &compiler)
                     });
 }
 
-void LayeredBsdfNode::compile(OSLCompiler & /*compiler*/)
+void LayeredBsdfNode::compile(OSLCompiler &compiler)
 {
-  /* SVM only: no OSL closure yet, the output stays unconnected (black) with OSL shading. */
+  compiler.parameter(this, "base_type");
+  compiler.parameter(this, "coat_energy_compensation");
+  compiler.add(this, "node_layered_bsdf");
 }
 
 /* Geometry */

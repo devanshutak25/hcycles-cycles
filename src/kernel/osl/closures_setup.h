@@ -952,6 +952,34 @@ ccl_device void osl_closure_sheen_bsdf_setup(KernelGlobals kg,
   }
 }
 
+/* Layered BSDF, set up like the SVM node. The stack is opaque: the layer albedo stays 1. */
+ccl_device void osl_closure_layered_bsdf_setup(KernelGlobals /*kg*/,
+                                               ccl_private ShaderData *sd,
+                                               const PathRayVisibility /*path_visibility*/,
+                                               const uint32_t /*path_flag*/,
+                                               const float3 weight,
+                                               const ccl_private LayeredBSDFClosure *closure,
+                                               float3 * /*layer_albedo*/)
+{
+  ccl_private LayeredBsdf *bsdf = (ccl_private LayeredBsdf *)bsdf_alloc(
+      sd, sizeof(LayeredBsdf), rgb_to_spectrum(weight));
+  if (!bsdf) {
+    return;
+  }
+
+  bsdf->N = maybe_ensure_valid_specular_reflection(sd, safe_normalize_fallback(closure->N, sd->N));
+  sd->runtime_flag |= bsdf_layered_setup(bsdf,
+                                         sd->wi,
+                                         rgb_to_spectrum(closure->base_color),
+                                         closure->base_metal != 0,
+                                         closure->base_roughness,
+                                         closure->coat_roughness,
+                                         closure->coat_ior,
+                                         rgb_to_spectrum(closure->coat_tint),
+                                         closure->coat_scatter,
+                                         closure->coat_energy_compensation != 0);
+}
+
 ccl_device void osl_closure_diffuse_toon_setup(KernelGlobals kg,
                                                ccl_private ShaderData *sd,
                                                const PathRayVisibility path_visibility,

@@ -52,6 +52,15 @@ closure color coat_bsdf(color C,
                         float darkening,
                         normal N,
                         normal T) BUILTIN;
+closure color layered_bsdf(normal N,
+                           color base_color,
+                           int base_metal,
+                           float base_roughness,
+                           float coat_roughness,
+                           float coat_ior,
+                           color coat_tint,
+                           float coat_scatter,
+                           int coat_energy_compensation) BUILTIN;
 
 // BSSRDF
 closure color bssrdf(string method, normal N, vector radius, color albedo) BUILTIN;

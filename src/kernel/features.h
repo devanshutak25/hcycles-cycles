@@ -39,6 +39,10 @@ CCL_NAMESPACE_BEGIN
 #define KERNEL_FEATURE_HAIR (KERNEL_FEATURE_HAIR_RIBBON | KERNEL_FEATURE_HAIR_THICK)
 #define KERNEL_FEATURE_OBJECT_MOTION (1ULL << 15ULL)
 
+/* The OptiX top level is split into chunks of instances under a root (a three-level graph), for
+ * scenes with too many instances for one top level build (device/optix/device_impl.cpp). */
+#define KERNEL_FEATURE_TOP_LEVEL_SPLIT (1ULL << 43ULL)
+
 /* Denotes whether baking functionality is needed. */
 #define KERNEL_FEATURE_BAKING (1ULL << 16ULL)
 

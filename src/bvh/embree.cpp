@@ -559,6 +559,12 @@ void pack_motion_verts(const size_t num_curves,
   }
 }
 
+/* The kernel's curve_ribbon_normal_offset() is ray-facing ribbons on oneAPI GPUs. */
+static bool embree_curve_oriented(const Hair *hair, const bool is_sycl)
+{
+  return !is_sycl && hair->traced_oriented();
+}
+
 void BVHEmbree::set_curve_vertex_buffer(RTCGeometry geom_id, const Hair *hair, const bool update)
 {
   const Attribute *attr_P = hair->attributes.find(ATTR_STD_POSITION);
@@ -578,6 +584,10 @@ void BVHEmbree::set_curve_vertex_buffer(RTCGeometry geom_id, const Hair *hair, c
   /* Catmull-Rom splines need extra CVs at the beginning and end of each curve. */
   size_t num_keys_embree = num_keys;
   num_keys_embree += num_curves * 2;
+
+  const Attribute *attr_N = embree_curve_oriented(hair, rtc_device_is_sycl) ?
+                                hair->attributes.find(ATTR_STD_VERTEX_NORMAL) :
+                                nullptr;
 
   /* Copy the CV data to Embree */
   for (int t = 0; t < num_motion_steps; ++t) {
@@ -619,6 +629,51 @@ void BVHEmbree::set_curve_vertex_buffer(RTCGeometry geom_id, const Hair *hair, c
 
     if (update) {
       rtcUpdateGeometryBuffer(geom_id, RTC_BUFFER_TYPE_VERTEX, t);
+    }
+
+    if (attr_N) {
+      /* shortcut: the same normals in every motion step, like the kernel's shading; give normals
+       * motion steps if moving oriented ribbons look wrong. */
+      packed_float3 *rtc_normals = nullptr;
+      if (update) {
+        rtc_normals = (packed_float3 *)rtcGetGeometryBufferData(geom_id, RTC_BUFFER_TYPE_NORMAL, t);
+      }
+      else {
+#  if RTC_VERSION >= 40400
+        rtcSetNewGeometryBufferHostDevice(
+#  else
+        rtc_normals = (packed_float3 *)rtcSetNewGeometryBuffer(
+#  endif
+            geom_id,
+            RTC_BUFFER_TYPE_NORMAL,
+            t,
+            RTC_FORMAT_FLOAT3,
+            sizeof(packed_float3),
+            num_keys_embree
+#  if RTC_VERSION >= 40400
+            ,
+            (void **)(&rtc_normals),
+            nullptr
+#  endif
+        );
+      }
+      assert(rtc_normals);
+      if (rtc_normals) {
+        /* The same extra end keys as the vertices (pack_motion_verts). */
+        const packed_normal *normals = attr_N->data<packed_normal>();
+        for (size_t j = 0; j < num_curves; ++j) {
+          const Hair::Curve c = hair->get_curve(j);
+          for (int k = 0; k < c.num_keys; ++k) {
+            rtc_normals[k + 1] = normals[c.first_key + k].decode();
+          }
+          rtc_normals[0] = rtc_normals[1];
+          rtc_normals[c.num_keys + 1] = rtc_normals[c.num_keys];
+          rtc_normals += c.num_keys + 2;
+        }
+      }
+      if (update) {
+        rtcUpdateGeometryBuffer(geom_id, RTC_BUFFER_TYPE_NORMAL, t);
+      }
     }
   }
 }
@@ -836,8 +891,15 @@ void BVHEmbree::add_curves(const Object *ob, const Hair *hair, const int i)
     num_segments += c.num_segments();
   }
 
+  const bool oriented = embree_curve_oriented(hair, rtc_device_is_sycl);
+  if (oriented != hair->traced_oriented()) {
+    static std::once_flag warned;
+    std::call_once(warned, [] { LOG_WARNING << "Oriented ribbons face the ray on oneAPI GPUs"; });
+  }
   const enum RTCGeometryType type = (hair->curve_shape == CURVE_THICK_LINEAR ?
                                          RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE :
+                                     oriented ?
+                                         RTC_GEOMETRY_TYPE_NORMAL_ORIENTED_CATMULL_ROM_CURVE :
                                      hair->curve_shape == CURVE_RIBBON ?
                                          RTC_GEOMETRY_TYPE_FLAT_CATMULL_ROM_CURVE :
                                          RTC_GEOMETRY_TYPE_ROUND_CATMULL_ROM_CURVE);

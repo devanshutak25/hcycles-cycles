@@ -131,8 +131,11 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(
         GetPrim(sceneDelegate, GetId()).dataSource);
     bool oriented;
-    const bool thick = GetCurveShape(primvars, oriented) == CURVE_THICK;
-    if (thick != (_geom->curve_shape != CURVE_RIBBON) || oriented != _geom->curve_oriented) {
+    bool flat;
+    const bool thick = GetCurveShape(primvars, oriented, flat) == CURVE_THICK;
+    if (thick != (_geom->curve_shape != CURVE_RIBBON) || oriented != _geom->curve_oriented ||
+        flat != _geom->curve_flat_normals)
+    {
       dirtyBits |= HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPoints |
                    HdChangeTracker::DirtyWidths;
     }
@@ -452,9 +455,11 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   bool oriented;
+  bool flat;
   _geom->curve_shape = CurveShapeType(
-      GetCurveShape(HdPrimvarsSchema::GetFromParent(prim.dataSource), oriented));
+      GetCurveShape(HdPrimvarsSchema::GetFromParent(prim.dataSource), oriented, flat));
   _geom->curve_oriented = oriented;
+  _geom->curve_flat_normals = flat;
   const HdBasisCurvesTopologySchema topoSchema =
       HdBasisCurvesSchema::GetFromParent(prim.dataSource).GetTopology();
 
@@ -627,12 +632,15 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
   _geom->tag_curve_shader_modified();
 }
 
-int HdCyclesCurves::GetCurveShape(const HdPrimvarsSchema &primvars, bool &oriented) const
+int HdCyclesCurves::GetCurveShape(const HdPrimvarsSchema &primvars,
+                                  bool &oriented,
+                                  bool &flat) const
 {
   /* Vertex or varying normals (PopulatePrimvars). */
   const HdInterpolation normals = ReadPrimvarInterpolation(primvars, HdTokens->normals);
   const bool hasNormals = normals == HdInterpolationVertex || normals == HdInterpolationVarying;
   oriented = false;
+  flat = false;
   // Blender's Curves Shape for this object ("ribbon" or "thick"), or "oriented": ribbons facing
   // the normals
   const VtValue cycles = GetObjectSetting(primvars, "curve_shape");
@@ -643,11 +651,13 @@ int HdCyclesCurves::GetCurveShape(const HdPrimvarsSchema &primvars, bool &orient
     oriented = shape == "oriented";
     return shape == "thick" ? CURVE_THICK : CURVE_RIBBON;
   }
-  /* Karma's Render Curves As, else the scene's shape (also from Karma's, GetSceneParams). */
+  /* Karma's Render Curves As (its Flat Ribbons shade flat), else the scene's shape (also from
+   * Karma's, GetSceneParams, with Cycles' rounded normals). */
   static const TfToken karmaCurveStyle("karma:object:curve_style");
-  const int karma = KarmaCurveShape(
-      ReadPrimvar(primvars, karmaCurveStyle), hasNormals, oriented);
+  const VtValue karmaStyle = ReadPrimvar(primvars, karmaCurveStyle);
+  const int karma = KarmaCurveShape(karmaStyle, hasNormals, oriented);
   if (karma >= 0) {
+    flat = KarmaFlatRibbons(karmaStyle);
     return karma;
   }
   return static_cast<const Scene *>(_geom->get_owner())->params.hair_shape == CURVE_THICK ?

@@ -125,14 +125,15 @@ TF_REGISTRY_FUNCTION(HdSceneIndexPlugin)
   /* The active UsdRenderPass (husk --pass): husk only makes it the scene globals'
    * activeRenderPassPrim, the render delegate applies its prune, renderVisibility,
    * cameraVisibility and matte collections. After the procedurals, so their prims are in the
-   * pass. */
+   * pass. Then Karma's trace set collections (karma:traceset:<set>). */
   HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
       "Cycles",
       [](const std::string & /*renderInstanceId*/,
          const HdSceneIndexBaseRefPtr &inputScene,
          const HdContainerDataSourceHandle & /*inputArgs*/) -> HdSceneIndexBaseRefPtr {
-        return HD_CYCLES_NS::HdCyclesRenderPassSceneIndex::New(
-            HdsiRenderPassPruneSceneIndex::New(inputScene));
+        return HD_CYCLES_NS::HdCyclesTraceSetSceneIndex::New(
+            HD_CYCLES_NS::HdCyclesRenderPassSceneIndex::New(
+                HdsiRenderPassPruneSceneIndex::New(inputScene)));
       },
       nullptr,
       0,

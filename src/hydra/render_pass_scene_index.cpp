@@ -4,6 +4,9 @@
 
 #include "hydra/render_pass_scene_index.h"
 
+#include <algorithm>
+
+#include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/collectionSchema.h>
 #include <pxr/imaging/hd/collectionsSchema.h>
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
@@ -274,6 +277,188 @@ void HdCyclesRenderPassSceneIndex::_PrimsDirtied(
       UpdatePass();
       break;
     }
+  }
+}
+
+namespace {
+
+const TfToken customTraceSetsPrimvar("karma:object:custom_tracesets");
+const std::string traceSetPrefix = "karma:traceset:";
+
+}  // namespace
+
+HdCyclesTraceSetSceneIndexRefPtr HdCyclesTraceSetSceneIndex::New(
+    const HdSceneIndexBaseRefPtr &inputSceneIndex)
+{
+  return TfCreateRefPtr(new HdCyclesTraceSetSceneIndex(inputSceneIndex));
+}
+
+HdCyclesTraceSetSceneIndex::HdCyclesTraceSetSceneIndex(
+    const HdSceneIndexBaseRefPtr &inputSceneIndex)
+    : HdSingleInputFilteringSceneIndexBase(inputSceneIndex)
+{
+  for (const SdfPath &path : HdSceneIndexPrimView(inputSceneIndex)) {
+    UpdateCollections(path);
+  }
+}
+
+HdSceneIndexPrim HdCyclesTraceSetSceneIndex::GetPrim(const SdfPath &primPath) const
+{
+  HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(primPath);
+  if (_collections.empty() || !prim.dataSource || !IsGeometry(prim.primType)) {
+    return prim;
+  }
+  const VtStringArray sets = GetSets(primPath);
+  if (sets.empty()) {
+    return prim;
+  }
+  /* They replace the prim's own sets, as in Karma. */
+  const HdDataSourceBaseHandle primvar =
+      HdPrimvarSchema::Builder()
+          .SetPrimvarValue(HdRetainedTypedSampledDataSource<VtStringArray>::New(sets))
+          .SetInterpolation(
+              HdPrimvarSchema::BuildInterpolationDataSource(HdPrimvarSchemaTokens->constant))
+          .Build();
+  prim.dataSource = HdOverlayContainerDataSource::New(
+      HdRetainedContainerDataSource::New(
+          HdPrimvarsSchema::GetSchemaToken(),
+          HdRetainedContainerDataSource::New(customTraceSetsPrimvar, primvar)),
+      prim.dataSource);
+  return prim;
+}
+
+VtStringArray HdCyclesTraceSetSceneIndex::GetSets(const SdfPath &primPath) const
+{
+  {
+    const std::shared_lock<std::shared_mutex> lock(_setsMutex);
+    const auto it = _sets.find(primPath);
+    if (it != _sets.end()) {
+      return it->second;
+    }
+  }
+  VtStringArray sets;
+  for (const Collection &collection : _collections) {
+    if (collection.evaluator.Match(primPath).GetValue()) {
+      sets.push_back(collection.set);
+    }
+  }
+  const std::unique_lock<std::shared_mutex> lock(_setsMutex);
+  _sets.emplace(primPath, sets);
+  return sets;
+}
+
+SdfPathVector HdCyclesTraceSetSceneIndex::GetChildPrimPaths(const SdfPath &primPath) const
+{
+  return _GetInputSceneIndex()->GetChildPrimPaths(primPath);
+}
+
+bool HdCyclesTraceSetSceneIndex::UpdateCollections(const SdfPath &primPath)
+{
+  const size_t count = _collections.size();
+  _collections.erase(std::remove_if(_collections.begin(),
+                                    _collections.end(),
+                                    [&](const Collection &c) { return c.primPath == primPath; }),
+                     _collections.end());
+  bool changed = _collections.size() != count;
+
+  const HdSceneIndexBaseRefPtr &input = _GetInputSceneIndex();
+  HdCollectionsSchema collections = HdCollectionsSchema::GetFromParent(
+      input->GetPrim(primPath).dataSource);
+  if (!collections) {
+    return changed;
+  }
+  for (const TfToken &name : collections.GetCollectionNames()) {
+    if (!TfStringStartsWith(name.GetString(), traceSetPrefix) ||
+        name.GetString().size() == traceSetPrefix.size())
+    {
+      continue;
+    }
+    if (HdPathExpressionDataSourceHandle ds =
+            collections.GetCollection(name).GetMembershipExpression())
+    {
+      _collections.push_back({primPath,
+                              name.GetString().substr(traceSetPrefix.size()),
+                              HdCollectionExpressionEvaluator(input, ds->GetTypedValue(0.0f))});
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+void HdCyclesTraceSetSceneIndex::DirtyGeometry()
+{
+  /* shortcut: dirties all geometry when a trace set collection changes, not only its members;
+   * fine while such collections are rarely edited. */
+  static const HdDataSourceLocatorSet locators = {
+      HdPrimvarsSchema::GetDefaultLocator().Append(customTraceSetsPrimvar)};
+  const HdSceneIndexBaseRefPtr &input = _GetInputSceneIndex();
+  HdSceneIndexObserver::DirtiedPrimEntries dirtied;
+  for (const SdfPath &path : HdSceneIndexPrimView(input)) {
+    if (IsGeometry(input->GetPrim(path).primType)) {
+      dirtied.emplace_back(path, locators);
+    }
+  }
+  if (!dirtied.empty()) {
+    _SendPrimsDirtied(dirtied);
+  }
+}
+
+void HdCyclesTraceSetSceneIndex::_PrimsAdded(
+    const HdSceneIndexBase & /*sender*/, const HdSceneIndexObserver::AddedPrimEntries &entries)
+{
+  bool changed = false;
+  for (const HdSceneIndexObserver::AddedPrimEntry &entry : entries) {
+    changed |= UpdateCollections(entry.primPath);
+  }
+  /* Expressions can match prim data (predicates), and paths change meaning. */
+  if (changed || !_collections.empty()) {
+    const std::unique_lock<std::shared_mutex> lock(_setsMutex);
+    _sets.clear();
+  }
+  _SendPrimsAdded(entries);
+  if (changed) {
+    DirtyGeometry();
+  }
+}
+
+void HdCyclesTraceSetSceneIndex::_PrimsRemoved(
+    const HdSceneIndexBase & /*sender*/, const HdSceneIndexObserver::RemovedPrimEntries &entries)
+{
+  const size_t count = _collections.size();
+  for (const HdSceneIndexObserver::RemovedPrimEntry &entry : entries) {
+    _collections.erase(
+        std::remove_if(_collections.begin(),
+                       _collections.end(),
+                       [&](const Collection &c) { return c.primPath.HasPrefix(entry.primPath); }),
+        _collections.end());
+  }
+  const bool changed = _collections.size() != count;
+  if (changed || !_collections.empty()) {
+    const std::unique_lock<std::shared_mutex> lock(_setsMutex);
+    _sets.clear();
+  }
+  _SendPrimsRemoved(entries);
+  if (changed) {
+    DirtyGeometry();
+  }
+}
+
+void HdCyclesTraceSetSceneIndex::_PrimsDirtied(
+    const HdSceneIndexBase & /*sender*/, const HdSceneIndexObserver::DirtiedPrimEntries &entries)
+{
+  bool changed = false;
+  for (const HdSceneIndexObserver::DirtiedPrimEntry &entry : entries) {
+    if (entry.dirtyLocators.Intersects(HdCollectionsSchema::GetDefaultLocator())) {
+      changed |= UpdateCollections(entry.primPath);
+    }
+  }
+  if (changed || !_collections.empty()) {
+    const std::unique_lock<std::shared_mutex> lock(_setsMutex);
+    _sets.clear();
+  }
+  _SendPrimsDirtied(entries);
+  if (changed) {
+    DirtyGeometry();
   }
 }
 

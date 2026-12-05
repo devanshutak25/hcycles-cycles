@@ -30,12 +30,16 @@ ccl_device_inline void bsdf_eval_init(ccl_private BsdfEval *eval,
 {
   eval->diffuse = zero_spectrum();
   eval->glossy = zero_spectrum();
+  eval->coat = zero_spectrum();
 
   if (CLOSURE_IS_BSDF_DIFFUSE(sc->type)) {
     eval->diffuse = value;
   }
   else if (CLOSURE_IS_BSDF_GLOSSY(sc->type)) {
     eval->glossy = value;
+    if (sc->lpe_label == LPE_LABEL_COAT) {
+      eval->coat = value;
+    }
   }
   else if (CLOSURE_IS_GLASS(sc->type)) {
     /* Glass can count as glossy or transmission, depending on which side we end up on. */
@@ -51,6 +55,7 @@ ccl_device_inline void bsdf_eval_init(ccl_private BsdfEval *eval, Spectrum value
 {
   eval->diffuse = zero_spectrum();
   eval->glossy = zero_spectrum();
+  eval->coat = zero_spectrum();
   eval->sum = value;
 }
 
@@ -64,6 +69,9 @@ ccl_device_inline void bsdf_eval_accum(ccl_private BsdfEval *eval,
   }
   else if (CLOSURE_IS_BSDF_GLOSSY(sc->type)) {
     eval->glossy += value;
+    if (sc->lpe_label == LPE_LABEL_COAT) {
+      eval->coat += value;
+    }
   }
   else if (CLOSURE_IS_GLASS(sc->type)) {
     if (dot(sc->N, wo) > 0.0f) {
@@ -88,6 +96,7 @@ ccl_device_inline void bsdf_eval_mul(ccl_private BsdfEval *eval, const float val
 {
   eval->diffuse *= value;
   eval->glossy *= value;
+  eval->coat *= value;
   eval->sum *= value;
 }
 
@@ -95,6 +104,7 @@ ccl_device_inline void bsdf_eval_mul(ccl_private BsdfEval *eval, Spectrum value)
 {
   eval->diffuse *= value;
   eval->glossy *= value;
+  eval->coat *= value;
   eval->sum *= value;
 }
 
@@ -109,6 +119,7 @@ ccl_device_inline void bsdf_eval_mul_diffuse_glossy(ccl_private BsdfEval *eval,
   eval->sum = rest + eval->diffuse * diffuse_fac + eval->glossy * glossy_fac;
   eval->diffuse *= diffuse_fac;
   eval->glossy *= glossy_fac;
+  eval->coat *= glossy_fac;
 }
 
 ccl_device_inline Spectrum bsdf_eval_sum(const ccl_private BsdfEval *eval)

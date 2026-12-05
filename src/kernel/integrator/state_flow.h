@@ -66,6 +66,42 @@ ccl_device_inline void write_optical_depth(KernelGlobals kg,
   }
 }
 
+/* Ray count passes: the rays the path traced since the last call, written once per path (at its
+ * end, and before a random walk that can end it without a render buffer), then reset. */
+ccl_device_inline void write_ray_count(KernelGlobals kg,
+                                       IntegratorState state,
+                                       ccl_global float *ccl_restrict render_buffer)
+{
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_RAY_COUNT) || !render_buffer) {
+    return;
+  }
+
+  const int num_rays = INTEGRATOR_STATE(state, path, num_rays);
+  const int num_indirect_rays = INTEGRATOR_STATE(state, path, num_indirect_rays);
+  INTEGRATOR_STATE_WRITE(state, path, num_rays) = 0;
+  INTEGRATOR_STATE_WRITE(state, path, num_indirect_rays) = 0;
+  ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
+  if (num_rays && kernel_data.film.pass_ray_count != PASS_UNUSED) {
+    film_write_pass_float(buffer + kernel_data.film.pass_ray_count, float(num_rays));
+  }
+  if (num_indirect_rays && kernel_data.film.pass_indirect_ray_count != PASS_UNUSED) {
+    film_write_pass_float(buffer + kernel_data.film.pass_indirect_ray_count,
+                          float(num_indirect_rays));
+  }
+}
+
+/* A ray of the path, counted for the ray count passes. Indirect: every closest ray but the camera
+ * ray and its transparent continuations. */
+ccl_device_forceinline void count_ray(KernelGlobals kg,
+                                      IntegratorState state,
+                                      const bool indirect)
+{
+  if (kernel_data.kernel_features & KERNEL_FEATURE_RAY_COUNT) {
+    INTEGRATOR_STATE_WRITE(state, path, num_rays) += 1;
+    INTEGRATOR_STATE_WRITE(state, path, num_indirect_rays) += indirect;
+  }
+}
+
 #ifdef __KERNEL_GPU__
 
 ccl_device_forceinline void integrator_path_init(IntegratorState state,
@@ -91,6 +127,7 @@ ccl_device_forceinline void integrator_path_terminate(KernelGlobals kg,
                                                       const DeviceKernel current_kernel)
 {
   write_optical_depth(kg, state, render_buffer);
+  write_ray_count(kg, state, render_buffer);
 
   atomic_fetch_and_sub_uint32(&kernel_integrator_state.queue_counter->num_queued[current_kernel],
                               1);
@@ -125,6 +162,7 @@ ccl_device_forceinline IntegratorShadowState integrator_shadow_path_init(
       &kernel_integrator_state.next_shadow_path_index[0], 1);
   atomic_fetch_and_add_uint32(&kernel_integrator_state.queue_counter->num_queued[next_kernel], 1);
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, queued_kernel) = next_kernel;
+  count_ray(kg, state, false);
 #  if defined(__PATH_GUIDING__)
   if ((kernel_data.kernel_features & KERNEL_FEATURE_PATH_GUIDING)) {
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, path_segment) = nullptr;
@@ -245,6 +283,7 @@ ccl_device_forceinline void integrator_path_terminate(KernelGlobals kg,
                                                       const DeviceKernel current_kernel)
 {
   write_optical_depth(kg, state, render_buffer);
+  write_ray_count(kg, state, render_buffer);
 
   INTEGRATOR_STATE_WRITE(state, path, queued_kernel) = 0;
   (void)current_kernel;
@@ -281,6 +320,7 @@ integrator_shadow_path_init(ccl_attr_maybe_unused KernelGlobals kg,
 {
   IntegratorShadowState shadow_state = (is_ao) ? &state->ao : &state->shadow;
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, queued_kernel) = next_kernel;
+  count_ray(kg, state, false);
 #  if defined(__PATH_GUIDING__)
   if ((kernel_data.kernel_features & KERNEL_FEATURE_PATH_GUIDING)) {
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, path_segment) = nullptr;

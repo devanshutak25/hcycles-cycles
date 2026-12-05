@@ -591,6 +591,13 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
     /* Don't write any light passes for shadow catcher, for easier
      * compositing back together of the combined pass. */
     if (path_flag & PATH_RAY_SHADOW_CATCHER_HIT) {
+      /* hdCycles: except the `holdout;` light path expressions, the lighting of the catcher (see
+       * lpe_rule_mask). */
+      if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE) &&
+          !(path_flag & PATH_RAY_SHADOW_CATCHER_PASS))
+      {
+        film_write_lpe_direct_light(kg, state, contribution, buffer, LPE_RULE_HOLDOUT);
+      }
       return;
     }
 

@@ -63,11 +63,8 @@ static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string
     }
     begin = end + 1;
   }
-  expr = lpe.substr(begin);
-  if (!expr.empty() && expr[0] == '!') {
-    error = "the ! (alpha) form is not supported";
-    return false;
-  }
+  /* `!X` (Karma's alpha form) accumulates X, the caller writes 1 - X (hydra/output_driver.cpp). */
+  expr = lpe.substr((begin < lpe.size() && lpe[begin] == '!') ? begin + 1 : begin);
   return true;
 }
 

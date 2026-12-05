@@ -75,6 +75,9 @@ KERNEL_STRUCT_MEMBER(shadow_path,
                      SpectrumCompressedOnGPU,
                      lpe_transmission_weight,
                      KERNEL_FEATURE_LPE)
+/* One over the MIS weight of the light sample, for `unoccluded;` light path expressions
+ * (lpe_unoccluded_init). */
+KERNEL_STRUCT_MEMBER(shadow_path, float, lpe_unoccluded_weight, KERNEL_FEATURE_LPE_UNOCCLUDED)
 /* Packed number of intersections found by ray-tracing, and on GPU also the resume hit index
  * and skip_volume flag for cache miss handling.
  * Note that this is the total number of intersections for the shadow ray.

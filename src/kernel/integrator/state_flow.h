@@ -139,9 +139,11 @@ ccl_device_forceinline IntegratorShadowState integrator_shadow_path_init(
   if (kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_DISTANCE) {
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, shadow_distance) = FLT_MAX;
   }
-  /* Not captured yet (integrator_intersect_shadow). */
+  /* Not captured yet (integrator_intersect_shadow), no MIS weight unless next event estimation
+   * sets one (lpe_unoccluded_init). */
   if (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) {
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, unshadowed_throughput) = zero_spectrum();
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 1.0f;
   }
   return shadow_state;
 }
@@ -293,9 +295,11 @@ integrator_shadow_path_init(ccl_attr_maybe_unused KernelGlobals kg,
   if (kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_DISTANCE) {
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, shadow_distance) = FLT_MAX;
   }
-  /* Not captured yet (integrator_intersect_shadow). */
+  /* Not captured yet (integrator_intersect_shadow), no MIS weight unless next event estimation
+   * sets one (lpe_unoccluded_init). */
   if (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) {
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, unshadowed_throughput) = zero_spectrum();
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 1.0f;
   }
   return shadow_state;
 }

@@ -94,6 +94,7 @@ enum PathTraceDimension {
   PRNG_SURFACE_BSDF_GUIDING = 6,
   /* Not 7: PRNG_VOLUME_SHADE_OFFSET uses it in the same bounce when the ray crossed a volume. */
   PRNG_SURFACE_LPE = 13,
+  PRNG_SURFACE_LPE_NEE = 14,
 
   /* Guiding RIS */
   PRNG_SURFACE_RIS_GUIDING_0 = 10,
@@ -489,8 +490,9 @@ enum PassType {
  * event into one transition: `next = lpe_transition[state * film.lpe_num_classes + class]`, with
  * `class = (kind * film.lpe_num_tags + tag) * film.lpe_num_labels + label`. A path starts in
  * film.lpe_start after its camera event. The tag of an object or light is
- * `lpe_tag_class[lightgroup]`, 0 for LIGHTGROUP_NONE and for tags no expression names. Labels
- * are 0 (none) for now. After a terminal event the rules of the state are
+ * `lpe_tag_class[lightgroup]`, 0 for LIGHTGROUP_NONE and for tags no expression names. The
+ * label is the LpeLabel of the scatter event while an expression names a label (lpe_num_labels
+ * is LPE_LABEL_NUM then), else 0. After a terminal event the rules of the state are
  * `lpe_rule[lpe_rule_range[state].x + i]` for `i < lpe_rule_range[state].y`, each one the
  * absolute pass offset and LpeRuleFlag. */
 #define LPE_STATE_DEAD 0xFFFFu

@@ -1043,6 +1043,12 @@ ccl_device_inline bool osl_shared_get_background_attribute(KernelGlobals kg,
     const float f = sd->ray_length;
     return set_attribute(f, type, derivatives, val);
   }
+  if (name == DeviceStrings::u_path_ray_origin) {
+    /* Ray Origin, as the SVM Geometry node output: rays without a length (background, distant
+     * lights) store their origin. */
+    const float3 f = (sd->ray_length == FLT_MAX) ? sd->ray_P : sd->P + sd->wi * sd->ray_length;
+    return set_attribute(f, type, derivatives, val);
+  }
   if (name == DeviceStrings::u_path_ray_depth) {
     /* Ray Depth */
     int f = READ_PATH_STATE(bounce);

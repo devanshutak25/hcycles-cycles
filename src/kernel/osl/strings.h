@@ -86,6 +86,7 @@ OSL_DEVICE_STRING(u_point_radius, "geom:point_radius", 9956381140398668479ull)
 OSL_DEVICE_STRING(u_point_random, "geom:point_random", 5632627207092325544ull)
 
 OSL_DEVICE_STRING(u_path_ray_length, "path:ray_length", 16391985802412544524ull)
+OSL_DEVICE_STRING(u_path_ray_origin, "path:ray_origin", 7555313748121245489ull)
 OSL_DEVICE_STRING(u_path_ray_depth, "path:ray_depth", 16643933224879500399ull)
 OSL_DEVICE_STRING(u_path_diffuse_depth, "path:diffuse_depth", 13191651286699118408ull)
 OSL_DEVICE_STRING(u_path_glossy_depth, "path:glossy_depth", 15717768399057252940ull)

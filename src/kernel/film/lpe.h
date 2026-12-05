@@ -109,6 +109,18 @@ ccl_device_inline Spectrum lpe_light_multiplier(KernelGlobals kg,
   return safe_divide(make_spectrum(fac), mix);
 }
 
+/* A camera path hit a holdout: its throughput to the holdout coverage passes. */
+ccl_device_inline void film_write_lpe_holdout_coverage(KernelGlobals kg,
+                                                       ConstIntegratorState state,
+                                                       ccl_global float *ccl_restrict buffer)
+{
+  film_write_lpe(kg,
+                 INTEGRATOR_STATE(state, path, lpe_state),
+                 INTEGRATOR_STATE(state, path, throughput),
+                 buffer,
+                 LPE_RULE_HOLDOUT_COVERAGE);
+}
+
 /* A path that writes only the `holdout;` light path expressions (PATH_RAY_LPE_HOLDOUT). */
 ccl_device_inline bool film_lpe_holdout_only(KernelGlobals kg, const uint32_t path_flag)
 {

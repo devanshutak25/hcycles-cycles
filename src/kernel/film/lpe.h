@@ -75,7 +75,7 @@ ccl_device_inline void film_write_lpe(KernelGlobals kg,
 ccl_device_inline int lpe_rule_mask(const uint32_t path_flag, const int normal_mask)
 {
   return (path_flag & PATH_RAY_SHADOW_CATCHER_PASS) ? 0 :
-         (path_flag & PATH_RAY_SHADOW_CATCHER_HIT)  ? int(LPE_RULE_HOLDOUT) :
+         (path_flag & PATH_RAY_SHADOW_CATCHER_HIT)  ? normal_mask << 2 :
                                                       normal_mask;
 }
 

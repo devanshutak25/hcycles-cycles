@@ -593,10 +593,9 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
     if (path_flag & PATH_RAY_SHADOW_CATCHER_HIT) {
       /* hdCycles: except the `holdout;` light path expressions, the lighting of the catcher (see
        * lpe_rule_mask). */
-      if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE) &&
-          !(path_flag & PATH_RAY_SHADOW_CATCHER_PASS))
-      {
-        film_write_lpe_direct_light(kg, state, contribution, buffer, LPE_RULE_HOLDOUT);
+      const int rule_mask = lpe_rule_mask(path_flag, LPE_RULE_NORMAL);
+      if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE) && rule_mask) {
+        film_write_lpe_direct_light(kg, state, contribution, buffer, rule_mask);
       }
       return;
     }
@@ -678,9 +677,10 @@ ccl_device_inline void film_write_direct_light_unoccluded(KernelGlobals kg,
                                                           const bool opaque)
 {
 #ifdef __PASSES__
+  const uint32_t path_flag = INTEGRATOR_STATE(state, shadow_path, flag);
+  const int rule_mask = lpe_rule_mask(path_flag, LPE_RULE_UNOCCLUDED);
   if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) ||
-      (INTEGRATOR_STATE(state, shadow_path, flag) &
-       (PATH_RAY_SHADOW_FOR_AO | PATH_RAY_SHADOW_CATCHER_HIT)))
+      (path_flag & PATH_RAY_SHADOW_FOR_AO) || rule_mask == 0)
   {
     return;
   }
@@ -691,7 +691,7 @@ ccl_device_inline void film_write_direct_light_unoccluded(KernelGlobals kg,
                                        INTEGRATOR_STATE(state, shadow_path, lpe_unoccluded_weight);
   film_clamp_light(kg, &contribution, INTEGRATOR_STATE(state, shadow_path, bounce));
   ccl_global float *buffer = film_pass_pixel_render_buffer_shadow(kg, state, render_buffer);
-  film_write_lpe_direct_light(kg, state, contribution, buffer, LPE_RULE_UNOCCLUDED);
+  film_write_lpe_direct_light(kg, state, contribution, buffer, rule_mask);
 #endif
 }
 

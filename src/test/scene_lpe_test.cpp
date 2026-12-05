@@ -88,17 +88,21 @@ TEST(scene_lpe, prefix)
   }
   EXPECT_EQ(flags, LPE_RULE_UNOCCLUDED);
 
-  /* `holdout;` is a flag of its own, and does not combine with `unoccluded;`. */
+  /* `holdout;` (or `holdouts;`) shifts the flags. */
   LpeTables holdout;
-  vector<string> errors;
-  lpe_compile({{ustring("holdout;C.*[LO]"), 4}, {ustring("holdout;unoccluded;CL"), 8}},
-              holdout,
-              &errors);
-  ASSERT_EQ(holdout.num_rules, 1);
-  EXPECT_EQ(errors.size(), 1);
+  lpe_compile({{ustring("holdout;C.*[LO]"), 4}, {ustring("holdouts;unoccluded;CDL"), 8}},
+              holdout);
+  ASSERT_EQ(holdout.num_rules, 2);
   const uint lit = lpe_walk(holdout, lpe_walk(holdout, holdout.start, LPE_EVENT_RD), LPE_EVENT_L);
-  ASSERT_EQ(holdout.rule_range[lit].y, 1);
-  EXPECT_EQ(holdout.rule[holdout.rule_range[lit].x].y, LPE_RULE_HOLDOUT);
+  const uint2 lit_range = holdout.rule_range[lit];
+  ASSERT_EQ(lit_range.y, 2);
+  flags = 0;
+  for (uint i = lit_range.x; i < lit_range.x + lit_range.y; i++) {
+    flags |= holdout.rule[i].y << (holdout.rule[i].x == 8 ? 4 : 0);
+  }
+  EXPECT_EQ(flags, LPE_RULE_HOLDOUT | (LPE_RULE_HOLDOUT_UNOCCLUDED << 4));
+  EXPECT_TRUE(lpe_is_unoccluded(ustring("holdout;unoccluded;CDL")));
+  EXPECT_FALSE(lpe_is_unoccluded(ustring("holdout;CDL")));
 }
 
 TEST(scene_lpe, errors)

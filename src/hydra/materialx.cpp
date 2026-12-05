@@ -344,6 +344,24 @@ class Translator {
         {"kma_ramp", "keys"},
         {"kma_ramp", "values"},
         {"kma_ramp", "basis"},
+        /* Read where they have an effect; elsewhere they have none, in MaterialX too, or the
+         * case warns of its own. Reflection only: unread by scatter_mode T. */
+        {"dielectric_bsdf", "retroreflective"},
+        {"generalized_schlick_bsdf", "retroreflective"},
+        {"dielectric_bsdf", "thinfilm_ior"},
+        {"generalized_schlick_bsdf", "thinfilm_ior"},
+        /* Metallic workflow only. */
+        {"UsdPreviewSurface", "metallic"},
+        {"UsdPreviewSurface", "ior"},
+        /* Not thin only (pbrt-v3). */
+        {"disney_bsdf_2015", "scatterDistance"},
+        /* Only with a readable profile ("cannot read the IES file" otherwise). */
+        {"measured_edf", "normal"},
+        /* Only without a file name, as image's. */
+        {"hextiledimage", "default"},
+        {"hextilednormalmap", "default"},
+        /* Only for the interior volume of a closed surface (transmission_depth > 0). */
+        {"standard_surface", "transmission_scatter_anisotropy"},
     };
     return exempt.count({category, name}) != 0;
   }

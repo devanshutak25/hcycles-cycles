@@ -1621,7 +1621,11 @@ struct KernelObject {
   /* Shadow color of a light or geometry light object, black is a regular shadow. */
   float shadow_color[3];
 
-  uint pad[2];
+  /* The object's first row and the index of its first record in the objects table. Embree
+   * attaches the object's geometry at ID 2 * first_class, so the IDs stay dense with instance
+   * arrays; a hit maps back to the row with first_row. */
+  int first_row;
+  int first_class;
 };
 static_assert_align(KernelObject, 16);
 

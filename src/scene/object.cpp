@@ -678,6 +678,8 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
   krow.spare = 0;
   kobject.pass_id = pass_id;
   kobject.particle_index = particle_index;
+  kobject.first_row = ob->index;
+  kobject.first_class = ob->class_index;
   kobject.position_offset = ATTR_STD_NOT_FOUND;
   kobject.ao_distance = ob->ao_distance;
   kobject.receiver_light_set = ob->receiver_light_set >= LIGHT_LINK_SET_MAX ?

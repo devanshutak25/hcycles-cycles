@@ -128,36 +128,39 @@ ccl_device_inline void kernel_embree_setup_rayhit(const Ray &ray,
   rayhit.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
 }
 
-ccl_device_inline int kernel_embree_get_hit_object(const RTCHit *hit)
+/* The Embree geometry ID of an object is twice its KernelObject::first_class (plus one for
+ * curves), one ID per object also for an instance array. Without instance array support that is
+ * the kernel object. */
+ccl_device_inline int kernel_embree_get_hit_object(KernelGlobals kg, const RTCHit *hit)
 {
 #ifdef RTC_GEOMETRY_INSTANCE_ARRAY
   /* Rows of an instance array follow its first row; instPrimID is 0 for other instances. */
   if (hit->instID[0] != RTC_INVALID_GEOMETRY_ID) {
-    return hit->instID[0] / 2 + hit->instPrimID[0];
+    return kernel_data_fetch(objects, hit->instID[0] / 2).first_row + hit->instPrimID[0];
   }
-#endif
+  return kernel_data_fetch(objects, hit->geomID / 2).first_row;
+#else
+  (void)kg;
   return (hit->instID[0] != RTC_INVALID_GEOMETRY_ID ? hit->instID[0] : hit->geomID) / 2;
+#endif
 }
 
-/* The Embree geometry ID of an object is twice the object's (plus one for curves). An instance
- * array is attached once, at its first row, which the leading entry of its attribute map holds. */
+/* The object part of the Embree geometry ID of a kernel object. */
 ccl_device_inline int kernel_embree_geometry_object(KernelGlobals kg, const int object)
 {
 #ifdef RTC_GEOMETRY_INSTANCE_ARRAY
-  const AttributeMap entry = kernel_data_fetch(attributes_map,
-                                               kernel_object(object).attribute_map_offset);
-  if (entry.id == ATTR_STD_INSTANCE_BASE) {
-    return entry.offset;
-  }
-#endif
+  return kernel_object(object).first_class;
+#else
+  (void)kg;
   return object;
+#endif
 }
 
 ccl_device_inline bool kernel_embree_is_self_intersection(const KernelGlobals kg,
                                                           const RTCHit *hit,
                                                           const Ray *ray)
 {
-  const int object = kernel_embree_get_hit_object(hit);
+  const int object = kernel_embree_get_hit_object(kg, hit);
 
   int prim;
   if ((ray->self.object == object) || (ray->self.light_object == object)) {
@@ -184,7 +187,7 @@ ccl_device_inline bool kernel_embree_is_backface(const KernelGlobals kg,
                                                  const RTCRay *ray,
                                                  const RTCHit *hit)
 {
-  const int object = kernel_embree_get_hit_object(hit);
+  const int object = kernel_embree_get_hit_object(kg, hit);
   if (hit->geomID & 1) {
     const int prim = hit->primID + kernel_data_fetch(object_prim_offset, object);
     if ((kernel_data_fetch(curve_segments, prim).type & PRIMITIVE_CURVE) ==
@@ -204,7 +207,7 @@ ccl_device_inline void kernel_embree_convert_hit(KernelGlobals kg,
                                                  const RTCHit *hit,
                                                  Intersection *isect)
 {
-  const int object = kernel_embree_get_hit_object(hit);
+  const int object = kernel_embree_get_hit_object(kg, hit);
   const int prim_offset = kernel_data_fetch(object_prim_offset, object);
 
   isect->t = ray->tfar;
@@ -261,7 +264,7 @@ ccl_device_forceinline void kernel_embree_filter_intersection_func_impl(
   const Ray *cray = ctx->ray;
 
 #ifdef __POINTCLOUD__
-  const int object = kernel_embree_get_hit_object(hit);
+  const int object = kernel_embree_get_hit_object(kg, hit);
   if ((kernel_object(object).primitive_type & PRIMITIVE_POINT) &&
       !point_is_alive(kg,
                       object,
@@ -281,22 +284,27 @@ ccl_device_forceinline void kernel_embree_filter_intersection_func_impl(
   }
 
 #ifdef __SHADOW_LINKING__
-  if (intersection_skip_shadow_link(kg, cray->self, kernel_embree_get_hit_object(hit))) {
+  if (intersection_skip_shadow_link(kg, cray->self, kernel_embree_get_hit_object(kg, hit))) {
     *args->valid = 0;
     return;
   }
 #endif
 }
 
-ccl_device_forceinline int custom_intersect_get_object(const RTCRayQueryContext &ctx,
+/* As kernel_embree_get_hit_object(). */
+ccl_device_forceinline int custom_intersect_get_object(KernelGlobals kg,
+                                                       const RTCRayQueryContext &ctx,
                                                        unsigned int geom_id)
 {
 #ifdef RTC_GEOMETRY_INSTANCE_ARRAY
   if (ctx.instID[0] != RTC_INVALID_GEOMETRY_ID) {
-    return ctx.instID[0] / 2 + ctx.instPrimID[0];
+    return kernel_data_fetch(objects, ctx.instID[0] / 2).first_row + ctx.instPrimID[0];
   }
-#endif
+  return kernel_data_fetch(objects, geom_id / 2).first_row;
+#else
+  (void)kg;
   return ((ctx.instID[0] != RTC_INVALID_GEOMETRY_ID) ? ctx.instID[0] : geom_id) / 2;
+#endif
 }
 
 ccl_device_forceinline void kernel_embree_custom_intersection_func_impl(
@@ -322,7 +330,7 @@ ccl_device_forceinline void kernel_embree_custom_intersection_func_impl(
   const float3 ray_P = make_float3(ray_hit->ray.org_x, ray_hit->ray.org_y, ray_hit->ray.org_z);
   const float3 ray_D = make_float3(ray_hit->ray.dir_x, ray_hit->ray.dir_y, ray_hit->ray.dir_z);
 
-  const uint object = custom_intersect_get_object(*ctx, args->geomID);
+  const uint object = custom_intersect_get_object(kg, *ctx, args->geomID);
   const int prim_offset = kernel_data_fetch(object_prim_offset, object);
   const int prim = args->primID + prim_offset;
 
@@ -405,7 +413,7 @@ ccl_device_forceinline void kernel_embree_custom_occluded_func_impl(
   const float3 ray_P = make_float3(ray->org_x, ray->org_y, ray->org_z);
   const float3 ray_D = make_float3(ray->dir_x, ray->dir_y, ray->dir_z);
 
-  const uint object = custom_intersect_get_object(*ctx, args->geomID);
+  const uint object = custom_intersect_get_object(kg, *ctx, args->geomID);
   const int prim_offset = kernel_data_fetch(object_prim_offset, object);
   const int prim = args->primID + prim_offset;
 

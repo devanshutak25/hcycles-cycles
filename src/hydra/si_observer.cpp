@@ -94,7 +94,7 @@ unsigned GetSceneIndexObserverFlags()
   static const unsigned flags = [] {
     unsigned result = 0;
     for (const std::string &name :
-         TfStringTokenize(TfGetenv("HD_CYCLES_SCENE_INDEX_OBSERVER", "0"), ", |"))
+         TfStringTokenize(TfGetenv("HD_CYCLES_SCENE_INDEX_OBSERVER", "1"), ", |"))
     {
       if (name == "0") {
         continue;
@@ -119,7 +119,7 @@ unsigned GetSceneIndexObserverFlags()
     /* In the husk log, to tell the two modes apart. */
     if (result) {
       printf("hdCycles: scene index observer on (HD_CYCLES_SCENE_INDEX_OBSERVER=%s)\n",
-             TfGetenv("HD_CYCLES_SCENE_INDEX_OBSERVER").c_str());
+             TfGetenv("HD_CYCLES_SCENE_INDEX_OBSERVER", "1 (default)").c_str());
     }
     return result;
   }();

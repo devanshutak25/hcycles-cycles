@@ -169,12 +169,12 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
 
   void CommitResources(PXR_NS::HdChangeTracker *tracker) override;
 
-  /* Observes it with HdCyclesSceneIndexObserver when HD_CYCLES_SCENE_INDEX_OBSERVER is set. */
+  /* Observes it with HdCyclesSceneIndexObserver unless HD_CYCLES_SCENE_INDEX_OBSERVER is 0. */
   void SetTerminalSceneIndex(const PXR_NS::HdSceneIndexBaseRefPtr &terminalSceneIndex) override;
 
   void Update() override;
 
-  /* Null unless HD_CYCLES_SCENE_INDEX_OBSERVER is set. */
+  /* Null when HD_CYCLES_SCENE_INDEX_OBSERVER is 0. */
   const HdCyclesSceneIndexObserver *GetSceneIndexObserver() const
   {
     return _observer.get();

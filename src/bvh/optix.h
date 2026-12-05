@@ -22,6 +22,9 @@ class BVHOptiX : public BVH {
   uint64_t traversable_handle;
   unique_ptr<device_only_memory<char>> as_data;
   unique_ptr<device_only_memory<char>> motion_transform_data;
+  /* Top level split into chunks (KERNEL_FEATURE_TOP_LEVEL_SPLIT): one structure per chunk, the
+   * root in as_data. */
+  vector<unique_ptr<device_only_memory<char>>> chunk_data;
 
   BVHOptiX(const BVHParams &params,
            const vector<Geometry *> &geometry,

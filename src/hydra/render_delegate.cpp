@@ -93,6 +93,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((deepSlots, "deep_slots"))
     ((deepZTolerance, "deep_z_tolerance"))
     ((deepExcludeHoldouts, "deep_exclude_holdouts"))
+    ((karmaDcmExcludeHoldouts, "karma:global:dcm_excludeholdouts"))
     ((viewportLightMix, "cycles:viewport_light_mix"))
     ((viewportLightMixWeights, "cycles:viewport_light_mix_weights"))
 );
@@ -2092,6 +2093,13 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       _renderParam->SetDenoiseAovs(DenoiseFilterAovs(GetStringSetting(value, "")));
     }
     WarnUnsupportedKarmaSetting(key, value);
+    /* Karma's Exclude Holdouts of deep output, also when set after the products. */
+    if (key == _tokens->karmaDcmExcludeHoldouts) {
+      const auto products = _settingsMap.find(_tokens->delegateRenderProducts);
+      if (products != _settingsMap.end()) {
+        SetRenderSetting(_tokens->delegateRenderProducts, VtValue(products->second));
+      }
+    }
     if (IsKarmaFakeCausticsSetting(key)) {
       _renderParam->SetFakeCaustics(GetFakeCausticsSettings(_settingsMap));
       SendResync();
@@ -2459,7 +2467,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
 
     /* A deep product: ours, Karma's Deep Camera Map or USD's deep raster. Off unless one is
      * authored. Its deep_* properties in any namespace, else 8 slots, a relative depth tolerance
-     * of 1e-3 and holdouts in the deep samples (Karma's default). */
+     * of 1e-3 and holdouts in the deep samples unless Karma's render setting leaves them out. */
     HdCyclesSession::DeepOutput deep;
     for (const HdAovSettingsMap &product : products) {
       const std::string type = GetStringSetting(GetProductValue(product, _tokens->productType),
@@ -2482,9 +2490,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
           1e-6f,
           VtValue::Cast<float>(GetProductValue(product, _tokens->deepZTolerance))
               .GetWithDefault(1e-3f));
-      deep.excludeHoldouts = VtValue::Cast<bool>(
-                                 GetProductValue(product, _tokens->deepExcludeHoldouts))
-                                 .GetWithDefault(false);
+      const auto karmaExclude = _settingsMap.find(_tokens->karmaDcmExcludeHoldouts);
+      deep.excludeHoldouts =
+          VtValue::Cast<bool>(GetProductValue(product, _tokens->deepExcludeHoldouts))
+              .GetWithDefault(karmaExclude != _settingsMap.end() &&
+                              VtValue::Cast<bool>(karmaExclude->second).GetWithDefault(false));
     }
     _renderParam->SetDeepOutput(deep);
   }

@@ -41,6 +41,7 @@ struct LpeTables {
   vector<ustring> tags;
   /* The state after the camera event. */
   uint start = LPE_STATE_DEAD;
+  /* LPE_LABEL_NUM while an expression names a label (coat, sss), else 1. */
   int num_labels = 1;
   int num_rules = 0;
 

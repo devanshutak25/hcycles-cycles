@@ -24,6 +24,19 @@
 
 CCL_NAMESPACE_BEGIN
 
+/* Karma's BSDF labels, by LpeLabel. */
+static const char *const lpe_label_names[LPE_LABEL_NUM] = {"", "coat", "sss"};
+
+static int lpe_label_index(const string &name)
+{
+  for (int i = 1; i < LPE_LABEL_NUM; i++) {
+    if (name == lpe_label_names[i]) {
+      return i;
+    }
+  }
+  return LPE_LABEL_NONE;
+}
+
 vector<ustring> lpe_quoted_tags(const ustring &lpe)
 {
   vector<ustring> tags;
@@ -33,7 +46,12 @@ vector<ustring> lpe_quoted_tags(const ustring &lpe)
     if (end == string::npos) {
       break;
     }
-    tags.push_back(ustring(s.substr(begin + 1, end - begin - 1)));
+    /* shortcut: a quoted label name is never a tag, so `<..'coat'>` cannot match an object tagged
+     * coat. Find the slot of each name if a scene needs such a tag. */
+    const string name = s.substr(begin + 1, end - begin - 1);
+    if (lpe_label_index(name) == LPE_LABEL_NONE) {
+      tags.push_back(ustring(name));
+    }
     begin = end;
   }
   return tags;
@@ -146,6 +164,11 @@ void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
         tables.tags.push_back(tag);
       }
     }
+    for (int label = 1; label < LPE_LABEL_NUM; label++) {
+      if (lpe.string().find(string("'") + lpe_label_names[label] + "'") != string::npos) {
+        tables.num_labels = LPE_LABEL_NUM;
+      }
+    }
   }
   if (!over_cap.empty()) {
     LOG_WARNING << "Light path expressions above the limit of " << LPE_MAX_RULES
@@ -170,22 +193,31 @@ void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
       {Labels::BACKGROUND, Labels::NONE},
       {event_a, Labels::NONE},
   };
-  /* The tag slot is always fed, so a label (`<...'coat'>`) is found in the slot after it. */
+  /* The tag slot is always fed, so a label (`<...'coat'>`, `<RG.'coat'>`) is found in the slot
+   * after it, as in Karma. The label slot only while an expression names a label. */
   const ustring no_tag("__");
+  ustring label_symbols[LPE_LABEL_NUM];
+  for (int label = 0; label < LPE_LABEL_NUM; label++) {
+    label_symbols[label] = label ? ustring(lpe_label_names[label]) : no_tag;
+  }
   const int num_tags = tables.num_tags();
   const int num_labels = tables.num_labels;
   const int num_classes = tables.num_classes();
 
-  /* One event: type, scattering, tag, stop. Returns -1 when no expression can match.
-   * shortcut: no labels (coat, sss) yet, num_labels is 1. They go after the tag. */
+  /* One event: type, scattering, tag, label, stop. Returns -1 when no expression can match. */
   auto feed = [&](int state, const int cls) {
+    const int label = cls % num_labels;
     const int tag = (cls / num_labels) % num_tags;
     const int kind = cls / (num_labels * num_tags);
-    const ustring symbols[4] = {kind_symbols[kind][0],
+    const ustring symbols[5] = {kind_symbols[kind][0],
                                 kind_symbols[kind][1],
                                 tag ? tables.tags[tag - 1] : no_tag,
+                                label_symbols[label],
                                 Labels::STOP};
-    for (int i = 0; i < 4 && state >= 0; i++) {
+    for (int i = 0; i < 5 && state >= 0; i++) {
+      if (i == 3 && num_labels == 1) {
+        continue;
+      }
       state = dfa.getTransition(state, symbols[i]);
     }
     return state;

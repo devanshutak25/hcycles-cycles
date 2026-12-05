@@ -111,7 +111,7 @@ HdDirtyBits HdCyclesPoints::GetInitialDirtyBitsMask() const
 {
   HdDirtyBits bits = HdCyclesGeometry::GetInitialDirtyBitsMask();
   bits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths |
-          HdChangeTracker::DirtyPrimvar;
+          HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals;
   return bits;
 }
 
@@ -127,6 +127,10 @@ HdDirtyBits HdCyclesPoints::_PropagateDirtyBits(HdDirtyBits bits) const
 
 void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
 {
+  /* Normals edits only dirty the normals; PopulatePrimvars reads them (oriented discs, shaders). */
+  if (dirtyBits & HdChangeTracker::DirtyNormals) {
+    dirtyBits |= HdChangeTracker::DirtyPrimvar;
+  }
   /* An attribute-only edit (age and life, the lifetime) changes no socket, so Sync would not tag
    * the geometry. It needs no BVH update, like a mesh's. */
   const auto tagAttributeEdit = [&]() {
@@ -192,11 +196,16 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     PopulatePointRandom(sceneDelegate);
     PopulateLifetime(sceneDelegate);
   }
-  /* A new shape is a new Embree geometry type, and Embree copies the normals of oriented discs.
+  /* A new shape is a new Embree geometry type, and Embree copies the normals of oriented discs:
+   * rebuild, with the geometry tagged modified (an attribute edit alone builds no BVH).
    * shortcut: rebuild on every primvar edit of oriented discs; refit if that is slow. */
-  rebuild |= _geom->traced_point_shape() != shape ||
-             (shape == POINT_DISC_ORIENTED &&
-              (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals)));
+  rebuild |= _geom->traced_point_shape() != shape;
+  if (shape == POINT_DISC_ORIENTED &&
+      (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals)))
+  {
+    rebuild = true;
+    _geom->tag_modified();
+  }
   tagAttributeEdit();
 }
 

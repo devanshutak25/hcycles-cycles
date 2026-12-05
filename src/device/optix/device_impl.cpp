@@ -2042,6 +2042,10 @@ bool OptiXDevice::build_top_level_chunks(BVHOptiX *bvh_optix,
 
   OptixInstance *root = roots.alloc(num_chunks);
   unique_ptr<device_only_memory<char>> root_data = std::move(bvh_optix->as_data);
+  /* Chunks are never updated (a split top level is always rebuilt), so build them to trace fast
+   * and compact them in the viewport too: ~160 instead of ~187 bytes per instance. */
+  const int bvh_type = bvh_optix->params.bvh_type;
+  bvh_optix->params.bvh_type = BVH_TYPE_STATIC;
   bool ok = true;
   for (size_t chunk = 0; chunk < num_chunks && ok; chunk++) {
     const size_t first = chunk * chunk_rows;
@@ -2072,6 +2076,7 @@ bool OptiXDevice::build_top_level_chunks(BVHOptiX *bvh_optix,
       chunk_instance.visibilityMask |= instances[i].visibilityMask;
     }
   }
+  bvh_optix->params.bvh_type = bvh_type;
   bvh_optix->as_data = std::move(root_data);
   bvh_optix->traversable_handle = 0;
   chunk_instances.free();

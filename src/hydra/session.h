@@ -955,6 +955,42 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // After a final render finished: its checkpoint is no longer needed (Karma deletes it too)
   void RemoveCheckpoint();
 
+  /* A deep render product (husk's delegateRenderProducts): final renders write a deep EXR to
+   * `path` (deep_output.cpp) from `slots` deep slots per pixel. No slots: off. */
+  struct DeepOutput {
+    std::string path;
+    int slots = 0;
+    float zTolerance = 1e-3f;
+    bool excludeHoldouts = false;
+  };
+  void SetDeepOutput(const DeepOutput &deep)
+  {
+    const std::lock_guard<std::mutex> lock(_deepMutex);
+    if (deep.slots != _deep.slots || deep.zTolerance != _deep.zTolerance ||
+        deep.excludeHoldouts != _deep.excludeHoldouts)
+    {
+      deepChanged = true;
+    }
+    _deep = deep;
+  }
+  DeepOutput GetDeepOutput() const
+  {
+    const std::lock_guard<std::mutex> lock(_deepMutex);
+    return _deep;
+  }
+  /* Set when the deep passes change: the render pass syncs the AOV bindings again. A new path
+   * per frame does not. */
+  std::atomic<bool> deepChanged = false;
+  // The deep slots of the passes and the sample count pass they are divided by (SyncAovBindings)
+  int GetDeepSlots() const
+  {
+    return _deepSlots;
+  }
+  const std::string &GetDeepSampleCountPass() const
+  {
+    return _deepSampleCountPass;
+  }
+
   // With scene indices, Hydra only syncs a prim again when the scene changes it, not when the
   // render delegate marks it dirty. Changes only the delegate knows about request a sync here,
   // sent by HdCyclesDelegate::SendResync() outside of syncs, for the next sync: materials are
@@ -1165,6 +1201,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   int _motionSteps = 1;
   DicingSettings _dicing;
   mutable std::mutex _denoiseAovsMutex;
+  mutable std::mutex _deepMutex;
+  DeepOutput _deep;
+  int _deepSlots = 0;
+  std::string _deepSampleCountPass;
   std::vector<std::string> _denoiseAovs;
   /* The denoising the last SyncAovBindings applied: compared locally, the integrator modified
    * flags may clear before the render pass reads them. */

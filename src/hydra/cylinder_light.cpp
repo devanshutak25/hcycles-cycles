@@ -145,9 +145,9 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     float3 strength = make_float3(color[0], color[1], color[2]) *
                       exp2f(GetTypedValue<float>(lightDs, HdLightTokens->exposure, 0.0f)) *
                       GetTypedValue<float>(lightDs, HdLightTokens->intensity, 1.0f);
-    strength = ApplyLightFilterColor(
-        strength,
-        ReadLightFilters(sceneDelegate, lightDs, GetId(), HdPrimTypeTokens->cylinderLight));
+    const std::vector<HdCyclesLightFilter> filters = ReadLightFilters(
+        sceneDelegate, lightDs, GetId(), HdPrimTypeTokens->cylinderLight);
+    strength = ApplyLightFilterColor(strength, filters);
     if (GetTypedValue<bool>(lightDs, HdLightTokens->normalize, false)) {
       /* The world space area of the side. */
       const Transform &tfm = _object->get_tfm();
@@ -170,6 +170,7 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     EmissionNode *emission = graph->create_node<EmissionNode>();
     emission->set_color(visible ? strength : zero_float3());
     emission->set_strength(1.0f);
+    BuildCylinderLightFilterNodes(graph.get(), filters, emission);
     /* Only the outside emits: Cycles emission is two-sided and the inside shows through the open
      * ends (+36% light from a short wide tube). */
     GeometryNode *geometry = graph->create_node<GeometryNode>();

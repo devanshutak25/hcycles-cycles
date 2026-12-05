@@ -80,6 +80,11 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(PXR_NS::HdSceneDelegate *scene
 /* The light color (in USD units) through the constant parts of the light filters. */
 CCL_NS::float3 ApplyLightFilterColor(CCL_NS::float3 light,
                                      const std::vector<HdCyclesLightFilter> &filters);
+/* The gobo, barndoor and blocker filters of a cylinder light (HdCyclesCylinderLight) as nodes
+ * that multiply the color of its emission node: as for a light without a cone, along its -Z. */
+void BuildCylinderLightFilterNodes(CCL_NS::ShaderGraph *graph,
+                                   const std::vector<HdCyclesLightFilter> &filters,
+                                   CCL_NS::ShaderNode *emission);
 
 class HdCyclesLight final : public PXR_NS::HdLight {
  public:

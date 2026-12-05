@@ -293,7 +293,7 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
     const TfToken &lightType)
 {
   std::vector<HdCyclesLightFilter> filters;
-  /* Cylinder lights (HdCyclesCylinderLight) only take the constant color of the filters. */
+  /* Cylinder lights (HdCyclesCylinderLight): no attenuation, constant tints and intensities. */
   const bool cylinder = lightType == HdPrimTypeTokens->cylinderLight;
   for (const SdfPath &path : LightFilterPaths(lightDs)) {
     const auto warn = [&](const std::string &message) {
@@ -379,11 +379,6 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
     if (filterId == _tokens->blocker) {
       /* Its tint and intensity are the light inside it, not factors of the whole light. */
       filter.links.clear();
-      if (lightType == HdPrimTypeTokens->domeLight ||
-          lightType == HdPrimTypeTokens->distantLight || cylinder)
-      {
-        warn("a blocker of a dome, distant or cylinder light is ignored");
-      }
       const std::string shape = FilterString(filter, _tokens->shape);
       if (shape != "sphere" && shape != "capsule" && shape != "box") {
         warn("blocker shape " + shape + " is not supported, it is a sphere");
@@ -410,11 +405,10 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
       }
     }
     if (filterId == _tokens->gobo) {
-      if (lightType == HdPrimTypeTokens->domeLight ||
-          lightType == HdPrimTypeTokens->distantLight || cylinder)
+      if (lightType == HdPrimTypeTokens->domeLight || lightType == HdPrimTypeTokens->distantLight)
       {
-        warn("a gobo of a dome, distant or cylinder light is not projected: only its tint, "
-             "intensity and exposure apply");
+        warn("a gobo of a dome or distant light is not projected: only its tint, intensity and "
+             "exposure apply");
       }
       else if (FilterString(filter, _tokens->map).empty()) {
         warn("gobo without a map: only its tint, intensity and exposure apply");
@@ -424,11 +418,10 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
       }
     }
     if (filterId == _tokens->barndoor &&
-        (lightType == HdPrimTypeTokens->domeLight ||
-         lightType == HdPrimTypeTokens->distantLight || cylinder))
+        (lightType == HdPrimTypeTokens->domeLight || lightType == HdPrimTypeTokens->distantLight))
     {
-      warn("a barndoor of a dome, distant or cylinder light has no doors: only its tint, "
-           "intensity and exposure apply");
+      warn("a barndoor of a dome or distant light has no doors: only its tint, intensity and "
+           "exposure apply");
     }
     if (filterId == _tokens->attenuation) {
       const std::string style = FilterString(filter, _tokens->style);
@@ -1599,7 +1592,8 @@ static bool BuildBarndoorNodes(ShaderGraph *graph,
  * Karma blocks at the shading point, not along the light's rays: the floor under a blocker stays
  * lit while a sphere inside it darkens (test/lightfilters_s38 B0).
  * The falloff is a smoothstep centered on the surface and the capsule's height is between the
- * centers of its caps, as in Karma (lightfilters_s38 B1, B3).
+ * centers of its caps, as in Karma (lightfilters_s38 B1, B3). The shading point is the Ray Origin
+ * of the light shader, so it also works on dome and distant lights (as in Karma, lfilt_s59).
  * shortcut: the rounded corner as a radius is a guess; calibrate with a box of a larger corner. */
 static void BuildBlockerNodes(ShaderGraph *graph,
                               const HdCyclesLightFilter &filter,
@@ -1611,8 +1605,7 @@ static void BuildBlockerNodes(ShaderGraph *graph,
   if (inside == one_float3()) {
     return;
   }
-  const LightProjection projection = BuildLightProjectionNodes(
-      graph, 45.0f, 1.0f, 1.0f, 0.0f, 0.0f);
+  GeometryNode *geometry = graph->create_node<GeometryNode>();
 
   /* The shading point in the blocker's space (GfMatrix4d transforms row vectors). */
   const GfMatrix4d toSpace = filter.space.GetInverse();
@@ -1622,7 +1615,7 @@ static void BuildBlockerNodes(ShaderGraph *graph,
     VectorMathNode *dot = graph->create_node<VectorMathNode>();
     dot->set_math_type(NODE_VECTOR_MATH_DOT_PRODUCT);
     dot->set_vector2(make_float3(toSpace[0][j], toSpace[1][j], toSpace[2][j]));
-    graph->connect(projection.world, dot->input("Vector1"));
+    graph->connect(geometry->output("Ray Origin"), dot->input("Vector1"));
     MathNode *add = graph->create_node<MathNode>();
     add->set_math_type(NODE_MATH_ADD);
     add->set_value2(float(toSpace[3][j]));
@@ -1717,6 +1710,30 @@ static void BuildBlockerNodes(ShaderGraph *graph,
   VectorMathNode *factor = vectorMath(NODE_VECTOR_MATH_MULTIPLY_ADD, weight, inside - one_float3());
   factor->set_vector3(one_float3());
   SpliceColorMultiply(graph, outputNode, factor->output("Vector"));
+}
+
+void BuildCylinderLightFilterNodes(ShaderGraph *graph,
+                                   const std::vector<HdCyclesLightFilter> &filters,
+                                   ShaderNode *emission)
+{
+  for (const HdCyclesLightFilter &filter : filters) {
+    if (filter.id == _tokens->gobo) {
+      BuildGoboNodes(graph, filter, 45.0f, emission);
+    }
+    else if (filter.id == _tokens->barndoor) {
+      static const char *const sides[] = {"left", "right", "top", "bottom"};
+      std::array<float, 8> doors;
+      for (int i = 0; i < 4; ++i) {
+        doors[2 * i] = FilterFloat(filter, TfToken(sides[i]));
+        doors[2 * i + 1] = FilterFloat(filter, TfToken(std::string(sides[i]) + "edge"));
+      }
+      const bool invert = FilterFloat(filter, _tokens->invert) != 0.0f;
+      BuildBarndoorNodes(graph, doors, invert, 90.0f, emission);
+    }
+    else if (filter.id == _tokens->blocker) {
+      BuildBlockerNodes(graph, filter, emission);
+    }
+  }
 }
 
 /* Karma's attenuation light filter (kma_lfilter_attenuation in usd_light.h): the light times
@@ -2105,14 +2122,16 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
           barndoor([&](const std::string &name) { return FilterFloat(filter, TfToken(name)); },
                    FilterFloat(filter, _tokens->invert) != 0.0f);
         }
-        /* No hasSpatialVarying: the blocker's transform is in the nodes, the light's is not. */
-        if (filter.id == _tokens->blocker) {
-          BuildBlockerNodes(graph.get(), filter, outputNode);
-        }
         /* No hasSpatialVarying either: only the distance to the light. */
         if (filter.id == _tokens->attenuation) {
           BuildAttenuationNodes(graph.get(), filter, outputNode);
         }
+      }
+    }
+    /* No hasSpatialVarying: the blocker's transform is in the nodes, the light's is not. */
+    for (const HdCyclesLightFilter &filter : _filters) {
+      if (filter.id == _tokens->blocker) {
+        BuildBlockerNodes(graph.get(), filter, outputNode);
       }
     }
 

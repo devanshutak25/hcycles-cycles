@@ -169,6 +169,7 @@ ccl_device_inline ShaderEvalResult integrate_background(
 ccl_device_inline ShaderEvalResult integrate_sun_lights(
     KernelGlobals kg, IntegratorState state, ccl_global float *ccl_restrict render_buffer)
 {
+  const float3 ray_P = INTEGRATOR_STATE(state, ray, P);
   const float3 ray_D = INTEGRATOR_STATE(state, ray, D);
   const float ray_time = INTEGRATOR_STATE(state, ray, time);
   const int lamp_offset = integrator_shade_background_cache_miss_get_resume_offset(state);
@@ -221,7 +222,7 @@ ccl_device_inline ShaderEvalResult integrate_sun_lights(
     /* Evaluate light shader. */
     Spectrum shader_eval;
     const ShaderEvalResult eval_result = light_sample_shader_eval_forward(
-        kg, state, lamp, zero_float3(), ray_D, FLT_MAX, ray_time, shader_eval);
+        kg, state, lamp, ray_P, ray_D, FLT_MAX, ray_time, shader_eval);
 
     if (eval_result == SHADER_EVAL_CACHE_MISS) {
       integrator_shade_background_cache_miss_set_resume_offset(state, lamp);

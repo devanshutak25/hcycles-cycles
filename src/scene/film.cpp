@@ -936,7 +936,8 @@ uint64_t Film::get_kernel_features(const Scene *scene) const
       kernel_features |= KERNEL_FEATURE_AO_PASS;
     }
 
-    if (pass_type == PASS_LPE) {
+    /* An expression that does not parse leaves its pass black: no LPE kernel code for it. */
+    if (pass_type == PASS_LPE && lpe_is_valid(pass->get_lpe())) {
       kernel_features |= KERNEL_FEATURE_LPE;
       if (lpe_is_unoccluded(pass->get_lpe())) {
         kernel_features |= KERNEL_FEATURE_LPE_UNOCCLUDED;

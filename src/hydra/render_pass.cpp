@@ -547,6 +547,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     HdCyclesSession::RenderCamera renderCamera;
     renderCamera.perspective = scene->camera->get_camera_type() == CAMERA_PERSPECTIVE;
     renderCamera.nearclip = scene->camera->get_nearclip();
+    renderCamera.farclip = scene->camera->get_farclip();
+    renderCamera.worldToCamera = renderPassState->GetWorldToViewMatrix();
     if (const auto shutter = _renderParam->GetShutterSetting()) {
       renderCamera.shutterOpen = shutter->first;
       renderCamera.shutterClose = shutter->second;

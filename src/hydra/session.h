@@ -200,6 +200,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     float nearclip = 0.0f;
     float shutterOpen = 0.0f;
     float shutterClose = 0.0f;
+    /* For the image metadata (GetRenderStats). */
+    float farclip = 0.0f;
+    PXR_NS::GfMatrix4d worldToCamera = PXR_NS::GfMatrix4d(1.0);
   };
   RenderCamera GetRenderCamera() const
   {

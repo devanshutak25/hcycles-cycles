@@ -99,8 +99,6 @@ const std::unordered_map<string, PassType> kLpeToPass = {
     {"C[DV]A", PASS_DIFFUSE_COLOR},
     {"C<RG>A", PASS_GLOSSY_COLOR},
     {"C<TG>A", PASS_TRANSMISSION_COLOR},
-    // Karma's holdout shadow (1 - the shadow catcher pass, converted by the output driver)
-    {"holdouts;shadow;CDL", PASS_SHADOW_CATCHER},
 };
 
 // A light path expression without spaces, but in quoted tags, which keep them (tag "key light"):
@@ -327,8 +325,9 @@ TfToken HdCyclesSession::GetAovSourceName(const HdRenderPassAovBinding &aovBindi
 
 bool HdCyclesSession::IsHoldoutShadow(const HdRenderPassAovBinding &aovBinding)
 {
-  const string lpe = GetLpe(aovBinding);
-  return !lpe.empty() && LpeToPassType(lpe) == PASS_SHADOW_CATCHER;
+  string prefix;
+  string expr;
+  return SplitLpeShadow(NormalizeLpe(GetLpe(aovBinding)), prefix, expr) && !prefix.empty();
 }
 
 PassType HdCyclesSession::GetPassType(const TfToken &aovName)
@@ -1850,8 +1849,10 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   std::unordered_map<string, const Pass *> passOfLpe;
   std::vector<std::pair<string, string>> primvarAovs;
   bool motionPassBound = false;
-  /* A Shadow Catcher AOV other than Karma's holdout shadow (the Shadow bake). */
+  /* A Shadow Catcher AOV (the Shadow bake). */
   bool shadowCatcherBound = false;
+  /* Karma's holdout shadow (`holdouts;shadow;CDL`), through the LPE engine. */
+  bool holdoutShadowBound = false;
   /* Karma's CO (the emission pass), which has no lights. */
   bool lpeEmissionBound = false;
   /* The light groups of the objects and lights, for USD Nodes' "lightgroup_<name>" render vars,
@@ -1887,7 +1888,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       TF_WARN("Unknown pass %s", aovBinding.aovName.GetText());
       continue;
     }
-    shadowCatcherBound |= type == PASS_SHADOW_CATCHER && !IsHoldoutShadow(aovBinding);
+    shadowCatcherBound |= type == PASS_SHADOW_CATCHER;
+    holdoutShadowBound |= IsHoldoutShadow(aovBinding);
     lpeEmissionBound |= type == PASS_EMISSION && !GetLpe(aovBinding).empty();
     if (type == PASS_MOTION) {
       /* Cycles writes four floats per pixel, more than a smaller buffer holds. Karma's motion
@@ -2079,14 +2081,14 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     pass->set_name(ustring("__visible_lights"));
   }
 
-  /* Like Blender (sync.cpp sync_film): the viewport, and renders without a Shadow Catcher pass,
-   * composite the shadows of shadow catchers into the beauty (into its alpha with a transparent
-   * background) instead of leaving them to the Shadow Catcher pass. So does Karma's Add Holdout
-   * Shadows To Beauty, which renders the holdout shadow AOV (the Shadow Catcher pass) and puts
-   * the shadows into the beauty's alpha. */
-  scene->film->set_use_approximate_shadow_catcher(IsViewport() ||
-                                                  !passOfType.count(PASS_SHADOW_CATCHER) ||
-                                                  holdoutShadowAlpha);
+  /* Like Blender (sync.cpp sync_film): the viewport, and renders without a Shadow Catcher pass
+   * or Karma's holdout shadow AOV, composite the shadows of shadow catchers into the beauty (into
+   * its alpha with a transparent background) instead of leaving them to that pass. So does
+   * Karma's Add Holdout Shadows To Beauty, which puts the holdout shadow into the beauty's
+   * alpha. */
+  scene->film->set_use_approximate_shadow_catcher(
+      IsViewport() || (!passOfType.count(PASS_SHADOW_CATCHER) && !holdoutShadowBound) ||
+      holdoutShadowAlpha);
 
   /* Texture baking reads the bake input passes the output driver writes, and the UV map of the
    * target, which the geometry exports for a UV pass. */

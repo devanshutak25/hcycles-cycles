@@ -131,7 +131,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   static CCL_NS::PassType GetPassType(const PXR_NS::TfToken &aovName);
   // Source name of a render var (its AOV name without one)
   static PXR_NS::TfToken GetAovSourceName(const PXR_NS::HdRenderPassAovBinding &aovBinding);
-  // Karma's holdout shadow LPE "holdouts;shadow;CDL", read from the Shadow Catcher pass
+  // Karma's holdout shadow LPE ("holdouts;shadow;CDL", or "holdout;shadow;X")
   static bool IsHoldoutShadow(const PXR_NS::HdRenderPassAovBinding &aovBinding);
 
   // Override the automatic background transparency, which depends on presence of a dome light

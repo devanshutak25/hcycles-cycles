@@ -1891,9 +1891,21 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
      * motion transform buffers, and when the objects keep their instance slots, child structures
      * and motion sizes, rewrite and upload only the instances of the changed objects. A one-time
      * render keeps nothing. CYCLES_FULL_TOP_LEVEL_BUILD writes every instance as before, as a
-     * reference, and CYCLES_VERIFY_TOP_LEVEL compares a partial rewrite with a full one. */
+     * reference, and CYCLES_VERIFY_TOP_LEVEL compares a partial rewrite with a full one.
+     * Above max_kept_rows instances (80 bytes each on host and device) nothing is kept either:
+     * every update writes all instances, as a one-time render does. CYCLES_TOP_LEVEL_KEEP_MAX_ROWS
+     * overrides the limit (tests). */
     static const bool full_top_level = getenv("CYCLES_FULL_TOP_LEVEL_BUILD") != nullptr;
-    const bool keep = !full_top_level && tlas_last_built == bvh_optix;
+    static const size_t max_kept_rows = [] {
+      const char *str = getenv("CYCLES_TOP_LEVEL_KEEP_MAX_ROWS");
+      return str ? size_t(atoll(str)) : size_t(16000000);
+    }();
+    const bool above_kept_rows = num_rows > max_kept_rows;
+    const bool keep = !full_top_level && !above_kept_rows && tlas_last_built == bvh_optix;
+    if (above_kept_rows && tlas_last_built == bvh_optix) {
+      LOG_DEBUG << "OptiX top level: " << num_rows << " instances above the kept limit "
+                << max_kept_rows << ", writing all of them.";
+    }
     tlas_last_built = bvh_optix;
 
     /* A failed partial update (device error) writes every instance again below. */

@@ -83,6 +83,7 @@ NODE_DEFINE(Integrator)
   SOCKET_INT(volume_max_steps, "Volume Max Steps", 1024);
   SOCKET_INT(dielectric_default_priority, "Dielectric Default Priority", 0);
   SOCKET_BOOLEAN(thin_wall_at_transmission_limit, "Thin Wall at Transmission Limit", false);
+  SOCKET_BOOLEAN(use_gsplat_peeling, "Depth Peel Gaussian Splats", false);
   SOCKET_FLOAT(volume_step_rate, "Volume Step Rate", 1.0f);
 
   static NodeEnum guiding_distribution_enum;

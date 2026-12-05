@@ -64,6 +64,14 @@ static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string
   return true;
 }
 
+bool lpe_is_unoccluded(const ustring &lpe)
+{
+  string expr;
+  string error;
+  int flags;
+  return lpe_split_prefix(lpe.string(), expr, flags, error) && (flags & LPE_RULE_UNOCCLUDED);
+}
+
 void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
                  LpeTables &tables,
                  vector<string> *errors)

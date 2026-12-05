@@ -49,11 +49,13 @@ ccl_device_inline LpeEventKind lpe_light_kind(KernelGlobals kg,
              LPE_EVENT_O;
 }
 
-/* Add a contribution to every pass whose expression accepts state s. */
+/* Add a contribution to every pass whose expression accepts state s and has a LpeRuleFlag of
+ * rule_mask. */
 ccl_device_inline void film_write_lpe(KernelGlobals kg,
                                       const uint s,
                                       const Spectrum contribution,
-                                      ccl_global float *ccl_restrict buffer)
+                                      ccl_global float *ccl_restrict buffer,
+                                      const int rule_mask)
 {
   if (s == LPE_STATE_DEAD || is_zero(contribution)) {
     return;
@@ -61,8 +63,7 @@ ccl_device_inline void film_write_lpe(KernelGlobals kg,
   const uint2 range = kernel_data_fetch(lpe_rule_range, s);
   for (uint i = range.x; i < range.x + range.y; i++) {
     const int2 rule = kernel_data_fetch(lpe_rule, i);
-    /* `unoccluded;` rules are written by the shadow kernel, not here. */
-    if (rule.y & LPE_RULE_NORMAL) {
+    if (rule.y & rule_mask) {
       film_write_pass_spectrum(buffer + rule.x, contribution);
     }
   }
@@ -84,8 +85,15 @@ ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
   }
   const uint s = lpe_next(kg, INTEGRATOR_STATE(state, path, lpe_state), kind, lightgroup);
   if (s != LPE_STATE_DEAD) {
-    film_write_lpe(
-        kg, s, contribution * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)), buffer);
+    /* The path reached the light, nothing blocked it: also the `unoccluded;` passes.
+     * shortcut: they miss the MIS share of bounce rays that a blocker stopped, so shadows of
+     * large lights (the dome) stay darker in them; store the light sample's MIS weight in the
+     * shadow path and write the light sample without it if users need the exact value. */
+    film_write_lpe(kg,
+                   s,
+                   contribution * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)),
+                   buffer,
+                   LPE_RULE_NORMAL | LPE_RULE_UNOCCLUDED);
   }
 }
 
@@ -237,11 +245,12 @@ ccl_device_inline void lpe_shadow_single(ConstIntegratorState state,
   }
 }
 
-/* Shadow path that reached its light: one write per live lobe. */
+/* Shadow path that reached its light: one write per live lobe, to the passes of rule_mask. */
 ccl_device_inline void film_write_lpe_direct_light(KernelGlobals kg,
                                                    ConstIntegratorShadowState state,
                                                    const Spectrum contribution,
-                                                   ccl_global float *ccl_restrict buffer)
+                                                   ccl_global float *ccl_restrict buffer,
+                                                   const int rule_mask)
 {
   const uint64_t states = INTEGRATOR_STATE(state, shadow_path, lpe_states);
   const uint s_diffuse = uint(states & 0xFFFF);
@@ -252,21 +261,24 @@ ccl_device_inline void film_write_lpe_direct_light(KernelGlobals kg,
                    s_diffuse,
                    contribution *
                        Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_diffuse_weight)),
-                   buffer);
+                   buffer,
+                   rule_mask);
   }
   if (s_glossy != LPE_STATE_DEAD) {
     film_write_lpe(kg,
                    s_glossy,
                    contribution *
                        Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_glossy_weight)),
-                   buffer);
+                   buffer,
+                   rule_mask);
   }
   if (s_transmission != LPE_STATE_DEAD) {
     film_write_lpe(kg,
                    s_transmission,
                    contribution *
                        Spectrum(INTEGRATOR_STATE(state, shadow_path, lpe_transmission_weight)),
-                   buffer);
+                   buffer,
+                   rule_mask);
   }
 }
 

@@ -35,11 +35,12 @@ KERNEL_STRUCT_MEMBER(shadow_path, uint8_t, visibility, KERNEL_FEATURE_PATH_TRACI
 KERNEL_STRUCT_MEMBER(shadow_path, uint32_t, flag, KERNEL_FEATURE_PATH_TRACING)
 /* Throughput. */
 KERNEL_STRUCT_MEMBER(shadow_path, PackedSpectrum, throughput, KERNEL_FEATURE_PATH_TRACING)
-/* Throughput for shadow pass. */
+/* Throughput for shadow pass. hdCycles: also the throughput before any blocker for `unoccluded;`
+ * light path expressions (film_write_direct_light_unoccluded). */
 KERNEL_STRUCT_MEMBER(shadow_path,
                      PackedSpectrum,
                      unshadowed_throughput,
-                     KERNEL_FEATURE_AO_ADDITIVE)
+                     KERNEL_FEATURE_AO_ADDITIVE | KERNEL_FEATURE_LPE_UNOCCLUDED)
 /* Ratio of throughput to distinguish diffuse / glossy / transmission render passes.
  * Preserve float precision: independent half rounding leaks reflection energy into the
  * implicit transmission remainder, which cannot reconstruct a zero-transmission material. */

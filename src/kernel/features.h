@@ -100,6 +100,10 @@ CCL_NAMESPACE_BEGIN
 /* Light path expression passes (PASS_LPE). */
 #define KERNEL_FEATURE_LPE (1ULL << 37ULL)
 
+/* Light path expression passes with the `unoccluded;` prefix: blocked shadow rays still write
+ * them (film/lpe.h). */
+#define KERNEL_FEATURE_LPE_UNOCCLUDED (1ULL << 38ULL)
+
 /* Shader node feature mask, to specialize shader evaluation for kernels. */
 
 #define KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT \

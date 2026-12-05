@@ -103,6 +103,8 @@ const NodeEnum *Pass::get_type_enum()
     pass_type_enum.insert("volume_majorant", PASS_VOLUME_MAJORANT);
     pass_type_enum.insert("volume_majorant_sample_count", PASS_VOLUME_MAJORANT_SAMPLE_COUNT);
     pass_type_enum.insert("render_time", PASS_RENDER_TIME);
+    pass_type_enum.insert("ray_count", PASS_RAY_COUNT);
+    pass_type_enum.insert("indirect_ray_count", PASS_INDIRECT_RAY_COUNT);
 
     pass_type_enum.insert("shadow_catcher", PASS_SHADOW_CATCHER);
     pass_type_enum.insert("shadow_catcher_sample_count", PASS_SHADOW_CATCHER_SAMPLE_COUNT);
@@ -383,6 +385,13 @@ PassInfo Pass::get_info(const PassType type,
       pass_info.use_exposure = false;
       pass_info.use_filter = false;
       pass_info.scale = 1000.0f / float(time_fast_frequency());
+      break;
+    case PASS_RAY_COUNT:
+    case PASS_INDIRECT_RAY_COUNT:
+      /* A sum over the pixel's samples, like Karma's `accumulate` filter. */
+      pass_info.num_components = 1;
+      pass_info.use_exposure = false;
+      pass_info.use_filter = false;
       break;
 
     case PASS_AOV_COLOR:

@@ -79,6 +79,11 @@ ccl_device bool integrator_init_from_camera(KernelGlobals kg,
 
     /* Initialize path state to give basic buffer access and allow early outputs. */
     path_state_init(state, tile, x, y);
+    /* A path ended below, before path_state_init_integrator, writes no stale ray counts. */
+    if (kernel_data.kernel_features & KERNEL_FEATURE_RAY_COUNT) {
+      INTEGRATOR_STATE_WRITE(state, path, num_rays) = 0;
+      INTEGRATOR_STATE_WRITE(state, path, num_indirect_rays) = 0;
+    }
 
     /* Check whether the pixel has converged and should not be sampled anymore. */
     if (!film_need_sample_pixel(kg, state, render_buffer)) {

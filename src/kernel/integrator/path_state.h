@@ -96,6 +96,10 @@ ccl_device_inline void path_state_init_integrator(KernelGlobals kg,
 #ifdef __MNEE__
   INTEGRATOR_STATE_WRITE(state, path, mnee) = 0;
 #endif
+  if (kernel_data.kernel_features & KERNEL_FEATURE_RAY_COUNT) {
+    INTEGRATOR_STATE_WRITE(state, path, num_rays) = 0;
+    INTEGRATOR_STATE_WRITE(state, path, num_indirect_rays) = 0;
+  }
 
   INTEGRATOR_STATE_WRITE(state, isect, object) = OBJECT_NONE;
   INTEGRATOR_STATE_WRITE(state, isect, prim) = PRIM_NONE;

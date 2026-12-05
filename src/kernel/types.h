@@ -464,6 +464,10 @@ enum PassType {
    * When reading this pass, it is converted to majorant transmittance */
   PASS_VOLUME_MAJORANT,
   PASS_VOLUME_MAJORANT_SAMPLE_COUNT,
+  /* hdCycles: rays traced for the pixel, summed over its samples: all rays, and the rays of
+   * bounces after the camera ray (KERNEL_FEATURE_RAY_COUNT). */
+  PASS_RAY_COUNT,
+  PASS_INDIRECT_RAY_COUNT,
   PASS_CATEGORY_DATA_END = 63,
 
   /* Denoising passes */

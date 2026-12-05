@@ -196,6 +196,16 @@ ccl_device void integrator_intersect_shadow(KernelGlobals kg, IntegratorShadowSt
   /* Compute visibility. */
   const uint visibility = integrate_intersect_shadow_visibility(state);
 
+  /* hdCycles: `unoccluded;` light path expressions keep the light before any blocker, once the
+   * light shader is evaluated (the throughput is final here, on the first intersection). */
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) &&
+      !(INTEGRATOR_STATE(state, shadow_path, flag) & PATH_RAY_SHADOW_FOR_AO) &&
+      is_zero(Spectrum(INTEGRATOR_STATE(state, shadow_path, unshadowed_throughput))))
+  {
+    INTEGRATOR_STATE_WRITE(state, shadow_path, unshadowed_throughput) = INTEGRATOR_STATE(
+        state, shadow_path, throughput);
+  }
+
   /* Only blockers within the light's shadow distance cast shadows. The state keeps the full ray,
    * the light and volume shadows use it. */
   const float light_tmax = ray.tmax;
@@ -225,9 +235,12 @@ ccl_device void integrator_intersect_shadow(KernelGlobals kg, IntegratorShadowSt
         (kernel_data.kernel_features & KERNEL_FEATURE_SHADOW_COLOR) ?
             Spectrum(INTEGRATOR_STATE(state, shadow_path, shadow_color_throughput)) :
             zero_spectrum();
-    if (!is_zero(shadow_color_throughput)) {
-      /* A light with a shadow color still writes the tint: zero throughput tells the shadow
-       * kernel the hit was opaque (integrator_shade_shadow). */
+    if (!is_zero(shadow_color_throughput) ||
+        (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED))
+    {
+      /* A light with a shadow color still writes the tint, and `unoccluded;` light path
+       * expressions the light: zero throughput tells the shadow kernel the hit was opaque
+       * (integrator_shade_shadow). */
       INTEGRATOR_STATE_WRITE(state, shadow_path, throughput) = zero_spectrum();
       INTEGRATOR_STATE_WRITE(state, shadow_path, packed_num_hits) = 0;
       integrator_shadow_path_next(

@@ -604,7 +604,7 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
     }
 
     if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
-      film_write_lpe_direct_light(kg, state, contribution, buffer);
+      film_write_lpe_direct_light(kg, state, contribution, buffer, LPE_RULE_NORMAL);
     }
 
     if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_PASSES) {
@@ -657,6 +657,28 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
       }
     }
   }
+#endif
+}
+
+/* hdCycles: the `unoccluded;` light path expressions of a shadow path, blocked or not: the light
+ * before any blocker (integrator_intersect_shadow). Called once at the end of every direct light
+ * shadow path. */
+ccl_device_inline void film_write_direct_light_unoccluded(KernelGlobals kg,
+                                                          ConstIntegratorShadowState state,
+                                                          ccl_global float *ccl_restrict
+                                                              render_buffer)
+{
+#ifdef __PASSES__
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) ||
+      (INTEGRATOR_STATE(state, shadow_path, flag) &
+       (PATH_RAY_SHADOW_FOR_AO | PATH_RAY_SHADOW_CATCHER_HIT)))
+  {
+    return;
+  }
+  Spectrum contribution = INTEGRATOR_STATE(state, shadow_path, unshadowed_throughput);
+  film_clamp_light(kg, &contribution, INTEGRATOR_STATE(state, shadow_path, bounce));
+  ccl_global float *buffer = film_pass_pixel_render_buffer_shadow(kg, state, render_buffer);
+  film_write_lpe_direct_light(kg, state, contribution, buffer, LPE_RULE_UNOCCLUDED);
 #endif
 }
 

@@ -7,6 +7,8 @@
 #include "hydra/geometry.inl"
 #include "hydra/util.h"
 #include "scene/pointcloud.h"
+#include "scene/shader_graph.h"
+#include "scene/shader_nodes.h"
 #include "util/color.h"
 #include "util/colorspace.h"
 #include "util/hash.h"
@@ -33,6 +35,9 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (opacities)
     ((radianceSphericalHarmonicsCoefficients, "radiance:sphericalHarmonicsCoefficients"))
     ((radianceSphericalHarmonicsDegree, "radiance:sphericalHarmonicsDegree"))
+    ((gsplatRelight, "cycles:gsplat:relight"))
+    ((gsplatEmission, "cycles:gsplat:emission"))
+    ((gsplatAlbedo, "gsplat_albedo"))
 );
 // clang-format on
 
@@ -121,6 +126,10 @@ HdDirtyBits HdCyclesPoints::_PropagateDirtyBits(HdDirtyBits bits) const
   if (bits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)) {
     bits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths;
   }
+  /* Splats export the primvars (gsplat_albedo) the material reads only in the primvar update. */
+  if (_gaussianSplats && (bits & HdChangeTracker::DirtyMaterialId)) {
+    bits |= HdChangeTracker::DirtyPrimvar;
+  }
 
   return bits;
 }
@@ -139,6 +148,9 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     }
   };
   if (_gaussianSplats) {
+    if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
+      UpdateRelightShader(sceneDelegate);
+    }
     /* The splat data are primvars ("positions" is not Hydra's points). */
     if (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyPoints |
                      HdChangeTracker::DirtyWidths))
@@ -449,7 +461,83 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
 
 Shader *HdCyclesPoints::GetDefaultShader(Scene *scene) const
 {
-  return _gaussianSplats ? scene->default_gsplat : HdCyclesGeometry::GetDefaultShader(scene);
+  if (_gaussianSplats) {
+    return _relight && _relitShader ? _relitShader : scene->default_gsplat;
+  }
+  return HdCyclesGeometry::GetDefaultShader(scene);
+}
+
+void HdCyclesPoints::Finalize(HdRenderParam *renderParam)
+{
+  HdCyclesGeometry::Finalize(renderParam);
+  if (_relitShader) {
+    const SceneLock lock(renderParam);
+    auto *const session = static_cast<HdCyclesSession *>(renderParam);
+    if (!session->keep_nodes) {
+      session->DeleteNode(_relitShader);
+    }
+    _relitShader = nullptr;
+  }
+}
+
+/* Relighting (primvars:cycles:gsplat:relight): splats lit by the scene's lights, their albedo
+ * (gsplat_albedo, view independent) into a Diffuse BSDF, plus their captured radiance times
+ * primvars:cycles:gsplat:emission as emission. Replaces the default splat shader, not a bound
+ * material. Relit splats are hit stochastically, they are not depth peeled. */
+void HdCyclesPoints::UpdateRelightShader(HdSceneDelegate *sceneDelegate)
+{
+  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(
+      GetPrim(sceneDelegate, GetId()).dataSource);
+  const bool relight =
+      VtValue::Cast<bool>(ReadPrimvar(primvars, _tokens->gsplatRelight)).GetWithDefault(false);
+  const float emission = std::max(
+      VtValue::Cast<float>(ReadPrimvar(primvars, _tokens->gsplatEmission)).GetWithDefault(0.0f),
+      0.0f);
+  if (relight == _relight && (!relight || emission == _relightEmission)) {
+    return;
+  }
+
+  Scene *const scene = (Scene *)_geom->get_owner();
+  Shader *const oldDefault = GetDefaultShader(scene);
+  if (relight) {
+    if (!_relitShader) {
+      _relitShader = scene->create_node<Shader>();
+      _relitShader->name = GetId().GetString() + ":gsplat_relight";
+    }
+    unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+    AttributeNode *albedo = graph->create_node<AttributeNode>();
+    albedo->set_attribute(ustring(_tokens->gsplatAlbedo.GetString()));
+    DiffuseBsdfNode *diffuse = graph->create_node<DiffuseBsdfNode>();
+    graph->connect(albedo->output("Color"), diffuse->input("Color"));
+    ShaderOutput *surface = diffuse->output("BSDF");
+    if (emission > 0.0f) {
+      AttributeNode *radiance = graph->create_node<AttributeNode>();
+      radiance->set_attribute(ustring("radiance"));
+      EmissionNode *emit = graph->create_node<EmissionNode>();
+      emit->set_strength(emission);
+      graph->connect(radiance->output("Color"), emit->input("Color"));
+      AddClosureNode *add = graph->create_node<AddClosureNode>();
+      graph->connect(surface, add->input("Closure1"));
+      graph->connect(emit->output("Emission"), add->input("Closure2"));
+      surface = add->output("Closure");
+    }
+    graph->connect(surface, graph->output()->input("Surface"));
+    _relitShader->set_graph(std::move(graph));
+    _relitShader->tag_update(scene);
+  }
+  _relight = relight;
+  _relightEmission = emission;
+
+  /* Without a bound material, the geometry uses the new default now (a material binding picks it
+   * in HdCyclesGeometry::Sync). */
+  Shader *const newDefault = GetDefaultShader(scene);
+  const array<Node *> &used = _geom->get_used_shaders();
+  if (used.size() == 1 && used[0] == oldDefault && newDefault != oldDefault) {
+    array<Node *> usedShaders(1);
+    usedShaders[0] = newDefault;
+    newDefault->tag_used(scene);
+    _geom->set_used_shaders(usedShaders);
+  }
 }
 
 /* USD ParticleField3DGaussianSplat: linear opacities and scales, (real, imaginary) orientations,
@@ -568,6 +656,26 @@ void HdCyclesPoints::PopulateGaussianSplats(HdSceneDelegate *sceneDelegate)
     }
   };
   fillBase(ReadSplatFloat(primvars, _tokens->opacities), attr_base->data_for_write<float4>());
+  /* View independent albedo for relighting: the DC term only, decoded like the radiance and back
+   * in scene linear (the authored display color for the display color path), at most 1. Only when
+   * a shader reads it and no primvar of that name is authored. */
+  const ustring albedoName(_tokens->gsplatAlbedo.GetString());
+  if (_geom->need_attribute((Scene *)_geom->get_owner(), albedoName) &&
+      ReadPrimvar(primvars, _tokens->gsplatAlbedo).IsEmpty())
+  {
+    const Transform rec709ToScene = transform_inverse(sceneToRec709);
+    const float4 *base = attr_base->data<float4>();
+    float3 *albedo = _geom->attributes.add(albedoName, TypeColor, ATTR_ELEMENT_VERTEX)
+                         ->data_for_write<float3>();
+    for (size_t i = 0; i < n; ++i) {
+      float3 linear = color_srgb_to_linear_v3(
+          saturate(make_float3(base[i]) * 0.28209479177387814f + make_float3(0.5f)));
+      if (!sceneIsRec709) {
+        linear = transform_direction(&rec709ToScene, linear);
+      }
+      albedo[i] = saturate(linear);
+    }
+  }
   fillScale(ReadSplatFloat3(primvars, _tokens->scales),
             attr_scale->data_for_write<packed_float3>());
   fillRotation(ReadSplatOrientations(primvars), attr_rotation->data_for_write<Quaternion>());

@@ -79,14 +79,42 @@ ccl_device_inline int lpe_rule_mask(const uint32_t path_flag, const int normal_m
                                                       normal_mask;
 }
 
+/* A light hit by the path carries the mix of the light's diffuse and glossy multipliers over the
+ * last bounce's lobes (light_path_multiplier): the factor that turns it into the multiplier of the
+ * class that bounce picked. Path start and volume scatter zero the lobe weights, no change then. */
+ccl_device_inline Spectrum lpe_light_multiplier(KernelGlobals kg,
+                                                ConstIntegratorState state,
+                                                const ccl_global KernelLight *klight)
+{
+  if (!klight || !(kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS)) {
+    return one_spectrum();
+  }
+  const Spectrum diffuse = INTEGRATOR_STATE(state, path, light_mult_diffuse_weight);
+  const Spectrum glossy = INTEGRATOR_STATE(state, path, light_mult_glossy_weight);
+  const uint kind = INTEGRATOR_STATE(state, path, lpe_kind);
+  float fac = 1.0f;
+  if ((kind == LPE_EVENT_RD || kind == LPE_EVENT_TD) && !is_zero(diffuse)) {
+    fac = klight->diffuse_fac;
+  }
+  else if (kind == LPE_EVENT_RG && !is_zero(glossy)) {
+    fac = klight->glossy_fac;
+  }
+  /* As light_path_multiplier. */
+  const Spectrum mix = max(one_spectrum() + (klight->diffuse_fac - 1.0f) * diffuse +
+                               (klight->glossy_fac - 1.0f) * glossy,
+                           zero_spectrum());
+  return safe_divide(make_spectrum(fac), mix);
+}
+
 /* Light, emission or world hit by the path itself, or the background (B, contribution = the
- * path throughput). */
+ * path throughput). klight: the lamp, for its diffuse and glossy multipliers. */
 ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
                                           ConstIntegratorState state,
                                           const LpeEventKind kind,
                                           const int lightgroup,
                                           const Spectrum contribution,
-                                          ccl_global float *ccl_restrict buffer)
+                                          ccl_global float *ccl_restrict buffer,
+                                          const ccl_global KernelLight *klight = nullptr)
 {
   if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE)) {
     return;
@@ -103,7 +131,8 @@ ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
   if (s != LPE_STATE_DEAD) {
     film_write_lpe(kg,
                    s,
-                   contribution * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)),
+                   contribution * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)) *
+                       lpe_light_multiplier(kg, state, klight),
                    buffer,
                    rule_mask);
   }
@@ -166,6 +195,7 @@ ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
       state, path, lpe_weight) = Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)) *
                                  safe_divide(part, eval->sum) * (p_sum / p);
   INTEGRATOR_STATE_WRITE(state, path, lpe_state) = lpe_next(kg, s, kind, lightgroup);
+  INTEGRATOR_STATE_WRITE(state, path, lpe_kind) = uint8_t(kind);
 }
 
 /* Final state of one lobe of a next event estimation: the vertex event, the refractions of an
@@ -264,16 +294,17 @@ ccl_device_inline void lpe_surface_nee(KernelGlobals kg,
 }
 
 /* Shadow path with one final state s (volume scatter, shadow-linking dedicated light), weighted
- * like the path. */
+ * like the path, times scale. */
 ccl_device_inline void lpe_shadow_single(ConstIntegratorState state,
                                          IntegratorShadowState shadow_state,
-                                         const uint s)
+                                         const uint s,
+                                         const Spectrum scale = one_spectrum())
 {
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_states) = uint64_t(s) |
                                                                   (uint64_t(0xFFFFFFFFu) << 16);
   if (s != LPE_STATE_DEAD) {
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_diffuse_weight) = lpe_shadow_weight(
-        Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)));
+        Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)) * scale);
   }
 }
 

@@ -91,6 +91,8 @@ KERNEL_STRUCT_MEMBER(path,
  * the weight of the event classes picked so far (film/lpe.h). */
 KERNEL_STRUCT_MEMBER(path, uint16_t, lpe_state, KERNEL_FEATURE_LPE)
 KERNEL_STRUCT_MEMBER(path, PackedSpectrum, lpe_weight, KERNEL_FEATURE_LPE)
+/* The LpeEventKind the last surface bounce picked (lpe_light_multiplier). */
+KERNEL_STRUCT_MEMBER(path, uint8_t, lpe_kind, KERNEL_FEATURE_LPE)
 /* Denoising. */
 KERNEL_STRUCT_MEMBER(path,
                      SpectrumCompressedOnGPU,

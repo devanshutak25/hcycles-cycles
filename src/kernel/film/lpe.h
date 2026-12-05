@@ -220,16 +220,15 @@ ccl_device_inline uint lpe_albedo_state(KernelGlobals kg,
 /* Albedo events (A) of a surface vertex: per event class the albedo of its closures, as the
  * diffuse, glossy and transmission color passes estimate it (closure_albedo), seen through the
  * path so far. Translucent and subsurface closures are TD, glass is RG plus TG. A does not end
- * the path. Like light hits, paths that hit a shadow catcher write nothing. */
+ * the path. Its rules follow lpe_rule_mask, as light hits. */
 ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
                                                      ConstIntegratorState state,
                                                      const ccl_private ShaderData *sd,
                                                      ccl_global float *ccl_restrict render_buffer)
 {
   const uint s = INTEGRATOR_STATE(state, path, lpe_state);
-  if (s == LPE_STATE_DEAD ||
-      (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_HIT))
-  {
+  const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag), LPE_RULE_NORMAL);
+  if (s == LPE_STATE_DEAD || rule_mask == 0) {
     return;
   }
   const int lightgroup = object_lightgroup(kg, sd->object);
@@ -277,10 +276,10 @@ ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
   const Spectrum weight = INTEGRATOR_STATE(state, path, throughput) *
                           Spectrum(INTEGRATOR_STATE(state, path, lpe_weight));
   ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
-  film_write_lpe(kg, s_rd, weight * albedo_rd, buffer, LPE_RULE_NORMAL);
-  film_write_lpe(kg, s_rg, weight * albedo_rg, buffer, LPE_RULE_NORMAL);
-  film_write_lpe(kg, s_td, weight * albedo_td, buffer, LPE_RULE_NORMAL);
-  film_write_lpe(kg, s_tg, weight * albedo_tg, buffer, LPE_RULE_NORMAL);
+  film_write_lpe(kg, s_rd, weight * albedo_rd, buffer, rule_mask);
+  film_write_lpe(kg, s_rg, weight * albedo_rg, buffer, rule_mask);
+  film_write_lpe(kg, s_td, weight * albedo_td, buffer, rule_mask);
+  film_write_lpe(kg, s_tg, weight * albedo_tg, buffer, rule_mask);
 }
 
 /* Albedo event of a volume scatter vertex, V then A. throughput is the path's at the vertex:
@@ -293,9 +292,8 @@ ccl_device_inline void film_write_lpe_volume_albedo(KernelGlobals kg,
                                                     ccl_global float *ccl_restrict render_buffer)
 {
   const uint s = INTEGRATOR_STATE(state, path, lpe_state);
-  if (s == LPE_STATE_DEAD ||
-      (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_HIT))
-  {
+  const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag), LPE_RULE_NORMAL);
+  if (s == LPE_STATE_DEAD || rule_mask == 0) {
     return;
   }
   const uint s_v = lpe_albedo_state(kg, s, LPE_EVENT_V, lightgroup);
@@ -304,7 +302,7 @@ ccl_device_inline void film_write_lpe_volume_albedo(KernelGlobals kg,
                    s_v,
                    throughput * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)),
                    film_pass_pixel_render_buffer(kg, state, render_buffer),
-                   LPE_RULE_NORMAL);
+                   rule_mask);
   }
 }
 

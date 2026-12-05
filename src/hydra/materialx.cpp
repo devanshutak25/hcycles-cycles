@@ -3591,6 +3591,11 @@ class Translator {
     if (colorspace == "acescg" || colorspace == "lin_ap1") {
       return "ACEScg";
     }
+    /* MaterialX's pure gamma curves on Rec.709, by their interop IDs (aliases in Houdini's
+     * configurations); OpenColorIO knows no "gamma22". */
+    if (colorspace == "gamma18" || colorspace == "gamma22" || colorspace == "gamma24") {
+      return "g" + colorspace.substr(5) + "_rec709";
+    }
     /* Other names are looked up in the OpenColorIO configuration. */
     return colorspace;
   }

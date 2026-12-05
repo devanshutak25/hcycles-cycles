@@ -24,19 +24,21 @@
 
 CCL_NAMESPACE_BEGIN
 
-/* State after one event, LPE_STATE_DEAD stays dead. */
+/* State after one event, LPE_STATE_DEAD stays dead. label is a LpeLabel. */
 ccl_device_inline uint lpe_next(KernelGlobals kg,
                                 const uint s,
                                 const LpeEventKind kind,
-                                const int lightgroup)
+                                const int lightgroup,
+                                const int label = LPE_LABEL_NONE)
 {
   if (s == LPE_STATE_DEAD) {
     return LPE_STATE_DEAD;
   }
   const uint tag = (lightgroup == LIGHTGROUP_NONE) ? 0 :
                                                      kernel_data_fetch(lpe_tag_class, lightgroup);
-  const uint cls = (uint(kind) * kernel_data.film.lpe_num_tags + tag) *
-                   kernel_data.film.lpe_num_labels;
+  const uint num_labels = kernel_data.film.lpe_num_labels;
+  const uint cls = (uint(kind) * kernel_data.film.lpe_num_tags + tag) * num_labels +
+                   ((num_labels > 1) ? uint(label) : 0u);
   return kernel_data_fetch(lpe_transition, s * kernel_data.film.lpe_num_classes + cls);
 }
 
@@ -168,12 +170,19 @@ ccl_device_inline Spectrum lpe_transmission(const ccl_private BsdfEval *eval)
   return (reduce_add(rest) > 1e-5f * reduce_add(fabs(eval->sum))) ? rest : zero_spectrum();
 }
 
+/* Whether expressions name a BSDF label: only then the coat part of glossy is its own class. */
+ccl_device_inline bool lpe_use_labels(KernelGlobals kg)
+{
+  return kernel_data.film.lpe_num_labels > 1;
+}
+
 /* Surface bounce: pick the event of the sampled direction, see the top of this file. rand is a
- * uniform number in [0, 1). */
+ * uniform number in [0, 1). The diffuse part of a subsurface exit is TD labelled sss. */
 ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
                                           IntegratorState state,
                                           const ccl_private BsdfEval *eval,
                                           const bool diffuse_transmit,
+                                          const bool subsurface_exit,
                                           const int lightgroup,
                                           const float rand)
 {
@@ -195,10 +204,12 @@ ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
   /* The fall-backs keep the picked part non-zero when rand * p_sum rounds up to p_sum. */
   const float r = rand * p_sum;
   LpeEventKind kind;
+  int label = LPE_LABEL_NONE;
   Spectrum part;
   float p;
   if (r < p_diffuse || (p_glossy == 0.0f && p_transmission == 0.0f)) {
     kind = diffuse_transmit ? LPE_EVENT_TD : LPE_EVENT_RD;
+    label = subsurface_exit ? LPE_LABEL_SSS : LPE_LABEL_NONE;
     part = eval->diffuse;
     p = p_diffuse;
   }
@@ -206,6 +217,21 @@ ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
     kind = LPE_EVENT_RG;
     part = eval->glossy;
     p = p_glossy;
+    if (lpe_use_labels(kg) && !is_zero(eval->coat)) {
+      /* The coat part is RG labelled coat, picked within glossy by the same number. */
+      const float p_coat = reduce_add(fabs(eval->coat));
+      const Spectrum plain = max(eval->glossy - eval->coat, zero_spectrum());
+      const float p_plain = reduce_add(plain);
+      if (r - p_diffuse < p_coat || !(p_plain > 0.0f)) {
+        label = LPE_LABEL_COAT;
+        part = eval->coat;
+        p = p_coat;
+      }
+      else {
+        part = plain;
+        p = p_plain;
+      }
+    }
   }
   else {
     kind = LPE_EVENT_TG;
@@ -216,7 +242,7 @@ ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
   INTEGRATOR_STATE_WRITE(
       state, path, lpe_weight) = Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)) *
                                  safe_divide(part, eval->sum) * (p_sum / p);
-  INTEGRATOR_STATE_WRITE(state, path, lpe_state) = lpe_next(kg, s, kind, lightgroup);
+  INTEGRATOR_STATE_WRITE(state, path, lpe_state) = lpe_next(kg, s, kind, lightgroup, label);
   INTEGRATOR_STATE_WRITE(state, path, lpe_kind) = uint8_t(kind);
 }
 
@@ -326,9 +352,10 @@ ccl_device_inline uint lpe_nee_lobe(KernelGlobals kg,
                                     const int lightgroup,
                                     const int num_casters,
                                     const LpeEventKind light_kind,
-                                    const int light_lightgroup)
+                                    const int light_lightgroup,
+                                    const int label = LPE_LABEL_NONE)
 {
-  uint next = lpe_next(kg, s, kind, lightgroup);
+  uint next = lpe_next(kg, s, kind, lightgroup, label);
   for (int i = 0; i < num_casters; i++) {
     next = lpe_next(kg, next, LPE_EVENT_TG, LIGHTGROUP_NONE);
   }
@@ -355,16 +382,21 @@ ccl_device_inline Spectrum lpe_shadow_weight(const Spectrum weight)
 }
 
 /* Next event estimation from a surface: one final state and weight per lobe, the diffuse one
- * reflected or transmitted by the side of the light. eval is the final BSDF evaluation. */
+ * reflected or transmitted by the side of the light (labelled sss at a subsurface exit). eval is
+ * the final BSDF evaluation. The shadow path has three lobes: when the coat part of glossy
+ * reaches another state than the rest, rand (uniform in [0, 1)) picks one of the two for the
+ * glossy lobe, weighted by one over its probability. */
 ccl_device_inline void lpe_surface_nee(KernelGlobals kg,
                                        ConstIntegratorState state,
                                        IntegratorShadowState shadow_state,
                                        const ccl_private BsdfEval *eval,
                                        const bool diffuse_transmit,
+                                       const bool subsurface_exit,
                                        const int lightgroup,
                                        const int num_casters,
                                        const LpeEventKind light_kind,
-                                       const int light_lightgroup)
+                                       const int light_lightgroup,
+                                       const float rand)
 {
   const uint s = INTEGRATOR_STATE(state, path, lpe_state);
   const Spectrum weight = INTEGRATOR_STATE(state, path, lpe_weight);
@@ -373,6 +405,7 @@ ccl_device_inline void lpe_surface_nee(KernelGlobals kg,
   uint s_diffuse = LPE_STATE_DEAD;
   uint s_glossy = LPE_STATE_DEAD;
   uint s_transmission = LPE_STATE_DEAD;
+  Spectrum glossy = eval->glossy;
   if (!is_zero(eval->diffuse)) {
     s_diffuse = lpe_nee_lobe(kg,
                              s,
@@ -380,11 +413,34 @@ ccl_device_inline void lpe_surface_nee(KernelGlobals kg,
                              lightgroup,
                              num_casters,
                              light_kind,
-                             light_lightgroup);
+                             light_lightgroup,
+                             subsurface_exit ? LPE_LABEL_SSS : LPE_LABEL_NONE);
   }
   if (!is_zero(eval->glossy)) {
     s_glossy = lpe_nee_lobe(
         kg, s, LPE_EVENT_RG, lightgroup, num_casters, light_kind, light_lightgroup);
+    if (lpe_use_labels(kg) && !is_zero(eval->coat)) {
+      const uint s_coat = lpe_nee_lobe(kg,
+                                       s,
+                                       LPE_EVENT_RG,
+                                       lightgroup,
+                                       num_casters,
+                                       light_kind,
+                                       light_lightgroup,
+                                       LPE_LABEL_COAT);
+      if (s_coat != s_glossy) {
+        const Spectrum plain = max(eval->glossy - eval->coat, zero_spectrum());
+        const float p_coat = reduce_add(fabs(eval->coat));
+        const float p_plain = reduce_add(plain);
+        if (rand * (p_coat + p_plain) < p_coat || !(p_plain > 0.0f)) {
+          s_glossy = s_coat;
+          glossy = eval->coat * ((p_coat + p_plain) / p_coat);
+        }
+        else {
+          glossy = plain * ((p_coat + p_plain) / p_plain);
+        }
+      }
+    }
   }
   if (!is_zero(transmission)) {
     s_transmission = lpe_nee_lobe(
@@ -404,7 +460,7 @@ ccl_device_inline void lpe_surface_nee(KernelGlobals kg,
     INTEGRATOR_STATE_WRITE(shadow_state,
                            shadow_path,
                            lpe_glossy_weight) = lpe_shadow_weight(
-        weight * safe_divide(eval->glossy, eval->sum));
+        weight * safe_divide(glossy, eval->sum));
   }
   if (s_transmission != LPE_STATE_DEAD) {
     INTEGRATOR_STATE_WRITE(

@@ -234,15 +234,23 @@ int VelocityBlurMode(const PXR_NS::VtValue &value);
  * oriented ribbons) and USD Default Behaviour are 3D curves. -1 when empty or unknown. */
 int KarmaCurveShape(const PXR_NS::VtValue &value, const PXR_NS::SdfPath &id = PXR_NS::SdfPath());
 
+/* Cycles point shape of Karma's Render Points As (karma:object:point_style), from the menu index
+ * or its label: Discs face the ray, Oriented Discs their normals (without normals they face the
+ * ray, warned once per prim `id`), the rest are spheres. */
+CCL_NS::PointShapeType KarmaPointShape(const PXR_NS::VtValue &value,
+                                       bool hasNormals,
+                                       const PXR_NS::SdfPath &id);
+
 /* Karma's Width Scale of point and curve widths (constant "karma:object:width_scale"), 1 when
  * not authored, at least 0. */
 float KarmaWidthScale(const PXR_NS::HdPrimvarsSchema &primvars);
 
 /* Warns once per prim `id` (once without one, for render settings) for each Karma object setting
  * without a Cycles counterpart, when it is not at Karma's default: Render Points As
- * (karma:object:point_style) discs, Cycles points being spheres, and Cull Backface
- * (karma:object:cull_backface). Thinwall at Refract Limit (karma:object:thinwallatrefractlimit)
- * warns when authored on a prim, Cycles' being a render setting. Other settings are ignored. */
+ * (karma:object:point_style) discs as a render setting (only prims have disc points), and Cull
+ * Backface (karma:object:cull_backface). Thinwall at Refract Limit
+ * (karma:object:thinwallatrefractlimit) warns when authored on a prim, Cycles' being a render
+ * setting. Other settings are ignored. */
 void WarnUnsupportedKarmaSetting(const PXR_NS::TfToken &name,
                                  const PXR_NS::VtValue &value,
                                  const PXR_NS::SdfPath &id = PXR_NS::SdfPath());

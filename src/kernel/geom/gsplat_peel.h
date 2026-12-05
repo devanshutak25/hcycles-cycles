@@ -21,8 +21,13 @@ CCL_NAMESPACE_BEGIN
 
 #if defined(__POINTCLOUD__) && defined(__GSPLATS__)
 
-/* Splats collected by one peel query. Small, as the GPU keeps it in local memory. */
-#  define GSPLAT_PEEL_SIZE 16
+/* Splats collected by one peel query. Small on the GPU, which keeps it in local memory; on the CPU
+ * each query is a full Embree traversal, so fewer and larger rounds are faster. */
+#  ifdef __KERNEL_GPU__
+#    define GSPLAT_PEEL_SIZE 16
+#  else
+#    define GSPLAT_PEEL_SIZE 64
+#  endif
 /* Splats with a lower opacity are skipped and the opacity is clamped, as in [3dgs2023]. Keeping
  * the faint splats changes a scan's coverage by under 1 % at 2-3 times the cost. */
 #  define GSPLAT_PEEL_ALPHA_MIN (1.0f / 255.0f)

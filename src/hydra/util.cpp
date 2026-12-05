@@ -617,6 +617,20 @@ int KarmaCurveShape(const VtValue &value, const SdfPath &id)
   return style == 0 ? CURVE_RIBBON : style > 0 ? CURVE_THICK : -1;
 }
 
+PointShapeType KarmaPointShape(const VtValue &value, const bool hasNormals, const SdfPath &id)
+{
+  const int style = KarmaMenuIndex(value, {"Discs", "Spheres", "Oriented Discs"});
+  if (style == 2 && !hasNormals) {
+    KarmaObjectWarning(id,
+                       "point_style",
+                       "Karma Render Points As Oriented Discs needs normals: rendered as discs "
+                       "facing the ray");
+  }
+  return style == 0 ? POINT_DISC :
+         style == 2 ? (hasNormals ? POINT_DISC_ORIENTED : POINT_DISC) :
+                      POINT_SPHERE;
+}
+
 float KarmaWidthScale(const HdPrimvarsSchema &primvars)
 {
   static const TfToken widthScale("karma:object:width_scale");
@@ -630,12 +644,13 @@ void WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value, cons
   static const TfToken cullBackface("karma:object:cull_backface");
   static const TfToken thinWall("karma:object:thinwallatrefractlimit");
   if (name == pointStyle) {
+    /* Prims: KarmaPointShape. */
     const int style = KarmaMenuIndex(value, {"Discs", "Spheres", "Oriented Discs"});
-    if (style == 0 || style == 2) {
+    if (id.IsEmpty() && (style == 0 || style == 2)) {
       KarmaObjectWarning(id,
                          "point_style",
-                         "Karma Render Points As discs is not supported: points render as "
-                         "spheres");
+                         "Karma Render Points As discs is not supported as a render setting: "
+                         "points render as spheres, set it on the points");
     }
   }
   else if (name == cullBackface &&

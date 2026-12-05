@@ -428,8 +428,8 @@ void GeometryManager::geom_calc_offset(Scene *scene, BVHLayout bvh_layout)
 
       /* Changing Render As on point cloud is likely to change its underlying BVH type (i.e. Render
        * As Points uses hardware-accelerated point primitives, and Render As GSplats uses custom
-       * primitives). */
-      if (pointcloud->render_as_is_modified()) {
+       * primitives). The point shape is the Embree geometry type. */
+      if (pointcloud->render_as_is_modified() || pointcloud->point_shape_is_modified()) {
         geom->need_update_rebuild = true;
       }
 

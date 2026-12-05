@@ -102,6 +102,11 @@ class PointCloud : public Geometry {
   void create_missing_gsplat_attributes();
 
   NODE_SOCKET_API(RenderAs, render_as)
+  NODE_SOCKET_API(PointShapeType, point_shape)
+
+  /* The point shape the BVH and kernel use: oriented discs without float3 vertex normals face the
+   * ray. */
+  PointShapeType traced_point_shape() const;
 
  private:
   void add_builtin_attributes();

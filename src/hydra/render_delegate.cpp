@@ -2225,10 +2225,13 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   {
     const auto it = std::find(std::begin(OverrideLightingModes),
                               std::end(OverrideLightingModes),
-                              GetStringSetting(value, "off"));
+                              GetStringSetting(value, ""));
+    /* Or the mode's index, as cycles:fake_caustics and Karma's int. */
+    const int index = VtValue::Cast<int>(value).GetWithDefault(0);
     const int mode = it != std::end(OverrideLightingModes) ?
                          int(it - std::begin(OverrideLightingModes)) :
-                         0;
+                     index >= 0 && index < 4 ? index :
+                                               0;
     const bool wasOff = _renderParam->GetOverrideLighting() == 0;
     if (key == HdCyclesRenderSettingsTokens->lightingMode) {
       _renderParam->SetViewportLighting(ViewportLightingMode(value));

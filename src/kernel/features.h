@@ -104,6 +104,10 @@ CCL_NAMESPACE_BEGIN
  * them (film/lpe.h). */
 #define KERNEL_FEATURE_LPE_UNOCCLUDED (1ULL << 38ULL)
 
+/* Light path expression passes with the `holdout;` prefix: Matte holdouts hit by the camera are
+ * shaded for them (PATH_RAY_LPE_HOLDOUT). */
+#define KERNEL_FEATURE_LPE_HOLDOUT (1ULL << 40ULL)
+
 /* Shader node feature mask, to specialize shader evaluation for kernels. */
 
 #define KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT \

@@ -50,9 +50,15 @@ template<typename T> ccl_device_forceinline T *get_payload_ptr_6()
 ccl_device_forceinline int get_object_id()
 {
 #ifdef __OBJECT_MOTION__
-  /* Always get the instance ID from the TLAS
-   * There might be a motion transform node between TLAS and BLAS which does not have one. */
-  return optixGetInstanceIdFromHandle(optixGetTransformListHandle(0));
+  /* Get the instance ID from the instance of the object: the last transform, or the one before it
+   * when there is a motion transform node between the instance and the BLAS, which has no ID.
+   * A split top level (KERNEL_FEATURE_TOP_LEVEL_SPLIT) puts a chunk instance before it. */
+  const uint last = optixGetTransformListSize() - 1;
+  OptixTraversableHandle handle = optixGetTransformListHandle(last);
+  if (optixGetTransformTypeFromHandle(handle) != OPTIX_TRANSFORM_TYPE_INSTANCE) {
+    handle = optixGetTransformListHandle(last - 1);
+  }
+  return optixGetInstanceIdFromHandle(handle);
 #else
   return optixGetInstanceId();
 #endif

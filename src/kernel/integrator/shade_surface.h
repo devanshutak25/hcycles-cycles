@@ -925,6 +925,12 @@ ccl_device int integrate_surface(KernelGlobals kg,
 #ifdef __DENOISING_FEATURES__
       film_write_denoising_features_surface(kg, state, pass_path_flag, &sd, render_buffer);
 #endif
+
+      /* Light path expression albedo events. The exit of subsurface scattering has none: the
+       * entry wrote them. */
+      if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
+        film_write_lpe_surface_albedo(kg, state, &sd, render_buffer);
+      }
     }
 
     /* Load random number state. */

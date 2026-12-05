@@ -60,7 +60,9 @@ float2 stencil_offset(int i, const int samples, const int stencils)
     i -= samples << ring;
     ring++;
   }
-  const float angle = M_2PI_F * (i + 0.5f * ring) / float(samples << ring);
+  /* A quarter step off the axes: horizontal, vertical and diagonal edges cross the same number
+   * of rays, so their lines are equally strong (on the axes, 4 rays drew them at 0.5 or 1). */
+  const float angle = M_2PI_F * (i + 0.5f * ring + 0.25f) / float(samples << ring);
   return make_float2(cosf(angle), sinf(angle)) * (float(ring + 1) / float(stencils));
 }
 

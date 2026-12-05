@@ -111,8 +111,14 @@ TEST(scene_lpe, errors)
                {ustring("CL"), 9}},
               tables,
               &errors);
-  EXPECT_EQ(errors.size(), 3);
-  EXPECT_EQ(tables.num_rules, 1);
+  EXPECT_EQ(errors.size(), 2);
+  EXPECT_EQ(tables.num_rules, 2);
+  /* `!X` is accumulated as X. */
+  const uint tg = lpe_walk(tables, tables.start, LPE_EVENT_TG);
+  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, lpe_walk(tables, tg, LPE_EVENT_TG), LPE_EVENT_B)),
+            vector<int>({6}));
+  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, tables.start, LPE_EVENT_B)), vector<int>({6}));
+  EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, tg, LPE_EVENT_L)), vector<int>());
   EXPECT_EQ(lpe_offsets(tables, lpe_walk(tables, tables.start, LPE_EVENT_L)), vector<int>({9}));
 
   /* Nothing valid: no tables, the path starts dead. */

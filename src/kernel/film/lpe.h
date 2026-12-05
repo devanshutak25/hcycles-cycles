@@ -385,12 +385,20 @@ ccl_device_inline uint lpe_nee_lobe(KernelGlobals kg,
 
 /* `unoccluded;` passes: one over the MIS weight of a light sample. Bounce rays cannot reach a
  * light behind a blocker, so a blocked light sample gives the whole light, as shadow colors do
- * (light_sample_shadow_color_init). MNEE has no MIS weight (1). */
+ * (light_sample_shadow_color_init). MNEE has no MIS weight (1). Emissive objects (O) are no
+ * lights in Karma: only the light that passed, so `unoccluded;C.*O` is `C.*O`. */
 ccl_device_inline void lpe_unoccluded_init(KernelGlobals kg,
                                            IntegratorShadowState shadow_state,
+                                           const LpeEventKind light_kind,
                                            const float mis_weight)
 {
-  if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) && mis_weight > 0.0f) {
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED)) {
+    return;
+  }
+  if (light_kind == LPE_EVENT_O) {
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 0.0f;
+  }
+  else if (mis_weight > 0.0f) {
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 1.0f / mis_weight;
   }
 }

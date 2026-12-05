@@ -490,7 +490,7 @@ ccl_device
       is_constant_light_shader);
   light_sample_shadow_color_init(kg, shadow_state, ls.object, mis_weight);
   light_sample_shadow_distance_init(kg, shadow_state, &ls, mis_weight);
-  lpe_unoccluded_init(kg, shadow_state, mis_weight);
+  lpe_unoccluded_init(kg, shadow_state, lpe_light_kind(kg, ls.type, ls.object), mis_weight);
 
   if (is_transmission) {
 #ifdef __VOLUME__

@@ -1731,7 +1731,9 @@ void BuildCylinderLightFilterNodes(ShaderGraph *graph,
       local->set_convert_from(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
       local->set_convert_to(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_OBJECT);
       graph->connect(offset->output("Vector"), local->input("Vector"));
-      BuildGoboNodes(graph, filter, 45.0f, emission, local->output("Vector"));
+      /* The field of a dome light's gobo (CGp: a quarter of the 45 degree area). */
+      BuildGoboNodes(
+          graph, filter, GfRadiansToDegrees(atanf(0.5f)), emission, local->output("Vector"));
     }
     else if (filter.id == _tokens->barndoor) {
       static const char *const sides[] = {"left", "right", "top", "bottom"};

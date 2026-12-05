@@ -546,6 +546,8 @@ struct BsdfEval {
   Spectrum diffuse;
   Spectrum glossy;
   Spectrum sum;
+  /* Part of glossy from LPE_LABEL_COAT closures. */
+  Spectrum coat;
 };
 
 enum DenoisingPassFlag {

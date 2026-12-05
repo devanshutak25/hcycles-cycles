@@ -149,14 +149,22 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     return;
   }
 
+  const PointShapeType shape = _geom->traced_point_shape();
   /* Karma's Width Scale is a constant primvar, whose edits only dirty the primvars. */
   if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
-    const float widthScale = KarmaWidthScale(
-        HdPrimvarsSchema::GetFromParent(GetPrim(sceneDelegate, GetId()).dataSource));
+    const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(
+        GetPrim(sceneDelegate, GetId()).dataSource);
+    const float widthScale = KarmaWidthScale(primvars);
     if (widthScale != _widthScale) {
       _widthScale = widthScale;
       dirtyBits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths;
     }
+    static const TfToken pointStyle("karma:object:point_style");
+    const HdInterpolation normals = ReadPrimvarInterpolation(primvars, HdTokens->normals);
+    _geom->set_point_shape(
+        KarmaPointShape(ReadPrimvar(primvars, pointStyle),
+                        normals == HdInterpolationVertex || normals == HdInterpolationVarying,
+                        GetId()));
   }
 
   if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)) {
@@ -184,6 +192,11 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     PopulatePointRandom(sceneDelegate);
     PopulateLifetime(sceneDelegate);
   }
+  /* A new shape is a new Embree geometry type, and Embree copies the normals of oriented discs.
+   * shortcut: rebuild on every primvar edit of oriented discs; refit if that is slow. */
+  rebuild |= _geom->traced_point_shape() != shape ||
+             (shape == POINT_DISC_ORIENTED &&
+              (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals)));
   tagAttributeEdit();
 }
 
@@ -380,7 +393,13 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       }
 
       AttributeStandard std = PrimvarStandard(primvars, primvarName, uvName);
-      if (primvarName == HdTokens->normals && interpolation.first == HdInterpolationVertex) {
+      /* Oriented discs face their normals, varying ones too. */
+      const bool discNormals = primvarName == HdTokens->normals &&
+                               _geom->get_point_shape() == POINT_DISC_ORIENTED &&
+                               interpolation.first == HdInterpolationVarying;
+      if ((primvarName == HdTokens->normals && interpolation.first == HdInterpolationVertex) ||
+          discNormals)
+      {
         std = ATTR_STD_VERTEX_NORMAL;
       }
       else if (std == ATTR_STD_VERTEX_COLOR && interpolation.first == HdInterpolationConstant) {
@@ -393,8 +412,14 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       }
 
       // Skip attributes that are not needed
-      const std::vector<ustring> names = RequestedPrimvarNames(
+      std::vector<ustring> names = RequestedPrimvarNames(
           _geom, scene, primvars, primvarName, std);
+      const ustring ownName(primvarName.GetString());
+      if (std == ATTR_STD_VERTEX_NORMAL && _geom->get_point_shape() == POINT_DISC_ORIENTED &&
+          std::find(names.begin(), names.end(), ownName) == names.end())
+      {
+        names.push_back(ownName);
+      }
       if (names.empty()) {
         continue;
       }
@@ -402,7 +427,6 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         value = PrimvarAsFloat2(value); /* Cycles stores UVs as float2. */
       }
 
-      const ustring ownName(primvarName.GetString());
       for (const ustring &name : names) {
         ApplyPrimvars(_geom->attributes,
                       name,

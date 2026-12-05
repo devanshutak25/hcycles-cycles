@@ -250,9 +250,10 @@ ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
 ccl_device_inline uint lpe_albedo_state(KernelGlobals kg,
                                         const uint s,
                                         const LpeEventKind kind,
-                                        const int lightgroup)
+                                        const int lightgroup,
+                                        const int label = LPE_LABEL_NONE)
 {
-  return lpe_next(kg, lpe_next(kg, s, kind, lightgroup), LPE_EVENT_A, LIGHTGROUP_NONE);
+  return lpe_next(kg, lpe_next(kg, s, kind, lightgroup, label), LPE_EVENT_A, LIGHTGROUP_NONE);
 }
 
 /* Albedo events (A) of a surface vertex: per event class the albedo of its closures, as the
@@ -274,8 +275,14 @@ ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
   const uint s_rg = lpe_albedo_state(kg, s, LPE_EVENT_RG, lightgroup);
   const uint s_td = lpe_albedo_state(kg, s, LPE_EVENT_TD, lightgroup);
   const uint s_tg = lpe_albedo_state(kg, s, LPE_EVENT_TG, lightgroup);
+  /* Labelled closures (coat, subsurface) are their own class while expressions name labels. */
+  const bool labels = lpe_use_labels(kg);
+  const uint s_coat = labels ? lpe_albedo_state(kg, s, LPE_EVENT_RG, lightgroup, LPE_LABEL_COAT) :
+                               LPE_STATE_DEAD;
+  const uint s_sss = labels ? lpe_albedo_state(kg, s, LPE_EVENT_TD, lightgroup, LPE_LABEL_SSS) :
+                              LPE_STATE_DEAD;
   if (s_rd == LPE_STATE_DEAD && s_rg == LPE_STATE_DEAD && s_td == LPE_STATE_DEAD &&
-      s_tg == LPE_STATE_DEAD)
+      s_tg == LPE_STATE_DEAD && s_coat == LPE_STATE_DEAD && s_sss == LPE_STATE_DEAD)
   {
     return;
   }
@@ -284,13 +291,20 @@ ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
   Spectrum albedo_rg = zero_spectrum();
   Spectrum albedo_td = zero_spectrum();
   Spectrum albedo_tg = zero_spectrum();
+  Spectrum albedo_coat = zero_spectrum();
+  Spectrum albedo_sss = zero_spectrum();
   for (int i = 0; i < sd->num_closure; i++) {
     const ccl_private ShaderClosure *sc = &sd->closure[i];
     if (CLOSURE_IS_BSDF_DIFFUSE(sc->type) || CLOSURE_IS_BSSRDF(sc->type)) {
       if (sc->type == CLOSURE_BSDF_TRANSLUCENT_ID ||
           sc->type == CLOSURE_BSDF_ROUGH_TRANSLUCENT_ID || CLOSURE_IS_BSSRDF(sc->type))
       {
-        if (s_td != LPE_STATE_DEAD) {
+        if (labels && sc->lpe_label == LPE_LABEL_SSS) {
+          if (s_sss != LPE_STATE_DEAD) {
+            albedo_sss += closure_albedo(kg, sd, sc, true, true);
+          }
+        }
+        else if (s_td != LPE_STATE_DEAD) {
           albedo_td += closure_albedo(kg, sd, sc, true, true);
         }
       }
@@ -299,7 +313,12 @@ ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
       }
     }
     else if (CLOSURE_IS_BSDF_GLOSSY(sc->type) || CLOSURE_IS_GLASS(sc->type)) {
-      if (s_rg != LPE_STATE_DEAD) {
+      if (labels && sc->lpe_label == LPE_LABEL_COAT) {
+        if (s_coat != LPE_STATE_DEAD) {
+          albedo_coat += closure_albedo(kg, sd, sc, true, false);
+        }
+      }
+      else if (s_rg != LPE_STATE_DEAD) {
         albedo_rg += closure_albedo(kg, sd, sc, true, false);
       }
       if (CLOSURE_IS_GLASS(sc->type) && s_tg != LPE_STATE_DEAD) {
@@ -318,6 +337,8 @@ ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
   film_write_lpe(kg, s_rg, weight * albedo_rg, buffer, rule_mask);
   film_write_lpe(kg, s_td, weight * albedo_td, buffer, rule_mask);
   film_write_lpe(kg, s_tg, weight * albedo_tg, buffer, rule_mask);
+  film_write_lpe(kg, s_coat, weight * albedo_coat, buffer, rule_mask);
+  film_write_lpe(kg, s_sss, weight * albedo_sss, buffer, rule_mask);
 }
 
 /* Albedo event of a volume scatter vertex, V then A. throughput is the path's at the vertex:

@@ -138,6 +138,30 @@ void add_near_clip(float *data,
  * zw = raster(t) - raster(t + 1) in pixels, y up. Karma's motion vector is the raster
  * displacement from shutter open to close (frames), z 0: with g(s) = raster(t + s) - raster(t)
  * from the linear motion between the frames, g(close) - g(open). In place, 4 to `channels`. */
+/* Karma's per sample AOVs: the Cycles pass (a sum over the samples) divided by the pixel's
+ * samples, which the sample count pass holds as a fraction of the tile's. In place. */
+void convert_per_sample(const OutputDriver::Tile &tile,
+                        const string &sampleCountPass,
+                        float *data,
+                        const size_t num_pixels,
+                        const size_t channels)
+{
+  const PathTraceTile *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile);
+  std::vector<float> samples(num_pixels);
+  if (!pathTraceTile || sampleCountPass.empty() ||
+      !tile.get_pass_pixels(sampleCountPass, 1, samples.data()))
+  {
+    return;
+  }
+  const float tileSamples = float(pathTraceTile->get_num_samples());
+  for (size_t i = 0; i < num_pixels; i++) {
+    const float count = std::round(samples[i] * tileSamples);
+    for (size_t c = 0; c < channels; c++) {
+      data[i * channels + c] = count > 0.0f ? data[i * channels + c] / count : 0.0f;
+    }
+  }
+}
+
 void convert_motion_vector(float *data,
                            const size_t num_pixels,
                            const size_t channels,
@@ -528,6 +552,13 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
           TF_RUNTIME_ERROR("Could not find pass for AOV '%s'", aovBinding.aovName.GetText());
         }
         continue;
+      }
+      if (HdCyclesSession::IsPerSampleAov(source)) {
+        convert_per_sample(tile,
+                           _renderParam->GetPerSampleCountPass(),
+                           data,
+                           size_t(tile.size.x) * tile.size.y,
+                           readChannels);
       }
       const string unoccludedPass = _renderParam->GetLpeShadowUnoccludedPass(aovBinding.aovName);
       if (!unoccludedPass.empty()) {

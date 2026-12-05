@@ -863,6 +863,13 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // it is a Cycles pass (Karma's "st" is the UV pass), or a Karma geometry value shaders compute
   // (HdCyclesMaterial::IsGeometryAOV). Empty if none.
   static std::string GetPrimvar(const std::string &sourceName, const PXR_NS::TfToken &sourceType);
+  // Karma's stat:cputime and stat:indirectraycount, which Karma writes per sample: the output
+  // driver divides their Cycles pass (a sum) by the pixel's samples, from this sample count pass
+  static bool IsPerSampleAov(const PXR_NS::TfToken &sourceName);
+  const std::string &GetPerSampleCountPass() const
+  {
+    return _perSampleCountPass;
+  }
 
   // Name of the Cycles pass holding an AOV, which can be shared with other AOVs
   std::string GetPassName(const PXR_NS::TfToken &aovName) const;
@@ -1215,6 +1222,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   bool _syncedUseDenoise = false;
   bool _syncedLightgroupDenoise = false;
   bool _syncedLightgroupWantsDenoise = false;
+  std::string _perSampleCountPass;
   mutable std::mutex _bakeMutex;
   BakeSettings _bake;
   std::vector<std::string> _bakeSourcePrims;

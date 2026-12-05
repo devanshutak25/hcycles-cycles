@@ -359,6 +359,11 @@ bool AovWantsDenoise(const HdRenderPassAovBinding &aovBinding,
 
 }  // namespace
 
+bool HdCyclesSession::IsPerSampleAov(const TfToken &sourceName)
+{
+  return sourceName == "stat:cputime" || sourceName == "stat:indirectraycount";
+}
+
 string HdCyclesSession::GetPrimvar(const string &sourceName, const TfToken &sourceType)
 {
   if (GetPassType(TfToken(sourceName)) != PASS_NONE) {
@@ -2255,6 +2260,31 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       pass->set_mode(PassMode::NOISY);
       pass->set_name(ustring(name));
     }
+  }
+
+  /* The samples of each pixel for Karma's per sample AOVs: a bound or other sample count pass
+   * (the kernel writes only one), else one of their own. */
+  _perSampleCountPass.clear();
+  if (std::any_of(aovBindings.begin(), aovBindings.end(), [](const auto &aovBinding) {
+        return IsPerSampleAov(GetSourceName(aovBinding));
+      }))
+  {
+    /* Any mode: bound data passes are made noisy only by Film::update_passes. */
+    const Pass *sampleCount = nullptr;
+    for (const Pass *pass : scene->passes) {
+      if (pass->get_type() == PASS_SAMPLE_COUNT) {
+        sampleCount = pass;
+        break;
+      }
+    }
+    if (!sampleCount) {
+      Pass *pass = scene->create_node<Pass>();
+      pass->set_type(PASS_SAMPLE_COUNT);
+      pass->set_mode(PassMode::NOISY);
+      pass->set_name(ustring("__per_sample_count"));
+      sampleCount = pass;
+    }
+    _perSampleCountPass = sampleCount->get_name().string();
   }
 
   /* Like Blender (session.cpp bake), the Shadow bake (the Shadow Catcher pass) makes the bake

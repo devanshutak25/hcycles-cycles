@@ -501,7 +501,7 @@ enum LpeEventKind {
   LPE_EVENT_V,     /* Volume scatter. */
   LPE_EVENT_L,     /* Light, the world and geometry lights. */
   LPE_EVENT_O,     /* Emissive object. */
-  LPE_EVENT_B,     /* Background (no world). */
+  LPE_EVENT_B,     /* Background: the path left the scene. */
   LPE_EVENT_A,     /* Albedo. */
 
   LPE_EVENT_NUM,
@@ -511,6 +511,9 @@ enum LpeRuleFlag {
   LPE_RULE_NORMAL = (1 << 0),
   /* `unoccluded;` prefix: the light before shadows. */
   LPE_RULE_UNOCCLUDED = (1 << 1),
+  /* `holdout;` prefix: the lighting of shadow catchers (Karma's Background holdouts), written
+   * only by the path that shades them (PATH_RAY_SHADOW_CATCHER_HIT). */
+  LPE_RULE_HOLDOUT = (1 << 2),
 };
 
 enum CryptomatteType {

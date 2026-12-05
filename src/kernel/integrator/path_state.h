@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "kernel/film/deep_passes.h"
 #include "kernel/integrator/state.h"
 
 #include "kernel/sample/pattern.h"
@@ -65,6 +66,9 @@ ccl_device_inline void path_state_init_integrator(KernelGlobals kg,
   INTEGRATOR_STATE_WRITE(state, path, continuation_probability) = 1.0f;
   INTEGRATOR_STATE_WRITE(state, path, throughput) = throughput;
   INTEGRATOR_STATE_WRITE(state, path, optical_depth) = 0.0f;
+  if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+    INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
+  }
   if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
     /* The host folds the camera event into the start state. */
     INTEGRATOR_STATE_WRITE(state, path, lpe_state) = kernel_data.film.lpe_start;

@@ -33,6 +33,8 @@ KERNEL_STRUCT_MEMBER(shadow_path, uint16_t, queued_kernel, KERNEL_FEATURE_PATH_T
 KERNEL_STRUCT_MEMBER(shadow_path, uint8_t, visibility, KERNEL_FEATURE_PATH_TRACING)
 /* enum PathRayFlag */
 KERNEL_STRUCT_MEMBER(shadow_path, uint32_t, flag, KERNEL_FEATURE_PATH_TRACING)
+/* Deep output slot of the path that cast this shadow ray (film/deep_passes.h). */
+KERNEL_STRUCT_MEMBER(shadow_path, uint16_t, deep_slot, KERNEL_FEATURE_DEEP)
 /* Throughput. */
 KERNEL_STRUCT_MEMBER(shadow_path, PackedSpectrum, throughput, KERNEL_FEATURE_PATH_TRACING)
 /* Throughput for shadow pass. hdCycles: also the throughput before any blocker for `unoccluded;`

@@ -1231,6 +1231,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::unordered_map<PXR_NS::TfToken, std::string, PXR_NS::TfToken::HashFunctor>
       _lpeHoldoutCoverage;
   std::vector<std::pair<std::string, std::string>> _primvarAovs;
+  /* The AOV passes (type, name) the shaders were last built for, none before the first sync. */
+  std::optional<std::vector<std::pair<int, std::string>>> _aovPassLayout;
   std::map<PXR_NS::SdfPath, std::pair<bool, std::vector<std::pair<std::string, std::string>>>>
       _renderSettingsPrimvarAovs;
   // Render settings prim: (active, has a motion pass)

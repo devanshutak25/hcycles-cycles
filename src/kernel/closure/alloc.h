@@ -23,6 +23,7 @@ ccl_device ccl_private ShaderClosure *closure_alloc(ccl_private ShaderData *sd,
   ccl_private ShaderClosure *sc = &sd->closure[sd->num_closure];
 
   sc->type = type;
+  sc->lpe_label = LPE_LABEL_NONE;
   sc->weight = weight;
 
   sd->num_closure++;

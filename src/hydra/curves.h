@@ -58,8 +58,8 @@ class HdCyclesCurves final : public HdCyclesGeometry<PXR_NS::HdBasisCurves, CCL_
   void PopulateTopology(PXR_NS::HdSceneDelegate *sceneDelegate);
 
   /* 3D curves or ribbons (CurveShapeType): the object's Cycles or Karma setting, else the scene's;
-   * `oriented`: ribbons facing the normals. */
-  int GetCurveShape(const PXR_NS::HdPrimvarsSchema &primvars, bool &oriented) const;
+   * `oriented`: ribbons facing the normals; `flat`: ribbons facing the ray with flat normals. */
+  int GetCurveShape(const PXR_NS::HdPrimvarsSchema &primvars, bool &oriented, bool &flat) const;
 
   HdCyclesCurveKeyMap _vertexMap;
   HdCyclesCurveKeyMap _varyingMap;

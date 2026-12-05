@@ -622,6 +622,11 @@ int KarmaCurveShape(const VtValue &value)
   return style == 0 ? CURVE_RIBBON : style > 0 ? CURVE_THICK : -1;
 }
 
+bool KarmaFlatRibbons(const VtValue &value)
+{
+  return KarmaCurveStyle(value) == 0;
+}
+
 int KarmaCurveShape(const VtValue &value, const bool hasNormals, bool &oriented)
 {
   const int style = KarmaCurveStyle(value);

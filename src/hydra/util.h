@@ -239,6 +239,9 @@ int KarmaCurveShape(const PXR_NS::VtValue &value);
  * axis, like Karma). */
 int KarmaCurveShape(const PXR_NS::VtValue &value, bool hasNormals, bool &oriented);
 
+/* Whether Karma's Render Curves As is Flat Ribbons, which shade flat (not rounded). */
+bool KarmaFlatRibbons(const PXR_NS::VtValue &value);
+
 /* Cycles point shape of Karma's Render Points As (karma:object:point_style), from the menu index
  * or its label: Discs face the ray, Oriented Discs their normals (without normals they face the
  * ray, warned once per prim `id`), the rest are spheres. */

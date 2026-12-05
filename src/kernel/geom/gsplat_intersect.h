@@ -150,6 +150,13 @@ ccl_device_forceinline bool gsplat_intersect_response(KernelGlobals kg,
     return false;
   }
 
+  /* A ray that leaves a surface of splats (a shadow or bounce ray of a lit splat) starts at the
+   * maximum response of the splats overlapping there: skip splats whose maximum is less than one
+   * standard deviation from the ray origin, or a layer of flat splats shadows and lights itself. */
+  if (t * len(d_g) < 1.0f) {
+    return false;
+  }
+
 #    if 0
   const float3 x = ray_P + t * ray_D;
   const float3 x_minus_mu = x - mu;

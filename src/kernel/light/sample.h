@@ -83,6 +83,8 @@ light_sample_shader_eval_forward(KernelGlobals kg,
                              time,
                              false,
                              true);
+    /* The lit point, for the Ray Origin of distant lights. */
+    emission_sd->ray_P = ray_P;
 
     PROFILING_SHADER(emission_sd->object, emission_sd->shader);
     PROFILING_EVENT(PROFILING_SHADE_LIGHT_EVAL);

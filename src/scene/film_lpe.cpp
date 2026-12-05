@@ -45,6 +45,8 @@ static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string
 {
   bool unoccluded = false;
   bool holdout = false;
+  /* Internal, Hydra's alpha of `holdout;` render vars: `holdoutcoverage;C`. */
+  bool coverage = false;
   size_t begin = 0;
   for (size_t end = lpe.find(';'); end != string::npos; end = lpe.find(';', begin)) {
     const string prefix = lpe.substr(begin, end - begin);
@@ -54,6 +56,9 @@ static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string
     else if (prefix == "holdout" || prefix == "holdouts") {
       holdout = true;
     }
+    else if (prefix == "holdoutcoverage") {
+      coverage = true;
+    }
     else {
       error = "the prefix " + prefix + "; is not supported";
       return false;
@@ -62,7 +67,8 @@ static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string
   }
   /* `!X` (Karma's alpha form) accumulates X, the caller writes 1 - X (hydra/output_driver.cpp). */
   expr = lpe.substr((begin < lpe.size() && lpe[begin] == '!') ? begin + 1 : begin);
-  flags = (unoccluded ? LPE_RULE_UNOCCLUDED : LPE_RULE_NORMAL) << (holdout ? 2 : 0);
+  flags = coverage ? LPE_RULE_HOLDOUT_COVERAGE :
+                     (unoccluded ? LPE_RULE_UNOCCLUDED : LPE_RULE_NORMAL) << (holdout ? 2 : 0);
   return true;
 }
 

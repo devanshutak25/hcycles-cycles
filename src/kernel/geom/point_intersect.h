@@ -65,6 +65,48 @@ ccl_device_forceinline bool point_intersect_test(const float4 point,
   return true;
 }
 
+/* Two-sided disc through the point center with normal `N` (any length), radius `point.w`. */
+ccl_device_forceinline bool point_intersect_disc_test(const float4 point,
+                                                      const float3 N,
+                                                      const float3 ray_P,
+                                                      const float3 ray_D,
+                                                      const float ray_tmin,
+                                                      const float ray_tmax,
+                                                      ccl_private float *t)
+{
+  const float3 center = make_float3(point);
+  const float DN = dot(ray_D, N);
+  if (DN == 0.0f) {
+    return false;
+  }
+  const float t_plane = dot(center - ray_P, N) / DN;
+  if (!((ray_tmin <= t_plane) & (t_plane <= ray_tmax))) {
+    return false;
+  }
+  const float3 d = ray_P + t_plane * ray_D - center;
+  if (!(dot(d, d) <= point.w * point.w)) {
+    return false;
+  }
+  *t = t_plane;
+  return true;
+}
+
+/* PointShapeType of a point object. Embree on oneAPI GPUs builds spheres (BVHEmbree::add_points). */
+ccl_device_inline int point_shape(KernelGlobals kg, const int object)
+{
+#  ifdef __KERNEL_ONEAPI__
+  return POINT_SPHERE;
+#  else
+  return kernel_object(object).point.shape;
+#  endif
+}
+
+/* Object space vertex normal of an oriented disc. */
+ccl_device_inline float3 point_disc_normal(KernelGlobals kg, const int object, const int prim)
+{
+  return kernel_data_fetch(attributes_float3, kernel_object(object).point.normal_offset + prim);
+}
+
 ccl_device_forceinline bool point_intersect(KernelGlobals kg,
                                             ccl_private Intersection *isect,
                                             const float3 ray_P,
@@ -84,8 +126,18 @@ ccl_device_forceinline bool point_intersect(KernelGlobals kg,
                            motion_point(kg, object, prim, time) :
                            kernel_data_fetch(points, position_offset + prim);
 
-  if (!point_intersect_test(point, ray_P, ray_D, ray_tmin, ray_tmax, &isect->t)) {
-    return false;
+  const int shape = point_shape(kg, object);
+  if (shape == POINT_SPHERE) {
+    if (!point_intersect_test(point, ray_P, ray_D, ray_tmin, ray_tmax, &isect->t)) {
+      return false;
+    }
+  }
+  else {
+    /* A disc facing the ray: its plane's normal is the ray direction. */
+    const float3 N = (shape == POINT_DISC_ORIENTED) ? point_disc_normal(kg, object, prim) : ray_D;
+    if (!point_intersect_disc_test(point, N, ray_P, ray_D, ray_tmin, ray_tmax, &isect->t)) {
+      return false;
+    }
   }
 
   isect->prim = prim;
@@ -119,14 +171,29 @@ ccl_device_inline void point_shader_setup(KernelGlobals kg,
   if (isect->type & PRIMITIVE_POINT)
 #  endif
   {
-    /* The ellipsoid normal is the inverse transpose of the object-space sphere normal. */
-    float3 P = sd->P;
-    if (!(sd->object_flag & SD_OBJECT_TRANSFORM_APPLIED)) {
-      object_inverse_position_transform(kg, sd, &P);
+    const int shape = point_shape(kg, sd->object);
+    if (shape == POINT_DISC) {
+      sd->Ng = sd->wi;
     }
-    sd->Ng = normalize(P - center);
-    if (!(sd->object_flag & SD_OBJECT_TRANSFORM_APPLIED)) {
-      object_normal_transform(kg, sd, &sd->Ng);
+    else if (shape == POINT_DISC_ORIENTED) {
+      /* shortcut: the normals of the center motion step for all steps; interpolate them if
+       * moving oriented discs look wrong. */
+      sd->Ng = point_disc_normal(kg, sd->object, sd->prim);
+      if (!(sd->object_flag & SD_OBJECT_TRANSFORM_APPLIED)) {
+        object_normal_transform(kg, sd, &sd->Ng);
+      }
+      sd->Ng = safe_normalize_fallback(sd->Ng, sd->wi);
+    }
+    else {
+      /* The ellipsoid normal is the inverse transpose of the object-space sphere normal. */
+      float3 P = sd->P;
+      if (!(sd->object_flag & SD_OBJECT_TRANSFORM_APPLIED)) {
+        object_inverse_position_transform(kg, sd, &P);
+      }
+      sd->Ng = normalize(P - center);
+      if (!(sd->object_flag & SD_OBJECT_TRANSFORM_APPLIED)) {
+        object_normal_transform(kg, sd, &sd->Ng);
+      }
     }
   }
 #  if defined(__GSPLATS__)

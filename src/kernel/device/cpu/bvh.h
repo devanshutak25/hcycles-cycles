@@ -196,7 +196,10 @@ ccl_device_inline bool kernel_embree_is_backface(const KernelGlobals kg,
       return false;
     }
   }
-  else if (!(kernel_object(object).primitive_type & PRIMITIVE_POINT)) {
+  else if (!(kernel_object(object).primitive_type & PRIMITIVE_POINT) ||
+           point_shape(kg, object) != POINT_SPHERE)
+  {
+    /* Discs are two-sided. */
     return false;
   }
   return ray->dir_x * hit->Ng_x + ray->dir_y * hit->Ng_y + ray->dir_z * hit->Ng_z > 0.0f;

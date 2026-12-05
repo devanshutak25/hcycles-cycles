@@ -403,7 +403,9 @@ PointShapeType PointCloud::traced_point_shape() const
 {
   if (point_shape == POINT_DISC_ORIENTED) {
     const Attribute *attr_N = attributes.find(ATTR_STD_VERTEX_NORMAL);
-    if (!attr_N || attr_N->element != ATTR_ELEMENT_VERTEX) {
+    if (!attr_N || attr_N->element != ATTR_ELEMENT_VERTEX ||
+        attr_N->data_sizeof() != sizeof(packed_float3))
+    {
       return POINT_DISC;
     }
   }

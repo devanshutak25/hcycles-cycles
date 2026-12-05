@@ -869,6 +869,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // For Karma's `shadow;X` AOVs (whose GetPassName() is X's pass): the pass of `unoccluded;X`.
   // Empty for other AOVs.
   std::string GetLpeShadowUnoccludedPass(const PXR_NS::TfToken &aovName) const;
+  // Karma's `!X` AOVs, which the output driver writes as 1 - X
+  bool IsLpeNegated(const PXR_NS::TfToken &aovName) const;
 
   // World material of a dome light ("inputs:cycles:light:world_material", empty for none), the
   // light's own shader and its rotation. UpdateScene() uses the material's shader as background
@@ -1222,6 +1224,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::unordered_map<PXR_NS::TfToken, std::string, PXR_NS::TfToken::HashFunctor> _passNames;
   std::unordered_map<PXR_NS::TfToken, std::string, PXR_NS::TfToken::HashFunctor>
       _lpeShadowUnoccluded;
+  std::unordered_set<PXR_NS::TfToken, PXR_NS::TfToken::HashFunctor> _lpeNegated;
   std::vector<std::pair<std::string, std::string>> _primvarAovs;
   std::map<PXR_NS::SdfPath, std::pair<bool, std::vector<std::pair<std::string, std::string>>>>
       _renderSettingsPrimvarAovs;

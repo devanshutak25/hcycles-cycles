@@ -373,9 +373,18 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       // over the same motion steps, or one of them does not move.
       const size_t numSteps = std::max(_geomTransformMotion.size(),
                                        stepTransforms.size() > 1 ? stepTransforms.size() : 0);
+      /* Without motion steps the interactive motion pass (the DLSS guides) moves an object from
+       * where the previous render saw it, like the camera (SetInteractiveCameraMotion):
+       * ObjectManager::update_interactive_motion stores that transform in motion[0] after each
+       * device update. Not after a sync with motion steps: motion[0] can be a shutter sample of
+       * motion blur then. */
+      const bool keepPrevious = numSteps == 0 && _noMotionSteps &&
+                                lock.scene->need_motion() == Scene::MOTION_PASS_INTERACTIVE;
+      _noMotionSteps = numSteps == 0;
       for (size_t i = 0; i < transforms.size(); ++i) {
         Object *const instance = _instances[i];
-        instance->set_tfm(convert_transform(_geomTransform * transforms[i]));
+        const Transform tfm = convert_transform(_geomTransform * transforms[i]);
+        instance->set_tfm(tfm);
 
         // The first object attribute is the instanceId, see InitializeInstance()
         const float instanceId = instancer ? static_cast<float>(i) : -1.0f;
@@ -390,6 +399,14 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                                                     stepTransforms[step][i] :
                                                     transforms[i];
           motion[step] = convert_transform(geomTransform * instanceTransform);
+        }
+        if (keepPrevious && !instance->get_motion().empty()) {
+          /* Instances are matched by index, like the rows of an instance array. Three steps: the
+           * center one is at ray time 0.5, which Embree instances interpolate at. */
+          const Transform previous = instance->get_motion()[0];
+          motion.resize(3);
+          motion[0] = previous;
+          motion[1] = motion[2] = tfm;
         }
         instance->set_motion(motion);
       }

@@ -1255,6 +1255,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   CCL_NS::set<CCL_NS::Geometry *> _deletedGeometry;
   CCL_NS::set<CCL_NS::Shader *> _deletedShaders;
 
+  /* Scene node counts at the end of the last UpdateScene(), to see additions. */
+  size_t _lastObjectCount = 0;
+  size_t _lastGeometryCount = 0;
+
   void FlushDeletedNodes();
   /* Puts the geometry and objects in a reproducible order (prim path, instance). */
   void SortSceneNodes();

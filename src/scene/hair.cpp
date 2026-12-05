@@ -234,6 +234,7 @@ Hair::Hair() : Geometry(get_node_type(), Geometry::HAIR)
   curve_segment_offset = 0;
   curve_shape = CURVE_RIBBON;
   curve_oriented = false;
+  curve_flat_normals = false;
 
   add_builtin_attributes();
 }

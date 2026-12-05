@@ -1650,6 +1650,8 @@ struct KernelObject {
       /* ATTR_STD_VERTEX_NORMAL in attributes_normal for ribbons facing their normals, else
        * ATTR_STD_NOT_FOUND (ribbons facing the ray). */
       int normal_offset;
+      /* Ribbons facing the ray shade with the normal of their plane, not rounded normals. */
+      int flat_normals;
     } curve;
   };
 

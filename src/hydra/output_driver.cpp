@@ -155,6 +155,21 @@ void convert_motion_vector(float *data,
   }
 }
 
+/* Karma's `shadow;X`: the part of the light the shadows take, 1 - X / unoccluded;X per color
+ * channel (measured with husk: 0 lit, 1 in full shadow, unclamped), 0 where nothing is lit. In
+ * place on X, alpha kept. */
+void convert_lpe_shadow(float *data,
+                        const float *unoccluded,
+                        const size_t num_pixels,
+                        const size_t channels)
+{
+  for (size_t i = 0; i < num_pixels * channels; ++i) {
+    if (i % channels < 3) {
+      data[i] = unoccluded[i] != 0.0f ? 1.0f - data[i] / unoccluded[i] : 0.0f;
+    }
+  }
+}
+
 }  // namespace
 
 HdCyclesOutputDriver::HdCyclesOutputDriver(HdCyclesSession *renderParam)
@@ -478,6 +493,13 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
           TF_RUNTIME_ERROR("Could not find pass for AOV '%s'", aovBinding.aovName.GetText());
         }
         continue;
+      }
+      const string unoccludedPass = _renderParam->GetLpeShadowUnoccludedPass(aovBinding.aovName);
+      if (!unoccludedPass.empty()) {
+        std::vector<float> unoccluded(readChannels * tile.size.x * tile.size.y);
+        if (tile.get_pass_pixels(unoccludedPass, readChannels, unoccluded.data())) {
+          convert_lpe_shadow(data, unoccluded.data(), tile.size.x * tile.size.y, channels);
+        }
       }
       if (motionVector) {
         const HdCyclesSession::RenderCamera camera = _renderParam->GetRenderCamera();

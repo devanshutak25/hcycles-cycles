@@ -761,6 +761,10 @@ ccl_device_inline void film_write_background(KernelGlobals kg,
     film_write_lpe_hit(
         kg, state, LPE_EVENT_L, kernel_data.background.lightgroup, contribution, buffer);
   }
+  /* The path left the scene: Karma's B event, its coverage (alpha expressions such as
+   * `!C<TG>*B`), also where the film is transparent. */
+  film_write_lpe_hit(
+      kg, state, LPE_EVENT_B, LIGHTGROUP_NONE, INTEGRATOR_STATE(state, path, throughput), buffer);
   film_write_emission_or_background_pass(kg,
                                          state,
                                          contribution,

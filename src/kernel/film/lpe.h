@@ -79,7 +79,8 @@ ccl_device_inline int lpe_rule_mask(const uint32_t path_flag, const int normal_m
                                                       normal_mask;
 }
 
-/* Light, emission or world hit by the path itself. */
+/* Light, emission or world hit by the path itself, or the background (B, contribution = the
+ * path throughput). */
 ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
                                           ConstIntegratorState state,
                                           const LpeEventKind kind,

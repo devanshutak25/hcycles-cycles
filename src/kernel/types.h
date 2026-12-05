@@ -189,6 +189,10 @@ enum PathRayVisibilityFlag : uint32_t {
    * NOTE: SHADOW_CATCHER and OSL macros below assume there are no more than 16 visibility bits. */
   PATH_RAY_VISIBILITY_OBJECT_ALL = (PATH_RAY_VISIBILITY_ALL | PATH_RAY_VISIBILITY_RAYCAST),
 
+  /* Scene intersection only: hit the depth-peeled Gaussian splats like other splats (a ray inside a
+   * volume, whose attenuation the peeled emission would miss). */
+  PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL = (1U << 14U),
+
   /* Special flag to tag unaligned BVH nodes.
    * Only set and used in BVH nodes to distinguish how to interpret bounding box information stored
    * in the node (either it should be intersected as AABB or as OBB). */

@@ -422,7 +422,18 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
   ray.self.prim = last_isect_prim;
   ray.self.light_object = OBJECT_NONE;
   ray.self.light_prim = PRIM_NONE;
-  bool hit = scene_intersect(kg, &ray, visibility, &isect);
+  uint isect_visibility = visibility;
+#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
+  bool gsplat_peel = (visibility & kernel_data.bvh.gsplat_peel_visibility) != 0;
+#  ifdef __VOLUME__
+  /* The volume of this segment is shaded after it: peeled emission would not be attenuated. */
+  if (gsplat_peel && !integrator_state_volume_stack_is_empty(kg, state)) {
+    gsplat_peel = false;
+    isect_visibility |= PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL;
+  }
+#  endif
+#endif
+  bool hit = scene_intersect(kg, &ray, isect_visibility, &isect);
 
   /* TODO: remove this and do it in the various intersection functions instead. */
   if (!hit) {
@@ -430,7 +441,7 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
   }
 
 #if defined(__POINTCLOUD__) && defined(__GSPLATS__)
-  if (visibility & kernel_data.bvh.gsplat_peel_visibility) {
+  if (gsplat_peel) {
     if (integrator_intersect_gsplat_peel(
             kg, state, &ray, visibility, hit ? isect.t : ray.tmax, render_buffer))
     {

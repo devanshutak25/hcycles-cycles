@@ -2800,6 +2800,16 @@ ccl_device_inline int volume_deep_bin_slot(KernelGlobals kg,
                     DEEP_SLOT_NONE;
 }
 
+/* Transmittance through the first i of n bins of a homogeneous medium with total transmittance
+ * `transmit`. Not powf(0, 0), which is NaN with fast math on the GPU. */
+ccl_device_inline float volume_deep_transmit(const float transmit, const int i, const int n)
+{
+  if (i == 0) {
+    return 1.0f;
+  }
+  return transmit > 0.0f ? powf(transmit, float(i) / float(n)) : 0.0f;
+}
+
 /* Light sampled or scattered at distance t goes to the bin of t. */
 ccl_device_inline void volume_deep_select_bin(KernelGlobals kg,
                                               IntegratorState state,
@@ -3123,8 +3133,8 @@ ccl_device_inline void integrate_volume_deep_end(KernelGlobals kg,
     /* A scattered path's coverage is all in its bin (the path's slot now). */
     const float coverage = (event == VOLUME_PATH_SCATTERED) ?
                                0.0f :
-                               hit.throughput * (powf(transmit, float(i) / float(n)) -
-                                                 powf(transmit, float(i + 1) / float(n)));
+                               hit.throughput * (volume_deep_transmit(transmit, i, n) -
+                                                 volume_deep_transmit(transmit, i + 1, n));
     film_deep_add(kg, buffer, slot, coverage, hit.throughput, z, fmaxf(z_back, z), 0.0f);
     z = z_back;
   }

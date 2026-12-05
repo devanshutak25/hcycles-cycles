@@ -55,7 +55,7 @@ struct LpeTables {
 };
 
 /* Compile the expressions (Karma syntax) written at the pass offsets. An invalid one is left out
- * with a warning, which is also added to `errors`. */
+ * with a warning. `errors` gets one entry per expression: empty when it compiled, else why not. */
 void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
                  LpeTables &tables,
                  vector<string> *errors = nullptr);

@@ -18,7 +18,9 @@
 
 #pragma once
 
+#include "kernel/closure/bsdf.h"
 #include "kernel/film/write.h"
+#include "kernel/geom/object.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -204,6 +206,106 @@ ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
                                  safe_divide(part, eval->sum) * (p_sum / p);
   INTEGRATOR_STATE_WRITE(state, path, lpe_state) = lpe_next(kg, s, kind, lightgroup);
   INTEGRATOR_STATE_WRITE(state, path, lpe_kind) = uint8_t(kind);
+}
+
+/* State after a scatter event of the given kind and then an albedo event. */
+ccl_device_inline uint lpe_albedo_state(KernelGlobals kg,
+                                        const uint s,
+                                        const LpeEventKind kind,
+                                        const int lightgroup)
+{
+  return lpe_next(kg, lpe_next(kg, s, kind, lightgroup), LPE_EVENT_A, LIGHTGROUP_NONE);
+}
+
+/* Albedo events (A) of a surface vertex: per event class the albedo of its closures, as the
+ * diffuse, glossy and transmission color passes estimate it (closure_albedo), seen through the
+ * path so far. Translucent and subsurface closures are TD, glass is RG plus TG. A does not end
+ * the path. Like light hits, paths that hit a shadow catcher write nothing. */
+ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
+                                                     ConstIntegratorState state,
+                                                     const ccl_private ShaderData *sd,
+                                                     ccl_global float *ccl_restrict render_buffer)
+{
+  const uint s = INTEGRATOR_STATE(state, path, lpe_state);
+  if (s == LPE_STATE_DEAD ||
+      (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_HIT))
+  {
+    return;
+  }
+  const int lightgroup = object_lightgroup(kg, sd->object);
+  const uint s_rd = lpe_albedo_state(kg, s, LPE_EVENT_RD, lightgroup);
+  const uint s_rg = lpe_albedo_state(kg, s, LPE_EVENT_RG, lightgroup);
+  const uint s_td = lpe_albedo_state(kg, s, LPE_EVENT_TD, lightgroup);
+  const uint s_tg = lpe_albedo_state(kg, s, LPE_EVENT_TG, lightgroup);
+  if (s_rd == LPE_STATE_DEAD && s_rg == LPE_STATE_DEAD && s_td == LPE_STATE_DEAD &&
+      s_tg == LPE_STATE_DEAD)
+  {
+    return;
+  }
+
+  Spectrum albedo_rd = zero_spectrum();
+  Spectrum albedo_rg = zero_spectrum();
+  Spectrum albedo_td = zero_spectrum();
+  Spectrum albedo_tg = zero_spectrum();
+  for (int i = 0; i < sd->num_closure; i++) {
+    const ccl_private ShaderClosure *sc = &sd->closure[i];
+    if (CLOSURE_IS_BSDF_DIFFUSE(sc->type) || CLOSURE_IS_BSSRDF(sc->type)) {
+      if (sc->type == CLOSURE_BSDF_TRANSLUCENT_ID ||
+          sc->type == CLOSURE_BSDF_ROUGH_TRANSLUCENT_ID || CLOSURE_IS_BSSRDF(sc->type))
+      {
+        if (s_td != LPE_STATE_DEAD) {
+          albedo_td += closure_albedo(kg, sd, sc, true, true);
+        }
+      }
+      else if (s_rd != LPE_STATE_DEAD) {
+        albedo_rd += closure_albedo(kg, sd, sc, true, true);
+      }
+    }
+    else if (CLOSURE_IS_BSDF_GLOSSY(sc->type) || CLOSURE_IS_GLASS(sc->type)) {
+      if (s_rg != LPE_STATE_DEAD) {
+        albedo_rg += closure_albedo(kg, sd, sc, true, false);
+      }
+      if (CLOSURE_IS_GLASS(sc->type) && s_tg != LPE_STATE_DEAD) {
+        albedo_tg += closure_albedo(kg, sd, sc, false, true);
+      }
+    }
+    else if (CLOSURE_IS_BSDF_TRANSMISSION(sc->type) && s_tg != LPE_STATE_DEAD) {
+      albedo_tg += closure_albedo(kg, sd, sc, false, true);
+    }
+  }
+
+  const Spectrum weight = INTEGRATOR_STATE(state, path, throughput) *
+                          Spectrum(INTEGRATOR_STATE(state, path, lpe_weight));
+  ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
+  film_write_lpe(kg, s_rd, weight * albedo_rd, buffer, LPE_RULE_NORMAL);
+  film_write_lpe(kg, s_rg, weight * albedo_rg, buffer, LPE_RULE_NORMAL);
+  film_write_lpe(kg, s_td, weight * albedo_td, buffer, LPE_RULE_NORMAL);
+  film_write_lpe(kg, s_tg, weight * albedo_tg, buffer, LPE_RULE_NORMAL);
+}
+
+/* Albedo event of a volume scatter vertex, V then A. throughput is the path's at the vertex:
+ * distance sampling already weighs it by the scattering albedo (sigma_s), so the expected value
+ * is the volume's albedo times its coverage, as a surface's albedo times its coverage. */
+ccl_device_inline void film_write_lpe_volume_albedo(KernelGlobals kg,
+                                                    ConstIntegratorState state,
+                                                    const int lightgroup,
+                                                    const Spectrum throughput,
+                                                    ccl_global float *ccl_restrict render_buffer)
+{
+  const uint s = INTEGRATOR_STATE(state, path, lpe_state);
+  if (s == LPE_STATE_DEAD ||
+      (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_HIT))
+  {
+    return;
+  }
+  const uint s_v = lpe_albedo_state(kg, s, LPE_EVENT_V, lightgroup);
+  if (s_v != LPE_STATE_DEAD) {
+    film_write_lpe(kg,
+                   s_v,
+                   throughput * Spectrum(INTEGRATOR_STATE(state, path, lpe_weight)),
+                   film_pass_pixel_render_buffer(kg, state, render_buffer),
+                   LPE_RULE_NORMAL);
+  }
 }
 
 /* Final state of one lobe of a next event estimation: the vertex event, the refractions of an

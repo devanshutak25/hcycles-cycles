@@ -805,6 +805,15 @@ enum CurveShapeType {
   CURVE_NUM_SHAPE_TYPES,
 };
 
+/* Shape of point cloud points (PRIMITIVE_POINT). */
+enum PointShapeType {
+  POINT_SPHERE = 0,
+  /* A disc facing the ray. */
+  POINT_DISC = 1,
+  /* A disc facing the vertex normal (ATTR_STD_VERTEX_NORMAL). */
+  POINT_DISC_ORIENTED = 2,
+};
+
 /* Attributes */
 
 enum AttributePrimitive {
@@ -1594,6 +1603,13 @@ struct KernelObject {
 
       int radiance_spherical_harmonics_rest_offset;
     } gsplat;
+
+    /* Information about point objects (PRIMITIVE_POINT). */
+    struct {
+      int shape; /* PointShapeType. */
+      /* ATTR_STD_VERTEX_NORMAL in attributes_float3, for POINT_DISC_ORIENTED. */
+      int normal_offset;
+    } point;
   };
 
   float cryptomatte_object;

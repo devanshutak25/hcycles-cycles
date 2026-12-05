@@ -79,6 +79,13 @@ NODE_DEFINE(PointCloud)
 
   SOCKET_ENUM(render_as, "Render As", render_as_enum, RENDER_AS_POINTS);
 
+  static NodeEnum point_shape_enum;
+  point_shape_enum.insert("sphere", POINT_SPHERE);
+  point_shape_enum.insert("disc", POINT_DISC);
+  point_shape_enum.insert("oriented_disc", POINT_DISC_ORIENTED);
+
+  SOCKET_ENUM(point_shape, "Point Shape", point_shape_enum, POINT_SPHERE);
+
   return type;
 }
 
@@ -390,6 +397,17 @@ void PointCloud::create_missing_gsplat_attributes()
     Quaternion *quaternion = attr_rotation->data_for_write<Quaternion>();
     std::fill_n(quaternion, numpoints, identity_quaternion());
   }
+}
+
+PointShapeType PointCloud::traced_point_shape() const
+{
+  if (point_shape == POINT_DISC_ORIENTED) {
+    const Attribute *attr_N = attributes.find(ATTR_STD_VERTEX_NORMAL);
+    if (!attr_N || attr_N->element != ATTR_ELEMENT_VERTEX) {
+      return POINT_DISC;
+    }
+  }
+  return point_shape;
 }
 
 PrimitiveType PointCloud::primitive_type() const

@@ -64,6 +64,8 @@ void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
 vector<ustring> lpe_quoted_tags(const ustring &lpe);
 /* Whether a valid prefix of the expression is `unoccluded;` (KERNEL_FEATURE_LPE_UNOCCLUDED). */
 bool lpe_is_unoccluded(const ustring &lpe);
+/* Whether the expression parses, i.e. turns on the LPE kernel features. */
+bool lpe_is_valid(const ustring &lpe);
 /* Whether a valid prefix of the expression is `holdout;` (KERNEL_FEATURE_LPE_HOLDOUT). */
 bool lpe_is_holdout(const ustring &lpe);
 

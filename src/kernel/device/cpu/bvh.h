@@ -54,7 +54,7 @@ using numhit_t = uint32_t;
     (RTCFeatureFlags)(RTC_FEATURE_FLAG_TRIANGLE | RTC_FEATURE_FLAG_INSTANCE | \
                       RTC_FEATURE_FLAG_FILTER_FUNCTION_IN_ARGUMENTS | RTC_FEATURE_FLAG_POINT | \
                       RTC_FEATURE_FLAG_MOTION_BLUR | RTC_FEATURE_FLAG_ROUND_CATMULL_ROM_CURVE | \
-                      RTC_FEATURE_FLAG_FLAT_CATMULL_ROM_CURVE | \
+                      RTC_FEATURE_FLAG_FLAT_CATMULL_ROM_CURVE |                       RTC_FEATURE_FLAG_NORMAL_ORIENTED_CATMULL_ROM_CURVE | \
                       RTC_FEATURE_FLAG_ROUND_LINEAR_CURVE | \
                       RTC_FEATURE_FLAG_USER_GEOMETRY_CALLBACK_IN_ARGUMENTS)
 #endif
@@ -224,6 +224,10 @@ ccl_device_inline void kernel_embree_convert_hit(KernelGlobals kg,
     isect->prim = segment.prim;
     isect->u = hit->u;
     isect->v = hit->v;
+    if (curve_ribbon_normal_offset(kg, object) != ATTR_STD_NOT_FOUND) {
+      /* Embree's normal oriented curves have v from 0 to 1, the other ribbons -1 to 1. */
+      isect->v = 2.0f * hit->v - 1.0f;
+    }
   }
   else {
     isect->type = kernel_object(isect->object).primitive_type;

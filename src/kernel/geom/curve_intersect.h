@@ -633,6 +633,131 @@ ccl_device_inline bool ribbon_intersect(const float3 ray_org,
   return false;
 }
 
+/* Oriented ribbons: Karma's ribbons facing the curve's normals, like Embree's normal oriented
+ * curves. */
+
+/* Offset of the normals (ATTR_STD_VERTEX_NORMAL) of an object's ribbons facing their normals, else
+ * ATTR_STD_NOT_FOUND. Embree on oneAPI GPUs builds ray-facing ribbons (BVHEmbree::add_curves). */
+ccl_device_inline int curve_ribbon_normal_offset(KernelGlobals kg, const int object)
+{
+#  ifdef __KERNEL_ONEAPI__
+  return ATTR_STD_NOT_FOUND;
+#  else
+  return kernel_object(object).curve.normal_offset;
+#  endif
+}
+
+/* Object space key normals of a segment, in the w = 0 float4s of the Catmull-Rom functions.
+ * shortcut: the normals of the center motion step for all steps; interpolate them if moving
+ * oriented ribbons look wrong. */
+ccl_device_inline void curve_ribbon_normals(KernelGlobals kg,
+                                            const int offset,
+                                            const int ka,
+                                            const int k0,
+                                            const int k1,
+                                            const int kb,
+                                            float4 normals[4])
+{
+  normals[0] = make_float4(kernel_data_fetch(attributes_normal, offset + ka).decode(), 0.0f);
+  normals[1] = make_float4(kernel_data_fetch(attributes_normal, offset + k0).decode(), 0.0f);
+  normals[2] = make_float4(kernel_data_fetch(attributes_normal, offset + k1).decode(), 0.0f);
+  normals[3] = make_float4(kernel_data_fetch(attributes_normal, offset + kb).decode(), 0.0f);
+}
+
+/* Half width vector of an oriented ribbon at u (object space): across the curve and its normal.
+ * The chord from a to b stands in for a zero tangent. */
+ccl_device_inline float3 ribbon_oriented_width(const float4 curve[4],
+                                               const float4 normals[4],
+                                               const float u,
+                                               const float4 a,
+                                               const float4 b,
+                                               const float radius)
+{
+  float3 dPdu = make_float3(catmull_rom_basis_derivative(curve, u));
+  if (is_zero(dPdu)) {
+    dPdu = make_float3(b - a);
+  }
+  return safe_normalize(cross(dPdu, make_float3(catmull_rom_basis_eval(normals, u)))) * radius;
+}
+
+ccl_device_inline float3 ribbon_dir_to_ray_space(const float3 ray_space[3], const float3 dir)
+{
+  return make_float3(dot(ray_space[0], dir), dot(ray_space[1], dir), dot(ray_space[2], dir));
+}
+
+/* The quad strip of ribbon_intersect, with half widths from ribbon_oriented_width instead of
+ * facing the ray. Returns the closest hit. */
+ccl_device_inline bool ribbon_intersect_oriented(const float3 ray_org,
+                                                 const float3 ray_D,
+                                                 const float ray_tmin,
+                                                 float ray_tmax,
+                                                 const int N,
+                                                 const float4 curve[4],
+                                                 const float4 normals[4],
+                                                 ccl_private Intersection *isect)
+{
+  const float ray_D_invlen = 1.0f / len(ray_D);
+  float3 ray_space[3];
+  ribbon_ray_space(ray_D, ray_D_invlen, ray_space);
+  const float step_size = 1.0f / (float)N;
+
+  float4 p0 = catmull_rom_basis_eval(curve, 0.0f);
+  float3 w0 = ribbon_oriented_width(
+      curve, normals, 0.0f, p0, catmull_rom_basis_eval(curve, step_size), p0.w);
+  float4 c0 = ribbon_to_ray_space(ray_space, ray_org, p0);
+  bool hit = false;
+
+  for (int i = 0; i < N; i++) {
+    const float u = i * step_size;
+    const float4 p1 = catmull_rom_basis_eval(curve, u + step_size);
+    const float3 w1 = ribbon_oriented_width(curve, normals, u + step_size, p0, p1, p1.w);
+    const float4 c1 = ribbon_to_ray_space(ray_space, ray_org, p1);
+
+    if (cylinder_culling_test(make_float2(c0.x, c0.y), make_float2(c1.x, c1.y), max(p0.w, p1.w))) {
+      const float3 h0 = ribbon_dir_to_ray_space(ray_space, w0);
+      const float3 h1 = ribbon_dir_to_ray_space(ray_space, w1);
+      /* ribbon_intersect_quad only hits quads wound like ray-facing ribbons, whose half width is
+       * the tangent turned clockwise in ray space: flip the others. A quad turning edge-on is
+       * wound both ways, try both. */
+      const float s0 = (c1.x - c0.x) * h0.y - (c1.y - c0.y) * h0.x;
+      const float s1 = (c1.x - c0.x) * h1.y - (c1.y - c0.y) * h1.x;
+      for (int side = 0; side < 2; side++) {
+        const float sign = ((s0 + s1 > 0.0f) != (side == 1)) ? -1.0f : 1.0f;
+        float vu;
+        float vv;
+        float vt;
+        if (ribbon_intersect_quad(ray_tmin,
+                                  ray_tmax,
+                                  make_float3(c0) + sign * h0,
+                                  make_float3(c1) + sign * h1,
+                                  make_float3(c1) - sign * h1,
+                                  make_float3(c0) - sign * h0,
+                                  &vu,
+                                  &vv,
+                                  &vt))
+        {
+          /* No self intersection avoidance as in ribbon_intersect: this is a fixed surface, and
+           * rays skip their own curve. */
+          ray_tmax = vt;
+          isect->t = vt;
+          isect->u = u + vu * step_size;
+          isect->v = sign * (2.0f * vv - 1.0f);
+          hit = true;
+          break;
+        }
+        if (s0 * s1 >= 0.0f) {
+          break;
+        }
+      }
+    }
+
+    p0 = p1;
+    w0 = w1;
+    c0 = c1;
+  }
+  return hit;
+}
+
 /* Linear curve evaluation. */
 
 ccl_device_inline float4 linear_basis_eval(const float4 curve[4], float u)
@@ -831,7 +956,18 @@ ccl_device_forceinline bool curve_intersect(KernelGlobals kg,
     case PRIMITIVE_CURVE_RIBBON: {
       /* todo: adaptive number of subdivisions could help performance here. */
       const int subdivisions = kernel_data.bvh.curve_subdivisions;
-      if (ribbon_intersect(ray_P, ray_D, tmin, tmax, subdivisions, curve, isect)) {
+      const int normal_offset = curve_ribbon_normal_offset(kg, object);
+      bool hit;
+      if (normal_offset != ATTR_STD_NOT_FOUND) {
+        float4 normals[4];
+        curve_ribbon_normals(kg, normal_offset, ka, k0, k1, kb, normals);
+        hit = ribbon_intersect_oriented(
+            ray_P, ray_D, tmin, tmax, subdivisions, curve, normals, isect);
+      }
+      else {
+        hit = ribbon_intersect(ray_P, ray_D, tmin, tmax, subdivisions, curve, isect);
+      }
+      if (hit) {
         isect->prim = prim;
         isect->object = object;
         isect->type = type;
@@ -904,7 +1040,18 @@ ccl_device_inline void curve_shader_setup(KernelGlobals kg,
                            catmull_rom_basis_derivative(P_curve, sd->u);
   const float3 dPdu = make_float3(dPdu4);
 
-  if ((sd->type & PRIMITIVE_CURVE) == PRIMITIVE_CURVE_RIBBON) {
+  const int normal_offset = ((sd->type & PRIMITIVE_CURVE) == PRIMITIVE_CURVE_RIBBON) ?
+                               curve_ribbon_normal_offset(kg, sd->object) :
+                               ATTR_STD_NOT_FOUND;
+  if (normal_offset != ATTR_STD_NOT_FOUND) {
+    /* Oriented ribbons are flat: the interpolated normal without its part along the curve. */
+    float4 normals[4];
+    curve_ribbon_normals(kg, normal_offset, ka, k0, k1, kb, normals);
+    const float3 N = make_float3(catmull_rom_basis_eval(normals, sd->u));
+    const float3 T = safe_normalize(dPdu);
+    sd->N = safe_normalize_fallback(N - T * dot(N, T), -D);
+  }
+  else if ((sd->type & PRIMITIVE_CURVE) == PRIMITIVE_CURVE_RIBBON) {
     /* Rounded smooth normals for ribbons, to approximate thick curve shape. */
     const float3 tangent = normalize(dPdu);
     const float3 bitangent = normalize(cross(tangent, -D));
@@ -948,7 +1095,10 @@ ccl_device_inline void curve_shader_setup(KernelGlobals kg,
   }
 
   sd->P = P;
-  sd->Ng = ((sd->type & PRIMITIVE_CURVE) == PRIMITIVE_CURVE_RIBBON) ? sd->wi : sd->N;
+  sd->Ng = ((sd->type & PRIMITIVE_CURVE) == PRIMITIVE_CURVE_RIBBON &&
+            normal_offset == ATTR_STD_NOT_FOUND) ?
+               sd->wi :
+               sd->N;
   sd->dPdv = cross(sd->dPdu, sd->Ng);
   sd->shader = kernel_data_fetch(curves, sd->prim).shader_id;
 }

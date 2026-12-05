@@ -378,6 +378,9 @@ ccl_device_inline void film_write_combined_pass(KernelGlobals kg,
                                                 const Spectrum contribution,
                                                 ccl_global float *ccl_restrict buffer)
 {
+  if (film_lpe_holdout_only(kg, path_flag)) {
+    return;
+  }
 #ifdef __SHADOW_CATCHER__
   if (film_write_shadow_catcher(kg, path_flag, contribution, buffer)) {
     return;
@@ -402,6 +405,9 @@ ccl_device_inline void film_write_combined_transparent_pass(
     const float transparent,
     ccl_global float *ccl_restrict buffer)
 {
+  if (film_lpe_holdout_only(kg, path_flag)) {
+    return;
+  }
 #ifdef __SHADOW_CATCHER__
   if (film_write_shadow_catcher_transparent(kg, path_flag, contribution, transparent, buffer)) {
     return;
@@ -446,6 +452,9 @@ ccl_device_inline void film_write_emission_or_background_pass(
 #ifdef __PASSES__
   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
   int pass_offset = PASS_UNUSED;
+  if (film_lpe_holdout_only(kg, path_flag)) {
+    return;
+  }
 
   /* Denoising albedo. */
 #  ifdef __DENOISING_FEATURES__
@@ -565,6 +574,14 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
   const PathRayVisibility path_visibility = INTEGRATOR_STATE(state, shadow_path, visibility);
   const uint32_t path_flag = INTEGRATOR_STATE(state, shadow_path, flag);
   const int sample = INTEGRATOR_STATE(state, shadow_path, sample);
+
+  /* hdCycles: a Matte holdout's path writes only the `holdout;` light path expressions. */
+  if (film_lpe_holdout_only(kg, path_flag)) {
+    if (!(path_flag & PATH_RAY_SHADOW_FOR_AO)) {
+      film_write_lpe_direct_light(kg, state, contribution, buffer, LPE_RULE_HOLDOUT);
+    }
+    return;
+  }
 
   /* Ambient occlusion. */
   if (path_flag & PATH_RAY_SHADOW_FOR_AO) {

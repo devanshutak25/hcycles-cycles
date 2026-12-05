@@ -103,6 +103,8 @@ TEST(scene_lpe, prefix)
   EXPECT_EQ(flags, LPE_RULE_HOLDOUT | (LPE_RULE_HOLDOUT_UNOCCLUDED << 4));
   EXPECT_TRUE(lpe_is_unoccluded(ustring("holdout;unoccluded;CDL")));
   EXPECT_FALSE(lpe_is_unoccluded(ustring("holdout;CDL")));
+  EXPECT_TRUE(lpe_is_holdout(ustring("holdouts;unoccluded;CDL")));
+  EXPECT_FALSE(lpe_is_holdout(ustring("unoccluded;CDL")));
 }
 
 TEST(scene_lpe, errors)

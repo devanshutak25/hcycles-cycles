@@ -83,6 +83,9 @@ CCL_NAMESPACE_BEGIN
 /* Use denoising kernels and output denoising passes. */
 #define KERNEL_FEATURE_DENOISING (1ULL << 30ULL)
 
+/* hdCycles: ray count passes (PASS_RAY_COUNT, PASS_INDIRECT_RAY_COUNT). */
+#define KERNEL_FEATURE_RAY_COUNT (1ULL << 45ULL)
+
 /* Light tree. */
 #define KERNEL_FEATURE_LIGHT_TREE (1ULL << 31ULL)
 

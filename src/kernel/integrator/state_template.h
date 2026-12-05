@@ -104,6 +104,10 @@ KERNEL_STRUCT_MEMBER(path,
 /* Shader sorting. */
 /* TODO: compress as uint16? or leave out entirely and recompute key in sorting code? */
 KERNEL_STRUCT_MEMBER(path, uint32_t, shader_sort_key, KERNEL_FEATURE_PATH_TRACING)
+/* Rays the path traced, and its indirect ones, written to the ray count passes when it ends
+ * (write_ray_count). */
+KERNEL_STRUCT_MEMBER(path, uint16_t, num_rays, KERNEL_FEATURE_RAY_COUNT)
+KERNEL_STRUCT_MEMBER(path, uint16_t, num_indirect_rays, KERNEL_FEATURE_RAY_COUNT)
 KERNEL_STRUCT_END(path)
 
 /************************************** Ray ***********************************/

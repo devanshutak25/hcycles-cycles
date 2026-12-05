@@ -1141,6 +1141,10 @@ ccl_device_forceinline void integrator_shade_surface(KernelGlobals kg,
     integrator_path_terminate(kg, state, render_buffer, current_kernel);
     return;
   }
+  if (continue_path_label & LABEL_SUBSURFACE_SCATTER) {
+    /* The random walk can end the path, without the render buffer (intersect_subsurface.h). */
+    write_ray_count(kg, state, render_buffer);
+  }
 
 #ifdef __SHADOW_LINKING__
   /* No need to cast shadow linking rays at a transparent bounce: the lights will be accumulated

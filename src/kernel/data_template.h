@@ -179,6 +179,11 @@ KERNEL_STRUCT_MEMBER(film, int, lpe_start)
 KERNEL_STRUCT_MEMBER(film, int, lpe_num_tags)
 KERNEL_STRUCT_MEMBER(film, int, lpe_num_labels)
 KERNEL_STRUCT_MEMBER(film, int, lpe_num_classes)
+/* Ray count passes (KERNEL_FEATURE_RAY_COUNT). */
+KERNEL_STRUCT_MEMBER(film, int, pass_ray_count)
+KERNEL_STRUCT_MEMBER(film, int, pass_indirect_ray_count)
+KERNEL_STRUCT_MEMBER(film, int, pad_ray_count1)
+KERNEL_STRUCT_MEMBER(film, int, pad_ray_count2)
 KERNEL_STRUCT_END(KernelFilm)
 
 /* Integrator. */

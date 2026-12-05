@@ -142,6 +142,11 @@ ccl_device_forceinline void integrator_split_shadow_catcher(
 
   /* Copy current state to new state. */
   state = integrator_state_shadow_catcher_split(kg, state);
+  if (kernel_data.kernel_features & KERNEL_FEATURE_RAY_COUNT) {
+    /* The main path writes the rays traced so far. */
+    INTEGRATOR_STATE_WRITE(state, path, num_rays) = 0;
+    INTEGRATOR_STATE_WRITE(state, path, num_indirect_rays) = 0;
+  }
 
   /* Initialize new state.
    *
@@ -397,6 +402,9 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
   Ray ray ccl_optional_struct_init;
   integrator_state_read_ray(state, &ray);
   kernel_assert(ray.tmax != 0.0f);
+
+  /* The ray count passes count the ray traced below. */
+  count_ray(kg, state, !(INTEGRATOR_STATE(state, path, visibility) & PATH_RAY_VISIBILITY_CAMERA));
 
   const uint visibility = path_state_ray_visibility(state);
   const int last_isect_prim = INTEGRATOR_STATE(state, isect, prim);

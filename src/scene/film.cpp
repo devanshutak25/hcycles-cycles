@@ -220,6 +220,8 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
   kfilm->pass_denoising_specular_hit_distance = PASS_UNUSED;
   kfilm->pass_sample_count = PASS_UNUSED;
   kfilm->pass_render_time = PASS_UNUSED;
+  kfilm->pass_ray_count = PASS_UNUSED;
+  kfilm->pass_indirect_ray_count = PASS_UNUSED;
   kfilm->pass_adaptive_aux_buffer = PASS_UNUSED;
   kfilm->pass_shadow_catcher = PASS_UNUSED;
   kfilm->pass_shadow_catcher_sample_count = PASS_UNUSED;
@@ -457,6 +459,12 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
         break;
       case PASS_RENDER_TIME:
         kfilm->pass_render_time = kfilm->pass_stride;
+        break;
+      case PASS_RAY_COUNT:
+        kfilm->pass_ray_count = kfilm->pass_stride;
+        break;
+      case PASS_INDIRECT_RAY_COUNT:
+        kfilm->pass_indirect_ray_count = kfilm->pass_stride;
         break;
 
       case PASS_AOV_COLOR:
@@ -950,6 +958,10 @@ uint64_t Film::get_kernel_features(const Scene *scene) const
 
     if (pass_type >= PASS_DIFFUSE && pass_type <= PASS_VOLUME_TRANSMIT) {
       kernel_features |= KERNEL_FEATURE_LIGHT_PASSES;
+    }
+
+    if (pass_type == PASS_RAY_COUNT || pass_type == PASS_INDIRECT_RAY_COUNT) {
+      kernel_features |= KERNEL_FEATURE_RAY_COUNT;
     }
 
     if (pass_type == PASS_AO) {

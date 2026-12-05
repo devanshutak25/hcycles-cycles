@@ -447,7 +447,12 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       if (aovBinding == displayAovBinding ? skipDisplayAov : (skipOtherAovs && !drawnWith)) {
         continue;
       }
-
+      /* A render var whose light path expression the engine cannot write has no pass: it stays
+       * black (HdCyclesSession::SyncAovBindings warned). */
+      const string passName = _renderParam->GetPassName(aovBinding.aovName);
+      if (passName.empty()) {
+        continue;
+      }
       /* Hydra must not resize the buffer between the size check and the write. LockData() is a
        * recursive mutex: Map() locks it again on this thread. */
       const auto lock = renderBuffer->LockData();
@@ -492,8 +497,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         pixels.resize(readChannels * tile.size.x * tile.size.y);
         data = pixels.data();
       }
-      if (!tile.get_pass_pixels(_renderParam->GetPassName(aovBinding.aovName), readChannels, data))
-      {
+      if (!tile.get_pass_pixels(passName, readChannels, data)) {
         if (direct) {
           renderBuffer->Unmap();
         }

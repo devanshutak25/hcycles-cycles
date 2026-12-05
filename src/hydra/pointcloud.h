@@ -21,6 +21,8 @@ class HdCyclesPoints final : public HdCyclesGeometry<PXR_NS::HdPoints, CCL_NS::P
 
   PXR_NS::HdDirtyBits GetInitialDirtyBitsMask() const override;
 
+  void Finalize(PXR_NS::HdRenderParam *renderParam) override;
+
  private:
   PXR_NS::HdDirtyBits _PropagateDirtyBits(PXR_NS::HdDirtyBits bits) const override;
 
@@ -35,11 +37,18 @@ class HdCyclesPoints final : public HdCyclesGeometry<PXR_NS::HdPoints, CCL_NS::P
   void PopulatePointRandom(PXR_NS::HdSceneDelegate *sceneDelegate);
   void PopulateLifetime(PXR_NS::HdSceneDelegate *sceneDelegate);
   void PopulateGaussianSplats(PXR_NS::HdSceneDelegate *sceneDelegate);
+  void UpdateRelightShader(PXR_NS::HdSceneDelegate *sceneDelegate);
 
-  /* Splats without a material show their radiance (Cycles' default splat shader). */
+  /* Splats without a material show their radiance (Cycles' default splat shader), or are lit
+   * by the scene's lights (the relight shader). */
   CCL_NS::Shader *GetDefaultShader(CCL_NS::Scene *scene) const override;
 
   bool _gaussianSplats = false;
+  /* Splats with primvars:cycles:gsplat:relight: a diffuse shader of their albedo, plus their
+   * radiance times _relightEmission as emission. Kept when relighting is turned off. */
+  bool _relight = false;
+  float _relightEmission = 0.0f;
+  CCL_NS::Shader *_relitShader = nullptr;
   /* Karma's Width Scale of the radii. */
   float _widthScale = 1.0f;
 };

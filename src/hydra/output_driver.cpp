@@ -5,10 +5,12 @@
 
 #include "hydra/output_driver.h"
 #include "hydra/bake.h"
+#include "hydra/deep_output.h"
 #include "hydra/render_buffer.h"
 #include "hydra/session.h"
 #include "integrator/path_trace_tile.h"
 
+#include "scene/film.h"
 #include "scene/pass.h"
 #include "scene/scene.h"
 #include "session/session.h"
@@ -200,6 +202,20 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
   const auto bindingsLock = _renderParam->LockAovBindings();
   const unsigned int resets = _renderParam->GetConvergedResets();
   update_render_buffers(tile, true);
+
+  // A finished final render writes its deep product, a canceled one does not
+  const HdCyclesSession::DeepOutput deep = _renderParam->GetDeepOutput();
+  const int deepSlots = _renderParam->GetDeepSlots();
+  if (deepSlots > 0 && !deep.path.empty() &&
+      !_renderParam->session->progress.get_cancel() &&
+      !_renderParam->session->progress.get_error())
+  {
+    WriteDeepOutput(tile,
+                    deepSlots,
+                    _renderParam->GetDeepSampleCountPass(),
+                    _renderParam->session->scene->film->get_exposure(),
+                    deep.path);
+  }
 
   // Update convergence state of all render buffers, unless the render pass reset meanwhile
   _renderParam->MarkConverged(resets);

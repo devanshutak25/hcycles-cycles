@@ -44,6 +44,7 @@ set(SRC_HD_CYCLES_HEADERS
   node_util.h
   outline.h
   output_driver.h
+  deep_output.h
   parallax_occlusion.h
   pointcloud.h
   render_buffer.h
@@ -76,6 +77,7 @@ set(SRC_HD_CYCLES
   node_util.cpp
   outline.cpp
   output_driver.cpp
+  deep_output.cpp
   parallax_occlusion.cpp
   pointcloud.cpp
   render_buffer.cpp

@@ -269,6 +269,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     const HdRenderPassAovBindingVector &aovBindings = renderPassState->GetAovBindings();
     const bool bakeChanged = _renderParam->bakeChanged.exchange(false);
     const bool denoiseAovsChanged = _renderParam->denoiseAovsChanged.exchange(false);
+    const bool deepChanged = _renderParam->deepChanged.exchange(false);
     /* The light mix turned on or off, or a light group added or renamed while it is on (an edit,
      * which restarts the render anyway). */
     const bool lightMixChanged = _renderParam->lightMixChanged.exchange(false) ||
@@ -279,7 +280,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         // (also of the light groups, which DLSS and the denoiser upscale leave noisy)
         _renderParam->AovDenoiseChanged() ||
         // and for the bake input passes, and the light groups Karma's denoise filter names
-        bakeChanged || denoiseAovsChanged || lightMixChanged)
+        bakeChanged || denoiseAovsChanged || lightMixChanged ||
+        // and for the deep output passes
+        deepChanged)
     {
       if (_renderParam->SyncAovBindings(aovBindings)) {
         // Every shader writes the primvar AOVs: rebuild the shaders, then export the primvars

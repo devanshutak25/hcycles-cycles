@@ -23,6 +23,7 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 
+#include "hydra/deep_output.h"
 #include "hydra/dome_texture.h"
 #include "session/buffers.h"
 #include "session/session.h"
@@ -2176,6 +2177,34 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   }
   lightMixActive = !lightMixPasses.empty();
   lightMixCache = LightMixCache();
+
+  /* Deep output: two passes per slot, which no AOV reads, and the sample count the host divides
+   * them by (deep_output.cpp): the bound one, else one of its own. Final renders only. */
+  const DeepOutput deep = GetDeepOutput();
+  const int deepSlots = IsViewport() ? 0 : deep.slots;
+  scene->film->set_deep_z_tolerance(deep.zTolerance);
+  scene->film->set_deep_exclude_holdouts(deep.excludeHoldouts);
+  _deepSlots = deepSlots;
+  _deepSampleCountPass.clear();
+  if (deepSlots > 0) {
+    for (int index = 0; index < 2 * deepSlots; index++) {
+      Pass *pass = scene->create_node<Pass>();
+      pass->set_type(PASS_DEEP);
+      pass->set_mode(PassMode::NOISY);
+      pass->set_name(ustring(string_printf("%s%02d", kDeepPassPrefix, index)));
+    }
+    const auto sampleCount = passOfType.find(PASS_SAMPLE_COUNT);
+    if (sampleCount != passOfType.end()) {
+      _deepSampleCountPass = sampleCount->second->get_name().string();
+    }
+    else {
+      Pass *pass = scene->create_node<Pass>();
+      pass->set_type(PASS_SAMPLE_COUNT);
+      pass->set_mode(PassMode::NOISY);
+      pass->set_name(ustring(kDeepSampleCountPass));
+      _deepSampleCountPass = kDeepSampleCountPass;
+    }
+  }
 
   /* The lights the camera sees go to the visible lights pass when there is one, else to the
    * emission pass (Blender's): Karma's CO alone gets an unread one. */

@@ -130,7 +130,9 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
   if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
     const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(
         GetPrim(sceneDelegate, GetId()).dataSource);
-    if (UseThickCurves(primvars) != (_geom->curve_shape != CURVE_RIBBON)) {
+    bool oriented;
+    const bool thick = GetCurveShape(primvars, oriented) == CURVE_THICK;
+    if (thick != (_geom->curve_shape != CURVE_RIBBON) || oriented != _geom->curve_oriented) {
       dirtyBits |= HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPoints |
                    HdChangeTracker::DirtyWidths;
     }
@@ -165,6 +167,10 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
   }
 
   rebuild = (_geom->position_is_modified()) || (_geom->radius_is_modified());
+  /* Embree copies the normals of oriented ribbons.
+   * shortcut: rebuild on every primvar edit of oriented ribbons; refit if that is slow. */
+  rebuild |= _geom->traced_oriented() &&
+             (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals));
 }
 
 /* Curves Info Intercept, Length and Random, like Blender: the key's length along the curve
@@ -389,7 +395,11 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       }
 
       AttributeStandard std = PrimvarStandard(primvars, primvarName, uvName);
-      if (primvarName == HdTokens->normals && interpolation.first == HdInterpolationVertex) {
+      /* Oriented ribbons face their normals, varying ones too. */
+      if (primvarName == HdTokens->normals &&
+          (interpolation.first == HdInterpolationVertex ||
+           (_geom->curve_oriented && interpolation.first == HdInterpolationVarying)))
+      {
         std = ATTR_STD_VERTEX_NORMAL;
       }
       else if (std == ATTR_STD_VERTEX_COLOR && interpolation.first == HdInterpolationConstant) {
@@ -402,8 +412,13 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       }
 
       // Skip attributes that are not needed
-      const std::vector<ustring> names = RequestedPrimvarNames(
-          _geom, scene, primvars, primvarName, std);
+      std::vector<ustring> names = RequestedPrimvarNames(_geom, scene, primvars, primvarName, std);
+      const ustring ownName(primvarName.GetString());
+      if (std == ATTR_STD_VERTEX_NORMAL && _geom->curve_oriented &&
+          std::find(names.begin(), names.end(), ownName) == names.end())
+      {
+        names.push_back(ownName);
+      }
       if (names.empty()) {
         continue;
       }
@@ -416,11 +431,17 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         value = PrimvarAsFloat2(value); /* Cycles stores UVs as float2. */
       }
 
-      const ustring ownName(primvarName.GetString());
       for (const ustring &name : names) {
         ApplyPrimvars(_geom->attributes, name, value, elem, name == ownName ? std : ATTR_STD_NONE);
       }
     }
+  }
+
+  /* Oriented ribbons without normals face the object's +Z axis, like Karma's. */
+  if (_geom->curve_oriented && !_geom->attributes.find(ATTR_STD_VERTEX_NORMAL)) {
+    std::fill_n(_geom->attributes.add(ATTR_STD_VERTEX_NORMAL)->data_for_write<packed_normal>(),
+                _geom->num_keys(),
+                packed_normal(make_float3(0.0f, 0.0f, 1.0f)));
   }
 }
 
@@ -430,9 +451,10 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
   _geom->clear(true);
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
-  _geom->curve_shape = UseThickCurves(HdPrimvarsSchema::GetFromParent(prim.dataSource)) ?
-                           CURVE_THICK :
-                           CURVE_RIBBON;
+  bool oriented;
+  _geom->curve_shape = CurveShapeType(
+      GetCurveShape(HdPrimvarsSchema::GetFromParent(prim.dataSource), oriented));
+  _geom->curve_oriented = oriented;
   const HdBasisCurvesTopologySchema topoSchema =
       HdBasisCurvesSchema::GetFromParent(prim.dataSource).GetTopology();
 
@@ -605,23 +627,32 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
   _geom->tag_curve_shader_modified();
 }
 
-bool HdCyclesCurves::UseThickCurves(const HdPrimvarsSchema &primvars) const
+int HdCyclesCurves::GetCurveShape(const HdPrimvarsSchema &primvars, bool &oriented) const
 {
-  // Blender's Curves Shape for this object ("ribbon" or "thick")
+  /* Vertex or varying normals (PopulatePrimvars). */
+  const HdInterpolation normals = ReadPrimvarInterpolation(primvars, HdTokens->normals);
+  const bool hasNormals = normals == HdInterpolationVertex || normals == HdInterpolationVarying;
+  oriented = false;
+  // Blender's Curves Shape for this object ("ribbon" or "thick"), or "oriented": ribbons facing
+  // the normals
   const VtValue cycles = GetObjectSetting(primvars, "curve_shape");
   const std::string shape = cycles.IsHolding<TfToken>() ?
                                 cycles.UncheckedGet<TfToken>().GetString() :
                                 VtValue::Cast<std::string>(cycles).GetWithDefault(std::string());
-  if (shape == "ribbon" || shape == "thick") {
-    return shape == "thick";
+  if (shape == "ribbon" || shape == "thick" || shape == "oriented") {
+    oriented = shape == "oriented";
+    return shape == "thick" ? CURVE_THICK : CURVE_RIBBON;
   }
   /* Karma's Render Curves As, else the scene's shape (also from Karma's, GetSceneParams). */
   static const TfToken karmaCurveStyle("karma:object:curve_style");
-  const int karma = KarmaCurveShape(ReadPrimvar(primvars, karmaCurveStyle), GetId());
+  const int karma = KarmaCurveShape(
+      ReadPrimvar(primvars, karmaCurveStyle), hasNormals, oriented);
   if (karma >= 0) {
-    return karma == CURVE_THICK;
+    return karma;
   }
-  return static_cast<const Scene *>(_geom->get_owner())->params.hair_shape == CURVE_THICK;
+  return static_cast<const Scene *>(_geom->get_owner())->params.hair_shape == CURVE_THICK ?
+             CURVE_THICK :
+             CURVE_RIBBON;
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

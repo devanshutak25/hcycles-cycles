@@ -30,7 +30,8 @@ struct DeepSample {
 
 /* The slots of one pixel as deep samples (kernel/film/deep_passes.h). The Cryptomatte accessor
  * divided components 1 and 3 of each pass by the pixel's samples, not 0 and 2: those are divided
- * here. */
+ * here. The depth is the weighted mean of the hits; coverage may be slightly negative from noise
+ * (the throughput a transparent continuation carries on is subtracted per sample). */
 void GatherSlots(const std::vector<std::vector<float>> &passes,
                  const size_t pixel,
                  const float samples,
@@ -40,12 +41,12 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
   for (size_t s = 0; s + 1 < passes.size(); s += 2) {
     const float *a = passes[s].data() + pixel * 4;
     const float *b = passes[s + 1].data() + pixel * 4;
-    const float coverage = a[1];
-    if (a[0] == 0.0f || !(coverage > 0.0f)) {
+    const float weight = b[3];
+    if (a[0] == 0.0f || !(weight > 0.0f)) {
       continue;
     }
-    const float z = a[3] / coverage;
-    out.push_back({z, std::max(z, b[3] / coverage), coverage, {b[0] / samples, b[1], b[2] / samples}});
+    const float z = a[3] / weight;
+    out.push_back({z, z, a[1], {b[0] / samples, b[1], b[2] / samples}});
   }
   std::sort(out.begin(), out.end(), [](const DeepSample &x, const DeepSample &y) {
     return x.z < y.z;
@@ -128,7 +129,7 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
       deep.set_deep_value(pixel, 0, index, sample.rgb[0] * exposure / behind);
       deep.set_deep_value(pixel, 1, index, sample.rgb[1] * exposure / behind);
       deep.set_deep_value(pixel, 2, index, sample.rgb[2] * exposure / behind);
-      deep.set_deep_value(pixel, 3, index, std::min(sample.coverage / behind, 1.0f));
+      deep.set_deep_value(pixel, 3, index, std::clamp(sample.coverage / behind, 0.0f, 1.0f));
       deep.set_deep_value(pixel, 4, index, sample.z);
       deep.set_deep_value(pixel, 5, index, sample.zBack);
       covered += sample.coverage;

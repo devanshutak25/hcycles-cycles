@@ -120,6 +120,8 @@ ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
         INTEGRATOR_STATE_WRITE(state, path, flag) = (path_flag | PATH_RAY_LPE_HOLDOUT) &
                                                     ~(PATH_RAY_TRANSPARENT_BACKGROUND |
                                                       PATH_RAY_DENOISING_FEATURES);
+        film_write_lpe_holdout_coverage(
+            kg, state, film_pass_pixel_render_buffer(kg, state, render_buffer));
         return true;
       }
       return false;

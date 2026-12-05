@@ -520,6 +520,9 @@ enum LpeRuleFlag {
    * by 2. */
   LPE_RULE_HOLDOUT = (1 << 2),
   LPE_RULE_HOLDOUT_UNOCCLUDED = (1 << 3),
+  /* Internal `holdoutcoverage;C`: the throughput of camera paths that hit a holdout, written when
+   * they hit it (the alpha of Karma's `holdout;` render vars). */
+  LPE_RULE_HOLDOUT_COVERAGE = (1 << 4),
 };
 
 enum CryptomatteType {

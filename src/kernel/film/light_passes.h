@@ -362,6 +362,11 @@ ccl_device_forceinline void film_write_shadow_catcher_bounce_data(
   const Spectrum throughput = INTEGRATOR_STATE(state, path, throughput);
   film_write_pass_float(buffer + kernel_data.film.pass_shadow_catcher_matte + 3,
                         average(throughput));
+
+  /* hdCycles: Karma's Background holdouts are shadow catchers. */
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
+    film_write_lpe_holdout_coverage(kg, state, buffer);
+  }
 }
 
 #endif /* __SHADOW_CATCHER__ */

@@ -105,6 +105,15 @@ TEST(scene_lpe, prefix)
   EXPECT_FALSE(lpe_is_unoccluded(ustring("holdout;CDL")));
   EXPECT_TRUE(lpe_is_holdout(ustring("holdouts;unoccluded;CDL")));
   EXPECT_FALSE(lpe_is_holdout(ustring("unoccluded;CDL")));
+
+  /* The holdout coverage rule is in the state after the camera event. */
+  LpeTables coverage;
+  lpe_compile({{ustring("holdoutcoverage;C"), 4}, {ustring("holdout;C.*[LO]"), 8}}, coverage);
+  ASSERT_EQ(coverage.num_rules, 2);
+  const uint2 start_range = coverage.rule_range[coverage.start];
+  ASSERT_EQ(start_range.y, 1);
+  EXPECT_EQ(coverage.rule[start_range.x].x, 4);
+  EXPECT_EQ(coverage.rule[start_range.x].y, LPE_RULE_HOLDOUT_COVERAGE);
 }
 
 TEST(scene_lpe, errors)

@@ -1,0 +1,28 @@
+/* SPDX-FileCopyrightText: 2026 Blender Authors
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include "stdcycles.h"
+
+shader node_layered_bsdf(color Color = 1.0,
+                         string base_type = "diffuse",
+                         color BaseColor = 0.8,
+                         float BaseRoughness = 0.5,
+                         float CoatRoughness = 0.1,
+                         float CoatIOR = 1.5,
+                         color CoatTint = 1.0,
+                         float CoatScatter = 0.0,
+                         int coat_energy_compensation = 0,
+                         normal Normal = N,
+                         output closure color BSDF = 0)
+{
+  BSDF = Color * layered_bsdf(Normal,
+                              BaseColor,
+                              base_type == "metal",
+                              BaseRoughness,
+                              CoatRoughness,
+                              CoatIOR,
+                              CoatTint,
+                              CoatScatter,
+                              coat_energy_compensation);
+}

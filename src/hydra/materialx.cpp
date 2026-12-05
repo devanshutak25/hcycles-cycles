@@ -3765,13 +3765,15 @@ class Translator {
     }
     if (category == "sheen_bsdf") {
       if (input("mode").str != "zeltner") {
-        /* conty_kulla (the default) as Karma's mxpbr_sheen: a diffuse BSDF of twice the color,
-         * weighted by the Imageworks sheen albedo, over the base weighted by 1 - that albedo. */
+        /* conty_kulla (the default) as Karma's mxpbr_sheen: a diffuse BSDF of the color weighted
+         * by the Imageworks sheen albedo, over the base weighted by 1 - that albedo. mxpbr.h
+         * writes clr * 2 * diffuse(), but Karma renders it at half of that against Cycles'
+         * Diffuse BSDF (MaterialX TestSuite sheen tiles: 2.04x and 2.16x with the 2). */
         const Val albedo = Math("multiply",
                                 Cast(input("weight"), Kind::Float),
                                 ImageworksSheenAlbedo(input("normal"), input("roughness")));
         ShaderNode *bsdf = Create("diffuse_bsdf");
-        Link(Scale(input("color"), Math("multiply", albedo, Const(2.0f))), In(bsdf, "Color"));
+        Link(Scale(input("color"), albedo), In(bsdf, "Color"));
         LinkGeom(input("normal"), In(bsdf, "Normal"));
         return WithThroughput(Of(Out(bsdf, "BSDF"), Kind::Closure),
                               Math("subtract", Const(1.0f), albedo));

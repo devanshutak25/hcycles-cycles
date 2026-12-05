@@ -1757,7 +1757,22 @@ void ObjectManager::device_update_geom_offsets(Device * /*unused*/,
                                        ATTR_STD_POSITION)
                             .offset;
       assert(position_offset != ATTR_STD_NOT_FOUND || pointcloud->num_points() == 0);
-      if (pointcloud->primitive_type() & PRIMITIVE_GSPLAT) {
+      if (pointcloud->primitive_type() & PRIMITIVE_POINT) {
+        const int shape = pointcloud->traced_point_shape();
+        const int normal_offset = shape == POINT_DISC_ORIENTED ?
+                                      find_attribute(dscene->attributes_map.data(),
+                                                     attr_map_offset,
+                                                     PRIMITIVE_POINT,
+                                                     ATTR_STD_VERTEX_NORMAL)
+                                          .offset :
+                                      ATTR_STD_NOT_FOUND;
+        if (kobject.point.shape != shape || kobject.point.normal_offset != normal_offset) {
+          kobject.point.shape = shape;
+          kobject.point.normal_offset = normal_offset;
+          update = true;
+        }
+      }
+      else if (pointcloud->primitive_type() & PRIMITIVE_GSPLAT) {
         update |= update_gsplat_std_point_attribute_offset_and_flag(
             *dscene,
             *pointcloud,
@@ -1890,6 +1905,8 @@ void ObjectManager::apply_static_transforms(DeviceScene *dscene, Scene *scene, P
     if (geom->is_pointcloud()) {
       const PointCloud *pointcloud = static_cast<const PointCloud *>(geom);
       apply = apply && ((pointcloud->primitive_type() & PRIMITIVE_GSPLAT) == 0);
+      /* The kernel transforms the object space normals of oriented discs. */
+      apply = apply && pointcloud->traced_point_shape() != POINT_DISC_ORIENTED;
     }
 
     if (apply) {

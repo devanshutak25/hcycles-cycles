@@ -2225,7 +2225,21 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 
   const bool primvarAovsChanged = primvarAovs != _primvarAovs;
   _primvarAovs = std::move(primvarAovs);
-  return primvarAovsChanged;
+
+  /* A shader resolves its AOV outputs (also the primId and instanceId every material writes for
+   * picking) to offsets in the AOV passes when it is built: with other AOV passes it writes into
+   * whatever passes are at those offsets now (the viewport's picking AOVs gone after switching
+   * from the beauty to an LPE wrote the prim IDs into the LPE passes). Rebuild the shaders then.
+   * Not on the first sync: no shader was built for passes yet. */
+  std::vector<std::pair<int, std::string>> aovPassLayout;
+  for (const Pass *pass : scene->passes) {
+    if (pass->get_type() == PASS_AOV_COLOR || pass->get_type() == PASS_AOV_VALUE) {
+      aovPassLayout.emplace_back(pass->get_type(), pass->get_name().string());
+    }
+  }
+  const bool aovPassesChanged = _aovPassLayout && *_aovPassLayout != aovPassLayout;
+  _aovPassLayout = std::move(aovPassLayout);
+  return primvarAovsChanged || aovPassesChanged;
 }
 
 std::vector<float> HdCyclesSession::GetMotionTimes(const float shutterOpen,

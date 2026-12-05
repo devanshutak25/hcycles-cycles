@@ -830,12 +830,25 @@ static void gsplat_bounds_func(const RTCBoundsFunctionArguments *args)
     }
   }
 
+  RTCBounds *bounds_o = args->bounds_o;
+  if (num_motion_steps == 1) {
+    const BoundBox bounds = pointcloud->gsplat_bounds(args->primID);
+    bounds_o->lower_x = bounds.min.x;
+    bounds_o->lower_y = bounds.min.y;
+    bounds_o->lower_z = bounds.min.z;
+    bounds_o->upper_x = bounds.max.x;
+    bounds_o->upper_y = bounds.max.y;
+    bounds_o->upper_z = bounds.max.z;
+    return;
+  }
+
+  /* shortcut: spheres for the motion steps (the scales and rotations of every step would be
+   * needed); use ellipsoids if moving flat splats are slow. */
   const packed_float3 point = attr_P->data_at_time_step<packed_float3>(
       args->timeStep, num_motion_steps)[args->primID];
   const float radius = attr_R->data_at_time_step<float>(args->timeStep,
                                                         num_motion_steps)[args->primID];
 
-  RTCBounds *bounds_o = args->bounds_o;
   bounds_o->lower_x = point.x - radius;
   bounds_o->lower_y = point.y - radius;
   bounds_o->lower_z = point.z - radius;

@@ -29,6 +29,24 @@ void PointCloud::Point::bounds_grow(const packed_float3 *points,
   bounds.grow(P, radius[index]);
 }
 
+BoundBox PointCloud::gsplat_bounds(const size_t i) const
+{
+  const float3 P = attributes.find(ATTR_STD_POSITION)->data<packed_float3>()[i];
+  const float radius = attributes.find(ATTR_STD_RADIUS)->data<float>()[i];
+  const float3 scale = fabs(
+      float3(attributes.find(ATTR_STD_GSPLAT_SCALE)->data<packed_float3>()[i]));
+  const float max_scale = reduce_max(scale);
+  if (!(max_scale > 0.0f)) {
+    return BoundBox(P - make_float3(radius), P + make_float3(radius));
+  }
+  /* The radius is the cut distance along the longest axis: the same cut along each axis. */
+  const float3 axes = scale * (radius / max_scale);
+  const float3x3 R = quaternion_to_rotation(
+      attributes.find(ATTR_STD_GSPLAT_ROTATION)->data<Quaternion>()[i]);
+  const float3 half = make_float3(len(R.x * axes), len(R.y * axes), len(R.z * axes));
+  return BoundBox(P - half, P + half);
+}
+
 void PointCloud::Point::bounds_grow(const float4 &point, BoundBox &bounds) const
 {
   bounds.grow(make_float3(point), point.w);

@@ -48,6 +48,10 @@ class PointCloud : public Geometry {
 
   NODE_SOCKET_API_ARRAY(array<int>, shader)
 
+  /* Bounds of Gaussian splat i at the center motion step: its ellipsoid cut at the response of
+   * the bounding radius, much tighter than the radius' sphere for flat or elongated splats. */
+  BoundBox gsplat_bounds(size_t i) const;
+
   /* Constructor/Destructor */
   PointCloud();
   ~PointCloud() override;

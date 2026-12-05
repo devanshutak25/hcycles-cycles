@@ -512,8 +512,10 @@ enum LpeRuleFlag {
   /* `unoccluded;` prefix: the light before shadows. */
   LPE_RULE_UNOCCLUDED = (1 << 1),
   /* `holdout;` prefix: the lighting of shadow catchers (Karma's Background holdouts), written
-   * only by the path that shades them (PATH_RAY_SHADOW_CATCHER_HIT). */
+   * only by the path that shades them (PATH_RAY_SHADOW_CATCHER_HIT): the two flags above shifted
+   * by 2. */
   LPE_RULE_HOLDOUT = (1 << 2),
+  LPE_RULE_HOLDOUT_UNOCCLUDED = (1 << 3),
 };
 
 enum CryptomatteType {

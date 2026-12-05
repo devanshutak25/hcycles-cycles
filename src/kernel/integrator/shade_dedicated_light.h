@@ -240,6 +240,11 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
                                            (isect.type == PRIMITIVE_LAMP) ?
                                                &kernel_data_fetch(lights, isect.prim) :
                                                nullptr));
+    /* A ray of the path, not a light sample: the light a blocker stops is in the `unoccluded;`
+     * passes through the light samples alone (lpe_unoccluded_init). */
+    if (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) {
+      INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lpe_unoccluded_weight) = 0.0f;
+    }
   }
 
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(

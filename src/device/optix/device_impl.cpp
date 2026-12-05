@@ -1815,10 +1815,17 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
                                                                                num_motion_steps);
         const float *radius = attr_R->data_at_time_step<float>(step, num_motion_steps);
 
+        const bool gsplat_ellipsoids = num_motion_steps == 1 &&
+                                       (pointcloud->primitive_type() & PRIMITIVE_GSPLAT);
         for (size_t i = 0; i < num_points; ++i) {
           const PointCloud::Point point = pointcloud->get_point(i);
           BoundBox bounds = BoundBox::empty;
-          point.bounds_grow(points, radius, bounds);
+          if (gsplat_ellipsoids) {
+            bounds = pointcloud->gsplat_bounds(i);
+          }
+          else {
+            point.bounds_grow(points, radius, bounds);
+          }
 
           const size_t index = step * num_points + i;
           aabb_data[index].minX = bounds.min.x;

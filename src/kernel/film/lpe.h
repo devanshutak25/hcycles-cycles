@@ -97,6 +97,14 @@ ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
   }
 }
 
+/* The transmission part of a BSDF evaluation, what diffuse and glossy leave. Zero below the
+ * rounding of that subtraction, which would give opaque surfaces a faint TG event. */
+ccl_device_inline Spectrum lpe_transmission(const ccl_private BsdfEval *eval)
+{
+  const Spectrum rest = max(eval->sum - eval->diffuse - eval->glossy, zero_spectrum());
+  return (reduce_add(rest) > 1e-5f * reduce_add(fabs(eval->sum))) ? rest : zero_spectrum();
+}
+
 /* Surface bounce: pick the event of the sampled direction, see the top of this file. rand is a
  * uniform number in [0, 1). */
 ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
@@ -111,7 +119,7 @@ ccl_device_inline void lpe_surface_bounce(KernelGlobals kg,
     return;
   }
 
-  const Spectrum transmission = max(eval->sum - eval->diffuse - eval->glossy, zero_spectrum());
+  const Spectrum transmission = lpe_transmission(eval);
   const float p_diffuse = reduce_add(fabs(eval->diffuse));
   const float p_glossy = reduce_add(fabs(eval->glossy));
   const float p_transmission = reduce_add(transmission);
@@ -186,7 +194,7 @@ ccl_device_inline void lpe_surface_nee(KernelGlobals kg,
 {
   const uint s = INTEGRATOR_STATE(state, path, lpe_state);
   const Spectrum weight = INTEGRATOR_STATE(state, path, lpe_weight);
-  const Spectrum transmission = max(eval->sum - eval->diffuse - eval->glossy, zero_spectrum());
+  const Spectrum transmission = lpe_transmission(eval);
 
   uint s_diffuse = LPE_STATE_DEAD;
   uint s_glossy = LPE_STATE_DEAD;

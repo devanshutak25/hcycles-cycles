@@ -2158,7 +2158,10 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
           graph->connect(geometry->output("Incoming"), dot->input("Vector1"));
           graph->connect(dot->output("Value"), local->input(i == 0 ? "X" : i == 1 ? "Y" : "Z"));
         }
-        BuildGoboNodes(graph.get(), filter, 45.0f, outputNode, local->output("Vector"));
+        /* Karma's field is narrower than for other lights without a cone: the map spans a
+         * tangent of +-0.5 (VP: measured +-0.49 at its edges). */
+        BuildGoboNodes(
+            graph.get(), filter, GfRadiansToDegrees(atanf(0.5f)), outputNode, local->output("Vector"));
         hasSpatialVarying = true;
       }
     }

@@ -70,6 +70,7 @@ struct UpdateObjectTransformState {
   bool have_curves;
   bool have_points;
   bool have_volumes;
+  bool have_gsplat_peel;
 
   /* ** Scheduling queue. ** */
   Scene *scene;
@@ -864,6 +865,17 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
   if (ob->is_geometry_light) {
     flag |= SD_OBJECT_GEOMETRY_LIGHT;
   }
+  /* Only splats of the default shader have an emission to composite, holdouts and shadow
+   * catchers need the hit, so those stay stochastic. */
+  if (scene->integrator->get_use_gsplat_peeling() && geom->is_pointcloud() &&
+      (static_cast<const PointCloud *>(geom)->primitive_type() & PRIMITIVE_GSPLAT) &&
+      geom->get_used_shaders().size() == 1 &&
+      geom->get_used_shaders()[0] == scene->default_gsplat && !ob->use_holdout &&
+      !ob->is_shadow_catcher)
+  {
+    flag |= SD_OBJECT_GSPLAT_PEEL;
+    state->have_gsplat_peel = true;
+  }
   state->object_flag[ob->index] = flag;
 
   /* Have curves. */
@@ -994,6 +1006,7 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   state.have_curves = false;
   state.have_points = false;
   state.have_volumes = false;
+  state.have_gsplat_peel = false;
   state.scene = scene;
   state.queue_start_object = 0;
 
@@ -1142,6 +1155,9 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
     state.have_curves = dscene->data.bvh.have_curves;
     state.have_points = dscene->data.bvh.have_points;
     state.have_volumes = dscene->data.bvh.have_volumes;
+    /* Stays on when a modified object stops peeling: the peel query then finds nothing. */
+    state.have_gsplat_peel = state.have_gsplat_peel ||
+                             dscene->data.bvh.gsplat_peel_visibility != 0;
   }
   else {
     parallel_for(blocked_range<size_t>(0, scene->objects.size(), OBJECTS_PER_TASK),
@@ -1267,6 +1283,13 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   dscene->data.bvh.have_curves = state.have_curves;
   dscene->data.bvh.have_points = state.have_points;
   dscene->data.bvh.have_volumes = state.have_volumes;
+  /* Camera rays and the reflections and refractions of the splats look the same. Diffuse rays
+   * stay stochastic, their blur hides the difference. */
+  dscene->data.bvh.gsplat_peel_visibility = state.have_gsplat_peel ?
+                                                (PATH_RAY_VISIBILITY_CAMERA |
+                                                 PATH_RAY_VISIBILITY_GLOSSY |
+                                                 PATH_RAY_VISIBILITY_TRANSMIT) :
+                                                0;
 
   dscene->objects.clear_modified();
   dscene->object_rows.clear_modified();
@@ -1395,6 +1418,11 @@ void ObjectManager::device_update(Device *device,
                                   Scene *scene,
                                   Progress &progress)
 {
+  /* Here and not in Integrator::tag_update(): a client may change the socket without calling it,
+   * and the integrator clears its modified state after the objects are written. */
+  if (scene->integrator->use_gsplat_peeling_is_modified()) {
+    update_flags |= GSPLAT_PEEL_MODIFIED;
+  }
   if (!need_update()) {
     return;
   }

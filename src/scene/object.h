@@ -223,6 +223,8 @@ class ObjectManager {
     HOLDOUT_MODIFIED = (1 << 6),
     TRANSFORM_MODIFIED = (1 << 7),
     VISIBILITY_MODIFIED = (1 << 8),
+    /* Integrator::use_gsplat_peeling changed: SD_OBJECT_GSPLAT_PEEL of every splat object. */
+    GSPLAT_PEEL_MODIFIED = (1 << 9),
 
     /* tag everything in the manager for an update */
     UPDATE_ALL = ~0u,

@@ -8,6 +8,7 @@
 #include "kernel/film/light_passes.h"
 
 #include "kernel/integrator/guiding.h"
+#include "kernel/integrator/intersect_gsplat_peel.h"
 #include "kernel/integrator/path_state.h"
 #include "kernel/integrator/shadow_catcher.h"
 
@@ -427,6 +428,18 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
   if (!hit) {
     isect.prim = PRIM_NONE;
   }
+
+#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
+  if (visibility & kernel_data.bvh.gsplat_peel_visibility) {
+    if (integrator_intersect_gsplat_peel(
+            kg, state, &ray, visibility, hit ? isect.t : ray.tmax, render_buffer))
+    {
+      integrator_path_terminate(
+          kg, state, render_buffer, DEVICE_KERNEL_INTEGRATOR_INTERSECT_CLOSEST);
+      return;
+    }
+  }
+#endif
 
   /* Setup mnee flag to signal last intersection with a caster */
   const PathRayVisibility path_visibility = INTEGRATOR_STATE(state, path, visibility);

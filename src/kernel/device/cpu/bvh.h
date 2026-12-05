@@ -91,6 +91,13 @@ struct CCLLocalContext : public RTCRayQueryContext {
   bool is_sss;
 };
 
+#if defined(__GSPLATS__) && !defined(__KERNEL_ONEAPI__)
+struct CCLGSplatPeelContext : public RTCRayQueryContext {
+  KernelGlobals kg;
+  GSplatPeelBuffer *buffer;
+};
+#endif
+
 struct CCLVolumeContext : public RTCRayQueryContext {
   KernelGlobals kg;
   const Ray *ray;
@@ -345,6 +352,14 @@ ccl_device_forceinline void kernel_embree_custom_intersection_func_impl(
   const int primitive_type = kernel_object(object).primitive_type;
   kernel_assert(primitive_type & PRIMITIVE_GSPLAT);
 
+#  ifndef __KERNEL_ONEAPI__
+  /* Depth-peeled splats are composited by kernel_embree_intersect_gsplat_peel() instead. */
+  if (gsplat_peel_object(kg, object, ray_hit->ray.mask)) {
+    args->valid[0] = 0;
+    return;
+  }
+#  endif
+
   float isect_t;
   if (!gsplat_intersect_test(kg,
                              ray_P,
@@ -395,6 +410,61 @@ ccl_device_forceinline void kernel_embree_custom_intersection_func_impl(
   args->valid[0] = 0;
 #endif
 }
+
+#if defined(__GSPLATS__) && !defined(__KERNEL_ONEAPI__)
+/* Peel query: no geometry is hit, the depth-peeled splats are recorded. */
+ccl_device_forceinline void kernel_embree_filter_gsplat_peel_func(
+    const RTCFilterFunctionNArguments *args)
+{
+  *args->valid = 0;
+}
+
+ccl_device_forceinline void kernel_embree_custom_gsplat_peel_func(
+    const RTCIntersectFunctionNArguments *args)
+{
+  kernel_assert(args->N == 1);
+  if (!args->valid[0]) {
+    return;
+  }
+  args->valid[0] = 0;
+
+  CCLGSplatPeelContext *ctx = (CCLGSplatPeelContext *)(args->context);
+  RTCRayHit *ray_hit = (RTCRayHit *)args->rayhit;
+  const ThreadKernelGlobalsCPU *kg = ctx->kg;
+
+  const uint object = custom_intersect_get_object(kg, *ctx, args->geomID);
+  const int prim = args->primID + kernel_data_fetch(object_prim_offset, object);
+  const float3 ray_P = make_float3(ray_hit->ray.org_x, ray_hit->ray.org_y, ray_hit->ray.org_z);
+  const float3 ray_D = make_float3(ray_hit->ray.dir_x, ray_hit->ray.dir_y, ray_hit->ray.dir_z);
+
+  if (!gsplat_peel_record(kg,
+                          *ctx->buffer,
+                          ray_P,
+                          ray_D,
+                          ray_hit->ray.tnear,
+                          ray_hit->ray.tfar,
+                          ray_hit->ray.mask,
+                          object,
+                          prim,
+                          ray_hit->ray.time,
+                          kernel_object(object).primitive_type))
+  {
+    return;
+  }
+
+  /* The buffer is full: report a hit at its last splat, so Embree culls what is behind it. */
+  ray_hit->ray.tfar = ctx->buffer->t[GSPLAT_PEEL_SIZE - 1];
+  ray_hit->hit.u = 0.0f;
+  ray_hit->hit.v = 0.0f;
+  ray_hit->hit.primID = args->primID;
+  ray_hit->hit.geomID = args->geomID;
+  ray_hit->hit.instID[0] = ctx->instID[0];
+#  ifdef RTC_GEOMETRY_INSTANCE_ARRAY
+  ray_hit->hit.instPrimID[0] = ctx->instPrimID[0];
+#  endif
+  args->valid[0] = -1;
+}
+#endif
 
 ccl_device_forceinline void kernel_embree_custom_occluded_func_impl(
     const RTCOccludedFunctionNArguments *args)
@@ -833,6 +903,30 @@ ccl_device_intersect bool kernel_embree_intersect(KernelGlobals kg,
 }
 
 #ifdef __BVH_LOCAL__
+#if defined(__GSPLATS__) && !defined(__KERNEL_ONEAPI__)
+ccl_device_intersect void kernel_embree_intersect_gsplat_peel(KernelGlobals kg,
+                                                              const ccl_private Ray *ray,
+                                                              const uint visibility,
+                                                              GSplatPeelBuffer *buffer)
+{
+  CCLGSplatPeelContext ctx;
+  rtcInitRayQueryContext(&ctx);
+  ctx.kg = kg;
+  ctx.buffer = buffer;
+
+  RTCRayHit ray_hit;
+  kernel_embree_setup_rayhit(*ray, ray_hit, visibility);
+
+  RTCIntersectArguments args;
+  rtcInitIntersectArguments(&args);
+  args.filter = reinterpret_cast<RTCFilterFunctionN>(kernel_embree_filter_gsplat_peel_func);
+  args.intersect = reinterpret_cast<RTCIntersectFunctionN>(kernel_embree_custom_gsplat_peel_func);
+  args.feature_mask = CYCLES_EMBREE_USED_FEATURES;
+  args.context = &ctx;
+  rtcTraversableIntersect1(kernel_data.device_bvh, &ray_hit, &args);
+}
+#endif
+
 ccl_device_intersect bool kernel_embree_intersect_local(KernelGlobals kg,
                                                         const ccl_private Ray *ray,
                                                         ccl_private LocalIntersection *local_isect,

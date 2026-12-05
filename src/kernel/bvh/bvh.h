@@ -11,6 +11,7 @@
 
 #include "kernel/geom/curve_intersect.h"
 #include "kernel/geom/gsplat_intersect.h"
+#include "kernel/geom/gsplat_peel.h"
 #include "kernel/geom/motion_triangle_intersect.h"
 #include "kernel/geom/object.h"
 #include "kernel/geom/point_intersect.h"
@@ -437,5 +438,29 @@ ccl_device_intersect uint scene_intersect_volume(KernelGlobals kg,
 #  undef BVH_FUNCTION_FULL_NAME
 
 #endif /* __BVH2__ */
+
+#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
+/* Collect the depth-peeled Gaussian splats along the ray (see gsplat_peel.h). Only Embree on the
+ * CPU and OptiX have a peel query; elsewhere the splats are hit stochastically and nothing is
+ * collected. */
+ccl_device_intersect void scene_intersect_gsplat_peel(KernelGlobals kg,
+                                                      const ccl_private Ray *ray,
+                                                      const uint visibility,
+                                                      ccl_private GSplatPeelBuffer *buffer)
+{
+#  if defined(__EMBREE__) && !defined(__KERNEL_ONEAPI__)
+  if (kernel_data.device_bvh) {
+    kernel_embree_intersect_gsplat_peel(kg, ray, visibility, buffer);
+  }
+#  elif defined(__KERNEL_OPTIX__)
+  scene_intersect_gsplat_peel_optix(ray, visibility, buffer);
+#  else
+  (void)kg;
+  (void)ray;
+  (void)visibility;
+  (void)buffer;
+#  endif
+}
+#endif
 
 CCL_NAMESPACE_END

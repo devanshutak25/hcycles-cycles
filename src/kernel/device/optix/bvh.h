@@ -29,6 +29,10 @@ enum CustomPrimitiveHitKind {
   CUSTOM_PRIMITIVE_HIT_KIND_POINT,
 };
 
+/* Payload registers 2 and 3 of a Gaussian splat peel query: no pointer packs to this pair. Ray
+ * flags cannot mark the query, optixTraverse() drops them for the intersection program. */
+#define GSPLAT_PEEL_PAYLOAD_MARKER 0x5a1a7c0du
+
 template<typename T> ccl_device_forceinline T *get_payload_ptr_0()
 {
   return pointer_unpack_from_uint<T>(optixGetPayload_0(), optixGetPayload_1());
@@ -392,6 +396,38 @@ extern "C" __global__ void __intersection__point()
    * the original Cycles Ray in payload registers 6/7. */
   const float time = get_payload_ptr_6<Ray>()->time;
 
+#  if defined(__GSPLATS__)
+  if (type & PRIMITIVE_GSPLAT) {
+    const uint ray_visibility = optixGetPayload_4();
+    if (optixGetPayload_2() == GSPLAT_PEEL_PAYLOAD_MARKER &&
+        optixGetPayload_3() == ~GSPLAT_PEEL_PAYLOAD_MARKER)
+    {
+      /* Peel query: record, and once the buffer is full accept a hit at its last splat so the
+       * traversal culls what is behind it. */
+      GSplatPeelBuffer *buffer = get_payload_ptr_0<GSplatPeelBuffer>();
+      if (gsplat_peel_record(nullptr,
+                             *buffer,
+                             ray_P,
+                             ray_D,
+                             ray_tmin,
+                             optixGetRayTmax(),
+                             ray_visibility,
+                             object,
+                             prim,
+                             time,
+                             type))
+      {
+        optixReportIntersection(buffer->t[GSPLAT_PEEL_SIZE - 1], CUSTOM_PRIMITIVE_HIT_KIND_POINT);
+      }
+      return;
+    }
+    /* Depth-peeled splats are composited by scene_intersect_gsplat_peel_optix() instead. */
+    if (gsplat_peel_object(nullptr, object, ray_visibility)) {
+      return;
+    }
+  }
+#  endif
+
   Intersection isect;
   isect.t = optixGetRayTmax();
 
@@ -508,6 +544,51 @@ ccl_device_intersect bool scene_intersect_shadow(KernelGlobals kg,
 
   return optixHitObjectIsHit();
 }
+
+#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
+ccl_device_intersect void scene_intersect_gsplat_peel_optix(const ccl_private Ray *ray,
+                                                            const uint visibility,
+                                                            ccl_private GSplatPeelBuffer *buffer)
+{
+  /* Note: some registers have hardcoded meaning.
+   * Be careful when changing the values here. See the note at the top of this file for more
+   * details. The any-hit program of PG_HITD skips self intersections, so a triangle is only
+   * accepted at the end of the segment. */
+  uint p0 = pointer_pack_to_uint_0(buffer);
+  uint p1 = pointer_pack_to_uint_1(buffer);
+  uint p2 = GSPLAT_PEEL_PAYLOAD_MARKER;
+  uint p3 = ~GSPLAT_PEEL_PAYLOAD_MARKER;
+  uint p4 = visibility;
+  uint p5 = PRIMITIVE_NONE;
+  uint p6 = pointer_pack_to_uint_0(ray);
+  uint p7 = pointer_pack_to_uint_1(ray);
+
+  uint ray_mask = visibility & 0xFF;
+  if (0 == ray_mask && (visibility & ~0xFF) != 0) {
+    ray_mask = 0xFF;
+  }
+
+  optixTraverse(intersection_ray_valid(ray) ? kernel_data.device_bvh : 0,
+                ray->P,
+                ray->D,
+                ray->tmin,
+                ray->tmax,
+                ray->time,
+                ray_mask,
+                OPTIX_RAY_FLAG_ENFORCE_ANYHIT,
+                0, /* SBT offset for PG_HITD */
+                0,
+                0,
+                p0,
+                p1,
+                p2,
+                p3,
+                p4,
+                p5,
+                p6,
+                p7);
+}
+#endif
 
 #ifdef __BVH_LOCAL__
 template<bool single_hit = false>

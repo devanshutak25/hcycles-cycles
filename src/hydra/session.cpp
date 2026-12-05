@@ -158,6 +158,47 @@ PassType LpeToPassType(const string &lpe)
   return lpe.empty() ? PASS_NONE : PASS_LPE;
 }
 
+// Why the LPE engine writes nothing for each of the expressions (sorted, as Film compiles them),
+// or an empty string. One compile when all are fine; one more per expression it drops.
+std::vector<string> LpeErrors(const std::vector<string> &lpes)
+{
+  vector<std::pair<ustring, int>> all;
+  for (const string &lpe : lpes) {
+    all.emplace_back(ustring(lpe), int(all.size()));
+  }
+  LpeTables tables;
+  lpe_compile(all, tables);
+  std::vector<bool> written(lpes.size(), false);
+  for (const int2 &rule : tables.rule) {
+    written[rule.x] = true;
+  }
+
+  std::vector<string> errors(lpes.size());
+  int parsed = 0;
+  for (size_t i = 0; i < lpes.size(); i++) {
+    if (written[i]) {
+      parsed++;
+      continue;
+    }
+    vector<string> error;
+    lpe_compile({all[i]}, tables, &error);
+    /* An empty entry, or none, when it compiled. */
+    const auto failed = std::find_if(
+        error.begin(), error.end(), [](const string &message) { return !message.empty(); });
+    if (failed != error.end()) {
+      errors[i] = *failed;
+      continue;
+    }
+    errors[i] = tables.rule.empty()     ? string("it can never match a light path") :
+                parsed >= LPE_MAX_RULES ? string_printf("more than %d light path expressions",
+                                                        LPE_MAX_RULES) :
+                                          string_printf("the expressions need more than %d states",
+                                                        LPE_MAX_STATES);
+    parsed++;
+  }
+  return errors;
+}
+
 string GetAovSetting(const HdRenderPassAovBinding &aovBinding, const TfToken &key)
 {
   const auto it = aovBinding.aovSettings.find(key);
@@ -2056,6 +2097,41 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
     else {
       passOfLightgroup[lightgroupKey] = pass;
+    }
+  }
+
+  /* A render var whose light path expression the LPE engine cannot compile, or drops above its
+   * caps, stays black: one warning naming it. Checked on the passes, as Film compiles them. */
+  std::unordered_map<string, string> lpeOfPass;
+  std::set<string> lpeSet;
+  for (const Pass *pass : scene->passes) {
+    if (pass->get_type() == PASS_LPE) {
+      lpeOfPass[pass->get_name().string()] = pass->get_lpe().string();
+      lpeSet.insert(pass->get_lpe().string());
+    }
+  }
+  if (!lpeSet.empty()) {
+    const std::vector<string> lpes(lpeSet.begin(), lpeSet.end());
+    const std::vector<string> errors = LpeErrors(lpes);
+    for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
+      const auto passName = _passNames.find(aovBinding.aovName);
+      const auto unoccluded = _lpeShadowUnoccluded.find(aovBinding.aovName);
+      for (const string &name :
+           {passName != _passNames.end() ? passName->second : aovBinding.aovName.GetString(),
+            unoccluded != _lpeShadowUnoccluded.end() ? unoccluded->second : string()})
+      {
+        const auto lpe = lpeOfPass.find(name);
+        if (lpe == lpeOfPass.end()) {
+          continue;
+        }
+        const string &error =
+            errors[std::lower_bound(lpes.begin(), lpes.end(), lpe->second) - lpes.begin()];
+        if (!error.empty()) {
+          aovWarning(string("AOV ") + aovBinding.aovName.GetText() + " (light path expression " +
+                     GetLpe(aovBinding) + ") is black: " + error);
+          break;
+        }
+      }
     }
   }
 

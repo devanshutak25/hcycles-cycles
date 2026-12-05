@@ -405,10 +405,9 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
       }
     }
     if (filterId == _tokens->gobo) {
-      if (lightType == HdPrimTypeTokens->domeLight || lightType == HdPrimTypeTokens->distantLight)
-      {
-        warn("a gobo of a dome or distant light is not projected: only its tint, intensity and "
-             "exposure apply");
+      if (lightType == HdPrimTypeTokens->distantLight) {
+        warn("a gobo of a distant light is not projected: only its tint, intensity and exposure "
+             "apply");
       }
       else if (FilterString(filter, _tokens->map).empty()) {
         warn("gobo without a map: only its tint, intensity and exposure apply");
@@ -417,11 +416,8 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
         warn("gobo blur is approximated with cubic interpolation");
       }
     }
-    if (filterId == _tokens->barndoor &&
-        (lightType == HdPrimTypeTokens->domeLight || lightType == HdPrimTypeTokens->distantLight))
-    {
-      warn("a barndoor of a dome or distant light has no doors: only its tint, intensity and "
-           "exposure apply");
+    if (filterId == _tokens->barndoor && lightType == HdPrimTypeTokens->domeLight) {
+      warn("a barndoor of a dome light has no doors: only its tint, intensity and exposure apply");
     }
     if (filterId == _tokens->attenuation) {
       const std::string style = FilterString(filter, _tokens->style);
@@ -1365,11 +1361,13 @@ static void SpliceColorMultiply(ShaderGraph *graph, ShaderNode *outputNode, Shad
 
 /* Karma's gobo light filter: its map projected from the light (kma_light_projection with the
  * light's cone, or 45 degrees), inverted and scaled by its effect, multiplies the light color. Its
- * tint, intensity and exposure are in the light strength (ApplyLightFilterColor). */
+ * tint, intensity and exposure are in the light strength (ApplyLightFilterColor). `local`: the
+ * point or direction to project in the light's space, else the shading point. */
 static void BuildGoboNodes(ShaderGraph *graph,
                            const HdCyclesLightFilter &filter,
                            const float halfAngleDeg,
-                           ShaderNode *outputNode)
+                           ShaderNode *outputNode,
+                           ShaderOutput *local = nullptr)
 {
   std::string filename = ResolvePackagedFile(FilterString(filter, _tokens->map));
 #ifdef WITH_HOUDINI_IMAGES
@@ -1393,7 +1391,8 @@ static void BuildGoboNodes(ShaderGraph *graph,
       FilterFloat(filter, _tokens->uscale),
       FilterFloat(filter, _tokens->vscale),
       FilterFloat(filter, _tokens->uoffset),
-      FilterFloat(filter, _tokens->voffset));
+      FilterFloat(filter, _tokens->voffset),
+      local);
 
   ImageTextureNode *texture = graph->create_node<ImageTextureNode>();
   texture->set_filename(ustring(filename));
@@ -2090,11 +2089,11 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       }
     }
 
-    /* Gobos project from the cone angle, or 45 degrees for none. */
-    if (_lightType != HdPrimTypeTokens->domeLight && _lightType != HdPrimTypeTokens->distantLight)
-    {
+    /* Gobos project from the cone angle, or 45 degrees for none. Distant lights take barndoors
+     * only: a door cuts the part of the sun's disc beyond it (Karma: left .5 halves the light). */
+    if (_lightType != HdPrimTypeTokens->domeLight) {
       for (const HdCyclesLightFilter &filter : _filters) {
-        if (filter.id == _tokens->gobo) {
+        if (filter.id == _tokens->gobo && _lightType != HdPrimTypeTokens->distantLight) {
           BuildGoboNodes(graph.get(), filter, coneAngle < 90.0f ? coneAngle : 45.0f, outputNode);
           hasSpatialVarying = true;
         }
@@ -2126,6 +2125,27 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
         if (filter.id == _tokens->attenuation) {
           BuildAttenuationNodes(graph.get(), filter, outputNode);
         }
+      }
+    }
+    /* A dome light's gobo projects the direction from the light, in the light's space, like the
+     * shading point of other lights: seen toward the light's +Z (Karma, test/lfilt_s59 VP). */
+    if (_lightType == HdPrimTypeTokens->domeLight) {
+      for (const HdCyclesLightFilter &filter : _filters) {
+        if (filter.id != _tokens->gobo) {
+          continue;
+        }
+        const Transform rotation = DomeRotation(_object, 0.0f);
+        GeometryNode *geometry = graph->create_node<GeometryNode>();
+        CombineXYZNode *local = graph->create_node<CombineXYZNode>();
+        for (int i = 0; i < 3; ++i) {
+          VectorMathNode *dot = graph->create_node<VectorMathNode>();
+          dot->set_math_type(NODE_VECTOR_MATH_DOT_PRODUCT);
+          dot->set_vector2(transform_get_column(&rotation, i));
+          graph->connect(geometry->output("Incoming"), dot->input("Vector1"));
+          graph->connect(dot->output("Value"), local->input(i == 0 ? "X" : i == 1 ? "Y" : "Z"));
+        }
+        BuildGoboNodes(graph.get(), filter, 45.0f, outputNode, local->output("Vector"));
+        hasSpatialVarying = true;
       }
     }
     /* No hasSpatialVarying: the blocker's transform is in the nodes, the light's is not. */

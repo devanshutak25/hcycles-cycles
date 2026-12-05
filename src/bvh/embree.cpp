@@ -623,6 +623,12 @@ void BVHEmbree::set_curve_vertex_buffer(RTCGeometry geom_id, const Hair *hair, c
   }
 }
 
+/* The kernel's point_shape() is spheres on oneAPI GPUs. */
+static PointShapeType embree_point_shape(const PointCloud *pointcloud, const bool is_sycl)
+{
+  return is_sycl ? POINT_SPHERE : pointcloud->traced_point_shape();
+}
+
 void BVHEmbree::set_point_vertex_buffer(RTCGeometry geom_id,
                                         const PointCloud *pointcloud,
                                         const bool update)
@@ -635,6 +641,10 @@ void BVHEmbree::set_point_vertex_buffer(RTCGeometry geom_id,
   }
 
   const size_t num_points = pointcloud->num_points();
+  const Attribute *attr_N = (embree_point_shape(pointcloud, rtc_device_is_sycl) ==
+                             POINT_DISC_ORIENTED) ?
+                                pointcloud->attributes.find(ATTR_STD_VERTEX_NORMAL) :
+                                nullptr;
 
   /* Copy the point data to Embree. */
   for (int t = 0; t < num_motion_steps; ++t) {
@@ -675,6 +685,41 @@ void BVHEmbree::set_point_vertex_buffer(RTCGeometry geom_id,
     if (update) {
       rtcUpdateGeometryBuffer(geom_id, RTC_BUFFER_TYPE_VERTEX, t);
     }
+
+    if (attr_N) {
+      /* shortcut: the same normals in every motion step, like the kernel's shading; give normals
+       * motion steps if moving oriented discs look wrong. */
+      packed_float3 *rtc_normals = nullptr;
+      if (update) {
+        rtc_normals = (packed_float3 *)rtcGetGeometryBufferData(geom_id, RTC_BUFFER_TYPE_NORMAL, t);
+      }
+      else {
+#  if RTC_VERSION >= 40400
+        rtcSetNewGeometryBufferHostDevice(
+#  else
+        rtc_normals = (packed_float3 *)rtcSetNewGeometryBuffer(
+#  endif
+            geom_id,
+            RTC_BUFFER_TYPE_NORMAL,
+            t,
+            RTC_FORMAT_FLOAT3,
+            sizeof(packed_float3),
+            num_points
+#  if RTC_VERSION >= 40400
+            ,
+            (void **)(&rtc_normals),
+            nullptr
+#  endif
+        );
+      }
+      assert(rtc_normals);
+      if (rtc_normals) {
+        std::copy_n(attr_N->data<packed_float3>(), num_points, rtc_normals);
+      }
+      if (update) {
+        rtcUpdateGeometryBuffer(geom_id, RTC_BUFFER_TYPE_NORMAL, t);
+      }
+    }
   }
 }
 
@@ -690,7 +735,15 @@ void BVHEmbree::add_points(const Object *ob, const PointCloud *pointcloud, const
     }
   }
 
-  const enum RTCGeometryType type = RTC_GEOMETRY_TYPE_SPHERE_POINT;
+  const PointShapeType shape = embree_point_shape(pointcloud, rtc_device_is_sycl);
+  if (shape != pointcloud->traced_point_shape()) {
+    static std::once_flag warned;
+    std::call_once(warned, [] { LOG_WARNING << "Disc points render as spheres on oneAPI GPUs"; });
+  }
+  const enum RTCGeometryType type = (shape == POINT_DISC_ORIENTED) ?
+                                        RTC_GEOMETRY_TYPE_ORIENTED_DISC_POINT :
+                                    (shape == POINT_DISC) ? RTC_GEOMETRY_TYPE_DISC_POINT :
+                                                            RTC_GEOMETRY_TYPE_SPHERE_POINT;
 
   RTCGeometry geom_id = rtcNewGeometry(rtc_device, type);
 

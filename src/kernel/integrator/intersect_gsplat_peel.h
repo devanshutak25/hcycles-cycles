@@ -18,7 +18,7 @@ CCL_NAMESPACE_BEGIN
 
 #if defined(__POINTCLOUD__) && defined(__GSPLATS__)
 
-/* Peel queries per ray segment: with GSPLAT_PEEL_SIZE splats each, up to 1024 splats. */
+/* Peel queries per ray segment: up to 1024 splats on the GPU, 4096 on the CPU. */
 #  define GSPLAT_PEEL_MAX_ROUNDS 64
 /* Transmittance at which the composite stops, as in [3dgs2023]. */
 #  define GSPLAT_PEEL_TRANSMITTANCE_MIN 1e-4f

@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <vector>
 
@@ -24,14 +25,18 @@ const char *const kDeepSampleCountPass = "DeepSampleCount";
 
 namespace {
 
+/* DEEP_KEY_VOLUME of kernel/film/deep_passes.h. */
+const uint32_t kDeepKeyVolume = 0x00400000u;
+
 struct DeepSample {
-  float z, zBack, coverage, rgb[3];
+  float z, zBack, coverage, rgb[3], id;
 };
 
 /* The slots of one pixel as deep samples (kernel/film/deep_passes.h). The Cryptomatte accessor
  * divided components 1 and 3 of each pass by the pixel's samples, not 0 and 2: those are divided
  * here. The depth is the weighted mean of the hits; coverage may be slightly negative from noise
- * (the throughput a transparent continuation carries on is subtracted per sample). */
+ * (the throughput a transparent continuation carries on is subtracted per sample). Volume slots
+ * (DEEP_KEY_VOLUME in the key) hold their back depth where surfaces hold their object id. */
 void GatherSlots(const std::vector<std::vector<float>> &passes,
                  const size_t pixel,
                  const float samples,
@@ -42,15 +47,35 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
     const float *a = passes[s].data() + pixel * 4;
     const float *b = passes[s + 1].data() + pixel * 4;
     const float weight = b[3];
-    if (a[0] == 0.0f || !(weight > 0.0f)) {
+    if (a[0] == 0.0f || !(weight > 1e-9f)) {
       continue;
     }
+    uint32_t key;
+    std::memcpy(&key, &a[0], sizeof(key));
     const float z = a[3] / weight;
-    out.push_back({z, z, a[1], {b[0] / samples, b[1], b[2] / samples}});
+    const bool volume = (key & kDeepKeyVolume) != 0;
+    const float zBack = volume ? std::max(z, a[2] / (weight * samples)) : z;
+    out.push_back(
+        {z, zBack, a[1], {b[0] / samples, b[1], b[2] / samples}, volume ? 0.0f : a[2]});
   }
   std::sort(out.begin(), out.end(), [](const DeepSample &x, const DeepSample &y) {
     return x.z < y.z;
   });
+  /* Russian roulette noise can leave a slot with negative coverage, which no alpha can hold:
+   * merge it into the sample in front (else behind), which keeps the flattened sum. */
+  for (size_t i = 0; i < out.size() && out.size() > 1;) {
+    if (!(out[i].coverage < 0.0f)) {
+      ++i;
+      continue;
+    }
+    DeepSample &into = out[i > 0 ? i - 1 : i + 1];
+    into.coverage += out[i].coverage;
+    for (int c = 0; c < 3; ++c) {
+      into.rgb[c] += out[i].rgb[c];
+    }
+    out.erase(out.begin() + i);
+    i = 0;
+  }
 }
 
 }  // namespace
@@ -59,6 +84,9 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
                      const int slots,
                      const std::string &sampleCountPass,
                      const float exposure,
+                     const CCL_NS::int2 origin,
+                     const CCL_NS::int2 displaySize,
+                     const bool colorOpacity,
                      const std::string &path)
 {
   const int width = tile.size.x;
@@ -87,17 +115,23 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
     }
   }
 
-  /* Cycles' rows go up, the file's down: the data window flipped in the display window. */
-  OIIO::ImageSpec spec(width, height, 6, OIIO::TypeDesc::FLOAT);
-  spec.x = tile.offset.x;
-  spec.y = tile.full_size.y - (tile.offset.y + height);
+  /* Cycles' rows go up, the file's down: the data window flipped in the display window. Karma's
+   * channel order; id is the object's Cryptomatte id (its name's hash). */
+  const int opacity = colorOpacity ? 3 : 0;
+  OIIO::ImageSpec spec(width, height, 7 + opacity, OIIO::TypeDesc::FLOAT);
+  spec.x = origin.x;
+  spec.y = displaySize.y - (origin.y + height);
   spec.full_x = 0;
   spec.full_y = 0;
-  spec.full_width = tile.full_size.x;
-  spec.full_height = tile.full_size.y;
-  spec.channelnames = {"R", "G", "B", "A", "Z", "ZBack"};
+  spec.full_width = displaySize.x;
+  spec.full_height = displaySize.y;
+  spec.channelnames = {"R", "G", "B", "A"};
+  if (colorOpacity) {
+    spec.channelnames.insert(spec.channelnames.end(), {"RA", "GA", "BA"});
+  }
+  spec.channelnames.insert(spec.channelnames.end(), {"Z", "ZBack", "id"});
   spec.alpha_channel = 3;
-  spec.z_channel = 4;
+  spec.z_channel = 4 + opacity;
   spec.deep = true;
   spec.attribute("compression", "zips");
 
@@ -129,9 +163,13 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
       deep.set_deep_value(pixel, 0, index, sample.rgb[0] * exposure / behind);
       deep.set_deep_value(pixel, 1, index, sample.rgb[1] * exposure / behind);
       deep.set_deep_value(pixel, 2, index, sample.rgb[2] * exposure / behind);
-      deep.set_deep_value(pixel, 3, index, std::clamp(sample.coverage / behind, 0.0f, 1.0f));
-      deep.set_deep_value(pixel, 4, index, sample.z);
-      deep.set_deep_value(pixel, 5, index, sample.zBack);
+      const float alpha = std::clamp(sample.coverage / behind, 0.0f, 1.0f);
+      for (int c = 3; c < 4 + opacity; ++c) {
+        deep.set_deep_value(pixel, c, index, alpha);
+      }
+      deep.set_deep_value(pixel, 4 + opacity, index, sample.z);
+      deep.set_deep_value(pixel, 5 + opacity, index, sample.zBack);
+      deep.set_deep_value(pixel, 6 + opacity, index, sample.id);
       covered += sample.coverage;
       ++index;
     }

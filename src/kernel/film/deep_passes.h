@@ -13,14 +13,19 @@ CCL_NAMESPACE_BEGIN
 
 /* Deep output: every surface the camera sees through transparency (the camera chain) gets a slot
  * in the pixel, keyed by its object and a bucket of its depth, like Cryptomatte's slots. The slot
- * sums the coverage the hit takes (throughput times opacity) and all light the path brings back
- * from there, so the host turns the slots into deep samples in depth order whose flattened sum is
- * the beauty without the background.
+ * sums the coverage the hit takes and all light the path brings back from there, so the host
+ * turns the slots into deep samples in depth order whose flattened sum is the beauty without the
+ * background.
+ *
+ * Coverage is the throughput reaching the hit minus the throughput a transparent continuation
+ * carries on: per sample the coverages of a pixel add up to what the beauty's alpha gets
+ * (throughput not reaching the background), also when Russian roulette or the transparent bounce
+ * limit ends the path. The depth is the mean of the hits weighted by the throughput reaching them.
  *
  * Each slot is two PASS_DEEP passes, read with the Cryptomatte accessor, which divides the y and
  * w components by the samples and leaves x and z as they are:
- *   key, coverage, object pass id, coverage * depth,
- *   r, g, b, coverage * back depth.
+ *   key, coverage, object pass id, weight * depth,
+ *   r, g, b, weight.
  * The key is never 0 (the empty slot of the cleared buffer). When all slots are taken, the last
  * one takes the hit, which keeps the flattened sum. */
 
@@ -34,15 +39,16 @@ ccl_device_inline float film_deep_key(KernelGlobals kg, const int object, const 
   return __uint_as_float((hash_uint2(uint(object), uint(bucket)) & 0x007FFFFFu) | 0x3F800000u);
 }
 
-/* Add a camera chain hit at depth z to its slot, return the slot or DEEP_SLOT_NONE. */
+/* Add a camera chain hit at depth z with the throughput reaching it to its slot, return the slot
+ * or DEEP_SLOT_NONE. */
 ccl_device_inline int film_write_deep_hit(KernelGlobals kg,
                                           ccl_global float *ccl_restrict buffer,
                                           const int object,
                                           const float id,
                                           const float z,
-                                          const float coverage)
+                                          const float throughput)
 {
-  if (!(z > 0.0f) || !(coverage > 0.0f)) {
+  if (!(z > 0.0f) || !(throughput > 0.0f)) {
     return DEEP_SLOT_NONE;
   }
   const float key = film_deep_key(kg, object, z);
@@ -72,14 +78,26 @@ ccl_device_inline int film_write_deep_hit(KernelGlobals kg,
       s[0] = key;
 #endif
     }
-    film_write_pass_float(s + 1, coverage);
-    film_write_pass_float(s + 3, coverage * z);
-    film_write_pass_float(s + 7, coverage * z);
+    film_write_pass_float(s + 1, throughput);
+    film_write_pass_float(s + 3, throughput * z);
+    film_write_pass_float(s + 7, throughput);
     /* Same object for the same key: a race writes the same value. */
     s[2] = id;
     return slot;
   }
   return DEEP_SLOT_NONE;
+}
+
+/* The throughput a transparent continuation from the slot's hit carries on: not its coverage. */
+ccl_device_inline void film_write_deep_continue(KernelGlobals kg,
+                                                const int slot,
+                                                const float throughput,
+                                                ccl_global float *ccl_restrict buffer)
+{
+  if (slot != DEEP_SLOT_NONE) {
+    film_write_pass_float(buffer + kernel_data.film.pass_deep + slot * DEEP_SLOT_SIZE + 1,
+                          -throughput);
+  }
 }
 
 /* Add light of a path to its slot, where the combined pass gets it. */

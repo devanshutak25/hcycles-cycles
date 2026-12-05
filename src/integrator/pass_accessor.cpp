@@ -194,9 +194,9 @@ bool PassAccessor::get_render_tile_pixels(const RenderBuffers *render_buffers,
       if (pass_info.num_components == 3) {
         get_pass_float3(render_buffers, buffer_params, destination);
 
-        /* Use alpha for colors passes. */
+        /* Use alpha for colors passes. hdCycles: and light path expressions, as Karma does. */
         if (type == PASS_DIFFUSE_COLOR || type == PASS_GLOSSY_COLOR ||
-            type == PASS_TRANSMISSION_COLOR)
+            type == PASS_TRANSMISSION_COLOR || type == PASS_LPE)
         {
           num_written_components = destination.num_components;
         }

@@ -139,7 +139,9 @@ ccl_device_forceinline void integrate_surface_deep(KernelGlobals kg,
                                                    const ccl_private ShaderData *sd,
                                                    ccl_global float *ccl_restrict render_buffer)
 {
-  if (INTEGRATOR_STATE(state, path, bounce) != 0) {
+  if (INTEGRATOR_STATE(state, path, bounce) != 0 ||
+      (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_LPE_HOLDOUT))
+  {
     return;
   }
   int slot = DEEP_SLOT_NONE;
@@ -151,11 +153,38 @@ ccl_device_forceinline void integrate_surface_deep(KernelGlobals kg,
     slot = film_write_deep_hit(kg,
                                film_pass_pixel_render_buffer(kg, state, render_buffer),
                                sd->object,
-                               object_pass_id(kg, sd->object),
+                               object_cryptomatte_id(kg, sd->object),
                                camera_z_depth(kg, sd->P),
                                average(INTEGRATOR_STATE(state, path, throughput)));
   }
   INTEGRATOR_STATE_WRITE(state, path, deep_slot) = slot;
+}
+
+/* Deep output at a volume boundary the camera sees (bounce 0): it takes no slot, but Russian
+ * roulette changes the throughput going on (from `before` to `after`, 0 when the path ends). The
+ * difference is coverage of the volume segment it ends (its slot is still the path's) or begins
+ * (the slot of the volume segment starting at this depth, film/deep_passes.h), so the coverages
+ * still add up to the beauty's alpha. */
+ccl_device_forceinline void integrate_surface_deep_volume_boundary(
+    KernelGlobals kg,
+    IntegratorState state,
+    const ccl_private ShaderData *sd,
+    const float before,
+    const float after,
+    ccl_global float *ccl_restrict render_buffer)
+{
+  if (before == after) {
+    return;
+  }
+  ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
+  const int slot = INTEGRATOR_STATE(state, path, deep_slot);
+  if (slot != DEEP_SLOT_NONE) {
+    film_write_deep_continue(kg, slot, after - before, buffer);
+  }
+  else {
+    const float z = camera_z_depth(kg, sd->P);
+    film_write_deep_hit(kg, buffer, OBJECT_NONE, 0.0f, z, before - after, z, true);
+  }
 }
 
 ccl_device_forceinline void integrate_surface_emission(KernelGlobals kg,
@@ -1011,8 +1040,23 @@ ccl_device int integrate_surface(KernelGlobals kg,
 #ifdef __VOLUME__
   }
   else {
+    const bool deep_boundary = (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) &&
+                               INTEGRATOR_STATE(state, path, bounce) == 0;
+    const float deep_before = deep_boundary ? average(INTEGRATOR_STATE(state, path, throughput)) :
+                                              0.0f;
     if (integrate_surface_terminate(state, path_flag)) {
+      if (deep_boundary) {
+        integrate_surface_deep_volume_boundary(kg, state, &sd, deep_before, 0.0f, render_buffer);
+      }
       return LABEL_NONE;
+    }
+    if (deep_boundary) {
+      integrate_surface_deep_volume_boundary(kg,
+                                             state,
+                                             &sd,
+                                             deep_before,
+                                             average(INTEGRATOR_STATE(state, path, throughput)),
+                                             render_buffer);
     }
 
 #  ifdef __DENOISING_FEATURES__
@@ -1038,10 +1082,13 @@ ccl_device int integrate_surface(KernelGlobals kg,
   if ((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) &&
       (continue_path_label & LABEL_TRANSPARENT) && INTEGRATOR_STATE(state, path, bounce) == 0)
   {
-    film_write_deep_continue(kg,
-                             INTEGRATOR_STATE(state, path, deep_slot),
-                             average(INTEGRATOR_STATE(state, path, throughput)),
-                             film_pass_pixel_render_buffer(kg, state, render_buffer));
+    /* A volume boundary gave its share already (integrate_surface_deep_volume_boundary). */
+    if (!(sd.shader_flag & SD_HAS_ONLY_VOLUME)) {
+      film_write_deep_continue(kg,
+                               INTEGRATOR_STATE(state, path, deep_slot),
+                               average(INTEGRATOR_STATE(state, path, throughput)),
+                               film_pass_pixel_render_buffer(kg, state, render_buffer));
+    }
     INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
   }
 

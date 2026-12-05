@@ -121,6 +121,7 @@ NODE_DEFINE(Film)
   SOCKET_INT(cryptomatte_depth, "Cryptomatte Depth", 0);
 
   SOCKET_FLOAT(deep_z_tolerance, "Deep Z Tolerance", 1e-3f);
+  SOCKET_FLOAT(deep_z_bias, "Deep Z Bias", 0.0f);
   SOCKET_BOOLEAN(deep_exclude_holdouts, "Deep Exclude Holdouts", false);
 
   SOCKET_BOOLEAN(use_approximate_shadow_catcher, "Use Approximate Shadow Catcher", false);
@@ -504,7 +505,9 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
   kfilm->cryptomatte_depth = cryptomatte_depth;
 
   kfilm->deep_slots /= 2;
-  kfilm->deep_bucket_scale = 1.0f / log2f(1.0f + max(deep_z_tolerance, 1e-6f));
+  kfilm->deep_bucket_scale = deep_z_bias > 0.0f ?
+                                 -1.0f / deep_z_bias :
+                                 1.0f / log2f(1.0f + max(deep_z_tolerance, 1e-6f));
   kfilm->deep_exclude_holdouts = deep_exclude_holdouts;
 
   /* denoiser pass parameters */

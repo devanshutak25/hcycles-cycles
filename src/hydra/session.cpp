@@ -605,7 +605,76 @@ bool DistanceCulled(const Camera *camera, const float3 bb[8], const float margin
   return len_squared(camera_position - closest_point) > margin * margin;
 }
 
+/* Stable sort of scene nodes, only when they are out of order. Returns whether the order changed. */
+template<typename T, typename Less> bool SortNodes(unique_ptr_vector<T> &nodes, const Less &less)
+{
+  for (size_t i = 1; i < nodes.size(); ++i) {
+    if (less(nodes[i], nodes[i - 1])) {
+      std::vector<unique_ptr<T>> sorted(nodes.size());
+      for (size_t j = 0; j < sorted.size(); ++j) {
+        sorted[j] = nodes.steal(j);
+      }
+      std::stable_sort(sorted.begin(),
+                       sorted.end(),
+                       [&](const unique_ptr<T> &a, const unique_ptr<T> &b) {
+                         return less(a.get(), b.get());
+                       });
+      for (size_t j = 0; j < sorted.size(); ++j) {
+        nodes.replace(j, std::move(sorted[j]));
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+bool IsLightGeometry(const Geometry *geom)
+{
+  return geom && geom->is_light();
+}
+
+/* Lights first, in their order (Hydra syncs the light prims one after the other), then by name
+ * (the prim path). */
+bool LightsFirstThenName(const Geometry *a,
+                         const Geometry *b,
+                         const ustring nameA,
+                         const ustring nameB)
+{
+  const bool lightA = IsLightGeometry(a);
+  const bool lightB = IsLightGeometry(b);
+  if (lightA || lightB) {
+    return lightA && !lightB;
+  }
+  return nameA != nameB && nameA.string() < nameB.string();
+}
+
 }  // namespace
+
+void HdCyclesSession::SortSceneNodes()
+{
+  /* Hydra syncs the rprims in parallel, so their geometry and objects are created in a different
+   * order in each run. The order gives the object and primitive indices, the BVH and the light
+   * tree (the emitters of a leaf are sampled in this order), so renders with emissive meshes
+   * were not reproducible. Sort them by prim path and instance (random_id) instead. */
+  Scene *const scene = session->scene.get();
+  if (SortNodes(scene->geometry, [](const Geometry *a, const Geometry *b) {
+        return LightsFirstThenName(a, b, a->name, b->name);
+      }))
+  {
+    scene->geometry_manager->tag_update(scene, GeometryManager::GEOMETRY_ADDED);
+  }
+  if (SortNodes(scene->objects, [](const Object *a, const Object *b) {
+        if (a->name == b->name && !IsLightGeometry(a->get_geometry()) &&
+            !IsLightGeometry(b->get_geometry()))
+        {
+          return a->get_random_id() < b->get_random_id();
+        }
+        return LightsFirstThenName(a->get_geometry(), b->get_geometry(), a->name, b->name);
+      }))
+  {
+    scene->object_manager->tag_update(scene, ObjectManager::OBJECT_ADDED);
+  }
+}
 
 void HdCyclesSession::CullObjects(Scene *scene)
 {
@@ -731,6 +800,7 @@ void HdCyclesSession::UpdateScene()
   Scene *const scene = session->scene.get();
 
   FlushDeletedNodes();
+  SortSceneNodes();
 
   // Update background depending on presence of a background light. The session thread may have
   // cleared the light manager's tags since a light was added or removed.

@@ -1717,7 +1717,21 @@ void BuildCylinderLightFilterNodes(ShaderGraph *graph,
 {
   for (const HdCyclesLightFilter &filter : filters) {
     if (filter.id == _tokens->gobo) {
-      BuildGoboNodes(graph, filter, 45.0f, emission);
+      /* From the sampled point of the tube, so the gobo softens over its length (Karma,
+       * test/lfilt_s59 CG, CGl; a short tube is sharp, CGp): Incoming x Ray Length in the
+       * light's space. */
+      GeometryNode *geometry = graph->create_node<GeometryNode>();
+      LightPathNode *lightPath = graph->create_node<LightPathNode>();
+      VectorMathNode *offset = graph->create_node<VectorMathNode>();
+      offset->set_math_type(NODE_VECTOR_MATH_SCALE);
+      graph->connect(geometry->output("Incoming"), offset->input("Vector1"));
+      graph->connect(lightPath->output("Ray Length"), offset->input("Scale"));
+      VectorTransformNode *local = graph->create_node<VectorTransformNode>();
+      local->set_transform_type(NODE_VECTOR_TRANSFORM_TYPE_VECTOR);
+      local->set_convert_from(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
+      local->set_convert_to(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_OBJECT);
+      graph->connect(offset->output("Vector"), local->input("Vector"));
+      BuildGoboNodes(graph, filter, 45.0f, emission, local->output("Vector"));
     }
     else if (filter.id == _tokens->barndoor) {
       static const char *const sides[] = {"left", "right", "top", "bottom"};

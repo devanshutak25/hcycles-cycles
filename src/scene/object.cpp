@@ -591,6 +591,19 @@ void ObjectManager::update_interactive_motion(Scene *scene)
                  for (size_t i = r.begin(); i != r.end(); i++) {
                    Object *ob = scene->objects[i];
 
+                   if (ob->is_instance_array()) {
+                     /* The rows moved in this update: write them again with their current
+                      * transforms as the previous ones, like motion[0] below. */
+                     if (ob->instance_tfm_prev.size() == ob->instance_tfm.size() &&
+                         ob->instance_tfm_prev != ob->instance_tfm)
+                     {
+                       ob->tag_instance_tfm_modified();
+                       update = true;
+                     }
+                     ob->instance_tfm_prev = ob->instance_tfm;
+                     continue;
+                   }
+
                    const bool use_motion = ob->use_motion();
 
                    array<Transform> motion = ob->get_motion();
@@ -882,6 +895,12 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
     const bool class_per_row = object_num_classes(ob) > 1;
     const uint base_flag = flag & ~SD_OBJECT_NEGATIVE_SCALE;
     const bool vertex_motion = (flag & SD_OBJECT_HAS_VERTEX_MOTION) != 0;
+    /* Interactive motion pass: the rows move from their previous transforms, row k to row k
+     * (rows added or removed: no motion). */
+    if (state->need_motion != Scene::MOTION_PASS_INTERACTIVE) {
+      ob->instance_tfm_prev.clear();
+    }
+    const bool row_motion = ob->instance_tfm_prev.size() == ob->num_rows();
     parallel_for(
         blocked_range<size_t>(0, ob->num_rows(), 1024), [&](const blocked_range<size_t> &r) {
           for (size_t k = r.begin(); k != r.end(); k++) {
@@ -909,9 +928,15 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
                                                        SD_OBJECT_NEGATIVE_SCALE :
                                                        0);
             if (object_motion_pass) {
-              /* Without object motion, like the code above. */
+              /* Like the code above, with the previous transform as motion[0]: a row that did
+               * not move has no object motion. */
               const Transform motion_tfm = vertex_motion ? row_tfm : transform_identity();
-              object_motion_pass[row * OBJECT_MOTION_PASS_SIZE + 0] = motion_tfm;
+              Transform tfm_pre = motion_tfm;
+              if (row_motion && ob->instance_tfm_prev[k] != row_tfm) {
+                tfm_pre = vertex_motion ? ob->instance_tfm_prev[k] :
+                                          ob->instance_tfm_prev[k] * krow.itfm;
+              }
+              object_motion_pass[row * OBJECT_MOTION_PASS_SIZE + 0] = tfm_pre;
               object_motion_pass[row * OBJECT_MOTION_PASS_SIZE + 1] = motion_tfm;
             }
           }

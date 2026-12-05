@@ -471,14 +471,16 @@ static void ptex_add_images(ImageTextureNode &node, ImageManager *image_manager)
   if (!node.handle.empty()) {
     return;
   }
-  /* No UDIM tiles, no texture cache. Cubic would need a wider atlas border. */
+  /* No UDIM tiles, no texture cache. Cubic (and smart, cubic in the kernel) reads two texels
+   * past the sample, so its atlas has a two texel border. */
   ImageParams params = node.image_params();
-  params.interpolation = (node.get_interpolation() == INTERPOLATION_CLOSEST) ?
-                             INTERPOLATION_CLOSEST :
-                             INTERPOLATION_LINEAR;
   params.extension = EXTENSION_EXTEND;
+  const int border = (params.interpolation == INTERPOLATION_CUBIC ||
+                      params.interpolation == INTERPOLATION_SMART) ?
+                         2 :
+                         1;
   node.handle = image_manager->add_image(
-      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::ATLAS),
+      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::ATLAS, border),
       params,
       false);
 
@@ -487,7 +489,7 @@ static void ptex_add_images(ImageTextureNode &node, ImageManager *image_manager)
   table_params.extension = EXTENSION_EXTEND;
   table_params.colorspace = u_colorspace_data;
   node.ptex_table_handle = image_manager->add_image(
-      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::TABLE),
+      make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::TABLE, border),
       table_params,
       false);
 }

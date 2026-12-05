@@ -51,6 +51,7 @@ ccl_device_forceinline bool gsplat_peel_object(KernelGlobals kg,
                                                const uint visibility)
 {
   return (visibility & kernel_data.bvh.gsplat_peel_visibility) &&
+         !(visibility & PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL) &&
          (kernel_data_fetch(object_flag, object) & SD_OBJECT_GSPLAT_PEEL);
 }
 

@@ -1248,6 +1248,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   CCL_NS::set<CCL_NS::Shader *> _deletedShaders;
 
   void FlushDeletedNodes();
+  /* Puts the geometry and objects in a reproducible order (prim path, instance). */
+  void SortSceneNodes();
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

@@ -56,7 +56,12 @@ CPUDevice::CPUDevice(const DeviceInfo &info_, Stats &stats_, Profiler &profiler_
   }
 
 #ifdef WITH_EMBREE
-  embree_device = rtcNewDevice("verbose=0");
+  /* Tests: CYCLES_EMBREE_CONFIG adds Embree device settings. With "isa=avx" (no FMA) instance
+   * arrays trace bit-identical to separate instances: Embree inverts array transforms per ray in
+   * the selected ISA, plain instance transforms once at commit without FMA. */
+  const char *embree_config = getenv("CYCLES_EMBREE_CONFIG");
+  embree_device = rtcNewDevice(
+      embree_config ? (string("verbose=0,") + embree_config).c_str() : "verbose=0");
 #endif
 }
 

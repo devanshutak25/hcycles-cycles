@@ -127,6 +127,21 @@ bool SplitLpeShadow(const string &lpe, string &prefix, string &expr)
   return prefix.empty() || prefix == "holdout;" || prefix == "holdouts;";
 }
 
+// Karma's `holdout;` (or `holdouts;`) among the prefixes
+bool IsHoldoutLpe(const string &lpe)
+{
+  for (size_t begin = 0, end; (end = lpe.find(';', begin)) != string::npos; begin = end + 1) {
+    const string prefix = lpe.substr(begin, end - begin);
+    if (prefix == "holdout" || prefix == "holdouts") {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The coverage of holdouts, the alpha of Karma's `holdout;` render vars (film_lpe.cpp)
+const char *const kLpeHoldoutCoverage = "holdoutcoverage;C";
+
 // Karma's `!X` (after the prefixes), which the output driver writes as 1 - X
 bool IsNegatedLpe(const string &lpe)
 {
@@ -1792,6 +1807,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   _passNames.clear();
   _lpeShadowUnoccluded.clear();
   _lpeNegated.clear();
+  _lpeHoldoutCoverage.clear();
 
   // Cryptomatte: the kernel writes every rank of the enabled types, in this order, so create all
   // those passes, also the ones no AOV reads.
@@ -1952,6 +1968,22 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     /* Karma's `!X`: a pass of `!X`, which the film accumulates as X. */
     if (type == PASS_LPE && IsNegatedLpe(lpe)) {
       _lpeNegated.insert(aovBinding.aovName);
+    }
+    /* Karma's `holdout;X` in 4 channels: the alpha is the holdout coverage, a pass of its own. */
+    if (type == PASS_LPE && IsHoldoutLpe(lpe) &&
+        (!aovBinding.renderBuffer ||
+         HdGetComponentCount(aovBinding.renderBuffer->GetFormat()) == 4))
+    {
+      const Pass *&coverage = passOfLpe[kLpeHoldoutCoverage];
+      if (!coverage) {
+        Pass *pass = scene->create_node<Pass>();
+        pass->set_type(PASS_LPE);
+        pass->set_mode(PassMode::NOISY);
+        pass->set_name(ustring(string("__lpe ") + kLpeHoldoutCoverage));
+        pass->set_lpe(ustring(kLpeHoldoutCoverage));
+        coverage = pass;
+      }
+      _lpeHoldoutCoverage[aovBinding.aovName] = coverage->get_name().string();
     }
     if (type == PASS_LPE) {
       const auto existing = passOfLpe.find(lpeKey);
@@ -2262,6 +2294,13 @@ string HdCyclesSession::GetLpeShadowUnoccludedPass(const TfToken &aovName) const
   const auto lock = LockAovBindings();
   const auto it = _lpeShadowUnoccluded.find(aovName);
   return it != _lpeShadowUnoccluded.end() ? it->second : string();
+}
+
+string HdCyclesSession::GetLpeHoldoutCoveragePass(const TfToken &aovName) const
+{
+  const auto lock = LockAovBindings();
+  const auto it = _lpeHoldoutCoverage.find(aovName);
+  return it != _lpeHoldoutCoverage.end() ? it->second : string();
 }
 
 bool HdCyclesSession::IsLpeNegated(const TfToken &aovName) const

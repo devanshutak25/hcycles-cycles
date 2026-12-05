@@ -854,7 +854,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     _light->set_use_caustics(GetTypedValue<bool>(lightDs, _tokens->useCaustics, false));
     _light->set_max_bounces(GetTypedValue<int>(lightDs, _tokens->maxBounces, 1024));
 
-    /* Without a light group, Karma's LPE tag: its per-light AOVs are light groups. */
+    /* Without a light group, Karma's LPE tag: light path expressions name tags as light groups. */
     std::string lightgroup = GetTypedValue<std::string>(lightDs, _tokens->lightgroup, "");
     if (lightgroup.empty()) {
       lightgroup = GetTypedValue<std::string>(lightDs, _tokens->karmaLpeTag, "");

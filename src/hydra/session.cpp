@@ -83,22 +83,11 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {TfToken("material_index"), PASS_MATERIAL_ID},
 };
 
-// Light path expressions of Karma's AOVs, matched to the Cycles light passes holding the same
-// light paths. These passes include the albedo, like an LPE.
+// Light path expressions of Karma's AOVs that a Cycles pass holds exactly (or, for the albedo,
+// which the LPE engine has no event for yet, approximately). Every other expression is a PASS_LPE
+// pass, written by the LPE engine (scene/film_lpe.cpp, kernel/film/lpe.h).
 const std::unordered_map<string, PassType> kLpeToPass = {
     {"C.*[LO]", PASS_COMBINED},
-    {"C<RD>.*L", PASS_DIFFUSE},
-    {"C<RD>L", PASS_DIFFUSE_DIRECT},
-    {"C<RD>.+L", PASS_DIFFUSE_INDIRECT},
-    {"C<RG>.*L", PASS_GLOSSY},
-    {"C<RG>L", PASS_GLOSSY_DIRECT},
-    {"C<RG>.+L", PASS_GLOSSY_INDIRECT},
-    {"C<TG>.*L", PASS_TRANSMISSION},
-    {"C<TG>L", PASS_TRANSMISSION_DIRECT},
-    {"C<TG>.+L", PASS_TRANSMISSION_INDIRECT},
-    {"CV.*L", PASS_VOLUME},
-    {"CVL", PASS_VOLUME_DIRECT},
-    {"CV.+L", PASS_VOLUME_INDIRECT},
     // Seen directly: lights, geometry lights and the dome (visible lights pass), and the other
     // emissive objects (emission pass, without the lights then)
     {"CL", PASS_VISIBLE_LIGHTS},
@@ -113,11 +102,10 @@ const std::unordered_map<string, PassType> kLpeToPass = {
     {"holdouts;shadow;CDL", PASS_SHADOW_CATCHER},
 };
 
-// Karma's per-light beauty "C.*<L.'tag'>" (Karma Render Settings LOP, per LPE tag): the light
-// group "tag", made of the lights (and emissive objects) with that LPE tag or light group.
-string LpeLightgroup(const string &authored)
+// A light path expression without spaces, but in quoted tags, which keep them (tag "key light"):
+// one pass per distinct expression.
+string NormalizeLpe(const string &authored)
 {
-  /* Spaces only outside the quoted tag, which keeps them (tag "key light"). */
   string lpe;
   bool quoted = false;
   for (const char c : authored) {
@@ -126,21 +114,16 @@ string LpeLightgroup(const string &authored)
       lpe += c;
     }
   }
-  const string prefix = "C.*<L.'";
-  const string suffix = "'>";
-  if (lpe.size() > prefix.size() + suffix.size() && TfStringStartsWith(lpe, prefix) &&
-      TfStringEndsWith(lpe, suffix))
-  {
-    return lpe.substr(prefix.size(), lpe.size() - prefix.size() - suffix.size());
-  }
-  return string();
+  return lpe;
 }
 
-PassType LpeToPassType(string lpe)
+PassType LpeToPassType(const string &lpe)
 {
-  lpe.erase(std::remove(lpe.begin(), lpe.end(), ' '), lpe.end());
-  const auto it = kLpeToPass.find(lpe);
-  return it != kLpeToPass.end() ? it->second : PASS_NONE;
+  const auto it = kLpeToPass.find(NormalizeLpe(lpe));
+  if (it != kLpeToPass.end()) {
+    return it->second;
+  }
+  return lpe.empty() ? PASS_NONE : PASS_LPE;
 }
 
 string GetAovSetting(const HdRenderPassAovBinding &aovBinding, const TfToken &key)
@@ -249,7 +232,7 @@ PassType AovToPassType(const HdRenderPassAovBinding &aovBinding,
 {
   const string lpe = GetLpe(aovBinding);
   if (!lpe.empty()) {
-    return LpeLightgroup(lpe).empty() ? LpeToPassType(lpe) : PASS_COMBINED;
+    return LpeToPassType(lpe);
   }
 
   const TfToken sourceName = GetSourceName(aovBinding);
@@ -1812,6 +1795,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   /* Film gives each light group name one slot: AOVs of the same group read its first pass, a
    * noisy and a denoised one. */
   std::unordered_map<string, const Pass *> passOfLightgroup;
+  /* One pass per distinct light path expression (noisy, denoised). */
+  std::unordered_map<string, const Pass *> passOfLpe;
   std::vector<std::pair<string, string>> primvarAovs;
   bool motionPassBound = false;
   /* A Shadow Catcher AOV other than Karma's holdout shadow (the Shadow bake). */
@@ -1872,9 +1857,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 
     const bool includeAlbedo = !GetLpe(aovBinding).empty();
     string lightgroup;
-    if (!LightgroupOf(sourceName, sceneLightgroups, lightgroup)) {
-      lightgroup = LpeLightgroup(GetLpe(aovBinding));
-    }
+    LightgroupOf(sourceName, sceneLightgroups, lightgroup);
+    const string lpe = type == PASS_LPE ? NormalizeLpe(GetLpe(aovBinding)) : string();
 
     /* Per render var denoising: Cycles denoises the beauty (always), and the light groups and
      * light passes (diffuse, glossy, transmission and volume, emission, environment, visible
@@ -1897,11 +1881,13 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     std::unordered_map<int, const Pass *> &passesOfType = denoiseOnRequest ? denoisedPassOfType :
                                                                               passOfType;
     const string lightgroupKey = denoiseOnRequest ? lightgroup + "\n(denoised)" : lightgroup;
+    const string lpeKey = denoiseOnRequest ? lpe + "\n(denoised)" : lpe;
 
     // The kernel writes one buffer per pass type, so AOVs of the same type (the beauty and a
-    // "C.*[LO]" LPE, for example) read the first pass of that type. Shader AOVs and light groups
-    // have a pass each.
-    if (type != PASS_AOV_COLOR && type != PASS_AOV_VALUE && lightgroup.empty()) {
+    // "C.*[LO]" LPE, for example) read the first pass of that type. Shader AOVs, light groups
+    // and light path expressions have a pass each.
+    if (type != PASS_AOV_COLOR && type != PASS_AOV_VALUE && type != PASS_LPE && lightgroup.empty())
+    {
       const auto existing = passesOfType.find(type);
       if (existing != passesOfType.end()) {
         // Color passes are the albedo, with or without the include albedo setting, and the
@@ -1927,6 +1913,13 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         continue;
       }
     }
+    if (type == PASS_LPE) {
+      const auto existing = passOfLpe.find(lpeKey);
+      if (existing != passOfLpe.end()) {
+        _passNames[aovBinding.aovName] = existing->second->get_name().string();
+        continue;
+      }
+    }
 
     // Light group and light passes are not denoised (like in Blender), unless the render var
     // asks for it
@@ -1939,6 +1932,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     pass->set_include_albedo(includeAlbedo);
     /* ustring("") is not the null ustring(): Film merges passes by light group pointer. */
     pass->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
+    if (type == PASS_LPE) {
+      pass->set_lpe(ustring(lpe));
+    }
     // Shader AOV passes are matched to AOV Output nodes by name, primvar AOVs get their own
     if (type == PASS_AOV_COLOR || type == PASS_AOV_VALUE) {
       const TfToken sourceName = GetSourceName(aovBinding);
@@ -1957,7 +1953,10 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         }
       }
     }
-    if (lightgroup.empty()) {
+    if (type == PASS_LPE) {
+      passOfLpe[lpeKey] = pass;
+    }
+    else if (lightgroup.empty()) {
       passesOfType[type] = pass;
     }
     else {

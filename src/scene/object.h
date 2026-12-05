@@ -194,6 +194,10 @@ class Object : public Node {
    * or 0 if none. Set in update_svm_attributes. */
   size_t attr_map_offset;
 
+  /* Instance array: instance_tfm of the previous device update, for the rows' motion in the
+   * interactive motion pass (like motion[0] of other objects). Empty in other modes. */
+  array<Transform> instance_tfm_prev;
+
   friend class ObjectManager;
   friend class GeometryManager;
 };

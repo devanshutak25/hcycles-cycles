@@ -115,7 +115,12 @@ TEST(scene_lpe, errors)
                {ustring("CL"), 9}},
               tables,
               &errors);
-  EXPECT_EQ(errors.size(), 2);
+  /* One entry per expression, empty when it compiled. */
+  ASSERT_EQ(errors.size(), 4);
+  EXPECT_FALSE(errors[0].empty());
+  EXPECT_FALSE(errors[1].empty());
+  EXPECT_TRUE(errors[2].empty());
+  EXPECT_TRUE(errors[3].empty());
   EXPECT_EQ(tables.num_rules, 2);
   /* `!X` is accumulated as X. */
   const uint tg = lpe_walk(tables, tables.start, LPE_EVENT_TG);
@@ -129,6 +134,22 @@ TEST(scene_lpe, errors)
   lpe_compile({{ustring("C<RD"), 0}}, tables);
   EXPECT_EQ(tables.start, LPE_STATE_DEAD);
   EXPECT_TRUE(tables.transition.empty());
+}
+
+/* Above the cap: left out, one error each. */
+TEST(scene_lpe, cap)
+{
+  vector<std::pair<ustring, int>> lpes;
+  for (int i = 0; i <= LPE_MAX_RULES; i++) {
+    lpes.emplace_back(ustring("C<RD>L"), 3 * i);
+  }
+  LpeTables tables;
+  vector<string> errors;
+  lpe_compile(lpes, tables, &errors);
+  EXPECT_EQ(tables.num_rules, LPE_MAX_RULES);
+  ASSERT_EQ(errors.size(), LPE_MAX_RULES + 1);
+  EXPECT_TRUE(errors[LPE_MAX_RULES - 1].empty());
+  EXPECT_FALSE(errors[LPE_MAX_RULES].empty());
 }
 
 TEST(scene_lpe, quoted_tags)

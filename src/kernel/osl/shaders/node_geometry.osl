@@ -15,7 +15,8 @@ shader node_geometry(string bump_offset = "center",
                      output point Parametric = point(0.0, 0.0, 0.0),
                      output float Backfacing = 0.0,
                      output float Pointiness = 0.0,
-                     output float RandomPerIsland = 0.0)
+                     output float RandomPerIsland = 0.0,
+                     output point RayOrigin = point(0.0, 0.0, 0.0))
 {
   Position = P;
   Normal = N;
@@ -60,4 +61,10 @@ shader node_geometry(string bump_offset = "center",
   }
 
   getattribute("geom:random_per_island", RandomPerIsland);
+
+  /* shortcut: rays without a length (background, distant lights) give a point far away, as in
+   * the background importance map; pass the ray origin to OSL if those need it. */
+  float RayLength = 0.0;
+  getattribute("path:ray_length", RayLength);
+  RayOrigin = (RayLength < 1e30) ? P + I * RayLength : point(1e15, 1e15, 1e15);
 }

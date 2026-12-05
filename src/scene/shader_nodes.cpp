@@ -4626,6 +4626,7 @@ NODE_DEFINE(GeometryNode)
   SOCKET_OUT_FLOAT(backfacing, "Backfacing");
   SOCKET_OUT_FLOAT(pointiness, "Pointiness");
   SOCKET_OUT_FLOAT(random_per_island, "Random Per Island");
+  SOCKET_OUT_POINT(ray_origin, "Ray Origin");
 
   return type;
 }
@@ -4758,6 +4759,19 @@ void GeometryNode::compile(SVMCompiler &compiler)
                           .bump_filter_width = bump_filter_width,
                       },
                       use_derivative);
+  }
+
+  out = output("Ray Origin");
+  if (!out->links.empty()) {
+    compiler.add_node(this,
+                      NODE_GEOMETRY,
+                      SVMNodeGeometry{
+                          .geom_type = NODE_GEOM_ray_origin,
+                          .bump_offset = NODE_BUMP_OFFSET_CENTER,
+                          .store_derivatives = store_derivatives,
+                          .out_offset = compiler.output("Ray Origin"),
+                          .bump_filter_width = bump_filter_width,
+                      });
   }
 
   out = output("Backfacing");

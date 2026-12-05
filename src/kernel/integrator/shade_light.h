@@ -237,6 +237,8 @@ ccl_device ShaderEvalResult integrate_light_nee(KernelGlobals kg, IntegratorShad
                                ray.time,
                                false,
                                true);
+      /* The lit point, for the Ray Origin of distant lights. */
+      emission_sd->ray_P = ray.P;
     }
   }
   else {

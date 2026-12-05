@@ -66,6 +66,9 @@ class Integrator : public Node {
   /* Past the transmission limit, let paths pass through refractive surfaces instead of
    * terminating them. */
   NODE_SOCKET_API(bool, thin_wall_at_transmission_limit)
+  /* Composite Gaussian splats with the default splat shader by depth peeling, noise free and in
+   * their sRGB encoded space, instead of hitting them stochastically. */
+  NODE_SOCKET_API(bool, use_gsplat_peeling)
   NODE_SOCKET_API(float, volume_step_rate)
 
   NODE_SOCKET_API(bool, use_guiding);

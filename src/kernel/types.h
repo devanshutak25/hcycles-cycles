@@ -1156,6 +1156,9 @@ enum ShaderDataObjectFlag : uint {
   SD_OBJECT_GEOMETRY_LIGHT = (1u << 13),
   /* Point intersections are clipped to a per-point shutter interval. */
   SD_OBJECT_HAS_POINT_LIFETIME = (1u << 14),
+  /* Gaussian splats composited by depth peeling for the rays in
+   * KernelBVH::gsplat_peel_visibility, which then do not hit them. */
+  SD_OBJECT_GSPLAT_PEEL = (1u << 15),
 
   /* object is using caustics */
   SD_OBJECT_CAUSTICS = (SD_OBJECT_CAUSTICS_CASTER | SD_OBJECT_CAUSTICS_RECEIVER),
@@ -1165,7 +1168,8 @@ enum ShaderDataObjectFlag : uint {
                      SD_OBJECT_INTERSECTS_VOLUME | SD_OBJECT_SHADOW_CATCHER |
                      SD_OBJECT_HAS_VOLUME_ATTRIBUTES | SD_OBJECT_CAUSTICS |
                      SD_OBJECT_HAS_VOLUME_MOTION | SD_OBJECT_HAS_CORNER_NORMALS |
-                     SD_OBJECT_GEOMETRY_LIGHT | SD_OBJECT_HAS_POINT_LIFETIME)
+                     SD_OBJECT_GEOMETRY_LIGHT | SD_OBJECT_HAS_POINT_LIFETIME |
+                     SD_OBJECT_GSPLAT_PEEL)
 };
 
 struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {

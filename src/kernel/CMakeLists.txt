@@ -137,6 +137,7 @@ set(SRC_KERNEL_GEOM_HEADERS
   geom/geom_intersect.h
   geom/gsplat.h
   geom/gsplat_intersect.h
+  geom/gsplat_peel.h
   geom/motion_curve.h
   geom/motion_gsplat.h
   geom/motion_point.h
@@ -196,6 +197,7 @@ set(SRC_KERNEL_INTEGRATOR_HEADERS
   integrator/init_from_camera.h
   integrator/intersect_dedicated_light.h
   integrator/intersect_closest.h
+  integrator/intersect_gsplat_peel.h
   integrator/intersect_mnee.h
   integrator/intersect_shadow.h
   integrator/intersect_subsurface.h

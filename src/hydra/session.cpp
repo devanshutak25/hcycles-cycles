@@ -117,6 +117,9 @@ string NormalizeLpe(const string &authored)
   return lpe;
 }
 
+// Karma's shadow of an expression X, made of the passes of X and `unoccluded;X`
+const char *const kLpeShadowPrefix = "shadow;";
+
 PassType LpeToPassType(const string &lpe)
 {
   const auto it = kLpeToPass.find(NormalizeLpe(lpe));
@@ -1747,6 +1750,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     _aovBindings = aovBindings;
   }
   _passNames.clear();
+  _lpeShadowUnoccluded.clear();
 
   // Cryptomatte: the kernel writes every rank of the enabled types, in this order, so create all
   // those passes, also the ones no AOV reads.
@@ -1924,6 +1928,27 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     // Light group and light passes are not denoised (like in Blender), unless the render var
     // asks for it
     const PassMode mode = !onRequest || denoiseOnRequest ? PassMode::DENOISED : PassMode::NOISY;
+
+    /* Karma's `shadow;X`: the passes of X and of `unoccluded;X`, which the output driver turns
+     * into the shadow (convert_lpe_shadow in output_driver.cpp). */
+    if (type == PASS_LPE && TfStringStartsWith(lpe, kLpeShadowPrefix)) {
+      const auto lpePass = [&](const string &expr) {
+        const Pass *&existing = passOfLpe[denoiseOnRequest ? expr + "\n(denoised)" : expr];
+        if (!existing) {
+          Pass *pass = scene->create_node<Pass>();
+          pass->set_type(PASS_LPE);
+          pass->set_mode(mode);
+          pass->set_name(ustring("__lpe " + expr + (denoiseOnRequest ? " (denoised)" : "")));
+          pass->set_lpe(ustring(expr));
+          existing = pass;
+        }
+        return existing->get_name().string();
+      };
+      const string expr = lpe.substr(strlen(kLpeShadowPrefix));
+      _passNames[aovBinding.aovName] = lpePass(expr);
+      _lpeShadowUnoccluded[aovBinding.aovName] = lpePass("unoccluded;" + expr);
+      continue;
+    }
 
     Pass *pass = scene->create_node<Pass>();
     pass->set_type(type);
@@ -2192,6 +2217,13 @@ string HdCyclesSession::GetPassName(const TfToken &aovName) const
   const auto lock = LockAovBindings();
   const auto it = _passNames.find(aovName);
   return it != _passNames.end() ? it->second : aovName.GetString();
+}
+
+string HdCyclesSession::GetLpeShadowUnoccludedPass(const TfToken &aovName) const
+{
+  const auto lock = LockAovBindings();
+  const auto it = _lpeShadowUnoccluded.find(aovName);
+  return it != _lpeShadowUnoccluded.end() ? it->second : string();
 }
 
 /* The short lock is enough to use the bound buffers: RemoveAovBinding() takes it too before a

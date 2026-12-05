@@ -234,7 +234,12 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
                                   lpe_light_kind(kg, LIGHT_TRIANGLE, isect.object);
     lpe_shadow_single(state,
                       shadow_state,
-                      lpe_next(kg, INTEGRATOR_STATE(state, path, lpe_state), kind, light_group));
+                      lpe_next(kg, INTEGRATOR_STATE(state, path, lpe_state), kind, light_group),
+                      lpe_light_multiplier(kg,
+                                           state,
+                                           (isect.type == PRIMITIVE_LAMP) ?
+                                               &kernel_data_fetch(lights, isect.prim) :
+                                               nullptr));
   }
 
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(

@@ -665,8 +665,8 @@ void HdCyclesPoints::PopulateGaussianSplats(HdSceneDelegate *sceneDelegate)
   {
     const Transform rec709ToScene = transform_inverse(sceneToRec709);
     const float4 *base = attr_base->data<float4>();
-    float3 *albedo = _geom->attributes.add(albedoName, TypeColor, ATTR_ELEMENT_VERTEX)
-                         ->data_for_write<float3>();
+    packed_float3 *albedo = _geom->attributes.add(albedoName, TypeColor, ATTR_ELEMENT_VERTEX)
+                                ->data_for_write<packed_float3>();
     for (size_t i = 0; i < n; ++i) {
       float3 linear = color_srgb_to_linear_v3(
           saturate(make_float3(base[i]) * 0.28209479177387814f + make_float3(0.5f)));

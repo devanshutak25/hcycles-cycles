@@ -25,6 +25,7 @@ CCL_NAMESPACE_BEGIN
  * them separately. */
 
 ccl_device_inline void bsdf_eval_init(ccl_private BsdfEval *eval,
+                                      const ccl_private ShaderData *sd,
                                       const ccl_private ShaderClosure *sc,
                                       const float3 wo,
                                       Spectrum value)
@@ -38,7 +39,7 @@ ccl_device_inline void bsdf_eval_init(ccl_private BsdfEval *eval,
   }
   else if (CLOSURE_IS_BSDF_GLOSSY(sc->type)) {
     eval->glossy = value;
-    if (sc->lpe_label == LPE_LABEL_COAT) {
+    if (closure_is_lpe_coat(sd, sc)) {
       eval->coat = value;
     }
   }
@@ -61,6 +62,7 @@ ccl_device_inline void bsdf_eval_init(ccl_private BsdfEval *eval, Spectrum value
 }
 
 ccl_device_inline void bsdf_eval_accum(ccl_private BsdfEval *eval,
+                                       const ccl_private ShaderData *sd,
                                        const ccl_private ShaderClosure *sc,
                                        const float3 wo,
                                        Spectrum value)
@@ -70,7 +72,7 @@ ccl_device_inline void bsdf_eval_accum(ccl_private BsdfEval *eval,
   }
   else if (CLOSURE_IS_BSDF_GLOSSY(sc->type)) {
     eval->glossy += value;
-    if (sc->lpe_label == LPE_LABEL_COAT) {
+    if (closure_is_lpe_coat(sd, sc)) {
       eval->coat += value;
     }
   }

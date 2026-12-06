@@ -23,13 +23,20 @@ ccl_device ccl_private ShaderClosure *closure_alloc(ccl_private ShaderData *sd,
   ccl_private ShaderClosure *sc = &sd->closure[sd->num_closure];
 
   sc->type = type;
-  sc->lpe_label = LPE_LABEL_NONE;
+  sd->lpe_coat_closures &= ~(uint64_t(1) << sd->num_closure);
   sc->weight = weight;
 
   sd->num_closure++;
   sd->num_closure_left--;
 
   return sc;
+}
+
+/* Whether closure sc of sd is labelled coat (LpeLabel, light path expressions). */
+ccl_device_inline bool closure_is_lpe_coat(const ccl_private ShaderData *sd,
+                                           const ccl_private ShaderClosure *sc)
+{
+  return (sd->lpe_coat_closures >> (sc - sd->closure)) & 1;
 }
 
 ccl_device ccl_private void *closure_alloc_extra(ccl_private ShaderData *sd, const int size)

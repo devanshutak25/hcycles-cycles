@@ -524,11 +524,13 @@ enum LpeEventKind {
   LPE_EVENT_NUM,
 };
 
-/* BSDF label of a closure (ShaderClosure.lpe_label), Karma's `coat` and `sss`. */
+/* BSDF labels of light path expressions, Karma's `coat` and `sss`. Coat closures are marked in
+ * ShaderData.lpe_coat_closures, subsurface ones are the BSSRDF closures and the diffuse
+ * transmission at their exit. */
 enum LpeLabel {
   LPE_LABEL_NONE = 0,
-  LPE_LABEL_COAT, /* Principled and OpenPBR coat, OSL coat closure (while KERNEL_FEATURE_LPE). */
-  LPE_LABEL_SSS,  /* Subsurface closures and the diffuse transmission at their exit. */
+  LPE_LABEL_COAT, /* Principled and OpenPBR coat, OSL coat closure. */
+  LPE_LABEL_SSS,  /* Subsurface scattering. */
 
   LPE_LABEL_NUM,
 };
@@ -1011,15 +1013,9 @@ struct AttributeMap {
  * to fit in this struct size. CPU sizes are a bit larger because float3 is
  * padded to be 16 bytes, while it's only 12 bytes on the GPU. */
 
-/* The closure type and its LpeLabel share 32 bits: closure types are below 256 (SVM packing)
- * and the GPU layout has no spare bytes. */
-#define SHADER_CLOSURE_TYPE \
-  ClosureType type : 16; \
-  uint lpe_label : 16
-
 #define SHADER_CLOSURE_BASE \
   Spectrum weight; \
-  SHADER_CLOSURE_TYPE; \
+  ClosureType type; \
   float sample_weight; \
   float3 N
 
@@ -1029,7 +1025,7 @@ struct AttributeMap {
  * in sync. */
 #define SHADER_CLOSURE_VOLUME_BASE \
   Spectrum weight; \
-  SHADER_CLOSURE_TYPE; \
+  ClosureType type; \
   float sample_weight
 
 struct ccl_align(16) ShaderClosure {
@@ -1205,6 +1201,9 @@ struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {
   /* Closure data, we store a fixed array of closures */
   int num_closure;
   int num_closure_left;
+  /* Bit i: closure i is a coat (LPE_LABEL_COAT, only while KERNEL_FEATURE_LPE). A separate
+   * mask, because a bitfield in ShaderClosure crashes the OptiX compiler of driver 617. */
+  uint64_t lpe_coat_closures;
 
   /* primitive id if there is one, ~0 otherwise */
   int prim;
@@ -1301,7 +1300,7 @@ using ShaderDataCausticsStorage = ShaderData;
  */
 struct ShaderVolumeClosure {
   Spectrum weight;
-  SHADER_CLOSURE_TYPE;
+  ClosureType type;
   float sample_weight;
   /* Space for closure-specific parameters. */
   float param[3];

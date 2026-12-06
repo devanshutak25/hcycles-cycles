@@ -263,7 +263,6 @@ ccl_device_inline ccl_private Bssrdf *bssrdf_alloc(ccl_private ShaderData *sd, S
   }
 
   bssrdf->sample_weight = sample_weight;
-  bssrdf->lpe_label = LPE_LABEL_SSS;
   return bssrdf;
 }
 

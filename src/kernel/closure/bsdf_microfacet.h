@@ -1851,8 +1851,9 @@ ccl_device Spectrum bsdf_coat_setup(KernelGlobals kg,
       bsdf->retroreflectivity = 0.0f;
 
       const int runtime_flag = bsdf_microfacet_ggx_setup(bsdf, sd);
-      if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
-        bsdf->lpe_label = LPE_LABEL_COAT;
+      if ((kernel_data.kernel_features & KERNEL_FEATURE_LPE) && bsdf != &coat_bsdf) {
+        sd->lpe_coat_closures |= uint64_t(1)
+                                 << ((ccl_private ShaderClosure *)bsdf - sd->closure);
       }
       if (bsdf != &coat_bsdf) {
         /* Add flag only if the closure is actually allocated in `sd->closure`. */

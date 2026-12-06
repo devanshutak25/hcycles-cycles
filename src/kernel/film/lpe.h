@@ -299,7 +299,7 @@ ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
       if (sc->type == CLOSURE_BSDF_TRANSLUCENT_ID ||
           sc->type == CLOSURE_BSDF_ROUGH_TRANSLUCENT_ID || CLOSURE_IS_BSSRDF(sc->type))
       {
-        if (labels && sc->lpe_label == LPE_LABEL_SSS) {
+        if (labels && CLOSURE_IS_BSSRDF(sc->type)) {
           if (s_sss != LPE_STATE_DEAD) {
             albedo_sss += closure_albedo(kg, sd, sc, true, true);
           }
@@ -313,7 +313,7 @@ ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
       }
     }
     else if (CLOSURE_IS_BSDF_GLOSSY(sc->type) || CLOSURE_IS_GLASS(sc->type)) {
-      if (labels && sc->lpe_label == LPE_LABEL_COAT) {
+      if (labels && closure_is_lpe_coat(sd, sc)) {
         if (s_coat != LPE_STATE_DEAD) {
           albedo_coat += closure_albedo(kg, sd, sc, true, false);
         }

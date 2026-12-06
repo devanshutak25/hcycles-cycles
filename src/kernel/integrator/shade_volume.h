@@ -53,7 +53,96 @@ struct VolumeIntegrateResult {
   Spectrum indirect_throughput;
   float indirect_t;
   ShaderVolumePhases indirect_phases;
+
+  /* Deep output: the end of the depth bins of a segment without one (a world volume), 0 if not
+   * known. */
+  float deep_far;
 };
+
+/* Deep output (film/deep_passes.h, integrate_volume_deep_begin): whether the path is on the
+ * camera chain, where its volume segments are cut into depth bins. */
+ccl_device_inline bool volume_deep_camera(KernelGlobals kg, ConstIntegratorState state)
+{
+  return (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) &&
+         INTEGRATOR_STATE(state, path, bounce) == 0 &&
+         !(INTEGRATOR_STATE(state, path, flag) & PATH_RAY_LPE_HOLDOUT);
+}
+
+/* The bins of a segment without an end (a world volume, nothing behind) end at the camera depth
+ * where a homogeneous medium straight ahead lets exp(-DEEP_WORLD_OPTICAL_DEPTH) through: the same
+ * depth for all rays of a pixel, so their bins share slots. The last bin takes what is beyond. */
+#  define DEEP_WORLD_OPTICAL_DEPTH 3.0f
+
+/* The end of the binned depth range of the segment: its end, else the one of a world volume
+ * (VolumeIntegrateResult::deep_far), else FLT_MAX (no bins inside the integration). */
+ccl_device_inline float volume_deep_tmax(const ccl_private Ray *ccl_restrict ray,
+                                         const ccl_private VolumeIntegrateResult &result)
+{
+  return (ray->tmax != FLT_MAX || result.deep_far == 0.0f) ? ray->tmax : result.deep_far;
+}
+
+ccl_device_inline int volume_deep_num_bins(KernelGlobals kg,
+                                           const ccl_private Ray *ccl_restrict ray,
+                                           const float tmax)
+{
+  const float z0 = camera_z_depth(kg, ray->P + ray->D * ray->tmin);
+  const float z1 = camera_z_depth(kg, ray->P + ray->D * tmax);
+  if (!(z0 > 0.0f) || !(z1 > z0)) {
+    return 1;
+  }
+  const int cap = max(kernel_data.film.deep_slots / 2, 1);
+  return clamp(int(ceilf(logf(z1 / z0) * (1.0f / logf(1.1f)))), 1, cap);
+}
+
+ccl_device_inline float volume_deep_bin_t(const ccl_private Ray *ccl_restrict ray,
+                                          const float tmax,
+                                          const int n,
+                                          const int i)
+{
+  return ray->tmin + (tmax - ray->tmin) * (float(i) / float(n));
+}
+
+ccl_device_inline int volume_deep_bin_slot(KernelGlobals kg,
+                                           ccl_global float *ccl_restrict buffer,
+                                           const ccl_private Ray *ccl_restrict ray,
+                                           const float tmax,
+                                           const int n,
+                                           const int i)
+{
+  const float z = camera_z_depth(kg, ray->P + ray->D * volume_deep_bin_t(ray, tmax, n, i));
+  return z > 0.0f ? film_deep_slot(kg, buffer, film_deep_key(kg, OBJECT_NONE, z, true)) :
+                    DEEP_SLOT_NONE;
+}
+
+/* Transmittance through the first i of n bins of a homogeneous medium with total transmittance
+ * `transmit`. Not powf(0, 0), which is NaN with fast math on the GPU. */
+ccl_device_inline float volume_deep_transmit(const float transmit, const int i, const int n)
+{
+  if (i == 0) {
+    return 1.0f;
+  }
+  return transmit > 0.0f ? powf(transmit, float(i) / float(n)) : 0.0f;
+}
+
+/* Light sampled or scattered at distance t goes to the bin of t. */
+ccl_device_inline void volume_deep_select_bin(KernelGlobals kg,
+                                              IntegratorState state,
+                                              const ccl_private Ray *ccl_restrict ray,
+                                              const float tmax,
+                                              const float t,
+                                              ccl_global float *ccl_restrict render_buffer)
+{
+  if (tmax == FLT_MAX || !volume_deep_camera(kg, state) ||
+      INTEGRATOR_STATE(state, path, deep_slot) == DEEP_SLOT_NONE)
+  {
+    return;
+  }
+  const int n = volume_deep_num_bins(kg, ray, tmax);
+  /* Clamped as a float: t may be past the end (a world volume) or infinite. */
+  const int i = int(clamp((t - ray->tmin) / (tmax - ray->tmin) * float(n), 0.0f, float(n - 1)));
+  INTEGRATOR_STATE_WRITE(state, path, deep_slot) = volume_deep_bin_slot(
+      kg, film_pass_pixel_render_buffer(kg, state, render_buffer), ray, tmax, n, i);
+}
 
 /* We use both volume octree and volume stack, sometimes they disagree on whether a point is inside
  * a volume or not. We accept small numerical precision issues, above this threshold the volume
@@ -1733,6 +1822,25 @@ volume_scatter_probability_homogeneous(KernelGlobals kg,
   return mix(attenuation, guided_scatter_prob, 0.75f);
 }
 
+/* Deep output of a homogeneous segment on the camera chain: the end of the depth bins of a world
+ * volume (volume_deep_tmax). */
+ccl_device_inline void volume_deep_homogeneous(KernelGlobals kg,
+                                               const ccl_private Ray *ccl_restrict ray,
+                                               const ccl_private VolumeShaderCoefficients &coeff,
+                                               const int runtime_flag,
+                                               ccl_private VolumeIntegrateResult &result)
+{
+  const float sigma = (runtime_flag & SR_EXTINCTION) ? average(coeff.sigma_t) : 0.0f;
+  if (ray->tmax == FLT_MAX && sigma > 0.0f) {
+    /* Camera depth per distance along the ray. */
+    const float depth_rate = camera_z_depth(kg, ray->P + ray->D * (ray->tmin + 1.0f)) -
+                             camera_z_depth(kg, ray->P + ray->D * ray->tmin);
+    if (depth_rate > 0.0f) {
+      result.deep_far = ray->tmin + DEEP_WORLD_OPTICAL_DEPTH / (sigma * depth_rate);
+    }
+  }
+}
+
 /* Homogeneous volume distance sampling, using analytic solution to avoid drawing multiple samples
  * with the reservoir.
  * Decide the indirect scatter probability, and sample an indirect scatter position inside the
@@ -1764,6 +1872,10 @@ ccl_device_forceinline void volume_integrate_homogeneous(KernelGlobals kg,
     const Spectrum emission = volume_emission_integrate(&coeff, sd->runtime_flag, ray_length);
     vstate.emission = throughput * emission;
     guiding_record_volume_emission(kg, state, emission);
+  }
+
+  if (volume_deep_camera(kg, state)) {
+    volume_deep_homogeneous(kg, ray, coeff, sd->runtime_flag, result);
   }
 
   /* Transmittance of the complete ray segment. */
@@ -2763,74 +2875,6 @@ ccl_device_forceinline bool integrate_volume_phase_scatter(
   return true;
 }
 
-/* Deep output: whether the path is on the camera chain in a volume segment with an end, and the
- * depth bins of that segment (integrate_volume_deep_begin). */
-ccl_device_inline bool volume_deep_camera_segment(KernelGlobals kg,
-                                                  ConstIntegratorState state,
-                                                  const ccl_private Ray *ccl_restrict ray)
-{
-  return (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) &&
-         INTEGRATOR_STATE(state, path, bounce) == 0 &&
-         !(INTEGRATOR_STATE(state, path, flag) & PATH_RAY_LPE_HOLDOUT) && ray->tmax != FLT_MAX;
-}
-
-ccl_device_inline int volume_deep_num_bins(KernelGlobals kg, const ccl_private Ray *ccl_restrict ray)
-{
-  const float z0 = camera_z_depth(kg, ray->P + ray->D * ray->tmin);
-  const float z1 = camera_z_depth(kg, ray->P + ray->D * ray->tmax);
-  if (!(z0 > 0.0f) || !(z1 > z0)) {
-    return 1;
-  }
-  const int cap = max(kernel_data.film.deep_slots / 2, 1);
-  return clamp(int(ceilf(logf(z1 / z0) * (1.0f / logf(1.1f)))), 1, cap);
-}
-
-ccl_device_inline float volume_deep_bin_t(const ccl_private Ray *ccl_restrict ray,
-                                          const int n,
-                                          const int i)
-{
-  return ray->tmin + (ray->tmax - ray->tmin) * (float(i) / float(n));
-}
-
-ccl_device_inline int volume_deep_bin_slot(KernelGlobals kg,
-                                           ccl_global float *ccl_restrict buffer,
-                                           const ccl_private Ray *ccl_restrict ray,
-                                           const int n,
-                                           const int i)
-{
-  const float z = camera_z_depth(kg, ray->P + ray->D * volume_deep_bin_t(ray, n, i));
-  return z > 0.0f ? film_deep_slot(kg, buffer, film_deep_key(kg, OBJECT_NONE, z, true)) :
-                    DEEP_SLOT_NONE;
-}
-
-/* Transmittance through the first i of n bins of a homogeneous medium with total transmittance
- * `transmit`. Not powf(0, 0), which is NaN with fast math on the GPU. */
-ccl_device_inline float volume_deep_transmit(const float transmit, const int i, const int n)
-{
-  if (i == 0) {
-    return 1.0f;
-  }
-  return transmit > 0.0f ? powf(transmit, float(i) / float(n)) : 0.0f;
-}
-
-/* Light sampled or scattered at distance t goes to the bin of t. */
-ccl_device_inline void volume_deep_select_bin(KernelGlobals kg,
-                                              IntegratorState state,
-                                              const ccl_private Ray *ccl_restrict ray,
-                                              const float t,
-                                              ccl_global float *ccl_restrict render_buffer)
-{
-  if (!volume_deep_camera_segment(kg, state, ray) ||
-      INTEGRATOR_STATE(state, path, deep_slot) == DEEP_SLOT_NONE)
-  {
-    return;
-  }
-  const int n = volume_deep_num_bins(kg, ray);
-  const int i = clamp(int((t - ray->tmin) / (ray->tmax - ray->tmin) * float(n)), 0, n - 1);
-  INTEGRATOR_STATE_WRITE(state, path, deep_slot) = volume_deep_bin_slot(
-      kg, film_pass_pixel_render_buffer(kg, state, render_buffer), ray, n, i);
-}
-
 ccl_device_inline VolumeIntegrateEvent
 volume_integrate_event(KernelGlobals kg,
                        IntegratorState state,
@@ -2911,7 +2955,8 @@ volume_integrate_event(KernelGlobals kg,
 
     result.direct_throughput /= continuation_probability;
     if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
-      volume_deep_select_bin(kg, state, ray, result.direct_t, render_buffer);
+      volume_deep_select_bin(
+          kg, state, ray, volume_deep_tmax(ray, result), result.direct_t, render_buffer);
     }
     integrate_volume_direct_light(kg,
                                   state,
@@ -2974,7 +3019,8 @@ volume_integrate_event(KernelGlobals kg,
     }
 
     if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
-      volume_deep_select_bin(kg, state, ray, result.indirect_t, render_buffer);
+      volume_deep_select_bin(
+          kg, state, ray, volume_deep_tmax(ray, result), result.indirect_t, render_buffer);
     }
     if (integrate_volume_phase_scatter(kg, state, sd, ray, rng_state, &result.indirect_phases)) {
       return VOLUME_PATH_SCATTERED;
@@ -3028,7 +3074,14 @@ ccl_device VolumeIntegrateEvent volume_integrate(KernelGlobals kg,
     return VOLUME_PATH_CACHE_MISS;
   }
 
-  return volume_integrate_event(kg, state, ray, &sd, &rng_state, ls, result, render_buffer);
+  const VolumeIntegrateEvent event = volume_integrate_event(
+      kg, state, ray, &sd, &rng_state, ls, result, render_buffer);
+  /* Deep output: the bins of a world volume end there (integrate_volume_deep_end). After the
+   * event, which keeps the segment length for the next one. */
+  if (result.deep_far != 0.0f) {
+    ray->tmax = result.deep_far;
+  }
+  return event;
 }
 
 ccl_device VolumeIntegrateEvent
@@ -3080,8 +3133,9 @@ volume_integrate_ray_marching(KernelGlobals kg,
  * volume slices. Each bin is a deep sample from its front to its back depth. The coverage of the
  * segment (throughput in minus throughput out) is spread over the bins as by a homogeneous medium,
  * or goes to the bin a path scatters in; light sampled or scattered in a bin goes to it, emission
- * to the first. The throughput it lets through to the next hit is given back. Not the world
- * volume, which has no end. */
+ * to the first. The throughput it lets through to the next hit is given back. A segment without an end (a world
+ * volume, nothing behind it) is binned to 3 / extinction deeper than its start, the last bin
+ * taking the rest; without a known extinction (heterogeneous) it is one sample at its start. */
 struct DeepVolumeHit {
   int slot;
   float throughput;
@@ -3094,14 +3148,12 @@ ccl_device_inline DeepVolumeHit integrate_volume_deep_begin(KernelGlobals kg,
                                                                 render_buffer)
 {
   DeepVolumeHit hit = {DEEP_SLOT_NONE, 0.0f};
-  if (!volume_deep_camera_segment(kg, state, ray) ||
-      integrator_state_volume_stack_is_empty(kg, state))
-  {
+  if (!volume_deep_camera(kg, state) || integrator_state_volume_stack_is_empty(kg, state)) {
     return hit;
   }
   hit.throughput = average(INTEGRATOR_STATE(state, path, throughput));
   hit.slot = volume_deep_bin_slot(
-      kg, film_pass_pixel_render_buffer(kg, state, render_buffer), ray, 1, 0);
+      kg, film_pass_pixel_render_buffer(kg, state, render_buffer), ray, ray->tmax, 1, 0);
   INTEGRATOR_STATE_WRITE(state, path, deep_slot) = hit.slot;
   return hit;
 }
@@ -3123,21 +3175,31 @@ ccl_device_inline void integrate_volume_deep_end(KernelGlobals kg,
     return;
   }
   ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
-  const int n = volume_deep_num_bins(kg, ray);
   const float out = (event == VOLUME_PATH_ATTENUATED) ?
                         average(INTEGRATOR_STATE(state, path, throughput)) :
                         0.0f;
-  const float transmit = max(out / hit.throughput, 0.0f);
+  /* A segment without an end: volume_integrate set the end of its bins, if it knows one. */
+  const bool endless = isect->prim == PRIM_NONE;
+  const float tmax = (endless && ray->tmax == FLT_MAX) ? ray->tmin : ray->tmax;
   int slot = DEEP_SLOT_NONE;
   float z = camera_z_depth(kg, ray->P + ray->D * ray->tmin);
+  /* The transmittance to the end of the bins of a world volume, from their depth range. */
+  const float transmit = (endless && tmax != ray->tmin) ?
+                             expf(-DEEP_WORLD_OPTICAL_DEPTH * (tmax - ray->tmin) /
+                                  (camera_z_depth(kg, ray->P + ray->D * tmax) - z)) :
+                             max(out / hit.throughput, 0.0f);
+  const int n = volume_deep_num_bins(kg, ray, tmax);
   for (int i = 0; i < n; i++) {
-    const float z_back = camera_z_depth(kg, ray->P + ray->D * volume_deep_bin_t(ray, n, i + 1));
-    slot = volume_deep_bin_slot(kg, buffer, ray, n, i);
-    /* A scattered path's coverage is all in its bin (the path's slot now). */
-    const float coverage = (event == VOLUME_PATH_SCATTERED) ?
-                               0.0f :
-                               hit.throughput * (volume_deep_transmit(transmit, i, n) -
-                                                 volume_deep_transmit(transmit, i + 1, n));
+    const float z_back = camera_z_depth(kg,
+                                        ray->P + ray->D * volume_deep_bin_t(ray, tmax, n, i + 1));
+    slot = volume_deep_bin_slot(kg, buffer, ray, tmax, n, i);
+    /* A scattered path's coverage is all in its bin (the path's slot now). The last bin takes
+     * what does not go on, also beyond the end of the bins of a world volume. */
+    float coverage = 0.0f;
+    if (event != VOLUME_PATH_SCATTERED) {
+      coverage = hit.throughput * volume_deep_transmit(transmit, i, n) -
+                 ((i == n - 1) ? out : hit.throughput * volume_deep_transmit(transmit, i + 1, n));
+    }
     film_deep_add(kg, buffer, slot, coverage, hit.throughput, z, fmaxf(z_back, z), 0.0f);
     z = z_back;
   }

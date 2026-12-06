@@ -394,6 +394,15 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       _aovsUpdateTime = time;
     }
   }
+  /* Batch renders (husk: MPlay, snapshots) read back every AOV on each update: 100 LPE AOVs at
+   * 640x480 take 0.1 s. The AOVs but the first (the beauty) update at most every 10 times as
+   * long as their last update took, so they cost at most about 10 % of the render time. The
+   * first update and the final image write all of them. */
+  const bool batch = !_renderParam->IsViewport();
+  if (!final && batch && time_dt() - _aovsUpdateTime < 10.0 * _aovsUpdateCost) {
+    skipOtherAovs = true;
+  }
+  const double updateStart = time_dt();
 
   /* Texture baking: the margin around the UV islands, in every AOV but the IDs.
    * shortcut: margin x pixels work per update, so only final images and husk's progressive
@@ -489,8 +498,8 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
 
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
-      const bool drawnWith = domeColor && (&aovBinding == &aovBindings.front() ||
-                                           aovBinding.aovName == HdAovTokens->depth);
+      const bool drawnWith = (domeColor || batch) && (&aovBinding == &aovBindings.front() ||
+                                                      aovBinding.aovName == HdAovTokens->depth);
       if (aovBinding == displayAovBinding ? skipDisplayAov : (skipOtherAovs && !drawnWith)) {
         continue;
       }
@@ -604,6 +613,10 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       }
       renderBuffer->Unmap();
     }
+  }
+  if (batch && !skipOtherAovs) {
+    _aovsUpdateTime = time_dt();
+    _aovsUpdateCost = _aovsUpdateTime - updateStart;
   }
 }
 

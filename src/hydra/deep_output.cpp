@@ -23,28 +23,38 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 const char *const kDeepPassPrefix = "Deep";
 const char *const kDeepSampleCountPass = "DeepSampleCount";
+const char *const kDeepBeautyPass = "DeepBeauty";
 
 namespace {
 
-/* DEEP_KEY_VOLUME and DEEP_KEY_BACKGROUND of kernel/film/deep_passes.h. */
+/* DEEP_KEY_VOLUME, DEEP_KEY_CATCHER and DEEP_KEY_BACKGROUND of kernel/film/deep_passes.h. */
 const uint32_t kDeepKeyVolume = 0x00400000u;
+const uint32_t kDeepKeyCatcher = 0x00200000u;
 const uint32_t kDeepKeyBackground = 0x3F800000u;
 
 struct DeepSample {
   float z, zBack, coverage, rgb[3], id;
+  // Shadow catchers: the depth weight their coverage is shared by, else 0
+  float catcherWeight;
 };
 
 /* The slots of one pixel as deep samples (kernel/film/deep_passes.h). The Cryptomatte accessor
  * divided components 1 and 3 of each pass by the pixel's samples, not 0 and 2: those are divided
  * here. The depth is the weighted mean of the hits; coverage may be slightly negative from noise
  * (the throughput a transparent continuation carries on is subtracted per sample). Volume slots
- * (DEEP_KEY_VOLUME in the key) hold their back depth where surfaces hold their object id. */
+ * (DEEP_KEY_VOLUME in the key) hold their back depth where surfaces hold their object id.
+ * Shadow catcher slots (DEEP_KEY_CATCHER) are black samples that cover what the beauty's alpha
+ * `alpha` has beyond the other samples: the shadows Cycles composites into it (0 when it does
+ * not, like Karma's Background holdouts). */
 void GatherSlots(const std::vector<std::vector<float>> &passes,
                  const size_t pixel,
                  const float samples,
+                 const float alpha,
                  std::vector<DeepSample> &out)
 {
   out.clear();
+  float covered = 0.0f;
+  float catcherWeight = 0.0f;
   for (size_t s = 0; s + 1 < passes.size(); s += 2) {
     const float *a = passes[s].data() + pixel * 4;
     const float *b = passes[s + 1].data() + pixel * 4;
@@ -55,20 +65,48 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
     uint32_t key;
     std::memcpy(&key, &a[0], sizeof(key));
     const float rgb[3] = {b[0] / samples, b[1], b[2] / samples};
+    if (key != kDeepKeyBackground && (key & kDeepKeyCatcher)) {
+      /* Kept without coverage too. Coverage and light of its own are other hits that overflowed
+       * into the last slot. */
+      out.push_back({a[3] / weight, a[3] / weight, a[1], {rgb[0], rgb[1], rgb[2]}, a[2], weight});
+      covered += a[1];
+      catcherWeight += weight;
+      continue;
+    }
     /* Nothing seen there (an empty volume bin, a black light): no sample. */
     if (a[1] == 0.0f && rgb[0] == 0.0f && rgb[1] == 0.0f && rgb[2] == 0.0f) {
       continue;
     }
+    covered += a[1];
     if (key == kDeepKeyBackground) {
       /* The background and distant lights, at infinite depth like Karma's and Nuke's. */
       const float inf = std::numeric_limits<float>::infinity();
-      out.push_back({inf, inf, a[1], {rgb[0], rgb[1], rgb[2]}, 0.0f});
+      out.push_back({inf, inf, a[1], {rgb[0], rgb[1], rgb[2]}, 0.0f, 0.0f});
       continue;
     }
     const float z = a[3] / weight;
     const bool volume = (key & kDeepKeyVolume) != 0;
     const float zBack = volume ? std::max(z, a[2] / (weight * samples)) : z;
-    out.push_back({z, zBack, a[1], {rgb[0], rgb[1], rgb[2]}, volume ? 0.0f : a[2]});
+    out.push_back({z, zBack, a[1], {rgb[0], rgb[1], rgb[2]}, volume ? 0.0f : a[2], 0.0f});
+  }
+  const float shadow = std::max(alpha - covered, 0.0f);
+  if (catcherWeight > 0.0f) {
+    for (DeepSample &sample : out) {
+      sample.coverage += sample.catcherWeight * shadow / catcherWeight;
+    }
+  }
+  else if (shadow > 1e-4f) {
+    /* A shadow catcher that found all slots taken went into the last slot with another key:
+     * its shadow goes to the deepest sample (not the background). */
+    DeepSample *deepest = nullptr;
+    for (DeepSample &sample : out) {
+      if (std::isfinite(sample.z) && (!deepest || sample.z > deepest->z)) {
+        deepest = &sample;
+      }
+    }
+    if (deepest) {
+      deepest->coverage += shadow;
+    }
   }
   std::sort(out.begin(), out.end(), [](const DeepSample &x, const DeepSample &y) {
     return x.z < y.z;
@@ -95,6 +133,7 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
 bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
                      const int slots,
                      const std::string &sampleCountPass,
+                     const std::string &beautyPass,
                      const float exposure,
                      const CCL_NS::int2 origin,
                      const CCL_NS::int2 displaySize,
@@ -115,6 +154,13 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
   const float tileSamples = float(pathTraceTile->get_num_samples());
   for (float &count : samples) {
     count = std::round(count * tileSamples);
+  }
+
+  /* The beauty's alpha, which holds the shadows of shadow catchers (Film's approximate shadow
+   * catcher). Without it, shadow catchers are samples without coverage. */
+  std::vector<float> beauty(numPixels * 4, 0.0f);
+  if (beautyPass.empty() || !tile.get_pass_pixels(beautyPass, 4, beauty.data())) {
+    std::fill(beauty.begin(), beauty.end(), 0.0f);
   }
 
   std::vector<std::vector<float>> passes(2 * size_t(slots), std::vector<float>(numPixels * 4));
@@ -160,7 +206,7 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
       const size_t pixel = size_t(y) * width + x;
       const size_t filePixel = size_t(height - 1 - y) * width + x;
       if (samples[pixel] > 0.0f) {
-        GatherSlots(passes, pixel, samples[pixel], gathered);
+        GatherSlots(passes, pixel, samples[pixel], beauty[pixel * 4 + 3], gathered);
         pixelSamples[filePixel] = gathered;
         counts[filePixel] = unsigned(gathered.size());
       }

@@ -90,6 +90,21 @@ static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string
   return true;
 }
 
+/* The expression names the albedo or background event, A or B (outside quoted tags and labels). */
+static bool lpe_names_a_or_b(const string &expr)
+{
+  bool quoted = false;
+  for (const char c : expr) {
+    if (c == '\'' || c == '"') {
+      quoted = !quoted;
+    }
+    else if ((c == 'A' || c == 'B') && !quoted) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool lpe_is_unoccluded(const ustring &lpe)
 {
   string expr;
@@ -175,7 +190,8 @@ void lpe_compile(const vector<std::pair<ustring, int>> &lpes,
       fail(i, "parse error");
       continue;
     }
-    rules.push_back(make_int2(offset, flags));
+    rules.push_back(make_int2(
+        offset, lpe_names_a_or_b(expr) ? flags | (flags << LPE_RULE_NAMED_SHIFT) : flags));
     rule_lpe.push_back(i);
 
     for (const ustring &tag : lpe_quoted_tags(lpe)) {

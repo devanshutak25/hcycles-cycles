@@ -134,13 +134,15 @@ template<typename TexT, typename OutT = float4> struct ImageInterpolator {
 
   static ccl_always_inline OutT interp_closest(const ccl_global KernelImageInfo &info,
                                                const float x,
-                                               float y)
+                                               float y,
+                                               const int x_offset)
   {
     const int width = info.width;
     const int height = info.height;
     int ix, iy;
     frac(x, &ix);
     frac(y, &iy);
+    ix += x_offset;
     switch (info.extension) {
       case EXTENSION_REPEAT:
         ix = wrap_periodic(ix, width);
@@ -171,7 +173,8 @@ template<typename TexT, typename OutT = float4> struct ImageInterpolator {
 
   static ccl_always_inline OutT interp_linear(const ccl_global KernelImageInfo &info,
                                               const float x,
-                                              float y)
+                                              float y,
+                                              const int x_offset)
   {
     const int width = info.width;
     const int height = info.height;
@@ -181,6 +184,7 @@ template<typename TexT, typename OutT = float4> struct ImageInterpolator {
     int nix, niy;
     const float tx = frac(x - 0.5f, &ix);
     const float ty = frac(y - 0.5f, &iy);
+    ix += x_offset;
     const ccl_global TexT *data = (const ccl_global TexT *)info.data;
 
     switch (info.extension) {
@@ -227,7 +231,8 @@ template<typename TexT, typename OutT = float4> struct ImageInterpolator {
 
   static ccl_always_inline OutT interp_cubic(const ccl_global KernelImageInfo &info,
                                              const float x,
-                                             float y)
+                                             float y,
+                                             const int x_offset)
   {
     const int width = info.width;
     const int height = info.height;
@@ -236,6 +241,7 @@ template<typename TexT, typename OutT = float4> struct ImageInterpolator {
     int ix, iy;
     const float tx = frac(x - 0.5f, &ix);
     const float ty = frac(y - 0.5f, &iy);
+    ix += x_offset;
 
     int pix, piy;
     int nix, niy;
@@ -318,15 +324,16 @@ template<typename TexT, typename OutT = float4> struct ImageInterpolator {
 
   static ccl_always_inline OutT interp(const ccl_global KernelImageInfo &info,
                                        const float x,
-                                       float y)
+                                       float y,
+                                       const int x_offset = 0)
   {
     switch (info.interpolation) {
       case INTERPOLATION_CLOSEST:
-        return interp_closest(info, x, y);
+        return interp_closest(info, x, y, x_offset);
       case INTERPOLATION_LINEAR:
-        return interp_linear(info, x, y);
+        return interp_linear(info, x, y, x_offset);
       default:
-        return interp_cubic(info, x, y);
+        return interp_cubic(info, x, y, x_offset);
     }
   }
 };
@@ -346,6 +353,7 @@ ccl_device float4 kernel_image_interp(KernelGlobals kg,
   const ccl_global KernelImageInfo *info;
 
   float2 xy = zero_float2();
+  int x_offset = 0;
 
   if (tex.tile_descriptor_offset != UINT_MAX) {
     /* Wrapping. */
@@ -355,7 +363,7 @@ ccl_device float4 kernel_image_interp(KernelGlobals kg,
 
     /* Tile mapping */
     const KernelTileDescriptor tile_descriptor = kernel_image_tile_map(
-        kg, sd, tex, image_texture_id, uv, xy);
+        kg, sd, tex, image_texture_id, uv, xy, x_offset);
 
     if (!kernel_tile_descriptor_loaded(tile_descriptor)) {
       return (tile_descriptor == KERNEL_TILE_LOAD_FAILED) ? missing_rgba : tex.average_color;
@@ -380,29 +388,29 @@ ccl_device float4 kernel_image_interp(KernelGlobals kg,
 
   switch (info->data_type) {
     case IMAGE_DATA_TYPE_HALF: {
-      const float f = ImageInterpolator<half, float>::interp(*info, xy.x, xy.y);
+      const float f = ImageInterpolator<half, float>::interp(*info, xy.x, xy.y, x_offset);
       return make_float4(f, f, f, 1.0f);
     }
     case IMAGE_DATA_TYPE_BYTE: {
-      const float f = ImageInterpolator<uchar, float>::interp(*info, xy.x, xy.y);
+      const float f = ImageInterpolator<uchar, float>::interp(*info, xy.x, xy.y, x_offset);
       return make_float4(f, f, f, 1.0f);
     }
     case IMAGE_DATA_TYPE_USHORT: {
-      const float f = ImageInterpolator<uint16_t, float>::interp(*info, xy.x, xy.y);
+      const float f = ImageInterpolator<uint16_t, float>::interp(*info, xy.x, xy.y, x_offset);
       return make_float4(f, f, f, 1.0f);
     }
     case IMAGE_DATA_TYPE_FLOAT: {
-      const float f = ImageInterpolator<float, float>::interp(*info, xy.x, xy.y);
+      const float f = ImageInterpolator<float, float>::interp(*info, xy.x, xy.y, x_offset);
       return make_float4(f, f, f, 1.0f);
     }
     case IMAGE_DATA_TYPE_HALF4:
-      return ImageInterpolator<half4>::interp(*info, xy.x, xy.y);
+      return ImageInterpolator<half4>::interp(*info, xy.x, xy.y, x_offset);
     case IMAGE_DATA_TYPE_BYTE4:
-      return ImageInterpolator<uchar4>::interp(*info, xy.x, xy.y);
+      return ImageInterpolator<uchar4>::interp(*info, xy.x, xy.y, x_offset);
     case IMAGE_DATA_TYPE_USHORT4:
-      return ImageInterpolator<ushort4>::interp(*info, xy.x, xy.y);
+      return ImageInterpolator<ushort4>::interp(*info, xy.x, xy.y, x_offset);
     case IMAGE_DATA_TYPE_FLOAT4:
-      return ImageInterpolator<float4>::interp(*info, xy.x, xy.y);
+      return ImageInterpolator<float4>::interp(*info, xy.x, xy.y, x_offset);
     default:
       kernel_assert(0);
       return missing_rgba;

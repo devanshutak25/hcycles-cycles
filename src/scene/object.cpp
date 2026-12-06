@@ -2069,8 +2069,11 @@ string ObjectManager::get_cryptomatte_objects(Scene *scene)
     const uint32_t hash_name = util_murmur_hash3(object->name.c_str(), object->name.length(), 0);
     manifest += string_printf("\"%s\":\"%08x\",", object->name.c_str(), hash_name);
   }
-  manifest[manifest.size() - 1] = '}';
-  return manifest;
+  /* Drop the trailing comma; an empty list must still be valid JSON. */
+  if (manifest.back() == ',') {
+    manifest.pop_back();
+  }
+  return manifest + "}";
 }
 
 string ObjectManager::get_cryptomatte_assets(Scene *scene)
@@ -2086,8 +2089,11 @@ string ObjectManager::get_cryptomatte_assets(Scene *scene)
         ob->asset_name.c_str(), ob->asset_name.length(), 0);
     manifest += string_printf("\"%s\":\"%08x\",", ob->asset_name.c_str(), hash_asset);
   }
-  manifest[manifest.size() - 1] = '}';
-  return manifest;
+  /* Drop the trailing comma; an empty list must still be valid JSON. */
+  if (manifest.back() == ',') {
+    manifest.pop_back();
+  }
+  return manifest + "}";
 }
 
 CCL_NAMESPACE_END

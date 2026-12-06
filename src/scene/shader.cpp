@@ -1021,8 +1021,11 @@ string ShaderManager::get_cryptomatte_materials(Scene *scene)
         shader->name.c_str(), shader->name.length(), 0);
     manifest += string_printf("\"%s\":\"%08x\",", shader->name.c_str(), cryptomatte_id);
   }
-  manifest[manifest.size() - 1] = '}';
-  return manifest;
+  /* Drop the trailing comma; an empty list must still be valid JSON. */
+  if (manifest.back() == ',') {
+    manifest.pop_back();
+  }
+  return manifest + "}";
 }
 
 void ShaderManager::tag_update(Scene * /*scene*/, uint32_t /*flag*/)

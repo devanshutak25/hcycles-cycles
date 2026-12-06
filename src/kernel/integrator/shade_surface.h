@@ -133,7 +133,9 @@ ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
 
 /* Deep output: a hit the camera sees directly or through transparency (bounce 0) takes a slot for
  * the throughput reaching it, its holdout part included, and the light its path brings back. A
- * transparent continuation gives back what it carries on (integrate_surface). */
+ * transparent continuation gives back what it carries on (integrate_surface). A shadow catcher is
+ * a black sample at its depth (Karma's for Background holdouts), with the coverage of its shadows
+ * in the beauty's alpha, which the host gives it (deep_output.cpp); its light stays out. */
 ccl_device_forceinline void integrate_surface_deep(KernelGlobals kg,
                                                    IntegratorState state,
                                                    const ccl_private ShaderData *sd,
@@ -147,9 +149,25 @@ ccl_device_forceinline void integrate_surface_deep(KernelGlobals kg,
   int slot = DEEP_SLOT_NONE;
   const bool holdout = (sd->runtime_flag & SR_HOLDOUT) ||
                        (sd->object_flag & SD_OBJECT_HOLDOUT_MASK);
-  if (!(sd->object_flag & SD_OBJECT_SHADOW_CATCHER) &&
-      !(holdout && kernel_data.film.deep_exclude_holdouts))
-  {
+  if (sd->object_flag & SD_OBJECT_SHADOW_CATCHER) {
+    /* Once, by the main path, not the one split off for the shadow catcher pass. */
+    if (!(INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_PASS)) {
+      ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
+      const float z = camera_z_depth(kg, sd->P);
+      const float throughput = average(INTEGRATOR_STATE(state, path, throughput));
+      if (z > 0.0f && throughput > 0.0f) {
+        film_deep_add(kg,
+                      buffer,
+                      film_deep_slot(kg, buffer, film_deep_key(kg, sd->object, z, false, true)),
+                      0.0f,
+                      throughput,
+                      z,
+                      0.0f,
+                      object_cryptomatte_id(kg, sd->object));
+      }
+    }
+  }
+  else if (!(holdout && kernel_data.film.deep_exclude_holdouts)) {
     slot = film_write_deep_hit(kg,
                                film_pass_pixel_render_buffer(kg, state, render_buffer),
                                sd->object,

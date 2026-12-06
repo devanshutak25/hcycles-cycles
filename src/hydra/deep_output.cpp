@@ -126,6 +126,22 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
     out.erase(out.begin() + i);
     i = 0;
   }
+  /* Light behind samples that already cover the pixel (noise, overlapping volume slices) would
+   * need an infinite color: it goes to the sample in front, which keeps the flattened sum. */
+  float front = 0.0f;
+  for (size_t i = 0; i < out.size();) {
+    if (i > 0 && front >= 1.0f - 1e-6f) {
+      DeepSample &into = out[i - 1];
+      into.coverage += out[i].coverage;
+      for (int c = 0; c < 3; ++c) {
+        into.rgb[c] += out[i].rgb[c];
+      }
+      out.erase(out.begin() + i);
+      continue;
+    }
+    front += out[i].coverage;
+    ++i;
+  }
 }
 
 }  // namespace

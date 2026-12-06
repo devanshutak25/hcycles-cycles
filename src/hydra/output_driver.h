@@ -42,8 +42,11 @@ class HdCyclesOutputDriver final : public CCL_NS::OutputDriver {
   std::mutex _bakeMeshMutex;
   BakeMesh _bakeMesh;
   BakeSettings _bakeMeshSettings;
-  // Time of the last progressive viewport update of the AOVs that are not displayed
+  // Time of the last progressive viewport update of the AOVs that are not displayed, or of the
+  // last batch render update of all AOVs
   double _aovsUpdateTime = 0.0;
+  // How long the last batch render update of all AOVs took
+  double _aovsUpdateCost = 0.0;
   // The light mix weights version last checked for unknown group names
   unsigned int _lightMixWarned = 0;
 };

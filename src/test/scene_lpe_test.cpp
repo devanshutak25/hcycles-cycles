@@ -116,6 +116,36 @@ TEST(scene_lpe, prefix)
   EXPECT_EQ(coverage.rule[start_range.x].y, LPE_RULE_HOLDOUT_COVERAGE);
 }
 
+/* Albedo and background events reach only the expressions that name A or B (s60: `C<RD>.*` took
+ * the albedos and the background coverage too; Karma's does not). */
+TEST(scene_lpe, named_a_b)
+{
+  LpeTables tables;
+  lpe_compile({{ustring("C<RD>.*"), 4},
+               {ustring("C<RD>A"), 8},
+               {ustring("C<RD>'A'L"), 12},
+               {ustring("C.*B"), 16}},
+              tables);
+  ASSERT_EQ(tables.num_rules, 4);
+  /* The pass offsets an A or B write reaches after RD (the kernel's shifted rule mask). */
+  const auto named = [&](const int kind) {
+    const uint state = lpe_walk(tables, lpe_walk(tables, tables.start, LPE_EVENT_RD), kind);
+    const uint2 range = tables.rule_range[state];
+    int offsets = 0;
+    for (uint i = range.x; i < range.x + range.y; i++) {
+      if (tables.rule[i].y & (LPE_RULE_NORMAL << LPE_RULE_NAMED_SHIFT)) {
+        offsets |= 1 << (tables.rule[i].x / 4);
+      }
+    }
+    return offsets;
+  };
+  EXPECT_EQ(named(LPE_EVENT_A), 1 << 2);
+  EXPECT_EQ(named(LPE_EVENT_B), 1 << 4);
+  for (const int2 &rule : tables.rule) {
+    EXPECT_TRUE(rule.y & LPE_RULE_NORMAL);
+  }
+}
+
 TEST(scene_lpe, errors)
 {
   LpeTables tables;

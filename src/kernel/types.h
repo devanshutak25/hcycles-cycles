@@ -547,6 +547,10 @@ enum LpeRuleFlag {
   /* Internal `holdoutcoverage;C`: the throughput of camera paths that hit a holdout, written when
    * they hit it (the alpha of Karma's `holdout;` render vars). */
   LPE_RULE_HOLDOUT_COVERAGE = (1 << 4),
+  /* Albedo (A) and background (B) events are written only to expressions that name A or B
+   * (`C<RD>A`, `C.*B`): their flags are also stored shifted by this, and the A and B writes look
+   * there. Others, like `C<RD>.*` or `C.*`, take only light, as in Karma. */
+  LPE_RULE_NAMED_SHIFT = 5,
 };
 
 enum CryptomatteType {

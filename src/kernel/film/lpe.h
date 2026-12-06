@@ -147,7 +147,8 @@ ccl_device_inline void film_write_lpe_hit(KernelGlobals kg,
    * of the light behind blockers comes from the light samples
    * (film_write_direct_light_unoccluded). */
   const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag),
-                                      LPE_RULE_NORMAL | LPE_RULE_UNOCCLUDED);
+                                      LPE_RULE_NORMAL | LPE_RULE_UNOCCLUDED)
+                        << (kind == LPE_EVENT_B ? LPE_RULE_NAMED_SHIFT : 0);
   if (rule_mask == 0) {
     return;
   }
@@ -266,7 +267,8 @@ ccl_device_inline void film_write_lpe_surface_albedo(KernelGlobals kg,
                                                      ccl_global float *ccl_restrict render_buffer)
 {
   const uint s = INTEGRATOR_STATE(state, path, lpe_state);
-  const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag), LPE_RULE_NORMAL);
+  const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag), LPE_RULE_NORMAL)
+                        << LPE_RULE_NAMED_SHIFT;
   if (s == LPE_STATE_DEAD || rule_mask == 0) {
     return;
   }
@@ -351,7 +353,8 @@ ccl_device_inline void film_write_lpe_volume_albedo(KernelGlobals kg,
                                                     ccl_global float *ccl_restrict render_buffer)
 {
   const uint s = INTEGRATOR_STATE(state, path, lpe_state);
-  const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag), LPE_RULE_NORMAL);
+  const int rule_mask = lpe_rule_mask(INTEGRATOR_STATE(state, path, flag), LPE_RULE_NORMAL)
+                        << LPE_RULE_NAMED_SHIFT;
   if (s == LPE_STATE_DEAD || rule_mask == 0) {
     return;
   }

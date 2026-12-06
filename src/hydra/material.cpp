@@ -391,6 +391,7 @@ static const ShaderNodeDefaults &GetShaderNodeDefaults()
 // clang-format off
 TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (cycles)
+    (vex)
     ((cyclesSurface, "cycles:surface"))
     ((cyclesDisplacement, "cycles:displacement"))
     ((cyclesVolume, "cycles:volume"))
@@ -1251,6 +1252,269 @@ class UsdToCyclesKarmaFur : public UsdToCyclesKarmaHair {
   }
 };
 
+/* The VEX code a Houdini VOP's shader prim compiles from (its info:sourceAsset, e.g.
+ * "opdef:/Vop/principledshader::2.0?SurfaceVexCode"), or empty for other nodes. */
+static std::string GetVexSourceAsset(const HdContainerDataSourceHandle &typeInfo)
+{
+  if (!typeInfo) {
+    return std::string();
+  }
+  for (const TfToken &name : typeInfo->GetNames()) {
+    if (!TfStringEndsWith(name.GetString(), "sourceAsset")) {
+      continue;
+    }
+    const auto ds = HdSampledDataSource::Cast(typeInfo->Get(name));
+    const VtValue value = ds ? ds->GetValue(0.0f) : VtValue();
+    const std::string asset = value.IsHolding<SdfAssetPath>() ?
+                                  value.UncheckedGet<SdfAssetPath>().GetAssetPath() :
+                                  VtValue::Cast<std::string>(value).GetWithDefault(std::string());
+    if (TfStringStartsWith(asset, "opdef:")) {
+      return asset;
+    }
+  }
+  return std::string();
+}
+
+static bool IsVexPrincipledShader(const std::string &sourceAsset)
+{
+  return TfStringStartsWith(sourceAsset, "opdef:/Vop/principledshader::2.0?SurfaceVexCode");
+}
+
+/* Houdini's Principled Shader VOP 2.0 as a Principled BSDF. It is a VEX shader on the "vex"
+ * render context; the UsdPreviewSurface Houdini also authors for it has no subsurface,
+ * transmission, sheen or anisotropy. All inputs are read in finalize(), unauthored ones with the
+ * VOP's defaults. A texture multiplies its parameter (Houdini's docs). Karma's lobes are not
+ * Cycles', so the inputs map to the closest Principled ones. */
+class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
+ public:
+  using UsdToCyclesMapping::UsdToCyclesMapping;
+
+  bool isInputUsed(const TfToken & /*name*/,
+                   const HdMaterialNodeParameterContainerSchema & /*params*/) const override
+  {
+    return false;
+  }
+
+  void finalize(ShaderGraph *graph,
+                ShaderNode *&node,
+                const HdMaterialNodeParameterContainerSchema &params) const override
+  {
+    PrincipledBsdfNode *bsdf = static_cast<PrincipledBsdfNode *>(node);
+    const auto value = [&](const char *name, const float fallback) {
+      return GetParameter(params, TfToken(name), fallback);
+    };
+    const auto color = [&](const char *name, const float fallback) {
+      const GfVec3f c = GetParameter(params, TfToken(name), GfVec3f(fallback));
+      return make_float3(c[0], c[1], c[2]);
+    };
+
+    const float3 base = color("basecolor", 0.2f) * value("albedomult", 1.0f);
+    const float metallic = value("metallic", 0.0f);
+    const float sss = value("sss", 0.0f);
+    const float transparency = value("transparency", 0.0f);
+    /* Karma's diffuse is rough too, and loses more light with it than Cycles' energy preserving
+     * Oren-Nayar: Karma CPU / Cycles 1 / (1 + 0.345 Roughness) on spheres without reflection
+     * (Roughness 0, 0.5, 1). */
+    const float rough = value("rough", 0.3f);
+    const float diffuse = 1.0f / (1.0f + 0.345f * std::clamp(rough, 0.0f, 1.0f));
+    /* Diffuse, subsurface and transmission share Cycles' Base Color: the diffuse part is darkened
+     * as above, the subsurface albedo is the base color (a thick slab with and without
+     * subsurface looks the same in Karma CPU), the transmission is untinted (its color is the
+     * absorption below).
+     * shortcut: a metallic part keeps the base color, mixed by metallic; a roughness texture
+     * does not change the darkening. */
+    const float3 surface = interp(base * interp(diffuse, 1.0f, sss), one_float3(), transparency);
+    bsdf->set_base_color(interp(surface, base, metallic));
+    bsdf->set_metallic(metallic);
+    bsdf->set_roughness(rough);
+    bsdf->set_diffuse_roughness(rough);
+    bsdf->set_ior(value("ior", 1.5f));
+    /* Reflectivity scales the reflectance at normal incidence, as the IOR Level does from 0.5. */
+    bsdf->set_specular_ior_level(0.5f * value("reflect", 1.0f));
+    bsdf->set_specular_tint(interp(one_float3(), base, value("reflecttint", 0.0f)));
+    /* Negative anisotropy stretches across the direction; Direction 1 is 180 degrees. */
+    const float aniso = value("aniso", 0.0f);
+    bsdf->set_anisotropic(fabsf(aniso));
+    bsdf->set_anisotropic_rotation(0.5f * value("anisodir", 0.0f) + (aniso < 0.0f ? 0.25f : 0.0f));
+    bsdf->set_coat_weight(value("coat", 0.0f));
+    bsdf->set_coat_roughness(value("coatrough", 0.0f));
+    bsdf->set_transmission_weight(transparency);
+    bsdf->set_subsurface_weight(sss);
+    /* The Subsurface Color scales the distance per channel: in Karma a red one gives a bluish
+     * surface, the red light travelling further. */
+    bsdf->set_subsurface_radius(color("ssscolor", 1.0f));
+    bsdf->set_subsurface_scale(value("sssdist", 0.1f));
+    bsdf->set_subsurface_anisotropy(value("sssphase", 0.0f));
+    bsdf->set_sheen_weight(value("sheen", 0.0f));
+    bsdf->set_sheen_tint(interp(one_float3(), base, value("sheentint", 0.0f)));
+    bsdf->set_emission_color(color("emitcolor", 1.0f));
+    bsdf->set_emission_strength(value("emitint", 0.0f));
+    const float3 opacity = color("opaccolor", 1.0f) * value("opac", 1.0f);
+    const std::string alphaMode = GetParameter(params, TfToken("alphablendmode"), string("blend"));
+    const float alpha = average(opacity);
+    bsdf->set_alpha(alphaMode == "opaque" ? 1.0f :
+                    alphaMode == "mask"   ? (alpha < value("alphacutoff", 0.5f) ? 0.0f : 1.0f) :
+                                            alpha);
+
+    /* The point color Cd (displayColor) tints the base color, 1 without it. */
+    if (GetParameter(params, TfToken("basecolor_usePointColor"), 1) != 0) {
+      AttributeNode *cd = graph->create_node<AttributeNode>();
+      cd->set_attribute(ustring(HdTokens->displayColor.GetString()));
+      cd->set_missing(one_float3());
+      multiply(graph, cd->output("Color"), bsdf->input("Base Color"));
+    }
+
+    /* shortcut: textures of the tints, transmission color and distance, dispersion and
+     * anisotropy direction, the UV transform and the coat normal are ignored. */
+    static const std::pair<const char *, const char *> maps[] = {
+        {"basecolor", "Base Color"},
+        {"rough", "Roughness"},
+        {"metallic", "Metallic"},
+        {"ior", "IOR"},
+        {"reflect", "Specular IOR Level"},
+        {"aniso", "Anisotropic"},
+        {"coat", "Coat Weight"},
+        {"coatrough", "Coat Roughness"},
+        {"transparency", "Transmission Weight"},
+        {"sss", "Subsurface Weight"},
+        {"sssdist", "Subsurface Scale"},
+        {"sheen", "Sheen Weight"},
+        {"emitcolor", "Emission Color"},
+        {"opaccolor", "Alpha"},
+    };
+    for (const auto &[name, socket] : maps) {
+      const string parm(name);
+      if (GetParameter(params, TfToken(parm + "_useTexture"), 0) == 0) {
+        continue;
+      }
+      ShaderInput *input = bsdf->input(socket);
+      const bool isColor = input->type() == SocketType::COLOR;
+      ShaderOutput *map = image(graph,
+                                params,
+                                parm + "_texture",
+                                parm + "_textureColorSpace",
+                                parm + "_textureWrap",
+                                isColor ? "auto" : "linear");
+      if (map && !isColor) {
+        map = channel(graph, map, GetParameter(params, TfToken(parm + "_monoChannel"), 0));
+      }
+      if (map) {
+        multiply(graph, map, input);
+      }
+    }
+
+    /* The base normal or bump map. */
+    if (GetParameter(params, TfToken("baseBumpAndNormal_enable"), 0) != 0) {
+      if (GetParameter(params, TfToken("baseBumpAndNormal_type"), string("normal")) == "normal") {
+        if (ShaderOutput *map = image(graph,
+                                      params,
+                                      "baseNormal_texture",
+                                      "baseNormal_colorspace",
+                                      "baseNormal_wrap",
+                                      "linear"))
+        {
+          NormalMapNode *normalMap = graph->create_node<NormalMapNode>();
+          normalMap->set_strength(value("baseNormal_scale", 1.0f));
+          graph->connect(map, normalMap->input("Color"));
+          graph->connect(normalMap->output("Normal"), bsdf->input("Normal"));
+        }
+      }
+      else if (ShaderOutput *map = image(graph,
+                                         params,
+                                         "baseBump_bumpTexture",
+                                         "baseBump_colorSpace",
+                                         "baseBump_wrap",
+                                         "linear"))
+      {
+        BumpNode *bump = graph->create_node<BumpNode>();
+        bump->set_distance(value("baseBump_bumpScale", 0.05f));
+        graph->connect(channel(graph, map, GetParameter(params, TfToken("baseBump_channel"), 0)),
+                       bump->input("Height"));
+        graph->connect(bump->output("Normal"), bsdf->input("Normal"));
+      }
+    }
+
+    /* Transmission Color is the color after At Distance inside the surface: an absorption. */
+    const float3 transColor = color("transcolor", 1.0f);
+    if (transparency > 0.0f && !isequal(transColor, one_float3())) {
+      const float3 absorption = -log(max(transColor, make_float3(1e-4f))) /
+                                std::max(value("transdist", 0.1f), 1e-4f);
+      const float density = reduce_max(absorption);
+      AbsorptionVolumeNode *volume = graph->create_node<AbsorptionVolumeNode>();
+      volume->set_density(density);
+      volume->set_color(one_float3() - absorption / density);
+      graph->connect(volume->output("Volume"), graph->output()->input("Volume"));
+    }
+  }
+
+ private:
+  /* The image of a texture parameter, or nullptr without a file. */
+  static ShaderOutput *image(ShaderGraph *graph,
+                             const HdMaterialNodeParameterContainerSchema &params,
+                             const string &file,
+                             const string &colorspace,
+                             const string &wrap,
+                             const char *defaultColorspace)
+  {
+    const HdSampledDataSourceHandle ds = params.Get(TfToken(file)).GetValue();
+    const string filename = ds ? GetFilepath(ds->GetValue(0.0f)) : string();
+    if (filename.empty()) {
+      return nullptr;
+    }
+    ImageTextureNode *image = graph->create_node<ImageTextureNode>();
+    image->set_filename(ustring(filename));
+    /* Houdini's "linear" reads the values as they are. */
+    const string space = GetParameter(params, TfToken(colorspace), string(defaultColorspace));
+    image->set_colorspace(UsdImageColorSpace(space == "linear" ? "raw" :
+                                             space == "repeat" ? "auto" :
+                                                                 space));
+    const string mode = GetParameter(params, TfToken(wrap), string("repeat"));
+    image->set_extension(mode == "clamp" || mode == "streak" ? EXTENSION_EXTEND :
+                         mode == "decal" || mode == "black"  ? EXTENSION_CLIP :
+                                                               EXTENSION_REPEAT);
+    return image->output("Color");
+  }
+
+  /* One channel of a color: the mono texture's Channel (0 = luminance, else 1-based). */
+  static ShaderOutput *channel(ShaderGraph *graph, ShaderOutput *color, const int index)
+  {
+    if (index < 1 || index > 3) {
+      return color;
+    }
+    SeparateColorNode *separate = graph->create_node<SeparateColorNode>();
+    graph->connect(color, separate->input("Color"));
+    return separate->output(index == 1 ? "Red" : index == 2 ? "Green" : "Blue");
+  }
+
+  /* Multiplies an input (its link or value) by `factor`. */
+  static void multiply(ShaderGraph *graph, ShaderOutput *factor, ShaderInput *input)
+  {
+    ShaderOutput *link = input->link;
+    ShaderNode *node = input->parent;
+    if (input->type() == SocketType::FLOAT) {
+      MathNode *math = graph->create_node<MathNode>();
+      math->set_math_type(NODE_MATH_MULTIPLY);
+      math->set_value1(node->get_float(input->socket_type));
+      if (link) {
+        graph->disconnect(input);
+        graph->connect(link, math->input("Value1"));
+      }
+      graph->connect(factor, math->input("Value2"));
+      graph->connect(math->output("Value"), input);
+      return;
+    }
+    VectorMathNode *math = graph->create_node<VectorMathNode>();
+    math->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+    math->set_vector1(node->get_float3(input->socket_type));
+    if (link) {
+      graph->disconnect(input);
+      graph->connect(link, math->input("Vector1"));
+    }
+    graph->connect(factor, math->input("Vector2"));
+    graph->connect(math->output("Vector"), input);
+  }
+};
+
 namespace {
 
 class UsdToCycles {
@@ -1294,6 +1558,7 @@ class UsdToCycles {
           {TfToken("coat"), ustring("coat")},
       }};
   const UsdToCyclesKarmaFur KarmaFur{KarmaHair};
+  const UsdToCyclesVexPrincipled VexPrincipled = {"principled_bsdf", {}};
 
  public:
   const UsdToCyclesMapping *findUsd(const TfToken &usdNodeType)
@@ -1328,6 +1593,11 @@ class UsdToCycles {
     }
 
     return nullptr;
+  }
+  /* A VEX shader, by the VOP it compiles from (GetVexSourceAsset()). */
+  const UsdToCyclesMapping *findVex(const std::string &sourceAsset)
+  {
+    return IsVexPrincipledShader(sourceAsset) ? &VexPrincipled : nullptr;
   }
   const UsdToCyclesMapping *findCycles(const ustring & /*cyclesNodeType*/)
   {
@@ -2447,6 +2717,22 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         }
       }
 #endif
+      /* Houdini's Principled Shader VOP: its VEX shader instead of the UsdPreviewSurface Houdini
+       * authors for it (UsdToCyclesVexPrincipled). */
+      if (!network) {
+        const HdMaterialNetworkSchema vex = matSchema.GetMaterialNetwork(
+            CyclesMaterialTokens->vex);
+        const HdMaterialConnectionSchema surface = vex.GetTerminals().Get(
+            HdMaterialTerminalTokens->surface);
+        if (surface.GetUpstreamNodePath() &&
+            IsVexPrincipledShader(GetVexSourceAsset(
+                vex.GetNodes()
+                    .Get(surface.GetUpstreamNodePath()->GetTypedValue(0.0f))
+                    .GetNodeTypeInfo())))
+        {
+          network = vex;
+        }
+      }
       if (!network) {
         network = matSchema.GetMaterialNetwork();
       }
@@ -2984,6 +3270,10 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
       else {
         /* Check if any remapping is needed (e.g. for USDPreviewSurface to Cycles nodes). */
         nodeDesc.mapping = sUsdToCyles->findUsd(nodeTypeIdToken);
+        if (!nodeDesc.mapping) {
+          nodeDesc.mapping = sUsdToCyles->findVex(
+              GetVexSourceAsset(nodeSchema.GetNodeTypeInfo()));
+        }
         if (nodeDesc.mapping) {
           cyclesType = nodeDesc.mapping->nodeType();
         }
@@ -3017,6 +3307,15 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
       {
         nodeDesc.node = oslNode;
         _nodes.emplace(nodePath, nodeDesc);
+      }
+      else if (const std::string vex = GetVexSourceAsset(nodeSchema.GetNodeTypeInfo());
+               !vex.empty())
+      {
+        /* E.g. the Principled Shader's displacement. */
+        MaterialWarning(string_printf("VEX shader '%s' (%s) is not supported and is ignored",
+                                      nodePath.GetText(),
+                                      vex.c_str()));
+        continue;
       }
       else {
         TF_RUNTIME_ERROR("Could not create node '%s'", nodePath.GetText());
@@ -3204,7 +3503,10 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
 
     const auto nodeIt = _nodes.find(upstreamNodePath);
     if (nodeIt == _nodes.end()) {
-      TF_RUNTIME_ERROR("Could not find terminal node '%s'", upstreamNodePath.GetText());
+      /* A node of the network that could not be created was reported then. */
+      if (nameIt == nodeNames.end()) {
+        TF_RUNTIME_ERROR("Could not find terminal node '%s'", upstreamNodePath.GetText());
+      }
       continue;
     }
 

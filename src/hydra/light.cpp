@@ -24,6 +24,7 @@
 #include "scene/shader.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
+#include "session/session.h"
 #include "util/hash.h"
 #include "util/colorspace.h"
 #include "util/ies.h"
@@ -337,6 +338,10 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
     HdCyclesLightFilter &filter = filters.emplace_back();
     filter.path = path;
     filter.id = filterId;
+    /* The category of its filterLink collection: HdsiLightLinkingSceneIndex puts it on the
+     * filter as lightFilterLink (the Hydra 1.0 name). */
+    filter.linkCategory = GetTypedValue<TfToken>(
+        HdLightSchema::GetFromParent(prim.dataSource).GetContainer(), HdTokens->lightFilterLink);
     filter.params = LightFilterDefaults(filterId);
     filter.network = network.GetContainer();
     filter.primDs = prim.dataSource;
@@ -453,13 +458,41 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
                       filter.path.GetString() + "\ngel");
     }
   }
-  if (!filters.empty() && !GetTypedValue<TfToken>(lightDs, HdTokens->lightFilterLink).IsEmpty()) {
-    MaterialWarning("Light " + id.GetString() +
-                        ": light filter linking is not supported, its filters apply to all "
-                        "objects",
-                    id.GetString() + "\nlightFilterLink");
+  for (const HdCyclesLightFilter &filter : filters) {
+    if (filter.linkCategory.IsEmpty()) {
+      continue;
+    }
+    for (const TfToken &name : {_tokens->diffuse, _tokens->specular}) {
+      if (FilterFloat(filter, name) != 1.0f) {
+        MaterialWarning("Light filter " + filter.path.GetString() + ": its " + name.GetString() +
+                            " multiplier applies to all objects, not only its linked ones",
+                        filter.path.GetString() + "\nlinked " + name.GetString());
+      }
+    }
   }
   return filters;
+}
+
+void LinkLightFilters(HdCyclesSession *session,
+                      const std::string &light,
+                      std::vector<HdCyclesLightFilter> &filters)
+{
+  std::vector<TfToken> categories;
+  for (const HdCyclesLightFilter &filter : filters) {
+    categories.push_back(filter.linkCategory);
+  }
+  const std::vector<int> bits = session->SetFilterLinks(light, categories);
+  for (size_t i = 0; i < filters.size(); ++i) {
+    filters[i].linkBit = bits[i];
+  }
+  if (session->session->params.shadingsystem == SHADINGSYSTEM_OSL &&
+      std::any_of(bits.begin(), bits.end(), [](const int bit) { return bit >= 0; }))
+  {
+    MaterialWarning("Light " + light +
+                        ": light filter linking needs SVM shading, with OSL linked filters apply "
+                        "to all objects",
+                    "light filter linking osl");
+  }
 }
 
 /* The light (color times intensity and exposure, in USD units) through the constant parts of the
@@ -467,9 +500,15 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
  * exposure. A gel first raises it to its gamma and applies its contrast around 0.5, and after
  * the tint scales its HSV saturation and adds its brightness. Connected inputs are linked in the
  * shader instead. */
-float3 ApplyLightFilterColor(float3 light, const std::vector<HdCyclesLightFilter> &filters)
+static float3 ApplyFilterColors(float3 light,
+                                const std::vector<HdCyclesLightFilter> &filters,
+                                const HdCyclesLightFilter *linked)
 {
   for (const HdCyclesLightFilter &filter : filters) {
+    /* Filters linked to objects multiply the light in the shader (LightFilterTargets). */
+    if (filter.linkBit >= 0 && &filter != linked) {
+      continue;
+    }
     /* A blocker's tint, intensity and exposure are the light inside it (BuildBlockerNodes), an
      * attenuation has none (BuildAttenuationNodes). */
     if (filter.id == _tokens->blocker || filter.id == _tokens->attenuation) {
@@ -503,6 +542,22 @@ float3 ApplyLightFilterColor(float3 light, const std::vector<HdCyclesLightFilter
     }
   }
   return light;
+}
+
+float3 ApplyLightFilterColor(const float3 light, std::vector<HdCyclesLightFilter> &filters)
+{
+  const float3 unlinked = ApplyFilterColors(light, filters, nullptr);
+  for (HdCyclesLightFilter &filter : filters) {
+    if (filter.linkBit >= 0) {
+      /* shortcut: exact for tints, intensities and exposures; a gel's gamma, contrast, saturation
+       * and brightness as the factor they make of this light, 0 where it is 0 without them. */
+      const float3 linked = ApplyFilterColors(light, filters, &filter);
+      filter.linkFactor = make_float3(unlinked.x != 0.0f ? linked.x / unlinked.x : 0.0f,
+                                      unlinked.y != 0.0f ? linked.y / unlinked.y : 0.0f,
+                                      unlinked.z != 0.0f ? linked.z / unlinked.z : 0.0f);
+    }
+  }
+  return unlinked;
 }
 
 /* The colorSpace metadata of a light's texture:file, which UsdImaging passes with the parameters
@@ -696,6 +751,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
   /* Normalization depends on the light size in world space. */
   if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyTransform)) {
     _filters = ReadLightFilters(sceneDelegate, lightDs, id, _lightType);
+    LinkLightFilters(static_cast<HdCyclesSession *>(renderParam), _object->name.string(), _filters);
     if (_lightType == HdPrimTypeTokens->domeLight) {
       ReadSky(lightDs, renderParam);
       material = GetTypedValue<std::string>(lightDs, _tokens->worldMaterial, "");
@@ -1359,6 +1415,74 @@ static void SpliceColorMultiply(ShaderGraph *graph, ShaderNode *outputNode, Shad
   }
 }
 
+/* Where the nodes of each light filter go: the light's emission or background node, or for a
+ * filter linked to objects a stand-in emission node. Finish() multiplies the light by the stand-in's
+ * color and the filter's constant part (linkFactor) for the objects in its link collection only:
+ * 1 + linked * (factor - 1), `linked` from LightFilterLinkNode. */
+class LightFilterTargets {
+ public:
+  LightFilterTargets(ShaderGraph *graph, ShaderNode *outputNode)
+      : _graph(graph), _outputNode(outputNode)
+  {
+  }
+
+  ShaderNode *operator()(const HdCyclesLightFilter &filter)
+  {
+    if (filter.linkBit < 0) {
+      return _outputNode;
+    }
+    EmissionNode *&standIn = _standIns[&filter];
+    if (!standIn) {
+      standIn = _graph->create_node<EmissionNode>();
+      standIn->set_color(one_float3());
+    }
+    return standIn;
+  }
+
+  void Finish(const std::vector<HdCyclesLightFilter> &filters)
+  {
+    for (const HdCyclesLightFilter &filter : filters) {
+      if (filter.linkBit < 0) {
+        continue;
+      }
+      const auto it = _standIns.find(&filter);
+      ShaderInput *const color = it != _standIns.end() ? it->second->input("Color") : nullptr;
+      ShaderOutput *factor = color ? color->link : nullptr;
+      if (!factor && filter.linkFactor == one_float3()) {
+        continue;
+      }
+      /* factor - 1 */
+      VectorMathNode *minusOne = _graph->create_node<VectorMathNode>();
+      minusOne->set_math_type(NODE_VECTOR_MATH_SUBTRACT);
+      minusOne->set_vector2(one_float3());
+      if (factor) {
+        _graph->disconnect(color);
+        VectorMathNode *constant = _graph->create_node<VectorMathNode>();
+        constant->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+        constant->set_vector2(filter.linkFactor);
+        _graph->connect(factor, constant->input("Vector1"));
+        _graph->connect(constant->output("Vector"), minusOne->input("Vector1"));
+      }
+      else {
+        minusOne->set_vector1(filter.linkFactor);
+      }
+      LightFilterLinkNode *linked = _graph->create_node<LightFilterLinkNode>();
+      linked->set_bit(filter.linkBit);
+      VectorMathNode *mix = _graph->create_node<VectorMathNode>();
+      mix->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
+      mix->set_vector3(one_float3());
+      _graph->connect(linked->output("Value"), mix->input("Vector1"));
+      _graph->connect(minusOne->output("Vector"), mix->input("Vector2"));
+      SpliceColorMultiply(_graph, _outputNode, mix->output("Vector"));
+    }
+  }
+
+ private:
+  ShaderGraph *_graph;
+  ShaderNode *_outputNode;
+  std::map<const HdCyclesLightFilter *, EmissionNode *> _standIns;
+};
+
 /* Karma's gobo light filter: its map projected from the light (kma_light_projection with the
  * light's cone, or 45 degrees), inverted and scaled by its effect, multiplies the light color. Its
  * tint, intensity and exposure are in the light strength (ApplyLightFilterColor). `local`: the
@@ -1713,9 +1837,11 @@ static void BuildBlockerNodes(ShaderGraph *graph,
 
 void BuildCylinderLightFilterNodes(ShaderGraph *graph,
                                    const std::vector<HdCyclesLightFilter> &filters,
-                                   ShaderNode *emission)
+                                   ShaderNode *emissionNode)
 {
+  LightFilterTargets target(graph, emissionNode);
   for (const HdCyclesLightFilter &filter : filters) {
+    ShaderNode *const emission = target(filter);
     if (filter.id == _tokens->gobo) {
       /* From the sampled point of the tube, so the gobo softens over its length (Karma,
        * test/lfilt_s59 CG, CGl; a short tube is sharp, CGp): Incoming x Ray Length in the
@@ -1749,6 +1875,7 @@ void BuildCylinderLightFilterNodes(ShaderGraph *graph,
       BuildBlockerNodes(graph, filter, emission);
     }
   }
+  target.Finish(filters);
 }
 
 /* Karma's attenuation light filter (kma_lfilter_attenuation in usd_light.h): the light times
@@ -2105,17 +2232,19 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       }
     }
 
+    LightFilterTargets target(graph.get(), outputNode);
     /* Gobos project from the cone angle, or 45 degrees for none. Distant lights take barndoors
      * only: a door cuts the part of the sun's disc beyond it (Karma: left .5 halves the light). */
     if (_lightType != HdPrimTypeTokens->domeLight) {
       for (const HdCyclesLightFilter &filter : _filters) {
         if (filter.id == _tokens->gobo && _lightType != HdPrimTypeTokens->distantLight) {
-          BuildGoboNodes(graph.get(), filter, coneAngle < 90.0f ? coneAngle : 45.0f, outputNode);
+          BuildGoboNodes(
+              graph.get(), filter, coneAngle < 90.0f ? coneAngle : 45.0f, target(filter));
           hasSpatialVarying = true;
         }
       }
       /* Barndoors: the light's own (HoudiniLightBarnDoorAPI), then each barndoor filter. */
-      const auto barndoor = [&](const auto &value, const bool invert) {
+      const auto barndoor = [&](const auto &value, const bool invert, ShaderNode *node) {
         static const char *const sides[] = {"left", "right", "top", "bottom"};
         std::array<float, 8> doors;
         for (int i = 0; i < 4; ++i) {
@@ -2123,7 +2252,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
           doors[2 * i + 1] = value(std::string(sides[i]) + "edge");
         }
         /* No hasSpatialVarying: the nodes read the light's transform when rendering. */
-        BuildBarndoorNodes(graph.get(), doors, invert, coneAngle, outputNode);
+        BuildBarndoorNodes(graph.get(), doors, invert, coneAngle, node);
       };
       /* shortcut: assumes Houdini's barn door API adapter gives barndoor<side> as light
        * parameters, unverified; check with a Light LOP's barn doors (lightfilters_s38 T8). */
@@ -2131,15 +2260,17 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
           [&](const std::string &name) {
             return GetTypedValue<float>(lightContainer, TfToken("barndoor" + name), 0.0f);
           },
-          false);
+          false,
+          outputNode);
       for (const HdCyclesLightFilter &filter : _filters) {
         if (filter.id == _tokens->barndoor) {
           barndoor([&](const std::string &name) { return FilterFloat(filter, TfToken(name)); },
-                   FilterFloat(filter, _tokens->invert) != 0.0f);
+                   FilterFloat(filter, _tokens->invert) != 0.0f,
+                   target(filter));
         }
         /* No hasSpatialVarying either: only the distance to the light. */
         if (filter.id == _tokens->attenuation) {
-          BuildAttenuationNodes(graph.get(), filter, outputNode);
+          BuildAttenuationNodes(graph.get(), filter, target(filter));
         }
       }
     }
@@ -2162,15 +2293,18 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
         }
         /* Karma's field is narrower than for other lights without a cone: the map spans a
          * tangent of +-0.5 (VP: measured +-0.49 at its edges). */
-        BuildGoboNodes(
-            graph.get(), filter, GfRadiansToDegrees(atanf(0.5f)), outputNode, local->output("Vector"));
+        BuildGoboNodes(graph.get(),
+                       filter,
+                       GfRadiansToDegrees(atanf(0.5f)),
+                       target(filter),
+                       local->output("Vector"));
         hasSpatialVarying = true;
       }
     }
     /* No hasSpatialVarying: the blocker's transform is in the nodes, the light's is not. */
     for (const HdCyclesLightFilter &filter : _filters) {
       if (filter.id == _tokens->blocker) {
-        BuildBlockerNodes(graph.get(), filter, outputNode);
+        BuildBlockerNodes(graph.get(), filter, target(filter));
       }
     }
 
@@ -2200,7 +2334,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
                                   -1.0f :
                                   coneAngle))
         {
-          SpliceColorMultiply(graph.get(), outputNode, value->output("Vector"));
+          SpliceColorMultiply(graph.get(), target(filter), value->output("Vector"));
           hasSpatialVarying = true;
         }
         else {
@@ -2212,6 +2346,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       }
     }
 #endif
+    target.Finish(_filters);
 
     if (auto ds = GetTypedDataSource<float>(lightContainer, HdLightTokens->shapingFocus)) {
       const float focusShaping = ds->GetTypedValue(0.0f);

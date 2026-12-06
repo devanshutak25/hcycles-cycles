@@ -145,8 +145,9 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     float3 strength = make_float3(color[0], color[1], color[2]) *
                       exp2f(GetTypedValue<float>(lightDs, HdLightTokens->exposure, 0.0f)) *
                       GetTypedValue<float>(lightDs, HdLightTokens->intensity, 1.0f);
-    const std::vector<HdCyclesLightFilter> filters = ReadLightFilters(
+    std::vector<HdCyclesLightFilter> filters = ReadLightFilters(
         sceneDelegate, lightDs, GetId(), HdPrimTypeTokens->cylinderLight);
+    LinkLightFilters(session, _object->name.string(), filters);
     strength = ApplyLightFilterColor(strength, filters);
     if (GetTypedValue<bool>(lightDs, HdLightTokens->normalize, false)) {
       /* The world space area of the side. */

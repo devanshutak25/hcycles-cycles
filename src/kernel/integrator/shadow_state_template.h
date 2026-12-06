@@ -88,6 +88,8 @@ KERNEL_STRUCT_MEMBER(shadow_path, float, lpe_unoccluded_weight, KERNEL_FEATURE_L
 KERNEL_STRUCT_MEMBER(shadow_path, uint16_t, packed_num_hits, KERNEL_FEATURE_PATH_TRACING)
 /* Light group. */
 KERNEL_STRUCT_MEMBER(shadow_path, uint8_t, lightgroup, KERNEL_FEATURE_PATH_TRACING)
+/* Object lit by the shadow ray (light linking receiver), for light filters linked to objects. */
+KERNEL_STRUCT_MEMBER(shadow_path, int, light_link_receiver, KERNEL_FEATURE_LIGHT_LINKING)
 /* Path guiding. */
 KERNEL_STRUCT_MEMBER(shadow_path,
                      SpectrumCompressedOnGPU,

@@ -203,7 +203,9 @@ static_assert(sizeof(SVMNodePointInfo) % sizeof(uint) == 0);
 struct SVMNodeLightPath {
   NodeLightPath path_type;
   SVMStackOffset out_offset;
-  uint8_t _pad[3];
+  /* NODE_LP_filter_link: the bit of KernelObject::filter_link_bits. */
+  uint8_t filter_bit;
+  uint8_t _pad[2];
 };
 static_assert(alignof(SVMNodeLightPath) <= alignof(uint));
 static_assert(sizeof(SVMNodeLightPath) % sizeof(uint) == 0);

@@ -139,6 +139,7 @@ NODE_DEFINE(Object)
 
   SOCKET_STRING(lightgroup, "Light Group", ustring());
   SOCKET_UINT(receiver_light_set, "Light Set Index", 0);
+  SOCKET_UINT(filter_link_bits, "Filter Link Bits", 0);
   SOCKET_UINT64(light_set_membership, "Light Set Membership", LIGHT_LINK_MASK_ALL);
   SOCKET_UINT(blocker_shadow_set, "Shadow Set Index", 0);
   SOCKET_UINT64(shadow_set_membership, "Shadow Set Membership", LIGHT_LINK_MASK_ALL);
@@ -515,6 +516,11 @@ bool Object::has_light_linking() const
     return true;
   }
 
+  /* Light filters linked to objects read the receiver of the light linking state. */
+  if (get_filter_link_bits()) {
+    return true;
+  }
+
   return false;
 }
 
@@ -700,6 +706,7 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
                                    0 :
                                    ob->receiver_light_set;
   kobject.light_set_membership = ob->light_set_membership;
+  kobject.filter_link_bits = ob->filter_link_bits;
   kobject.blocker_shadow_set = ob->blocker_shadow_set >= LIGHT_LINK_SET_MAX ?
                                    0 :
                                    ob->blocker_shadow_set;

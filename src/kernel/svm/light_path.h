@@ -94,6 +94,16 @@ ccl_device_noinline void svm_node_light_path(KernelGlobals kg,
         info = (float)integrator_state_portal_bounce(kg, state, path_flag);
       }
       break;
+    case NODE_LP_filter_link:
+      /* 1 when the receiver is in the link collection of a light filter (the light shader
+       * multiplies by the filter only then), 0 without a receiver (camera rays, bakes). */
+      IF_KERNEL_NODES_FEATURE (LIGHT_PATH) {
+        const int receiver = integrator_state_light_link_receiver(kg, state);
+        if (receiver != OBJECT_NONE) {
+          info = float((kernel_object(receiver).filter_link_bits >> node.filter_bit) & 1u);
+        }
+      }
+      break;
   }
 
   stack_store_float(stack, node.out_offset, info);

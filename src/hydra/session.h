@@ -151,6 +151,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void SetInstanceCategories(const std::string &prototype,
                              const std::vector<CCL_NS::Object *> &instances,
                              const std::vector<PXR_NS::VtValue> *categories);
+  // Light filter linking: the link categories of a light's filters (empty for unlinked ones).
+  // Returns the bit of Object::filter_link_bits of each, kept while a light uses its category,
+  // -1 for unlinked filters and when all 32 bits are taken. Called with the scene locked.
+  std::vector<int> SetFilterLinks(const std::string &light,
+                                  const std::vector<PXR_NS::TfToken> &categories);
   void RemoveLinking(const std::string &name);
   // Objects were added: they need their sets
   void TagLightLinking()
@@ -1139,6 +1144,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   std::unordered_map<std::string, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> _lightLinks;
   std::unordered_map<std::string, PXR_NS::VtArray<PXR_NS::TfToken>> _categories;
+  // Link categories of the filters of each light, and the filter_link_bits bit of each category
+  std::unordered_map<std::string, std::vector<PXR_NS::TfToken>> _filterLinks;
+  std::map<PXR_NS::TfToken, int> _filterLinkBits;
   // Per prototype, not per instance: each distinct category list of its instances once, and
   // which one each instance has (none: all have the first). Instances from `count` on have only
   // those of the prototype.

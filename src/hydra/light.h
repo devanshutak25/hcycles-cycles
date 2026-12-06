@@ -69,6 +69,12 @@ struct HdCyclesLightFilter {
   PXR_NS::HdContainerDataSourceHandle network, primDs;
   /* A blocker's space: the world transform of the prim its shape is in. */
   PXR_NS::GfMatrix4d space = PXR_NS::GfMatrix4d(1.0);
+  /* Linked to objects (filterLink): the link category (HdsiLightLinkingSceneIndex, empty for
+   * all objects), its bit of Object::filter_link_bits (LinkLightFilters, -1 for all objects) and
+   * the filter's constant part as a factor of the light (ApplyLightFilterColor). */
+  PXR_NS::TfToken linkCategory;
+  int linkBit = -1;
+  CCL_NS::float3 linkFactor = CCL_NS::one_float3();
 };
 
 /* The gobo, gel, barndoor, blocker and attenuation light filters of a light of type `lightType`,
@@ -77,9 +83,14 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(PXR_NS::HdSceneDelegate *scene
                                                   const PXR_NS::HdContainerDataSourceHandle &lightDs,
                                                   const PXR_NS::SdfPath &id,
                                                   const PXR_NS::TfToken &lightType);
-/* The light color (in USD units) through the constant parts of the light filters. */
+/* The bits of the light filters linked to objects (HdCyclesSession::SetFilterLinks). */
+void LinkLightFilters(HdCyclesSession *session,
+                      const std::string &light,
+                      std::vector<HdCyclesLightFilter> &filters);
+/* The light color (in USD units) through the constant parts of the light filters not linked to
+ * objects; sets the linkFactor of the linked ones. */
 CCL_NS::float3 ApplyLightFilterColor(CCL_NS::float3 light,
-                                     const std::vector<HdCyclesLightFilter> &filters);
+                                     std::vector<HdCyclesLightFilter> &filters);
 /* The gobo, barndoor and blocker filters of a cylinder light (HdCyclesCylinderLight) as nodes
  * that multiply the color of its emission node: as for a light without a cone, along its -Z. */
 void BuildCylinderLightFilterNodes(CCL_NS::ShaderGraph *graph,

@@ -1675,11 +1675,68 @@ void HdCyclesSession::UpdateDielectricDefault()
   }
 }
 
+std::vector<int> HdCyclesSession::SetFilterLinks(const std::string &light,
+                                                 const std::vector<TfToken> &categories)
+{
+  const bool linked = std::any_of(
+      categories.begin(), categories.end(), [](const TfToken &c) { return !c.IsEmpty(); });
+  const auto it = _filterLinks.find(light);
+  if (linked ? it == _filterLinks.end() || it->second != categories : it != _filterLinks.end()) {
+    if (linked) {
+      _filterLinks[light] = categories;
+    }
+    else {
+      _filterLinks.erase(it);
+    }
+    _lightLinkingDirty = true;
+    /* Free the bits of categories no light uses anymore, then give new categories the lowest
+     * free bits: the bits of the other lights' categories stay, their shaders keep them. */
+    std::set<TfToken> used;
+    for (const auto &[name, list] : _filterLinks) {
+      for (const TfToken &category : list) {
+        if (!category.IsEmpty()) {
+          used.insert(category);
+        }
+      }
+    }
+    for (auto bit = _filterLinkBits.begin(); bit != _filterLinkBits.end();) {
+      bit = used.count(bit->first) ? std::next(bit) : _filterLinkBits.erase(bit);
+    }
+    uint32_t taken = 0;
+    for (const auto &[category, bit] : _filterLinkBits) {
+      taken |= 1u << bit;
+    }
+    for (const TfToken &category : used) {
+      if (_filterLinkBits.count(category)) {
+        continue;
+      }
+      if (taken == ~0u) {
+        TF_WARN("Cycles supports 32 light filter link collections, filters linked to more apply "
+                "to all objects");
+        break;
+      }
+      const int bit = int(count_trailing_zeros(~taken));
+      _filterLinkBits[category] = bit;
+      taken |= 1u << bit;
+    }
+  }
+
+  std::vector<int> bits;
+  for (const TfToken &category : categories) {
+    const auto bit = category.IsEmpty() ? _filterLinkBits.end() : _filterLinkBits.find(category);
+    bits.push_back(bit != _filterLinkBits.end() ? bit->second : -1);
+  }
+  return bits;
+}
+
 void HdCyclesSession::RemoveLinking(const std::string &name)
 {
   const size_t erased = _lightLinks.erase(name) + _categories.erase(name) +
                         _instanceCategories.erase(name);
   _lightLinkingDirty |= erased != 0;
+  if (_filterLinks.count(name)) {
+    SetFilterLinks(name, {});
+  }
 }
 
 void HdCyclesSession::UpdateLightLinking()
@@ -1691,7 +1748,7 @@ void HdCyclesSession::UpdateLightLinking()
   /* Without links every object keeps its socket defaults (set 0, member of all sets): skip the
    * pass over all objects, unless an earlier pass set other values. */
   const bool linked = !_lightLinks.empty() || !_categories.empty() ||
-                      !_instanceCategories.empty();
+                      !_instanceCategories.empty() || !_filterLinkBits.empty();
   if (!linked && !_lightLinkingApplied) {
     return;
   }
@@ -1730,9 +1787,24 @@ void HdCyclesSession::UpdateLightLinking()
     }
     return result;
   };
-  std::unordered_map<std::string, std::array<uint, 2>> objectSets;
+  /* The bits of Object::filter_link_bits of the light filter link categories of an object. */
+  const auto filterBitsOf = [&](const VtArray<TfToken> &categories, const VtArray<TfToken> &more) {
+    uint bits = 0;
+    if (!_filterLinkBits.empty()) {
+      for (const VtArray<TfToken> *list : {&categories, &more}) {
+        for (const TfToken &category : *list) {
+          if (const auto it = _filterLinkBits.find(category); it != _filterLinkBits.end()) {
+            bits |= 1u << it->second;
+          }
+        }
+      }
+    }
+    return bits;
+  };
+  std::unordered_map<std::string, std::array<uint, 3>> objectSets;
   for (const auto &[object, categories] : _categories) {
-    objectSets[object] = setsOf(categories, {});
+    const std::array<uint, 2> objectSet = setsOf(categories, {});
+    objectSets[object] = {objectSet[0], objectSet[1], filterBitsOf(categories, {})};
   }
   /* Instances also belong to the categories of their instancers: one set lookup per distinct
    * list of a prototype, not per instance. The objects named like the prototype are its
@@ -1740,22 +1812,27 @@ void HdCyclesSession::UpdateLightLinking()
   for (const auto &[prototype, linking] : _instanceCategories) {
     const auto it = _categories.find(prototype);
     const VtArray<TfToken> own = it != _categories.end() ? it->second : VtArray<TfToken>();
-    std::vector<std::array<uint, 2>> listSets;
+    const auto setsAndBitsOf = [&](const VtArray<TfToken> &categories) {
+      const std::array<uint, 2> objectSet = setsOf(categories, own);
+      return std::array<uint, 3>{objectSet[0], objectSet[1], filterBitsOf(categories, own)};
+    };
+    std::vector<std::array<uint, 3>> listSets;
     for (const VtArray<TfToken> &categories : linking.categories) {
-      listSets.push_back(setsOf(categories, own));
+      listSets.push_back(setsAndBitsOf(categories));
     }
     /* Instances the instancer gave no categories (yet) have the prototype's. */
-    const std::array<uint, 2> ownSets = setsOf({}, own);
+    const std::array<uint, 3> ownSets = setsAndBitsOf({});
     for (size_t i = 0; i < linking.instances->size(); ++i) {
       Object *const instance = (*linking.instances)[i];
       if (instance->get_geometry()->is_light()) {
         continue;
       }
-      const std::array<uint, 2> &objectSet = i >= linking.count ? ownSets :
+      const std::array<uint, 3> &objectSet = i >= linking.count ? ownSets :
                                              linking.index.empty() ? listSets[0] :
                                                                      listSets[linking.index[i]];
       instance->set_receiver_light_set(objectSet[0]);
       instance->set_blocker_shadow_set(objectSet[1]);
+      instance->set_filter_link_bits(objectSet[2]);
     }
   }
   if (sets[0].size() > LIGHT_LINK_SET_MAX || sets[1].size() > LIGHT_LINK_SET_MAX) {
@@ -1782,7 +1859,7 @@ void HdCyclesSession::UpdateLightLinking()
   };
 
   for (Object *object : scene->objects) {
-    std::array<uint, 2> objectSet = {0, 0};
+    std::array<uint, 3> objectSet = {0, 0, 0};
     std::pair<TfToken, TfToken> links;
     /* Lights, and mesh lights (cylinder lights, geometry lights) by their name. Geometry lights
      * are linked to other lights too. */
@@ -1802,6 +1879,7 @@ void HdCyclesSession::UpdateLightLinking()
     {
       object->set_receiver_light_set(objectSet[0]);
       object->set_blocker_shadow_set(objectSet[1]);
+      object->set_filter_link_bits(objectSet[2]);
     }
     object->set_light_set_membership(membership(0, links.first));
     object->set_shadow_set_membership(membership(1, links.second));

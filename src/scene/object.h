@@ -82,6 +82,8 @@ class Object : public Node {
 
   NODE_SOCKET_API(ustring, lightgroup)
   NODE_SOCKET_API(uint, receiver_light_set)
+  /* Bit i: receives the light filters linked to filter link category i (KernelObject). */
+  NODE_SOCKET_API(uint, filter_link_bits)
   NODE_SOCKET_API(uint64_t, light_set_membership)
   NODE_SOCKET_API(uint, blocker_shadow_set)
   NODE_SOCKET_API(uint64_t, shadow_set_membership)

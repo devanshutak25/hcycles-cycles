@@ -189,6 +189,10 @@ ccl_device void shadow_linking_shade(KernelGlobals kg, IntegratorState state)
   /* Branch off shadow kernel. */
   IntegratorShadowState shadow_state = integrate_direct_light_shadow_init_common(
       kg, state, &ray, light_eval, light_group, 0, is_constant_light_shader);
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_LINKING) {
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, light_link_receiver) = INTEGRATOR_STATE(
+        state, path, mis_ray_object);
+  }
 
   if (!is_constant_light_shader) {
     integrator_state_write_shadow_light_isect(shadow_state, &isect);

@@ -2611,6 +2611,9 @@ ccl_device_forceinline void integrate_volume_direct_light(
 
   /* Write Light-group, +1 as light-group is int but we need to encode into a uint8_t. */
   INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, lightgroup) = ls.group + 1;
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_LINKING) {
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, light_link_receiver) = sd->object;
+  }
 
   if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
     const uint s_scatter = lpe_next(kg,

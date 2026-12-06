@@ -732,6 +732,31 @@ ccl_device_inline int integrator_state_portal_bounce(KernelGlobals kg,
              0;
 }
 
+/* The object a light shader lights (light linking receiver), for light filters linked to objects:
+ * of a forward hit the object the ray left, of a shadow ray the shaded object. OBJECT_NONE
+ * without light linking. */
+ccl_device_inline int integrator_state_light_link_receiver(KernelGlobals kg,
+                                                           ConstIntegratorState state)
+{
+#ifdef __LIGHT_LINKING__
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_LINKING) {
+    return INTEGRATOR_STATE(state, path, mis_ray_object);
+  }
+#endif
+  return OBJECT_NONE;
+}
+
+ccl_device_inline int integrator_state_light_link_receiver(KernelGlobals kg,
+                                                           ConstIntegratorShadowState state)
+{
+#ifdef __LIGHT_LINKING__
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_LINKING) {
+    return INTEGRATOR_STATE(state, shadow_path, light_link_receiver);
+  }
+#endif
+  return OBJECT_NONE;
+}
+
 ccl_device_inline uint integrator_state_lcg_init(ConstIntegratorShadowState state, const uint hash)
 {
   return lcg_state_init(INTEGRATOR_STATE(state, shadow_path, rng_pixel),

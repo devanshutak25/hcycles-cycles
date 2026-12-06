@@ -1685,6 +1685,10 @@ struct KernelObject {
   /* TODO: separate array to avoid memory overhead when not used. */
   uint64_t light_set_membership;
   uint receiver_light_set;
+  /* Bit i: the object receives the light filters linked to filter link category i (USD's
+   * filterLink, kernel/svm/light_path.h NODE_LP_filter_link). In the padding before the next
+   * 64-bit member. */
+  uint filter_link_bits;
   uint64_t shadow_set_membership;
   uint blocker_shadow_set;
 

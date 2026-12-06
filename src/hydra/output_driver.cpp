@@ -240,6 +240,7 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
     WriteDeepOutput(tile,
                     deepSlots,
                     _renderParam->GetDeepSampleCountPass(),
+                    _renderParam->GetDeepBeautyPass(),
                     _renderParam->session->scene->film->get_exposure(),
                     hasWindow ? window.offset + tile.offset : tile.offset,
                     hasWindow ? window.size : tile.full_size,

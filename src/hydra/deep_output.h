@@ -11,19 +11,22 @@
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
-/* Names of the deep slot passes, prefix of "Deep00", "Deep01", ..., and of the sample count pass
- * they are divided by when no AOV binds one (HdCyclesSession::SyncAovBindings). */
+/* Names of the deep slot passes, prefix of "Deep00", "Deep01", ..., of the sample count pass
+ * they are divided by and of the beauty pass when no AOV binds one
+ * (HdCyclesSession::SyncAovBindings). */
 extern const char *const kDeepPassPrefix;
 extern const char *const kDeepSampleCountPass;
+extern const char *const kDeepBeautyPass;
 
 /* Write the deep slots of a final render tile to a deep OpenEXR at `path`: channels R G B A
  * (RA GA BA with `colorOpacity`) Z ZBack id, premultiplied, samples sorted front to back, whose
  * flattened sum is the beauty without the background. The tile lies at `origin` (Cycles raster,
  * y up) in a display window of `displaySize`. `exposure` scales the color like the beauty's.
- * False on errors (logged). */
+ * The alpha of `beautyPass` gives shadow catchers their coverage. False on errors (logged). */
 bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
                      int slots,
                      const std::string &sampleCountPass,
+                     const std::string &beautyPass,
                      float exposure,
                      CCL_NS::int2 origin,
                      CCL_NS::int2 displaySize,

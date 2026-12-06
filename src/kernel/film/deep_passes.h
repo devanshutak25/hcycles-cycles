@@ -27,12 +27,14 @@ CCL_NAMESPACE_BEGIN
  *   key, coverage, object id (Cryptomatte's) or weight * back depth (volumes), weight * depth,
  *   r, g, b, weight.
  * The key is never 0 (the empty slot of the cleared buffer); DEEP_KEY_VOLUME marks the slots of
- * volume segments, which span a depth range. When all slots are taken, the last one takes the
- * hit, which keeps the flattened sum. */
+ * volume segments, which span a depth range, DEEP_KEY_CATCHER the ones of shadow catchers, whose
+ * coverage the host sets from the beauty's alpha (their shadows). When all slots are taken, the
+ * last one takes the hit, which keeps the flattened sum. */
 
 #define DEEP_SLOT_NONE 0xFFFF
 #define DEEP_SLOT_SIZE 8
 #define DEEP_KEY_VOLUME 0x00400000u
+#define DEEP_KEY_CATCHER 0x00200000u
 /* The background (and distant lights) seen by the camera: the host writes it at infinite depth.
  * 1.0f, which no other key is (they have the lowest mantissa bit set). */
 #define DEEP_KEY_BACKGROUND 0x3F800000u
@@ -45,14 +47,17 @@ ccl_device_inline bool film_deep_key_is_volume(const float key)
 ccl_device_inline float film_deep_key(KernelGlobals kg,
                                       const int object,
                                       const float z,
-                                      const bool volume)
+                                      const bool volume,
+                                      const bool catcher = false)
 {
-  /* Relative buckets, or absolute ones (a negative scale: -1 / bucket size, Karma's Z bias). */
+  /* Relative buckets, or absolute ones (a negative scale: -1 / bucket size, Karma's Z bias). A
+   * shadow catcher, often a ground seen at a grazing angle, is one sample at its mean depth: its
+   * depths in a pixel would take all slots. */
   const float scale = kernel_data.film.deep_bucket_scale;
-  const int bucket = int(floorf(scale > 0.0f ? log2f(z) * scale : -z * scale));
+  const int bucket = catcher ? 0 : int(floorf(scale > 0.0f ? log2f(z) * scale : -z * scale));
   /* A float in [1, 2): never 0, NaN or denormal, compared bitwise by the atomic below. */
-  return __uint_as_float((hash_uint2(uint(object), uint(bucket)) & 0x003FFFFFu) | 0x3F800001u |
-                         (volume ? DEEP_KEY_VOLUME : 0u));
+  return __uint_as_float((hash_uint2(uint(object), uint(bucket)) & 0x001FFFFFu) | 0x3F800001u |
+                         (volume ? DEEP_KEY_VOLUME : 0u) | (catcher ? DEEP_KEY_CATCHER : 0u));
 }
 
 /* The slot of a key in the pixel, taken if new; the last slot when all are taken. */

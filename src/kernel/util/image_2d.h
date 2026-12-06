@@ -78,7 +78,8 @@ kernel_image_tile_map(KernelGlobals kg,
                       const ccl_global KernelImageTexture &tex,
                       const uint image_texture_id,
                       const dual2 uv,
-                      ccl_private float2 &xy)
+                      ccl_private float2 &xy,
+                      ccl_private int &r_x_offset)
 {
   /* Find mipmap level. Use squared lengths to avoid two sqrt operations,
    * compensating with 0.5 factor on the log2. Square as float to avoid
@@ -180,11 +181,13 @@ kernel_image_tile_map(KernelGlobals kg,
     kernel_data_array(image_texture_tile_access_state)[access_index] = KERNEL_TILE_ACCESS_USED;
   }
 
-  /* Remap coordinates into tiled image space. */
+  /* Remap coordinates into tiled image space: xy tile local, r_x_offset the tile's x in the tile
+   * image in whole pixels. Added to xy as a float, it rounded the filter weights by the tile's
+   * slot, which the threaded load order picks: CPU renders were not reproducible. */
   const int offset = kernel_tile_descriptor_offset(tile_descriptor);
-  xy += make_float2(KERNEL_IMAGE_TEX_PADDING - (tile_x << tile_size_shift) +
-                        offset * tile_size_padded,
+  xy += make_float2(KERNEL_IMAGE_TEX_PADDING - (tile_x << tile_size_shift),
                     KERNEL_IMAGE_TEX_PADDING - (tile_y << tile_size_shift));
+  r_x_offset = offset * tile_size_padded;
 
   return tile_descriptor;
 }

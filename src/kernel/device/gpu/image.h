@@ -114,8 +114,9 @@ ccl_device float4 kernel_image_interp(KernelGlobals kg,
 
     /* Tile mapping */
     float2 xy = zero_float2();
+    int x_offset = 0;
     const KernelTileDescriptor tile_descriptor = kernel_image_tile_map(
-        kg, sd, tex, image_texture_id, uv, xy);
+        kg, sd, tex, image_texture_id, uv, xy, x_offset);
 
     if (!kernel_tile_descriptor_loaded(tile_descriptor)) {
       return (tile_descriptor == KERNEL_TILE_LOAD_FAILED) ? missing_rgba : tex.average_color;
@@ -124,7 +125,7 @@ ccl_device float4 kernel_image_interp(KernelGlobals kg,
     info = &kernel_data_fetch(image_info, kernel_tile_descriptor_image_info_id(tile_descriptor));
 
     /* Convert to normalized space again. */
-    sample_uv = make_float2(xy.x * info->inv_width, xy.y * info->inv_height);
+    sample_uv = make_float2((xy.x + x_offset) * info->inv_width, xy.y * info->inv_height);
   }
   else {
     /* Full image sampling. */

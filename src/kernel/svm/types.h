@@ -135,6 +135,7 @@ enum NodeLightPath : uint {
   NODE_LP_ray_transparent,
   NODE_LP_ray_transmission,
   NODE_LP_ray_portal,
+  NODE_LP_filter_link,
 };
 
 enum NodeLightFalloff : uint {

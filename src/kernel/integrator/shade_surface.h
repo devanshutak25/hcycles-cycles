@@ -549,6 +549,9 @@ ccl_device
       ls.group,
       mnee_vertex_count,
       is_constant_light_shader);
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_LINKING) {
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, light_link_receiver) = sd->object;
+  }
   light_sample_shadow_color_init(kg, shadow_state, ls.object, mis_weight);
   light_sample_shadow_distance_init(kg, shadow_state, &ls, mis_weight);
   lpe_unoccluded_init(kg, shadow_state, lpe_light_kind(kg, ls.type, ls.object), mis_weight);

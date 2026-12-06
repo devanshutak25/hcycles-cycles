@@ -1204,6 +1204,20 @@ class LightPathNode : public ShaderNode {
   SHADER_NODE_CLASS(LightPathNode)
 };
 
+/* 1 when the object the light lights (light linking receiver) has bit `bit` in its
+ * Object::filter_link_bits, else 0: light filters linked to objects (USD's filterLink). SVM only,
+ * 1 with OSL. */
+class LightFilterLinkNode : public ShaderNode {
+ public:
+  SHADER_NODE_CLASS(LightFilterLinkNode)
+  bool has_spatial_varying() override
+  {
+    return true;
+  }
+
+  NODE_SOCKET_API(int, bit)
+};
+
 class LightFalloffNode : public ShaderNode {
  public:
   SHADER_NODE_CLASS(LightFalloffNode)

@@ -5407,6 +5407,44 @@ void LightPathNode::compile(OSLCompiler &compiler)
   compiler.add(this, "node_light_path");
 }
 
+/* Light Filter Link */
+
+NODE_DEFINE(LightFilterLinkNode)
+{
+  NodeType *type = NodeType::add("light_filter_link", create, NodeType::SHADER);
+
+  SOCKET_INT(bit, "Bit", 0);
+
+  SOCKET_OUT_FLOAT(value, "Value");
+
+  return type;
+}
+
+LightFilterLinkNode::LightFilterLinkNode() : ShaderNode(get_node_type())
+{
+  /* Reads the integrator state like the light path node. */
+  special_type = SHADER_SPECIAL_TYPE_LIGHT_PATH;
+}
+
+void LightFilterLinkNode::compile(SVMCompiler &compiler)
+{
+  compiler.add_node(this,
+                    NODE_LIGHT_PATH,
+                    SVMNodeLightPath{
+                        .path_type = NODE_LP_filter_link,
+                        .out_offset = compiler.output("Value"),
+                        .filter_bit = uint8_t(clamp(bit, 0, 31)),
+                    });
+}
+
+void LightFilterLinkNode::compile(OSLCompiler &compiler)
+{
+  /* shortcut: OSL has no receiver object, linked filters apply to every object; pass it through
+   * a render state attribute if OSL users need filter linking. */
+  compiler.parameter("value_value", 1.0f);
+  compiler.add(this, "node_value");
+}
+
 /* Light Falloff */
 
 NODE_DEFINE(LightFalloffNode)

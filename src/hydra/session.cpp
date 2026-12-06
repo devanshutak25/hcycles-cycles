@@ -2277,6 +2277,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   scene->film->set_deep_exclude_holdouts(deep.excludeHoldouts);
   _deepSlots = deepSlots;
   _deepSampleCountPass.clear();
+  _deepBeautyPass.clear();
   if (deepSlots > 0) {
     for (int index = 0; index < 2 * deepSlots; index++) {
       Pass *pass = scene->create_node<Pass>();
@@ -2294,6 +2295,19 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       pass->set_mode(PassMode::NOISY);
       pass->set_name(ustring(kDeepSampleCountPass));
       _deepSampleCountPass = kDeepSampleCountPass;
+    }
+    /* The beauty's alpha (with the shadows of shadow catchers): the bound beauty, else a pass of
+     * its own, which the film merges with its unnamed combined pass. */
+    const auto beauty = passOfType.find(PASS_COMBINED);
+    if (beauty != passOfType.end()) {
+      _deepBeautyPass = beauty->second->get_name().string();
+    }
+    else {
+      Pass *pass = scene->create_node<Pass>();
+      pass->set_type(PASS_COMBINED);
+      pass->set_mode(PassMode::NOISY);
+      pass->set_name(ustring(kDeepBeautyPass));
+      _deepBeautyPass = kDeepBeautyPass;
     }
   }
 

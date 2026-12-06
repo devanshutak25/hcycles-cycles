@@ -997,7 +997,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   /* Set when the deep passes change: the render pass syncs the AOV bindings again. A new path
    * per frame does not. */
   std::atomic<bool> deepChanged = false;
-  // The deep slots of the passes and the sample count pass they are divided by (SyncAovBindings)
+  // The deep slots of the passes, the sample count pass they are divided by and the beauty pass
+  // whose alpha gives shadow catchers their coverage (SyncAovBindings)
   int GetDeepSlots() const
   {
     return _deepSlots;
@@ -1005,6 +1006,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   const std::string &GetDeepSampleCountPass() const
   {
     return _deepSampleCountPass;
+  }
+  const std::string &GetDeepBeautyPass() const
+  {
+    return _deepBeautyPass;
   }
 
   // With scene indices, Hydra only syncs a prim again when the scene changes it, not when the
@@ -1224,6 +1229,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   DeepOutput _deep;
   int _deepSlots = 0;
   std::string _deepSampleCountPass;
+  std::string _deepBeautyPass;
   std::vector<std::string> _denoiseAovs;
   /* The denoising the last SyncAovBindings applied: compared locally, the integrator modified
    * flags may clear before the render pass reads them. */

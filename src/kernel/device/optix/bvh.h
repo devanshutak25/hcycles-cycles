@@ -256,6 +256,17 @@ extern "C" __global__ void __anyhit__kernel_optix_volume_test()
   }
 }
 
+/* OptiX reports no hit at t == tmin, the other devices do (t >= tmin). A ray leaving a surface
+ * that touches another one (a subsurface exit through the face of an object resting on the
+ * ground) would pass through it. So scene_intersect starts such rays this far behind their
+ * origin, and the any-hit drops the hits behind the true origin. */
+ccl_device_forceinline float optix_ray_t_shift(const ccl_private Ray *ray)
+{
+  return (ray->self.prim != PRIM_NONE && ray->tmin == 0.0f) ?
+             1e-5f * reduce_max(fabs(ray->P)) :
+             0.0f;
+}
+
 extern "C" __global__ void __anyhit__kernel_optix_visibility_test()
 {
   const uint object = get_object_id();
@@ -297,6 +308,21 @@ extern "C" __global__ void __anyhit__kernel_optix_visibility_test()
   else {
     if (intersection_skip_self(ray->self, object, prim)) {
       return optixIgnoreIntersection();
+    }
+    /* A ray leaving a surface starts behind its origin (see scene_intersect). Like the other
+     * devices, keep a triangle hit near the origin only if it is not behind the true origin. */
+    const float t_shift = optix_ray_t_shift(ray);
+    if (optixGetRayTmax() < 2.0f * t_shift && optixIsTriangleHit()) {
+      const packed_uint3 tri_vindex = kernel_data_fetch(tri_vindex, prim);
+      const int position_offset = kernel_object(object).position_offset;
+      const float3 tri_a = kernel_data_fetch(tri_verts, position_offset + tri_vindex.x);
+      const float3 tri_b = kernel_data_fetch(tri_verts, position_offset + tri_vindex.y);
+      const float3 tri_c = kernel_data_fetch(tri_verts, position_offset + tri_vindex.z);
+      const float3 Ng = cross(tri_b - tri_a, tri_c - tri_a);
+      const float3 P = optixTransformPointFromWorldToObjectSpace(ray->P);
+      if (dot(tri_a - P, Ng) / dot(optixGetObjectRayDirection(), Ng) < 0.0f) {
+        return optixIgnoreIntersection();
+      }
     }
   }
 }
@@ -473,11 +499,14 @@ ccl_device_intersect bool scene_intersect(KernelGlobals kg,
     ray_flags |= OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT;
   }
 
+  /* Start rays leaving a surface behind their origin, see optix_ray_t_shift(). */
+  const float t_shift = optix_ray_t_shift(ray);
+
   optixTrace(intersection_ray_valid(ray) ? kernel_data.device_bvh : 0,
-             ray->P,
+             ray->P - t_shift * ray->D,
              ray->D,
              ray->tmin,
-             ray->tmax,
+             ray->tmax + t_shift,
              ray->time,
              ray_mask,
              ray_flags,
@@ -493,7 +522,7 @@ ccl_device_intersect bool scene_intersect(KernelGlobals kg,
              p6,
              p7);
 
-  isect->t = __uint_as_float(p0);
+  isect->t = max(__uint_as_float(p0) - t_shift, 0.0f);
   isect->u = __uint_as_float(p1);
   isect->v = __uint_as_float(p2);
   isect->prim = p3;

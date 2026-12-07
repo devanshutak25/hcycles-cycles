@@ -242,12 +242,22 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
      * frame. */
     std::vector<VtMatrix4dArray> stepTransforms;
     std::vector<HdCyclesInstancer::Primvar> instancePrimvars;
+    /* Values only of the instance primvars SetInstancePrimvars can use: the Object Info color and
+     * alpha, and the names the shaders read (a superset: aliases are not checked). */
+    const auto wanted = [&](const TfToken &name) {
+      static const TfToken Cd("Cd");
+      return name == HdTokens->displayColor || name == Cd || name == HdTokens->displayOpacity ||
+             !RequestedPrimvarNames(
+                  _geom, lock.scene, [](const TfToken &) { return false; }, name, ATTR_STD_NONE)
+                  .empty();
+    };
     const auto computeTransforms = [&] {
       if (instancer) {
         stepTransforms = instancer->ComputeInstanceTransforms(
             id,
             GetObjectMotionTimes(HdXformSchema::GetFromParent(primDs).GetMatrix()),
-            instancePrimvarsDirty ? &instancePrimvars : nullptr);
+            instancePrimvarsDirty ? &instancePrimvars : nullptr,
+            wanted);
       }
       else {
         // Default to a single instance with an identity transform

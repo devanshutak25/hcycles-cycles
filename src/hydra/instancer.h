@@ -15,6 +15,7 @@
 #include <pxr/base/vt/value.h>
 #include <pxr/imaging/hd/instancer.h>
 
+#include <functional>
 #include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -46,11 +47,13 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
   /* Transforms of the instances of a prototype, through all parent instancers: at each of the
    * motion `times` when the instances move over the shutter, else only at the current frame.
    * With `primvars`, also the per-instance primvars of all these instancers, in the same instance
-   * order. */
+   * order: values only of the names `wanted` accepts (all without it), read from the scene index
+   * now, so unused primvars cost no memory. */
   std::vector<PXR_NS::VtMatrix4dArray> ComputeInstanceTransforms(
       const PXR_NS::SdfPath &prototypeId,
       const std::vector<float> &times,
-      std::vector<Primvar> *primvars = nullptr);
+      std::vector<Primvar> *primvars = nullptr,
+      const std::function<bool(const PXR_NS::TfToken &)> &wanted = nullptr);
 
  private:
   /* Instancer transform and instance transform primvars at one time. */
@@ -71,6 +74,7 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
   std::vector<float> _sampleTimes;
   double _sampleFps = 0.0;
   std::vector<Sample> _samples;
+  /* Names of the instance primvars, object settings with their `elements`; no values. */
   std::vector<Primvar> _primvars;
   /* Light linking categories of all instances (point instancers). */
   PXR_NS::VtArray<PXR_NS::TfToken> _categories;

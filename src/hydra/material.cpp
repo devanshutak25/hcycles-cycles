@@ -1331,12 +1331,18 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     bsdf->set_ior(value("ior", 1.5f));
     /* Reflectivity scales the reflectance at normal incidence, as the IOR Level does from 0.5. */
     bsdf->set_specular_ior_level(0.5f * value("reflect", 1.0f));
-    bsdf->set_specular_tint(interp(one_float3(), base, value("reflecttint", 0.0f)));
+    /* Karma's reflect and sheen tints are the hue of the base color: divided by its luminance.
+     * shortcut: the hue of the Base Color value, not of its texture or point color. */
+    const float luminance = dot(max(base, zero_float3()), make_float3(0.2126f, 0.7152f, 0.0722f));
+    const float3 hue = luminance > 0.0f ? max(base, zero_float3()) / luminance : one_float3();
+    bsdf->set_specular_tint(interp(one_float3(), hue, value("reflecttint", 0.0f)));
     /* Negative anisotropy stretches across the direction; Direction 1 is 180 degrees. */
     const float aniso = value("aniso", 0.0f);
     bsdf->set_anisotropic(fabsf(aniso));
     bsdf->set_anisotropic_rotation(0.5f * value("anisodir", 0.0f) + (aniso < 0.0f ? 0.25f : 0.0f));
-    bsdf->set_coat_weight(value("coat", 0.0f));
+    /* Karma's coat is a GGX reflection weighted 0.25 x Coat, with a roughness of
+     * 0.1 + 0.45 x Coat Roughness (remapped after its texture below). */
+    bsdf->set_coat_weight(0.25f * value("coat", 0.0f));
     bsdf->set_coat_roughness(value("coatrough", 0.0f));
     bsdf->set_transmission_weight(transparency);
     bsdf->set_subsurface_weight(sss);
@@ -1346,7 +1352,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     bsdf->set_subsurface_scale(value("sssdist", 0.1f));
     bsdf->set_subsurface_anisotropy(value("sssphase", 0.0f));
     bsdf->set_sheen_weight(value("sheen", 0.0f));
-    bsdf->set_sheen_tint(interp(one_float3(), base, value("sheentint", 0.0f)));
+    bsdf->set_sheen_tint(interp(one_float3(), hue, value("sheentint", 0.0f)));
     bsdf->set_emission_color(color("emitcolor", 1.0f));
     bsdf->set_emission_strength(value("emitint", 0.0f));
     const float3 opacity = color("opaccolor", 1.0f) * value("opac", 1.0f);
@@ -1401,6 +1407,21 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
       if (map) {
         multiply(graph, map, input);
       }
+    }
+
+    ShaderInput *coatRough = bsdf->input("Coat Roughness");
+    if (coatRough->link) {
+      MathNode *remap = graph->create_node<MathNode>();
+      remap->set_math_type(NODE_MATH_MULTIPLY_ADD);
+      remap->set_value2(0.45f);
+      remap->set_value3(0.1f);
+      ShaderOutput *link = coatRough->link;
+      graph->disconnect(coatRough);
+      graph->connect(link, remap->input("Value1"));
+      graph->connect(remap->output("Value"), coatRough);
+    }
+    else {
+      bsdf->set_coat_roughness(0.1f + 0.45f * bsdf->get_coat_roughness());
     }
 
     /* The base normal or bump map. */

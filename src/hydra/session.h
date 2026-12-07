@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -850,6 +851,15 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // on it). Called with the scene locked, like SyncAovBindings.
   bool AovDenoiseChanged() const;
 
+  /* OptiX temporal denoising of frame sequences (cycles:denoising_temporal) and the frame it is
+   * for (houdini:frame rounded, INT_MIN when not set), from the render settings. */
+  std::atomic<bool> temporalDenoise = false;
+  std::atomic<int> temporalDenoiseFrame = INT_MIN;
+  /* Whether the temporal denoiser runs: final renders with the OptiX denoiser, a frame and no
+   * motion blur (no motion pass then). Warns once when it is on but cannot run. Called with the
+   * scene locked. */
+  bool UseTemporalDenoise() const;
+
   // Primvar AOVs as (Cycles pass name, primvar name): every shader writes the primvar to the pass
   const std::vector<std::pair<std::string, std::string>> &GetPrimvarAovs() const
   {
@@ -1245,6 +1255,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   bool _syncedUseDenoise = false;
   bool _syncedLightgroupDenoise = false;
   bool _syncedLightgroupWantsDenoise = false;
+  bool _syncedTemporalDenoise = false;
+  mutable bool _temporalDenoiseWarned = false;
   std::string _perSampleCountPass;
   mutable std::mutex _bakeMutex;
   BakeSettings _bake;

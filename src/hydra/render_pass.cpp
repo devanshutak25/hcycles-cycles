@@ -511,6 +511,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         ++scene->integrator->denoise_history_id;
       }
     }
+    /* OptiX temporal denoising: the frame whose result the denoiser keeps for the next one. */
+    scene->integrator->denoise_temporal = _renderParam->UseTemporalDenoise();
+    scene->integrator->denoise_frame = _renderParam->temporalDenoiseFrame;
     /* The interactive motion pass moves the camera from motion[0]: after a cut that is the other
      * camera, after motion blur a shutter sample. Start without camera motion then. */
     const bool interactiveMotion = scene->need_motion() == Scene::MOTION_PASS_INTERACTIVE;

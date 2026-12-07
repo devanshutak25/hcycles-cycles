@@ -32,7 +32,8 @@ struct DeviceKernelArguments {
     HIPRT_GLOBAL_STACK,
   };
 
-  static const int MAX_ARGS = 23;
+  /* hdCycles: 25 for the DLSS guiding preprocess with the specular hit distance pass. */
+  static const int MAX_ARGS = 25;
   Type types[MAX_ARGS];
   void *values[MAX_ARGS];
   size_t sizes[MAX_ARGS];
@@ -47,6 +48,9 @@ struct DeviceKernelArguments {
 
   template<class T, class... Args> DeviceKernelArguments(const T *first, Args... args)
   {
+    /* The assert in add() is compiled out in release builds, where an overflow corrupts the
+     * argument arrays. */
+    static_assert(1 + sizeof...(Args) <= MAX_ARGS, "too many kernel arguments, raise MAX_ARGS");
     add(first);
     add(args...);
   }

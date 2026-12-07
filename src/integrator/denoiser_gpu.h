@@ -86,12 +86,13 @@ class DenoiserGPU : public Denoiser {
       use_denoising_albedo = pass_info.use_denoising_albedo;
     }
 
-    /* hdCycles: a light group pass, which has no offset by type, or a light pass. Read the way
-     * the denoised pass is read: with or without the color. */
+    /* hdCycles: a light group pass, which has no offset by type, or a light pass. Read with the
+     * color, which the pass accessor divides out of the denoised pass (see OIDNDenoiseContext::
+     * denoise_on_request_passes()). */
     DenoisePass(const BufferPass &noisy_pass, const BufferPass &denoised_pass)
         : type(noisy_pass.type),
           is_lightgroup(!noisy_pass.lightgroup.empty()),
-          include_albedo(denoised_pass.include_albedo),
+          include_albedo(true),
           noisy_offset(noisy_pass.offset),
           denoised_offset(denoised_pass.offset)
     {

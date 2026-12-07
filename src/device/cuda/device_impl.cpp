@@ -578,6 +578,47 @@ void CUDADevice::free_device(void *device_pointer)
   cuda_assert(cuMemFree((CUdeviceptr)device_pointer));
 }
 
+/* hdCycles: the host copy of large buffers that the device writes and the host reads back (the
+ * render buffers, mostly) is page-locked: copies to pageable memory go through a staging buffer of
+ * the driver (310 MB, 100 LPE AOVs at 640x480: ~35 ms pageable, ~14 ms page-locked; registering
+ * it took 2 ms). Allocations that cannot be page-locked stay pageable. */
+static constexpr size_t HOST_PAGE_LOCK_MIN_SIZE = size_t(8) << 20;
+static constexpr size_t HOST_PAGE_SIZE = 4096;
+
+void *CUDADevice::host_alloc(const MemoryType type, const size_t size)
+{
+  if (type != MEM_READ_WRITE || size < HOST_PAGE_LOCK_MIN_SIZE || integrated_gpu) {
+    return GPUDevice::host_alloc(type, size);
+  }
+  /* Whole pages: two registrations must not share one. */
+  const size_t locked_size = align_up(size, HOST_PAGE_SIZE);
+  void *host_pointer = util_aligned_malloc(locked_size, HOST_PAGE_SIZE);
+  if (host_pointer) {
+    const CUDAContextScope scope(this);
+    if (cuMemHostRegister(host_pointer, locked_size, CU_MEMHOSTREGISTER_PORTABLE) !=
+        CUDA_SUCCESS)
+    {
+      LOG_DEBUG << "Could not page-lock " << string_human_readable_size(size)
+                << " of host memory, it stays pageable.";
+    }
+  }
+  return host_pointer;
+}
+
+void CUDADevice::host_free(const MemoryType type, void *host_pointer, const size_t size)
+{
+  if (type != MEM_READ_WRITE || size < HOST_PAGE_LOCK_MIN_SIZE || integrated_gpu) {
+    GPUDevice::host_free(type, host_pointer, size);
+    return;
+  }
+  if (host_pointer) {
+    const CUDAContextScope scope(this);
+    /* Fails for the memory that stayed pageable. */
+    cuMemHostUnregister(host_pointer);
+  }
+  util_aligned_free(host_pointer, align_up(size, HOST_PAGE_SIZE));
+}
+
 bool CUDADevice::shared_alloc(void *&shared_pointer, const size_t size)
 {
   const CUDAContextScope scope(this);

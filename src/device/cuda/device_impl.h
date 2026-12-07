@@ -91,6 +91,8 @@ class CUDADevice : public GPUDevice {
   void free_device(void *device_pointer) override;
 
   /* Shared memory. */
+  void *host_alloc(const MemoryType type, const size_t size) override;
+  void host_free(const MemoryType type, void *host_pointer, const size_t size) override;
   bool shared_alloc(void *&shared_pointer, const size_t size) override;
   void shared_free(void *shared_pointer, const size_t size) override;
   void *shared_to_device_pointer(const void *shared_pointer) override;

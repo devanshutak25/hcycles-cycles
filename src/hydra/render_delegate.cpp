@@ -29,6 +29,7 @@
 #include "hydra/volume.h"
 #include "integrator/denoiser.h"
 #include "scene/background.h"
+#include "scene/camera.h"
 #include "scene/film.h"
 #include "scene/integrator.h"
 #include "scene/object.h"
@@ -42,9 +43,11 @@
 #include "util/murmurhash.h"
 #include "util/path.h"
 #include "util/string.h"
+#include "util/system.h"
 #include "util/task.h"
 #include "util/time.h"
 #include "util/version.h"
+#include "util/windows.h"
 #include "session/session.h"
 
 #include <array>
@@ -52,13 +55,22 @@
 #include <cctype>
 #include <climits>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
+#ifdef _WIN32
+#  include <psapi.h>
+#else
+#  include <cstdio>
+#  include <sys/resource.h>
+#  include <unistd.h>
+#endif
 
+#include <pxr/base/arch/stackTrace.h>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/vec2d.h>
 #include <pxr/base/gf/vec2f.h>
@@ -1796,6 +1808,64 @@ TfTokenVector HdCyclesDelegate::GetMaterialRenderContexts() const
   return contexts;
 }
 
+/* This process, for Karma's render stats keys (hostname, system_time, system_memory). */
+struct ProcessInfo {
+  std::string hostname;
+  double cpu = 0.0; /* User and system CPU seconds. */
+  double sys = 0.0;
+  int64_t memory = 0; /* Resident and peak resident bytes. */
+  int64_t peakMemory = 0;
+};
+
+static ProcessInfo GetProcessInfo()
+{
+  ProcessInfo info;
+  char name[256] = "";
+#ifdef _WIN32
+  DWORD size = sizeof(name);
+  GetComputerNameA(name, &size);
+  FILETIME creation, exit, kernel, user;
+  if (GetProcessTimes(GetCurrentProcess(), &creation, &exit, &kernel, &user)) {
+    const auto seconds = [](const FILETIME &t) {
+      return (double(t.dwHighDateTime) * 4294967296.0 + double(t.dwLowDateTime)) * 1e-7;
+    };
+    info.cpu = seconds(user);
+    info.sys = seconds(kernel);
+  }
+  PROCESS_MEMORY_COUNTERS counters;
+  if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
+    info.memory = counters.WorkingSetSize;
+    info.peakMemory = counters.PeakWorkingSetSize;
+  }
+#else
+  gethostname(name, sizeof(name) - 1);
+  struct rusage usage;
+  if (getrusage(RUSAGE_SELF, &usage) == 0) {
+    info.cpu = usage.ru_utime.tv_sec + usage.ru_utime.tv_usec * 1e-6;
+    info.sys = usage.ru_stime.tv_sec + usage.ru_stime.tv_usec * 1e-6;
+#  ifdef __APPLE__
+    info.peakMemory = usage.ru_maxrss;
+#  else
+    info.peakMemory = int64_t(usage.ru_maxrss) * 1024;
+#  endif
+  }
+  long pages = 0;
+  long resident = 0;
+  FILE *statm = fopen("/proc/self/statm", "r");
+  if (statm) {
+    if (fscanf(statm, "%ld %ld", &pages, &resident) == 2) {
+      info.memory = int64_t(resident) * sysconf(_SC_PAGESIZE);
+    }
+    fclose(statm);
+  }
+  if (info.memory == 0) {
+    info.memory = info.peakMemory;
+  }
+#endif
+  info.hostname = name;
+  return info;
+}
+
 VtDictionary HdCyclesDelegate::GetRenderStats() const
 {
   const Stats &stats = _renderParam->session->stats;
@@ -1870,6 +1940,97 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
                                            _renderParam->GetProjectionMatrix() * depth01);
   renderStats["camera_near_far"] = VtValue(GfVec2d(camera.nearclip, camera.farclip));
 
+  /* Karma's names for the stats, which husk's verbose report (cycles_stats.py), the render report
+   * (renderstatsreport, from the image's husk:render_stats) and the image metadata read. */
+  Scene *const scene = _renderParam->session->scene.get();
+  const ProcessInfo process = GetProcessInfo();
+  renderStats["percent_complete"] = VtValue(fractionDone * 100.0);
+  renderStats["engine"] = VtValue(
+      session->device ? Device::string_from_type(session->device->info.type) : std::string());
+  renderStats["karma_version"] = VtValue(string_printf(
+      "Cycles %d.%d.%d", CYCLES_VERSION_MAJOR, CYCLES_VERSION_MINOR, CYCLES_VERSION_PATCH));
+  renderStats["hostname"] = VtValue(process.hostname);
+  renderStats["cpu_brand"] = VtValue(system_cpu_brand_string());
+  renderStats["username"] = VtValue(TfGetenv(
+#ifdef _WIN32
+      "USERNAME"
+#else
+      "USER"
+#endif
+      ));
+  renderStats["threads"] = VtValue(TaskScheduler::max_concurrency());
+  renderStats["system_time"] = VtValue(
+      VtDictionary{{"wallclock", VtValue(totalTime)},
+                   {"totaltime", VtValue(double(time(nullptr) - ArchGetAppLaunchTime()))},
+                   {"cpu", VtValue(process.cpu)},
+                   {"sys", VtValue(process.sys)}});
+  renderStats["load_time"] = VtValue(VtDictionary{{"wallclock", VtValue(totalTime - renderTime)}});
+  /* The process, as Karma's (peakMemory and totalMemory are what Cycles allocated). */
+  renderStats["system_memory"] = VtValue(VtDictionary{{"current", VtValue(process.memory)},
+                                                      {"peak", VtValue(process.peakMemory)}});
+  /* Cycles does not count rays: zeros, which the render report's ray chart needs. */
+  renderStats["ray_counts"] = VtValue(VtDictionary{{"primary", VtValue(0)},
+                                                   {"occlusion", VtValue(0)},
+                                                   {"light_geometry", VtValue(0)},
+                                                   {"indirect", VtValue(0)},
+                                                   {"probe", VtValue(0)},
+                                                   {"total", VtValue(0)}});
+  /* Karma's object and geometry counts: not counted, the render report needs the tables. */
+  renderStats["object_counts"] = VtValue(VtDictionary());
+  renderStats["geometry_counts"] = VtValue(VtDictionary());
+  renderStats["render_settings"] = VtValue(
+      VtDictionary{{"samplesperpixel", VtValue(samplesTotal)},
+                   {"pathtracedsamples", VtValue(samplesTotal)},
+                   {"convergence_mode", VtValue(std::string("Path Traced"))}});
+
+  /* The bound AOVs. A Cryptomatte layer is one entry under its base name, marked "cryptomatte",
+   * so the render report shows its ranks (CryptoObject00, ...) as data layers, as Karma's. */
+  VtArray<VtDictionary> aovBuffers;
+  std::map<std::string, int64_t> cryptomatteBuffers;
+  /* The image size, of the bound buffers: the camera's is not synced when husk starts the frame. */
+  std::optional<GfVec2i> resolution;
+  _renderParam->ForEachAovBinding([&](const HdRenderPassAovBinding &binding) {
+    std::string name = binding.aovName.GetString();
+    const auto setting = binding.aovSettings.find(TfToken("driver:parameters:aov:name"));
+    if (setting != binding.aovSettings.end()) {
+      name = VtValue::Cast<std::string>(setting->second).GetWithDefault(name);
+    }
+    const std::string source = HdCyclesSession::GetAovSourceName(binding).GetString();
+    const HdRenderBuffer *const buffer = binding.renderBuffer;
+    const int64_t memory = buffer ? int64_t(buffer->GetWidth()) * buffer->GetHeight() *
+                                        HdDataSizeOfFormat(buffer->GetFormat()) :
+                                    0;
+    if (buffer && !resolution) {
+      resolution = GfVec2i(buffer->GetWidth(), buffer->GetHeight());
+    }
+    const std::string base = TfStringTrimRight(name, "0123456789");
+    if (base != name &&
+        (string_startswith(source, "CryptoObject") || string_startswith(source, "CryptoMaterial") ||
+         string_startswith(source, "CryptoAsset")))
+    {
+      cryptomatteBuffers[base] += memory;
+      return;
+    }
+    aovBuffers.push_back(VtDictionary{{"name", VtValue(name)},
+                                      {"source", VtValue(source)},
+                                      {"memory", VtValue(memory)},
+                                      {"cryptomatte", VtValue(false)}});
+  });
+  for (const auto &[name, memory] : cryptomatteBuffers) {
+    aovBuffers.push_back(VtDictionary{{"name", VtValue(name)},
+                                      {"source", VtValue(name)},
+                                      {"memory", VtValue(memory)},
+                                      {"cryptomatte", VtValue(true)}});
+  }
+  renderStats["aov_buffers"] = VtValue(aovBuffers);
+  if (!resolution) {
+    /* Before the first render: husk's resolution setting, else the camera's. */
+    resolution = VtValue::Cast<GfVec2i>(GetRenderSetting(TfToken("resolution")))
+                     .GetWithDefault(GfVec2i(scene->camera->get_full_width(),
+                                             scene->camera->get_full_height()));
+  }
+  renderStats["resolution"] = VtValue(*resolution);
+
   /* Material translation warnings (MaterialWarning) for the viewport overlay and the image
    * metadata, which artists see rather than the console: the count (always, the overlay row) and,
    * when there are any, the count and the first messages (metadata, too long for the overlay). */
@@ -1885,7 +2046,6 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
   }
 
   // Cryptomatte metadata of the specification, which husk writes into the image with the stats
-  Scene *const scene = _renderParam->session->scene.get();
   const int cryptomatte = scene->film->get_cryptomatte_passes();
   if (cryptomatte != CRYPT_NONE) {
     const thread_scoped_lock lock(scene->mutex);

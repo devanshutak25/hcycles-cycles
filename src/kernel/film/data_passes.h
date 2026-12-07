@@ -24,6 +24,35 @@ ccl_device_inline size_t film_write_cryptomatte_pass(ccl_global float *ccl_restr
   return depth * 4;
 }
 
+/* Mist at P in the 0..1 range, with its falloff. */
+ccl_device_inline float film_mist(KernelGlobals kg, const float3 P)
+{
+  /* Bring depth into 0..1 range. */
+  const float mist_start = kernel_data.film.mist_start;
+  const float mist_inv_depth = kernel_data.film.mist_inv_depth;
+
+  const float depth = camera_distance(kg, P);
+  float mist = saturatef((depth - mist_start) * mist_inv_depth);
+
+  /* Falloff */
+  const float mist_falloff = kernel_data.film.mist_falloff;
+
+  if (mist_falloff == 1.0f) {
+    ;
+  }
+  else if (mist_falloff == 2.0f) {
+    mist = mist * mist;
+  }
+  else if (mist_falloff == 0.5f) {
+    mist = sqrtf(mist);
+  }
+  else {
+    mist = powf(mist, mist_falloff);
+  }
+
+  return mist;
+}
+
 ccl_device_inline void film_write_data_passes(KernelGlobals kg,
                                               IntegratorState state,
                                               const uint32_t path_flag,
@@ -135,28 +164,7 @@ ccl_device_inline void film_write_data_passes(KernelGlobals kg,
                              surface_shader_transmission(kg, sd) * throughput);
   }
   if (flag & PASSMASK(MIST)) {
-    /* Bring depth into 0..1 range. */
-    const float mist_start = kernel_data.film.mist_start;
-    const float mist_inv_depth = kernel_data.film.mist_inv_depth;
-
-    const float depth = camera_distance(kg, sd->P);
-    float mist = saturatef((depth - mist_start) * mist_inv_depth);
-
-    /* Falloff */
-    const float mist_falloff = kernel_data.film.mist_falloff;
-
-    if (mist_falloff == 1.0f) {
-      ;
-    }
-    else if (mist_falloff == 2.0f) {
-      mist = mist * mist;
-    }
-    else if (mist_falloff == 0.5f) {
-      mist = sqrtf(mist);
-    }
-    else {
-      mist = powf(mist, mist_falloff);
-    }
+    const float mist = film_mist(kg, sd->P);
 
     /* Modulate by transparency */
     const Spectrum throughput = INTEGRATOR_STATE(state, path, throughput);

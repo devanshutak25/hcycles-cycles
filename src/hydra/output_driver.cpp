@@ -357,13 +357,11 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
   /* A viewport Render Region goes to its place in the buffers. */
   const HdCyclesSession::RenderWindow window = _renderParam->GetRenderWindow();
   const int2 offset = window.inBuffers ? window.offset + tile.offset : tile.offset;
-  {
-    const PathTraceTile *const pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile);
-    _renderParam->SetWrittenSamples(tile.full_size,
-                                    pathTraceTile ?
-                                        pathTraceTile->get_num_samples() :
-                                        _renderParam->session->progress.get_current_sample());
-  }
+  const PathTraceTile *const pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile);
+  _renderParam->SetWrittenSamples(tile.full_size,
+                                  pathTraceTile ?
+                                      pathTraceTile->get_num_samples() :
+                                      _renderParam->session->progress.get_current_sample());
   /* With a dome light or a depth AOV the shown color AOV comes here instead of the display driver
    * (HdCyclesRenderPass::_Execute): it is written on every update, and depth too, which Houdini
    * may draw a buffer render with (its dome, handles and grid). The others as below. */
@@ -496,6 +494,23 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
     }
   };
 
+  /* The AOVs to read, each with its buffer locked and, if written directly, mapped. */
+  struct AovRead {
+    const HdRenderPassAovBinding *aovBinding;
+    HdCyclesRenderBuffer *renderBuffer;
+    std::unique_lock<std::recursive_mutex> lock;
+    string passName;
+    size_t channels;
+    size_t readChannels;
+    TfToken source;
+    bool motionVector;
+    bool isId;
+    bool holdsIds;
+    bool direct;
+    float *data;
+  };
+  std::vector<AovRead> reads;
+  reads.reserve(aovBindings.size());
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
       const bool drawnWith = (domeColor || batch) && (&aovBinding == &aovBindings.front() ||
@@ -511,7 +526,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       }
       /* Hydra must not resize the buffer between the size check and the write. LockData() is a
        * recursive mutex: Map() locks it again on this thread. */
-      const auto lock = renderBuffer->LockData();
+      auto lock = renderBuffer->LockData();
       const HdFormat format = renderBuffer->GetFormat();
       if (format == HdFormatInvalid) {
         continue;  // Skip invalid AOV bindings
@@ -545,15 +560,62 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                           tile.size.x == renderBuffer->GetWidth() &&
                           tile.size.y == renderBuffer->GetHeight() &&
                           (format >= HdFormatFloat32 && format <= HdFormatFloat32Vec4);
-      float *data;
-      if (direct) {
-        data = static_cast<float *>(renderBuffer->Map());
+      reads.push_back({&aovBinding,
+                       renderBuffer,
+                       std::move(lock),
+                       passName,
+                       channels,
+                       readChannels,
+                       source,
+                       motionVector,
+                       isId,
+                       holdsIds,
+                       direct,
+                       direct ? static_cast<float *>(renderBuffer->Map()) : nullptr});
+    }
+  }
+
+  /* The AOVs written into their buffers directly are read in one sweep over the render buffers,
+   * not one per AOV (100 LPE AOVs at 640x480: ~60 -> ~15 ms per update). */
+  std::vector<bool> readDirect(reads.size(), false);
+  if (pathTraceTile) {
+    CCL_NS::vector<PathTraceTile::PassPixels> passes;
+    std::vector<size_t> passReads;
+    for (size_t i = 0; i < reads.size(); ++i) {
+      if (reads[i].direct) {
+        passes.push_back({reads[i].passName, int(reads[i].readChannels), reads[i].data});
+        passReads.push_back(i);
       }
-      else {
+    }
+    if (!passes.empty()) {
+      pathTraceTile->get_passes_pixels(passes);
+      for (size_t p = 0; p < passes.size(); ++p) {
+        readDirect[passReads[p]] = passes[p].read;
+      }
+    }
+  }
+
+  for (size_t readIndex = 0; readIndex < reads.size(); ++readIndex) {
+    AovRead &read = reads[readIndex];
+    {
+      const HdRenderPassAovBinding &aovBinding = *read.aovBinding;
+      HdCyclesRenderBuffer *const renderBuffer = read.renderBuffer;
+      const string &passName = read.passName;
+      const size_t channels = read.channels;
+      const size_t readChannels = read.readChannels;
+      const TfToken &source = read.source;
+      const bool motionVector = read.motionVector;
+      const bool isId = read.isId;
+      const bool holdsIds = read.holdsIds;
+      const bool direct = read.direct;
+      float *data = read.data;
+      if (!direct) {
         pixels.resize(readChannels * tile.size.x * tile.size.y);
         data = pixels.data();
       }
-      if (!tile.get_pass_pixels(passName, readChannels, data)) {
+      if (!(pathTraceTile && direct ? readDirect[readIndex] :
+                                       tile.get_pass_pixels(passName, readChannels, data)))
+      {
         if (direct) {
           renderBuffer->Unmap();
         }

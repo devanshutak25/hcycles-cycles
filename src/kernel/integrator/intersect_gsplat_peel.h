@@ -9,11 +9,15 @@
 #include "kernel/camera/camera.h"
 
 #include "kernel/film/cryptomatte_passes.h"
+#include "kernel/film/data_passes.h"
+#include "kernel/film/denoising_passes.h"
 #include "kernel/film/light_passes.h"
 
 #include "kernel/geom/gsplat.h"
 #include "kernel/geom/gsplat_peel.h"
 #include "kernel/geom/object.h"
+#include "kernel/geom/primitive.h"
+#include "kernel/geom/shader_data.h"
 
 #include "kernel/util/colorspace.h"
 
@@ -25,8 +29,10 @@ CCL_NAMESPACE_BEGIN
 #  define GSPLAT_PEEL_MAX_ROUNDS 64
 /* Transmittance at which the composite stops, as in [3dgs2023]. */
 #  define GSPLAT_PEEL_TRANSMITTANCE_MIN 1e-4f
-/* First-hit data passes peeled splats write (film_write_data_passes), as Karma XPU's peeling. */
-#  define GSPLAT_PEEL_DATA_PASSES     (PASSMASK(DEPTH) | PASSMASK(OBJECT_ID) | PASSMASK(MATERIAL_ID) | PASSMASK(POSITION) |      PASSMASK(NORMAL))
+/* First-hit data passes peeled splats write (film_write_data_passes). */
+#  define GSPLAT_PEEL_DATA_PASSES \
+    (PASSMASK(DEPTH) | PASSMASK(OBJECT_ID) | PASSMASK(MATERIAL_ID) | PASSMASK(POSITION) | \
+     PASSMASK(NORMAL) | PASSMASK(ROUGHNESS) | PASSMASK(UV) | PASSMASK(MOTION))
 
 /* Linear light of composited splats with encoded color `color` and coverage `coverage`: the
  * unpremultiplied color decoded, so a lone splat of opacity a and color c is a * c in linear
@@ -40,12 +46,14 @@ ccl_device_inline float3 gsplat_peel_decode(KernelGlobals kg,
              zero_float3();
 }
 
-/* Passes of one peeled splat on the camera chain, which stochastic splats get from their hit:
- * a deep sample, Cryptomatte and the first-hit data passes. Its coverage is the transmittance it takes (all that is left
- * when the composite stops there), its light the change of the decoded composite it makes, so
- * the deep samples add up to the composite and every front part of them is the composite of
- * the splats in it. Not inlined: only with these passes, and kept out of the registers of the
- * intersect kernel. */
+/* Passes of one peeled splat, which stochastic splats get from their hit: on the camera chain a
+ * deep sample, Cryptomatte, mist and the first-hit data passes, and the denoising depth and
+ * motion. Its coverage is the transmittance it takes (all that is left when the composite stops
+ * there), its light the change of the decoded composite it makes, so the deep samples add up to
+ * the composite and every front part of them is the composite of the splats in it. Peeled splats
+ * have the default splat shader, an emission: like their stochastic hits they have roughness 1,
+ * no albedo, normal or color in the denoising and color passes, and no shader AOVs. Not inlined:
+ * only with these passes, and kept out of the registers of the intersect kernel. */
 ccl_device_noinline void integrator_intersect_gsplat_peel_passes(
     KernelGlobals kg,
     IntegratorState state,
@@ -61,15 +69,21 @@ ccl_device_noinline void integrator_intersect_gsplat_peel_passes(
 {
   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
   const Spectrum throughput = INTEGRATOR_STATE(state, path, throughput);
-  const float coverage = average(throughput) *
-                         (transmittance_before - ((transmittance_after <
-                                                   GSPLAT_PEEL_TRANSMITTANCE_MIN) ?
-                                                      0.0f :
-                                                      transmittance_after));
+  /* Fraction of the path the splat takes. */
+  const float weight = transmittance_before - ((transmittance_after <
+                                                GSPLAT_PEEL_TRANSMITTANCE_MIN) ?
+                                                   0.0f :
+                                                   transmittance_after);
+  const float coverage = average(throughput) * weight;
   ccl_global float *buffer = film_pass_pixel_render_buffer(kg, state, render_buffer);
+  const bool camera_chain = (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND) &&
+                            !(path_flag &
+                              (PATH_RAY_SHADOW_CATCHER_PASS | PATH_RAY_LPE_HOLDOUT));
+  const int bounce = INTEGRATOR_STATE(state, path, bounce);
 
   if ((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) &&
-      INTEGRATOR_STATE(state, path, bounce) == 0 && !(path_flag & PATH_RAY_LPE_HOLDOUT))
+      (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND) && bounce == 0 &&
+      !(path_flag & PATH_RAY_LPE_HOLDOUT))
   {
     const int slot = film_write_deep_hit(kg,
                                          buffer,
@@ -77,16 +91,19 @@ ccl_device_noinline void integrator_intersect_gsplat_peel_passes(
                                          object_cryptomatte_id(kg, object),
                                          camera_z_depth(kg, ray->P + ray->D * t),
                                          coverage);
-    /* shortcut: not clamped per splat (film_clamp_light clamps the composite of the ray), so a
-     * clamped direct light makes the deep samples brighter than the beauty. */
-    const float3 L = gsplat_peel_decode(kg, color_after, 1.0f - transmittance_after) -
-                     gsplat_peel_decode(kg, color_before, 1.0f - transmittance_before);
-    film_write_deep_light(kg, slot, path_flag, throughput * rgb_to_spectrum(L), buffer);
+    /* The change of the composite clamped as film_write_surface_emission() clamps it (direct
+     * light), so the samples add up to the beauty with a clamped direct light too. */
+    Spectrum L_before = throughput *
+                        rgb_to_spectrum(gsplat_peel_decode(
+                            kg, color_before, 1.0f - transmittance_before));
+    Spectrum L_after = throughput * rgb_to_spectrum(gsplat_peel_decode(
+                                        kg, color_after, 1.0f - transmittance_after));
+    film_clamp_light(kg, &L_before, 0);
+    film_clamp_light(kg, &L_after, 0);
+    film_write_deep_light(kg, slot, path_flag, L_after - L_before, buffer);
   }
 
-  if (kernel_data.film.cryptomatte_passes && (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND) &&
-      !(path_flag & (PATH_RAY_SHADOW_CATCHER_PASS | PATH_RAY_LPE_HOLDOUT)) && coverage > 0.0f)
-  {
+  if (kernel_data.film.cryptomatte_passes && camera_chain && coverage > 0.0f) {
     /* As film_write_data_passes() with an opaque hit of the splat's coverage. */
     const int depth = kernel_data.film.cryptomatte_depth;
     ccl_global float *cryptomatte_buffer = buffer + kernel_data.film.pass_cryptomatte;
@@ -109,49 +126,104 @@ ccl_device_noinline void integrator_intersect_gsplat_peel_passes(
     }
   }
 
-  /* The data passes of the splat that makes the composite reach the alpha threshold, as of the
-   * first transparent surface that does (film_write_data_passes): the surfaces behind write none.
-   * shortcut: depth, ids, position and normal only (not roughness, UV, motion, denoising
-   * features), add them when asked for. */
   const int pass_flag = kernel_data.film.pass_flag;
-  if ((pass_flag & GSPLAT_PEEL_DATA_PASSES) && (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND) &&
-      !(path_flag & (PATH_RAY_SHADOW_CATCHER_PASS | PATH_RAY_SINGLE_PASS_DONE |
-                     PATH_RAY_LPE_HOLDOUT)) &&
-      (1.0f - transmittance_after >= kernel_data.film.pass_alpha_threshold ||
-       transmittance_after < GSPLAT_PEEL_TRANSMITTANCE_MIN))
-  {
-    const float3 P = ray->P + ray->D * t;
-    if (INTEGRATOR_STATE(state, path, sample) == 0) {
-      if (pass_flag & PASSMASK(DEPTH)) {
-        film_overwrite_pass_float(buffer + kernel_data.film.pass_depth, camera_z_depth(kg, P));
-      }
-      if (pass_flag & PASSMASK(OBJECT_ID)) {
-        film_overwrite_pass_float(buffer + kernel_data.film.pass_object_id,
-                                  object_pass_id(kg, object));
-      }
-      if (pass_flag & PASSMASK(MATERIAL_ID)) {
-        const int shader = kernel_data_fetch(points_shader, prim);
-        film_overwrite_pass_float(buffer + kernel_data.film.pass_material_id,
-                                  kernel_data_fetch(shaders, (shader & SHADER_MASK)).pass_id);
-      }
-      if (pass_flag & PASSMASK(POSITION)) {
-        film_overwrite_pass_float3(buffer + kernel_data.film.pass_position, P);
-      }
-    }
-    if (pass_flag & PASSMASK(NORMAL)) {
-      /* The splat's normal in world space facing the ray, as shader_setup_from_ray() makes it. */
-      Transform itfm;
-      object_fetch_transform_motion_test(kg, object, ray->time, &itfm);
-      float3 N = safe_normalize(transform_direction_transposed(
-          &itfm,
-          gsplat_normal(kg, object, prim, ray->time, kernel_object(object).primitive_type)));
-      if (dot(N, ray->D) > 0.0f) {
-        N = -N;
-      }
-      film_write_pass_float3(buffer + kernel_data.film.pass_normal, N);
-    }
-    INTEGRATOR_STATE_WRITE(state, path, flag) |= PATH_RAY_SINGLE_PASS_DONE;
+  if ((pass_flag & PASSMASK(MIST)) && camera_chain) {
+    /* As film_write_data_passes() with an alpha of the splat's coverage. */
+    film_write_pass_float(buffer + kernel_data.film.pass_mist,
+                          (1.0f - film_mist(kg, ray->P + ray->D * t)) * coverage);
   }
+
+#  ifdef __DENOISING_FEATURES__
+  const bool denoising = (path_flag & PATH_RAY_DENOISING_FEATURES) &&
+                         !(path_flag & PATH_RAY_SHADOW_CATCHER_PASS);
+  const bool follow_reflections = (kernel_data.film.denoising_pass_options_flag &
+                                   DENOISING_PASS_FOLLOW_REFLECTIONS) != 0;
+  const bool write_denoising_depth = denoising &&
+                                     kernel_data.film.pass_denoising_depth != PASS_UNUSED &&
+                                     (bounce == 0 || follow_reflections) && weight > 0.0f;
+  const bool write_backward_motion = denoising && bounce == 0 &&
+                                     kernel_data.film.pass_denoising_backward_motion !=
+                                         PASS_UNUSED;
+#  else
+  const bool write_denoising_depth = false;
+  const bool write_backward_motion = false;
+#  endif
+
+  /* The data passes of the splat that makes the composite reach the alpha threshold, as of the
+   * first transparent surface that does (film_write_data_passes): the surfaces behind write none. */
+  const bool write_data = camera_chain && !(path_flag & PATH_RAY_SINGLE_PASS_DONE) &&
+                          ((pass_flag & GSPLAT_PEEL_DATA_PASSES) || write_backward_motion) &&
+                          (1.0f - transmittance_after >= kernel_data.film.pass_alpha_threshold ||
+                           transmittance_after < GSPLAT_PEEL_TRANSMITTANCE_MIN);
+  if (!write_data && !write_denoising_depth) {
+    return;
+  }
+
+  /* The splat's shading point, as its stochastic hit has it (no closures). */
+  ShaderDataTinyStorage sd_storage;
+  ccl_private ShaderData *sd = AS_SHADER_DATA(&sd_storage);
+  Intersection isect;
+  isect.t = t;
+  isect.u = 0.0f;
+  isect.v = 0.0f;
+  isect.prim = prim;
+  isect.object = object;
+  isect.type = kernel_object(object).primitive_type;
+  shader_setup_from_ray(kg, sd, ray, &isect);
+
+#  ifdef __DENOISING_FEATURES__
+  if (write_denoising_depth) {
+    /* As film_write_denoising_features_surface() with the splat's part of the path. */
+    const Spectrum feature_throughput = INTEGRATOR_STATE(state, path, denoising_feature_throughput);
+    film_write_pass_float(
+        buffer + kernel_data.film.pass_denoising_depth,
+        denoising_depth_compute(kg, state, sd, feature_throughput * weight, follow_reflections));
+  }
+  /* shortcut: no specular motion or hit distance of splats seen in a reflection (bounce 1),
+   * write them as film_write_denoising_features_surface() when asked for. */
+#  endif
+
+  if (!write_data) {
+    return;
+  }
+  if (INTEGRATOR_STATE(state, path, sample) == 0) {
+    if (pass_flag & PASSMASK(DEPTH)) {
+      film_overwrite_pass_float(buffer + kernel_data.film.pass_depth, camera_z_depth(kg, sd->P));
+    }
+    if (pass_flag & PASSMASK(OBJECT_ID)) {
+      film_overwrite_pass_float(buffer + kernel_data.film.pass_object_id,
+                                object_pass_id(kg, object));
+    }
+    if (pass_flag & PASSMASK(MATERIAL_ID)) {
+      film_overwrite_pass_float(buffer + kernel_data.film.pass_material_id,
+                                shader_pass_id(kg, sd));
+    }
+    if (pass_flag & PASSMASK(POSITION)) {
+      film_overwrite_pass_float3(buffer + kernel_data.film.pass_position, sd->P);
+    }
+  }
+  if (pass_flag & PASSMASK(NORMAL)) {
+    /* The splat's normal facing the ray (surface_shader_average_normal() without a BSDF). */
+    film_write_pass_float3(buffer + kernel_data.film.pass_normal, sd->N);
+  }
+  if (pass_flag & PASSMASK(ROUGHNESS)) {
+    /* surface_shader_average_roughness() without a BSDF. */
+    film_write_pass_float(buffer + kernel_data.film.pass_roughness, 1.0f);
+  }
+  if (pass_flag & PASSMASK(UV)) {
+    film_write_pass_float3(buffer + kernel_data.film.pass_uv, primitive_uv(kg, sd));
+  }
+  if (pass_flag & PASSMASK(MOTION)) {
+    film_write_pass_float4(buffer + kernel_data.film.pass_motion, primitive_motion_vector(kg, sd));
+    film_write_pass_float(buffer + kernel_data.film.pass_motion_weight, 1.0f);
+  }
+#  ifdef __DENOISING_FEATURES__
+  if (write_backward_motion) {
+    film_write_pass_float3(buffer + kernel_data.film.pass_denoising_backward_motion,
+                           primitive_motion_vector_backward_depth_delta(kg, sd));
+  }
+#  endif
+  INTEGRATOR_STATE_WRITE(state, path, flag) |= PATH_RAY_SINGLE_PASS_DONE;
 }
 
 /* Composite the depth-peeled Gaussian splats in front of t_end, front to back, in the sRGB encoded
@@ -180,12 +252,17 @@ ccl_device_inline bool integrator_intersect_gsplat_peel(KernelGlobals kg,
   int first_object = OBJECT_NONE;
   int cached_object = OBJECT_NONE;
   float3 direction = zero_float3();
-  /* Deep, Cryptomatte and data passes of the splats on the camera chain. */
-  const bool write_passes = ((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) ||
-                             kernel_data.film.cryptomatte_passes ||
-                             (kernel_data.film.pass_flag & GSPLAT_PEEL_DATA_PASSES)) &&
-                            (INTEGRATOR_STATE(state, path, flag) &
-                             PATH_RAY_TRANSPARENT_BACKGROUND);
+  /* Deep, Cryptomatte, mist and data passes of the splats on the camera chain, denoising depth and
+   * motion. */
+  const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
+  const bool write_passes = (((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) ||
+                              kernel_data.film.cryptomatte_passes ||
+                              (kernel_data.film.pass_flag &
+                               (GSPLAT_PEEL_DATA_PASSES | PASSMASK(MIST)))) &&
+                             (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND)) ||
+                            ((path_flag & PATH_RAY_DENOISING_FEATURES) &&
+                             (kernel_data.film.pass_denoising_depth != PASS_UNUSED ||
+                              kernel_data.film.pass_denoising_backward_motion != PASS_UNUSED));
 
   for (int round = 0; round < GSPLAT_PEEL_MAX_ROUNDS; round++) {
     buffer.num = 0;
@@ -258,6 +335,15 @@ ccl_device_inline bool integrator_intersect_gsplat_peel(KernelGlobals kg,
     return true;
   }
   INTEGRATOR_STATE_WRITE(state, path, throughput) *= transmittance;
+#  ifdef __DENOISING_FEATURES__
+  if (path_flag & PATH_RAY_DENOISING_FEATURES) {
+    /* The splats take the rest of the denoising features with no albedo or normal, as their
+     * stochastic hits do. */
+    const Spectrum feature_throughput = INTEGRATOR_STATE(state, path, denoising_feature_throughput);
+    INTEGRATOR_STATE_WRITE(state, path, denoising_feature_throughput) = feature_throughput *
+                                                                        transmittance;
+  }
+#  endif
   return false;
 }
 

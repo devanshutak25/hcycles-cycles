@@ -118,6 +118,10 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   // The instance primvars allow an instance array: no per-instance settings, the same light
   // link categories for all instances
   bool _instancePrimvarsAllowArray = false;
+  // Karma's fake caustics of the instances: whether the instancers author any of the
+  // "karma:object:causticsenable" / "fakecaustics*" primvars, and causticsenable per instance
+  bool _instanceFakeCaustics = false;
+  std::vector<float> _instanceCausticsEnable;
   // hash_string() of the prim path, the random number of its instances (InitializeInstance)
   unsigned int _nameHash = 0;
 

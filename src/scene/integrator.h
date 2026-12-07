@@ -166,6 +166,10 @@ class Integrator : public Node {
   /* hdCycles: DenoiseParams::history_id, the host bumps it at a camera cut. Not a socket: the cut
    * resets the render already, a modified integrator would also update the device. */
   int denoise_history_id = 0;
+  /* hdCycles: DenoiseParams::temporally_stable and frame, the host sets them for OptiX temporal
+   * denoising of frame sequences. Not sockets, like denoise_history_id. */
+  bool denoise_temporal = false;
+  int denoise_frame = INT_MIN;
 
   bool is_modified() const;
   void clear_modified();

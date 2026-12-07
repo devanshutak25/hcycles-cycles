@@ -1369,6 +1369,13 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
       cd->set_missing(one_float3());
       multiply(graph, cd->output("Color"), bsdf->input("Base Color"));
     }
+    /* Use Point Alpha: displayOpacity scales the opacity, 1 without it. */
+    if (alphaMode != "opaque" && GetParameter(params, TfToken("opacpointalpha"), 1) != 0) {
+      AttributeNode *alpha = graph->create_node<AttributeNode>();
+      alpha->set_attribute(ustring(HdTokens->displayOpacity.GetString()));
+      alpha->set_missing(one_float3());
+      multiply(graph, alpha->output("Fac"), bsdf->input("Alpha"));
+    }
 
     /* shortcut: textures of the tints, transmission color and distance, dispersion and
      * anisotropy direction, the UV transform and the coat normal are ignored. */
@@ -1390,7 +1397,9 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     };
     for (const auto &[name, socket] : maps) {
       const string parm(name);
-      if (GetParameter(params, TfToken(parm + "_useTexture"), 0) == 0) {
+      if (GetParameter(params, TfToken(parm + "_useTexture"), 0) == 0 ||
+          (parm == "opaccolor" && alphaMode == "opaque"))
+      {
         continue;
       }
       ShaderInput *input = bsdf->input(socket);
@@ -1453,6 +1462,13 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
                        bump->input("Height"));
         graph->connect(bump->output("Normal"), bsdf->input("Normal"));
       }
+    }
+
+    /* Without Emission Illuminates Objects only camera rays see the emission. */
+    if (GetParameter(params, TfToken("emitillum"), 1) == 0) {
+      multiply(graph,
+               graph->create_node<LightPathNode>()->output("Is Camera Ray"),
+               bsdf->input("Emission Strength"));
     }
 
     /* Transmission Color is the color after At Distance inside the surface: an absorption. */

@@ -1378,7 +1378,8 @@ class InvertNode : public ShaderNode {
 
   bool is_linear_operation() override
   {
-    return true;
+    /* Product of Fac and Color when both vary. */
+    return input("Fac")->link == nullptr || input("Color")->link == nullptr;
   }
 };
 
@@ -1451,7 +1452,7 @@ class CombineColorNode : public ShaderNode {
   void constant_fold(const ConstantFolder &folder) override;
   bool is_linear_operation() override
   {
-    return true;
+    return color_type == NODE_COMBSEP_COLOR_RGB;
   }
 
   NODE_SOCKET_API(NodeCombSepColorType, color_type)
@@ -1503,7 +1504,7 @@ class SeparateColorNode : public ShaderNode {
   void constant_fold(const ConstantFolder &folder) override;
   bool is_linear_operation() override
   {
-    return true;
+    return color_type == NODE_COMBSEP_COLOR_RGB;
   }
 
   NODE_SOCKET_API(NodeCombSepColorType, color_type)

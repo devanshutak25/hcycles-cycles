@@ -1307,6 +1307,9 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
       const GfVec3f c = GetParameter(params, TfToken(name), GfVec3f(fallback));
       return make_float3(c[0], c[1], c[2]);
     };
+    const auto flag = [&](const string &name, const int fallback) {
+      return GetParameter(params, TfToken(name), fallback) != 0;
+    };
 
     const float3 base = color("basecolor", 0.2f) * value("albedomult", 1.0f);
     const float metallic = value("metallic", 0.0f);
@@ -1362,23 +1365,33 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
                     alphaMode == "mask"   ? (alpha < value("alphacutoff", 0.5f) ? 0.0f : 1.0f) :
                                             alpha);
 
-    /* The point color Cd (displayColor) tints the base color, 1 without it. */
-    if (GetParameter(params, TfToken("basecolor_usePointColor"), 1) != 0) {
-      AttributeNode *cd = graph->create_node<AttributeNode>();
-      cd->set_attribute(ustring(HdTokens->displayColor.GetString()));
-      cd->set_missing(one_float3());
-      multiply(graph, cd->output("Color"), bsdf->input("Base Color"));
+    /* The point color Cd (displayColor) tints a color when its Use Point Color is on, 1 without
+     * it. */
+    static const std::tuple<const char *, const char *, int> pointColors[] = {
+        {"basecolor", "Base Color", 1},
+        {"ssscolor", "Subsurface Radius", 0},
+        {"emitcolor", "Emission Color", 0},
+    };
+    for (const auto &[name, socket, fallback] : pointColors) {
+      if (flag(string(name) + "_usePointColor", fallback)) {
+        AttributeNode *cd = graph->create_node<AttributeNode>();
+        cd->set_attribute(ustring(HdTokens->displayColor.GetString()));
+        cd->set_missing(one_float3());
+        multiply(graph, cd->output("Color"), bsdf->input(socket));
+      }
     }
     /* Use Point Alpha: displayOpacity scales the opacity, 1 without it. */
-    if (alphaMode != "opaque" && GetParameter(params, TfToken("opacpointalpha"), 1) != 0) {
+    if (alphaMode != "opaque" && flag("opacpointalpha", 1)) {
       AttributeNode *alpha = graph->create_node<AttributeNode>();
       alpha->set_attribute(ustring(HdTokens->displayOpacity.GetString()));
       alpha->set_missing(one_float3());
       multiply(graph, alpha->output("Fac"), bsdf->input("Alpha"));
     }
 
-    /* shortcut: textures of the tints, transmission color and distance, dispersion and
-     * anisotropy direction, the UV transform and the coat normal are ignored. */
+    ShaderOutput *uv = uvTransform(graph, params);
+
+    /* shortcut: textures of the transmission color and distance, dispersion and anisotropy
+     * direction are ignored. */
     static const std::pair<const char *, const char *> maps[] = {
         {"basecolor", "Base Color"},
         {"rough", "Roughness"},
@@ -1391,15 +1404,14 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
         {"transparency", "Transmission Weight"},
         {"sss", "Subsurface Weight"},
         {"sssdist", "Subsurface Scale"},
+        {"ssscolor", "Subsurface Radius"},
         {"sheen", "Sheen Weight"},
         {"emitcolor", "Emission Color"},
         {"opaccolor", "Alpha"},
     };
     for (const auto &[name, socket] : maps) {
       const string parm(name);
-      if (GetParameter(params, TfToken(parm + "_useTexture"), 0) == 0 ||
-          (parm == "opaccolor" && alphaMode == "opaque"))
-      {
+      if (!flag(parm + "_useTexture", 0) || (parm == "opaccolor" && alphaMode == "opaque")) {
         continue;
       }
       ShaderInput *input = bsdf->input(socket);
@@ -1409,13 +1421,21 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
                                 parm + "_texture",
                                 parm + "_textureColorSpace",
                                 parm + "_textureWrap",
-                                isColor ? "auto" : "linear");
-      if (map && !isColor) {
+                                isColor ? "auto" : "linear",
+                                uv);
+      if (!map) {
+        continue;
+      }
+      if (parm == "basecolor" && alphaMode != "opaque" && flag("basecolor_useTextureAlpha", 0)) {
+        multiply(graph, map->parent->output("Alpha"), bsdf->input("Alpha"));
+      }
+      if (isColor) {
+        map = intensity(graph, map, value((parm + "_textureIntensity").c_str(), 1.0f));
+      }
+      else if (input->type() == SocketType::FLOAT) {
         map = channel(graph, map, GetParameter(params, TfToken(parm + "_monoChannel"), 0));
       }
-      if (map) {
-        multiply(graph, map, input);
-      }
+      multiply(graph, map, input);
     }
 
     ShaderInput *coatRough = bsdf->input("Coat Roughness");
@@ -1433,15 +1453,43 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
       bsdf->set_coat_roughness(0.1f + 0.45f * bsdf->get_coat_roughness());
     }
 
+    /* A texture scales the Reflect / Sheen Tint: the tint goes from white to the hue by it. */
+    static const std::pair<const char *, const char *> tints[] = {
+        {"reflecttint", "Specular Tint"},
+        {"sheentint", "Sheen Tint"},
+    };
+    for (const auto &[name, socket] : tints) {
+      const string parm(name);
+      ShaderOutput *map = flag(parm + "_useTexture", 0) ? image(graph,
+                                                                params,
+                                                                parm + "_texture",
+                                                                parm + "_textureColorSpace",
+                                                                parm + "_textureWrap",
+                                                                "linear",
+                                                                uv) :
+                                                          nullptr;
+      if (map) {
+        VectorMathNode *tint = graph->create_node<VectorMathNode>();
+        tint->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
+        tint->set_vector1((hue - one_float3()) * value(name, 0.0f));
+        tint->set_vector3(one_float3());
+        graph->connect(
+            channel(graph, map, GetParameter(params, TfToken(parm + "_monoChannel"), 0)),
+            tint->input("Vector2"));
+        graph->connect(tint->output("Vector"), bsdf->input(socket));
+      }
+    }
+
     /* The base normal or bump map. */
-    if (GetParameter(params, TfToken("baseBumpAndNormal_enable"), 0) != 0) {
+    if (flag("baseBumpAndNormal_enable", 0)) {
       if (GetParameter(params, TfToken("baseBumpAndNormal_type"), string("normal")) == "normal") {
         if (ShaderOutput *map = image(graph,
                                       params,
                                       "baseNormal_texture",
                                       "baseNormal_colorspace",
                                       "baseNormal_wrap",
-                                      "linear"))
+                                      "linear",
+                                      uv))
         {
           NormalMapNode *normalMap = graph->create_node<NormalMapNode>();
           normalMap->set_strength(value("baseNormal_scale", 1.0f));
@@ -1454,7 +1502,8 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
                                          "baseBump_bumpTexture",
                                          "baseBump_colorSpace",
                                          "baseBump_wrap",
-                                         "linear"))
+                                         "linear",
+                                         uv))
       {
         BumpNode *bump = graph->create_node<BumpNode>();
         bump->set_distance(value("baseBump_bumpScale", 0.05f));
@@ -1465,7 +1514,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     }
 
     /* Without Emission Illuminates Objects only camera rays see the emission. */
-    if (GetParameter(params, TfToken("emitillum"), 1) == 0) {
+    if (!flag("emitillum", 1)) {
       multiply(graph,
                graph->create_node<LightPathNode>()->output("Is Camera Ray"),
                bsdf->input("Emission Strength"));
@@ -1485,13 +1534,15 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
   }
 
  private:
-  /* The image of a texture parameter, or nullptr without a file. */
+  /* The image of a texture parameter, or nullptr without a file. `uv` is the texture
+   * coordinate, nullptr for the default UV map. */
   static ShaderOutput *image(ShaderGraph *graph,
                              const HdMaterialNodeParameterContainerSchema &params,
                              const string &file,
                              const string &colorspace,
                              const string &wrap,
-                             const char *defaultColorspace)
+                             const char *defaultColorspace,
+                             ShaderOutput *uv)
   {
     const HdSampledDataSourceHandle ds = params.Get(TfToken(file)).GetValue();
     const string filename = ds ? GetFilepath(ds->GetValue(0.0f)) : string();
@@ -1509,14 +1560,56 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     image->set_extension(mode == "clamp" || mode == "streak" ? EXTENSION_EXTEND :
                          mode == "decal" || mode == "black"  ? EXTENSION_CLIP :
                                                                EXTENSION_REPEAT);
+    if (uv) {
+      graph->connect(uv, image->input("Vector"));
+    }
     return image->output("Color");
+  }
+
+  /* The UV Transform of every texture (Translate, Rotate in degrees, Scale): the VOP looks the
+   * textures up at uv x inverse(scale x rotate x translate). nullptr when it is the identity. */
+  static ShaderOutput *uvTransform(ShaderGraph *graph,
+                                   const HdMaterialNodeParameterContainerSchema &params)
+  {
+    const GfVec2f translate = GetParameter(params, TfToken("uvtrans"), GfVec2f(0.0f));
+    const float rotate = GetParameter(params, TfToken("uvrot"), 0.0f);
+    const GfVec2f scale = GetParameter(params, TfToken("uvscale"), GfVec2f(1.0f));
+    if (translate == GfVec2f(0.0f) && rotate == 0.0f && scale == GfVec2f(1.0f)) {
+      return nullptr;
+    }
+    MappingNode *mapping = graph->create_node<MappingNode>();
+    mapping->set_mapping_type(NODE_MAPPING_TYPE_TEXTURE);
+    mapping->set_location(make_float3(translate[0], translate[1], 0.0f));
+    mapping->set_rotation(make_float3(0.0f, 0.0f, rotate * (M_PI_F / 180.0f)));
+    mapping->set_scale(make_float3(scale[0], scale[1], 1.0f));
+    graph->connect(graph->create_node<TextureCoordinateNode>()->output("UV"),
+                   mapping->input("Vector"));
+    return mapping->output("Vector");
+  }
+
+  /* A color texture's Tint Intensity: 1 + (texture - 1) x intensity up to 1, texture x intensity
+   * above. */
+  static ShaderOutput *intensity(ShaderGraph *graph, ShaderOutput *map, float scale)
+  {
+    scale = std::max(scale, 0.0f);
+    if (scale == 1.0f) {
+      return map;
+    }
+    VectorMathNode *math = graph->create_node<VectorMathNode>();
+    math->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
+    math->set_vector2(make_float3(scale));
+    math->set_vector3(make_float3(std::max(1.0f - scale, 0.0f)));
+    graph->connect(map, math->input("Vector1"));
+    return math->output("Vector");
   }
 
   /* One channel of a color: the mono texture's Channel (0 = luminance, else 1-based). */
   static ShaderOutput *channel(ShaderGraph *graph, ShaderOutput *color, const int index)
   {
     if (index < 1 || index > 3) {
-      return color;
+      RGBToBWNode *luminance = graph->create_node<RGBToBWNode>();
+      graph->connect(color, luminance->input("Color"));
+      return luminance->output("Val");
     }
     SeparateColorNode *separate = graph->create_node<SeparateColorNode>();
     graph->connect(color, separate->input("Color"));

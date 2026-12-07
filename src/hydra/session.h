@@ -831,6 +831,15 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     return _aovBindings;
   }
 
+  // Calls fn with every binding under the short lock, so its render buffer can be used
+  template<typename Fn> void ForEachAovBinding(Fn &&fn) const
+  {
+    const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);
+    for (const PXR_NS::HdRenderPassAovBinding &aovBinding : _aovBindings) {
+      fn(aovBinding);
+    }
+  }
+
   // Whether every bound render buffer is converged
   bool AovBindingsConverged() const;
 

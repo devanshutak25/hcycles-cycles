@@ -1275,6 +1275,9 @@ static std::string GetVexSourceAsset(const HdContainerDataSourceHandle &typeInfo
   return std::string();
 }
 
+static const char *const kVexPrincipledDisplacement =
+    "opdef:/Vop/principledshader::2.0?DisplacementVexCode";
+
 static bool IsVexPrincipledShader(const std::string &sourceAsset)
 {
   return TfStringStartsWith(sourceAsset, "opdef:/Vop/principledshader::2.0?SurfaceVexCode");
@@ -1512,7 +1515,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     }
   }
 
- private:
+ protected:
   /* The image of a texture parameter, or nullptr without a file. `uv` is the texture
    * coordinate, nullptr for the default UV map. */
   static ShaderOutput *image(ShaderGraph *graph,
@@ -1680,6 +1683,50 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
   }
 };
 
+/* The Principled Shader's displacement, a VEX shader on the "vex" context's displacement terminal:
+ * its Texture Displacement along the normal, (channel + Offset) x Effect Scale in world units, as
+ * a Displacement node. Without it the node stays unlinked. */
+class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
+ public:
+  using UsdToCyclesVexPrincipled::UsdToCyclesVexPrincipled;
+
+  void finalize(ShaderGraph *graph,
+                ShaderNode *&node,
+                const HdMaterialNodeParameterContainerSchema &params) const override
+  {
+    DisplacementNode *displacement = static_cast<DisplacementNode *>(node);
+    if (GetParameter(params, TfToken("dispNoise_enable"), 0) != 0 ||
+        GetParameter(params, TfToken("dispInput_enable"), 0) != 0)
+    {
+      MaterialWarning("Principled Shader noise and input displacement are not supported");
+    }
+    if (GetParameter(params, TfToken("dispTex_enable"), 0) == 0) {
+      return;
+    }
+    if (GetParameter(params, TfToken("dispTex_type"), string("disp")) != "disp") {
+      MaterialWarning(
+          "Principled Shader texture displacement: only Displacement Along Normal is "
+          "supported");
+      return;
+    }
+    ShaderOutput *map = image(graph,
+                              params,
+                              "dispTex_texture",
+                              "dispTex_colorSpace",
+                              "dispTex_wrap",
+                              "linear",
+                              uvTransform(graph, params));
+    if (!map) {
+      return;
+    }
+    displacement->set_space(NODE_NORMAL_MAP_WORLD);
+    displacement->set_midlevel(-GetParameter(params, TfToken("dispTex_offset"), -0.5f));
+    displacement->set_scale(GetParameter(params, TfToken("dispTex_scale"), 0.05f));
+    graph->connect(channel(graph, map, GetParameter(params, TfToken("dispTex_channel"), 0)),
+                   displacement->input("Height"));
+  }
+};
+
 namespace {
 
 class UsdToCycles {
@@ -1724,6 +1771,7 @@ class UsdToCycles {
       }};
   const UsdToCyclesKarmaFur KarmaFur{KarmaHair};
   const UsdToCyclesVexPrincipled VexPrincipled = {"principled_bsdf", {}};
+  const UsdToCyclesVexPrincipledDisplacement VexPrincipledDisplacement = {"displacement", {}};
 
  public:
   const UsdToCyclesMapping *findUsd(const TfToken &usdNodeType)
@@ -1762,7 +1810,17 @@ class UsdToCycles {
   /* A VEX shader, by the VOP it compiles from (GetVexSourceAsset()). */
   const UsdToCyclesMapping *findVex(const std::string &sourceAsset)
   {
-    return IsVexPrincipledShader(sourceAsset) ? &VexPrincipled : nullptr;
+    if (IsVexPrincipledShader(sourceAsset)) {
+      return &VexPrincipled;
+    }
+    if (TfStringStartsWith(sourceAsset, kVexPrincipledDisplacement)) {
+      return &VexPrincipledDisplacement;
+    }
+    return nullptr;
+  }
+  const UsdToCyclesMapping *vexDisplacement() const
+  {
+    return &VexPrincipledDisplacement;
   }
   const UsdToCyclesMapping *findCycles(const ustring & /*cyclesNodeType*/)
   {
@@ -3476,7 +3534,7 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
       else if (const std::string vex = GetVexSourceAsset(nodeSchema.GetNodeTypeInfo());
                !vex.empty())
       {
-        /* E.g. the Principled Shader's displacement. */
+        /* E.g. a VEX shader of another VOP. */
         MaterialWarning(string_printf("VEX shader '%s' (%s) is not supported and is ignored",
                                       nodePath.GetText(),
                                       vex.c_str()));
@@ -3709,6 +3767,11 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
       if (nodeIt->second.mapping == previewSurface) {
         node = previewDisplacements[upstreamNodePath];
         if (!node) {
+          continue;
+        }
+      }
+      else if (nodeIt->second.mapping == sUsdToCyles->vexDisplacement()) {
+        if (!node->input("Height")->link) {
           continue;
         }
       }

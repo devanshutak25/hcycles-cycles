@@ -20,6 +20,8 @@
 #include "util/types.h"
 #include "util/vector.h"
 
+#include <atomic>
+
 CCL_NAMESPACE_BEGIN
 
 class Device;
@@ -207,7 +209,8 @@ class Object : public Node {
 /* Object Manager */
 
 class ObjectManager {
-  uint32_t update_flags;
+  /* Parallel sync can set this from multiple threads. */
+  std::atomic<uint32_t> update_flags;
   /* Number of kernel objects, set in device_update. */
   size_t num_object_rows = 0;
   /* Number of KernelObject records (object table size), set in device_update. */

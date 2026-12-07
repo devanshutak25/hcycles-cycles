@@ -2464,6 +2464,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   {
     /* Set from all of them by UpdateSampling() below. */
   }
+  else if (key == HdCyclesRenderSettingsTokens->denoisingTemporal) {
+    /* Set with the frame below. */
+  }
   else if (key == HdCyclesRenderSettingsTokens->materialOverride) {
     _renderParam->SetMaterialOverride(GetStringSetting(value, ""));
   }
@@ -2854,6 +2857,22 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
            .GetWithDefault(false));
   if (samplingInput && UpdateSampling()) {
     ++_settingsVersion;
+  }
+
+  /* OptiX temporal denoising of frame sequences: the render pass hands the frame to the
+   * denoiser, which keeps the result of the frame before (HdCyclesSession::UseTemporalDenoise). */
+  if (key == HdCyclesRenderSettingsTokens->denoisingTemporal ||
+      key == HdCyclesRenderSettingsTokens->houdiniFrame)
+  {
+    _renderParam->temporalDenoise = VtValue::Cast<bool>(
+                                        GetRenderSetting(
+                                            HdCyclesRenderSettingsTokens->denoisingTemporal))
+                                        .GetWithDefault(false);
+    const VtValue frame = VtValue::Cast<double>(
+        GetRenderSetting(HdCyclesRenderSettingsTokens->houdiniFrame));
+    _renderParam->temporalDenoiseFrame = frame.IsEmpty() ?
+                                             INT_MIN :
+                                             int(std::lround(frame.UncheckedGet<double>()));
   }
 
   SendResync();

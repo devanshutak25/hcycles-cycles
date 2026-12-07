@@ -1907,7 +1907,31 @@ bool HdCyclesSession::AovDenoiseChanged() const
   /* DLSS and the denoiser upscale leave light groups noisy: matters only when one asks. */
   return useDenoise != _syncedUseDenoise ||
          (useDenoise && _syncedLightgroupWantsDenoise &&
-          Film::use_lightgroup_denoise(integrator) != _syncedLightgroupDenoise);
+          Film::use_lightgroup_denoise(integrator) != _syncedLightgroupDenoise) ||
+         UseTemporalDenoise() != _syncedTemporalDenoise;
+}
+
+bool HdCyclesSession::UseTemporalDenoise() const
+{
+  if (!temporalDenoise || _viewport) {
+    return false;
+  }
+  const Integrator *const integrator = session->scene->integrator;
+  const char *reason = !integrator->get_use_denoise() ? nullptr :
+                       integrator->get_denoiser_type() != DENOISER_OPTIX ?
+                                                        "needs the OptiX denoiser" :
+                       integrator->get_motion_blur()  ? "does not work with motion blur" :
+                       temporalDenoiseFrame == INT_MIN ? "needs the houdini:frame render setting" :
+                                                         "";
+  if (reason && *reason && !_temporalDenoiseWarned) {
+    _temporalDenoiseWarned = true;
+    const std::string message = std::string("Temporal denoising ") + reason +
+                                ", denoising each frame on its own";
+    TF_WARN("%s", message.c_str());
+    /* husk hides TF warnings, the Cycles log reaches its output. */
+    LOG_WARNING << message;
+  }
+  return reason && !*reason;
 }
 
 bool HdCyclesSession::LightMixGroupsChanged() const
@@ -2384,6 +2408,16 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   const bool bakeShadowCatcher = !bake.object.empty() && shadowCatcherBound;
   if (_bakeShadowCatcher.exchange(bakeShadowCatcher) != bakeShadowCatcher) {
     RequestResync(false, true);
+  }
+
+  /* The flow of the temporal denoiser: a motion pass, also when no render var binds one. */
+  _syncedTemporalDenoise = UseTemporalDenoise();
+  if (_syncedTemporalDenoise && !motionPassBound) {
+    Pass *pass = scene->create_node<Pass>();
+    pass->set_type(PASS_MOTION);
+    pass->set_mode(PassMode::NOISY);
+    pass->set_name(ustring("__temporal_denoise_motion"));
+    motionPassBound = true;
   }
 
   /* A motion pass added or removed while rendering, which the render settings did not have. */

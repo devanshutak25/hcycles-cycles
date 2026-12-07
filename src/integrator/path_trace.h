@@ -168,6 +168,10 @@ class PathTrace {
   bool get_render_tile_pixels(const PassAccessor &pass_accessor,
                               const PassAccessor::Destination &destination,
                               bool use_effective_params = false);
+  /* hdCycles: several passes in one sweep over the buffers, the same pixels as one call per pass
+   * (PassAccessor's batch version). Not for the effective resolution. */
+  bool get_render_tile_pixels(const vector<const PassAccessor *> &accessors,
+                              const vector<PassAccessor::Destination> &destinations);
 
   /* Set pass data for baking. */
   bool set_render_tile_pixels(PassAccessor &pass_accessor, const PassAccessor::Source &source);

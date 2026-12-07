@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "integrator/pass_accessor.h"
 #include "session/output_driver.h"
 
 #include "util/vector.h"
@@ -30,7 +31,24 @@ class PathTraceTile : public OutputDriver::Tile {
   /* Number of samples the passes of the tile are divided by (get_pass_pixels). */
   int get_num_samples() const;
 
+  /* hdCycles: several passes at once, in one sweep over the render buffers (100 LPE AOVs: ~4x
+   * faster than one get_pass_pixels() per pass). `read` is set like get_pass_pixels()'s result. */
+  struct PassPixels {
+    string pass_name;
+    int num_channels = 0;
+    float *pixels = nullptr;
+    bool read = false;
+  };
+  void get_passes_pixels(vector<PassPixels> &passes) const;
+
  private:
+  /* The access to a pass of the tile, false if there is none. `low_resolution`: read at the lower
+   * resolution of the denoiser upscale and scale up. */
+  bool get_pass_access_info(const string_view pass_name,
+                            PassAccessor::PassAccessInfo &pass_access_info,
+                            bool &low_resolution) const;
+  void copy_from_device() const;
+
   PathTrace &path_trace_;
   mutable bool copied_from_device_;
   /* hdCycles: a pass at the lower resolution of the denoiser upscale, reused by the tile's passes. */

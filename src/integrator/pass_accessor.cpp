@@ -8,6 +8,7 @@
 #include "session/buffers.h"
 
 #include "util/log.h"
+#include "util/tbb.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -222,6 +223,44 @@ bool PassAccessor::get_render_tile_pixels(const RenderBuffers *render_buffers,
 
   pad_pixels(buffer_params, destination, num_written_components);
 
+  return true;
+}
+
+bool PassAccessor::get_render_tile_pixels(const vector<const PassAccessor *> &accessors,
+                                          const vector<Destination> &destinations,
+                                          const RenderBuffers *render_buffers)
+{
+  if (render_buffers == nullptr || render_buffers->buffer.data() == nullptr) {
+    return false;
+  }
+  const BufferParams &params = render_buffers->params;
+  /* Rows cannot be split off a window: the padding covers width x height pixels. */
+  if (accessors.size() < 2 || params.window_x != 0 || params.window_y != 0 ||
+      params.window_width != params.width || params.window_height != params.height)
+  {
+    bool success = true;
+    for (size_t i = 0; i < accessors.size(); i++) {
+      success &= accessors[i]->get_render_tile_pixels(render_buffers, params, destinations[i]);
+    }
+    return success;
+  }
+
+  /* About 1 MB of the buffers per block: a row of 100 LPE AOVs at 640x480 is 0.8 MB. */
+  const size_t row_size = size_t(params.stride) * params.pass_stride * sizeof(float);
+  const int block_rows = int(
+      std::max<size_t>(1, (size_t(1) << 20) / std::max<size_t>(row_size, 1)));
+  const int num_blocks = int(divide_up(params.height, block_rows));
+  parallel_for(0, num_blocks, [&](const int block) {
+    BufferParams block_params = params;
+    block_params.window_y = block * block_rows;
+    block_params.height = block_params.window_height = min(block_rows,
+                                                           params.height - block_params.window_y);
+    for (size_t i = 0; i < accessors.size(); i++) {
+      Destination destination = destinations[i];
+      destination.offset += block_params.window_y * params.width;
+      accessors[i]->get_render_tile_pixels(render_buffers, block_params, destination);
+    }
+  });
   return true;
 }
 

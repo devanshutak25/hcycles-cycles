@@ -26,9 +26,7 @@ PathTraceTile::PathTraceTile(PathTrace &path_trace)
 {
 }
 
-bool PathTraceTile::get_pass_pixels(const string_view pass_name,
-                                    const int num_channels,
-                                    float *pixels) const
+void PathTraceTile::copy_from_device() const
 {
   /* NOTE: The code relies on a fact that session is fully update and no scene/buffer modification
    * is happening while this function runs. */
@@ -38,7 +36,12 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
     path_trace_.copy_render_tile_from_device();
     copied_from_device_ = true;
   }
+}
 
+bool PathTraceTile::get_pass_access_info(const string_view pass_name,
+                                         PassAccessor::PassAccessInfo &pass_access_info,
+                                         bool &low_resolution) const
+{
   const BufferParams &buffer_params = path_trace_.get_render_tile_params();
 
   const BufferPass *pass = buffer_params.find_pass(pass_name);
@@ -66,10 +69,7 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
     return false;
   }
 
-  const float exposure = buffer_params.exposure;
-  const int num_samples = path_trace_.get_num_render_tile_samples();
-
-  PassAccessor::PassAccessInfo pass_access_info(*pass);
+  pass_access_info = PassAccessor::PassAccessInfo(*pass);
   pass_access_info.include_albedo = include_albedo;
   pass_access_info.use_approximate_shadow_catcher = buffer_params.use_approximate_shadow_catcher;
   pass_access_info.use_approximate_shadow_catcher_background =
@@ -95,15 +95,40 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
     pass_access_info.use_approximate_shadow_catcher_background = false;
   }
 
+  low_resolution = !((pass->mode == PassMode::DENOISED && !is_volume_guiding_pass(pass->type)) ||
+                     low_width <= 0 || low_height <= 0 ||
+                     (low_width == width && low_height == height));
+  return true;
+}
+
+bool PathTraceTile::get_pass_pixels(const string_view pass_name,
+                                    const int num_channels,
+                                    float *pixels) const
+{
+  copy_from_device();
+
+  PassAccessor::PassAccessInfo pass_access_info;
+  bool low_resolution = false;
+  if (!get_pass_access_info(pass_name, pass_access_info, low_resolution)) {
+    return false;
+  }
+
+  const BufferParams &buffer_params = path_trace_.get_render_tile_params();
+  const float exposure = buffer_params.exposure;
+  const int num_samples = path_trace_.get_num_render_tile_samples();
+
   const PassAccessorCPU pass_accessor(pass_access_info, exposure, num_samples);
   const PassAccessor::Destination destination(pixels, num_channels);
 
-  if ((pass->mode == PassMode::DENOISED && !is_volume_guiding_pass(pass->type)) ||
-      low_width <= 0 || low_height <= 0 ||
-      (low_width == width && low_height == height))
-  {
+  if (!low_resolution) {
     return path_trace_.get_render_tile_pixels(pass_accessor, destination);
   }
+
+  const BufferParams &low_params = path_trace_.get_effective_render_tile_params();
+  const int64_t low_width = low_params.window_width;
+  const int64_t low_height = low_params.window_height;
+  const int64_t width = buffer_params.window_width;
+  const int64_t height = buffer_params.window_height;
 
   /* Rows of the buffer width, which the works offset their slices by. */
   low_pixels_.resize(size_t(std::max<int64_t>(low_params.width, low_width)) *
@@ -123,6 +148,45 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
     }
   });
   return true;
+}
+
+void PathTraceTile::get_passes_pixels(vector<PassPixels> &passes) const
+{
+  copy_from_device();
+
+  const BufferParams &buffer_params = path_trace_.get_render_tile_params();
+  const float exposure = buffer_params.exposure;
+  const int num_samples = path_trace_.get_num_render_tile_samples();
+
+  vector<PassAccessorCPU> accessors;
+  vector<PassAccessor::Destination> destinations;
+  vector<PassPixels *> batch;
+  accessors.reserve(passes.size());
+  for (PassPixels &pass : passes) {
+    PassAccessor::PassAccessInfo pass_access_info;
+    bool low_resolution = false;
+    pass.read = false;
+    if (!get_pass_access_info(pass.pass_name, pass_access_info, low_resolution)) {
+      continue;
+    }
+    if (low_resolution) {
+      pass.read = get_pass_pixels(pass.pass_name, pass.num_channels, pass.pixels);
+      continue;
+    }
+    accessors.emplace_back(pass_access_info, exposure, num_samples);
+    destinations.emplace_back(pass.pixels, pass.num_channels);
+    batch.push_back(&pass);
+  }
+
+  vector<const PassAccessor *> accessor_pointers;
+  for (const PassAccessorCPU &accessor : accessors) {
+    accessor_pointers.push_back(&accessor);
+  }
+  if (path_trace_.get_render_tile_pixels(accessor_pointers, destinations)) {
+    for (PassPixels *pass : batch) {
+      pass->read = true;
+    }
+  }
 }
 
 int PathTraceTile::get_num_samples() const

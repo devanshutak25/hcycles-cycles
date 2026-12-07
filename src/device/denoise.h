@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <climits>
+
 #include "graph/node.h"
 
 #include "util/projection.h"
@@ -95,6 +97,11 @@ class DenoiseParams : public Node {
   /* hdCycles: a temporal denoiser (DLSS) drops its history when this changes (a camera cut).
    * Not a socket, so a change does not count as modified parameters. */
   int history_id = 0;
+
+  /* hdCycles: the frame of a temporally stable OptiX denoise. The denoiser keeps the denoised
+   * beauty and uses it for the next frame (frame + 1, same history_id and size); INT_MIN keeps no
+   * history. Not a socket, like history_id. */
+  int frame = INT_MIN;
 
   /* hdCycles: the view of the render, for DLSS-RR's specular hit distance guide: world to camera
    * and camera to NDC (Camera::worldtondc). Not sockets, the session sets them from the camera. */

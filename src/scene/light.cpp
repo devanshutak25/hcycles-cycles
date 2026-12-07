@@ -1280,7 +1280,11 @@ void LightManager::device_update_tree(Device * /*unused*/,
     delete old_tree;
     LOG_DEBUG << "Light tree freed in " << time_dt() - free_start << " s.";
   };
-  if (TaskScheduler::max_concurrency() <= 1) {
+  /* The host may also limit TBB to one thread (husk -j 1): without workers the task only runs
+   * when this thread waits, and the destructor waiting on another thread would hang. */
+  if (TaskScheduler::max_concurrency() <= 1 ||
+      tbb::global_control::active_value(tbb::global_control::max_allowed_parallelism) <= 1)
+  {
     free_tree();
   }
   else {

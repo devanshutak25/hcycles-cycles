@@ -371,6 +371,11 @@ if(UNIX AND NOT APPLE)
   set(cycles_kernel_runtime_lib_target_path ${cycles_kernel_runtime_lib_target_path}/lib)
 endif()
 
+if(HOUDINI_FOUND AND NOT WITH_BLENDER)
+  # Next to the bundled libraries, which the Houdini package puts on the library path.
+  set(cycles_kernel_runtime_lib_target_path ${CYCLES_INSTALL_PATH}/${PLATFORM_LIB_INSTALL_DIR})
+endif()
+
 if(WITH_COMPILER_ASAN)
   if((CMAKE_C_COMPILER_ID STREQUAL "GNU") AND (NOT WITH_CYCLES_KERNEL_ASAN))
     # GCC hangs compiling the big kernel files with ASAN and release, so disable by default.

@@ -1480,37 +1480,16 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
       }
     }
 
-    /* The base normal or bump map. */
-    if (flag("baseBumpAndNormal_enable", 0)) {
-      if (GetParameter(params, TfToken("baseBumpAndNormal_type"), string("normal")) == "normal") {
-        if (ShaderOutput *map = image(graph,
-                                      params,
-                                      "baseNormal_texture",
-                                      "baseNormal_colorspace",
-                                      "baseNormal_wrap",
-                                      "linear",
-                                      uv))
-        {
-          NormalMapNode *normalMap = graph->create_node<NormalMapNode>();
-          normalMap->set_strength(value("baseNormal_scale", 1.0f));
-          graph->connect(map, normalMap->input("Color"));
-          graph->connect(normalMap->output("Normal"), bsdf->input("Normal"));
-        }
-      }
-      else if (ShaderOutput *map = image(graph,
-                                         params,
-                                         "baseBump_bumpTexture",
-                                         "baseBump_colorSpace",
-                                         "baseBump_wrap",
-                                         "linear",
-                                         uv))
-      {
-        BumpNode *bump = graph->create_node<BumpNode>();
-        bump->set_distance(value("baseBump_bumpScale", 0.05f));
-        graph->connect(channel(graph, map, GetParameter(params, TfToken("baseBump_channel"), 0)),
-                       bump->input("Height"));
-        graph->connect(bump->output("Normal"), bsdf->input("Normal"));
-      }
+    /* The base normal or bump map, also of the coat unless it has its own. */
+    ShaderOutput *baseNormal = bumpOrNormal(graph, params, "base", false, uv);
+    ShaderOutput *coatNormal = flag("separateCoatNormals", 0) ?
+                                   bumpOrNormal(graph, params, "coat", true, uv) :
+                                   baseNormal;
+    if (baseNormal) {
+      graph->connect(baseNormal, bsdf->input("Normal"));
+    }
+    if (coatNormal) {
+      graph->connect(coatNormal, bsdf->input("Coat Normal"));
     }
 
     /* Without Emission Illuminates Objects only camera rays see the emission. */
@@ -1614,6 +1593,62 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     SeparateColorNode *separate = graph->create_node<SeparateColorNode>();
     graph->connect(color, separate->input("Color"));
     return separate->output(index == 1 ? "Red" : index == 2 ? "Green" : "Blue");
+  }
+
+  /* The normal of the base or coat (`layer`) normal or bump map, nullptr without one.
+   * shortcut: tangent space normal maps only (Normal Space and Vector Space are ignored). */
+  static ShaderOutput *bumpOrNormal(ShaderGraph *graph,
+                                    const HdMaterialNodeParameterContainerSchema &params,
+                                    const string &layer,
+                                    const bool enabled,
+                                    ShaderOutput *uv)
+  {
+    if (GetParameter(params, TfToken(layer + "BumpAndNormal_enable"), int(enabled)) == 0) {
+      return nullptr;
+    }
+    if (GetParameter(params, TfToken(layer + "BumpAndNormal_type"), string("normal")) == "normal")
+    {
+      ShaderOutput *map = image(graph,
+                                params,
+                                layer + "Normal_texture",
+                                layer + "Normal_colorspace",
+                                layer + "Normal_wrap",
+                                "linear",
+                                uv);
+      if (!map) {
+        return nullptr;
+      }
+      /* Flip X / Y invert the red / green channel. */
+      const bool flipX = GetParameter(params, TfToken(layer + "Normal_flipX"), 0) != 0;
+      const bool flipY = GetParameter(params, TfToken(layer + "Normal_flipY"), 0) != 0;
+      if (flipX || flipY) {
+        VectorMathNode *flip = graph->create_node<VectorMathNode>();
+        flip->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
+        flip->set_vector2(make_float3(flipX ? -1.0f : 1.0f, flipY ? -1.0f : 1.0f, 1.0f));
+        flip->set_vector3(make_float3(flipX ? 1.0f : 0.0f, flipY ? 1.0f : 0.0f, 0.0f));
+        graph->connect(map, flip->input("Vector1"));
+        map = flip->output("Vector");
+      }
+      NormalMapNode *normalMap = graph->create_node<NormalMapNode>();
+      normalMap->set_strength(GetParameter(params, TfToken(layer + "Normal_scale"), 1.0f));
+      graph->connect(map, normalMap->input("Color"));
+      return normalMap->output("Normal");
+    }
+    ShaderOutput *map = image(graph,
+                              params,
+                              layer + "Bump_bumpTexture",
+                              layer + "Bump_colorSpace",
+                              layer + "Bump_wrap",
+                              "linear",
+                              uv);
+    if (!map) {
+      return nullptr;
+    }
+    BumpNode *bump = graph->create_node<BumpNode>();
+    bump->set_distance(GetParameter(params, TfToken(layer + "Bump_bumpScale"), 0.05f));
+    graph->connect(channel(graph, map, GetParameter(params, TfToken(layer + "Bump_channel"), 0)),
+                   bump->input("Height"));
+    return bump->output("Normal");
   }
 
   /* Multiplies an input (its link or value) by `factor`. */

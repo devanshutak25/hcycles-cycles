@@ -60,6 +60,21 @@ class OptiXDenoiser : public DenoiserGPU {
   bool use_pass_normal_ = false;
   bool use_pass_motion_ = false;
   bool use_upscale_model_ = false;
+
+  /* hdCycles: temporal denoising of frame sequences (DenoiseParams::frame). Two slots of the
+   * denoised beauty (RGB, w * h * 3 floats): the frame before, and the one denoised now. */
+  struct History {
+    explicit History(Device *device) : pixels(device, "__denoiser_history", true) {}
+    device_only_memory<float> pixels;
+    int frame = INT_MIN;
+    int history_id = 0;
+    int2 size = make_int2(0, 0);
+  };
+  History history_[2] = {History(denoiser_device_), History(denoiser_device_)};
+  /* The slot of the previous frame, -1 when there is none, and the slot this denoise stores its
+   * beauty in, -1 to store none. Set per denoise_buffer(). */
+  int history_prev_ = -1;
+  int history_store_ = -1;
 };
 
 CCL_NAMESPACE_END

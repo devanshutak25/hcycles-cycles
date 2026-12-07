@@ -242,11 +242,18 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
      * frame. */
     std::vector<VtMatrix4dArray> stepTransforms;
     std::vector<HdCyclesInstancer::Primvar> instancePrimvars;
+    static const TfToken karmaCaustics("karma:object:causticsenable");
+    const auto isFakeCaustics = [](const TfToken &name) {
+      return name == karmaCaustics ||
+             TfStringStartsWith(name.GetString(), "karma:object:fakecaustics");
+    };
     /* Values only of the instance primvars SetInstancePrimvars can use: the Object Info color and
-     * alpha, and the names the shaders read (a superset: aliases are not checked). */
+     * alpha, the names the shaders read (a superset: aliases are not checked), and Karma's fake
+     * caustics, which decide whether shaders read theirs. */
     const auto wanted = [&](const TfToken &name) {
       static const TfToken Cd("Cd");
       return name == HdTokens->displayColor || name == Cd || name == HdTokens->displayOpacity ||
+             isFakeCaustics(name) ||
              !RequestedPrimvarNames(
                   _geom, lock.scene, [](const TfToken &) { return false; }, name, ATTR_STD_NONE)
                   .empty();
@@ -279,6 +286,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
           instancePrimvars.begin(),
           instancePrimvars.end(),
           [&](const HdCyclesInstancer::Primvar &pv) {
+            if (pv.name == karmaCaustics) {
+              return false; /* Fake caustics on or off per instance (UpdateObjectSettings). */
+            }
             if (pv.elements.empty()) {
               return true;
             }
@@ -423,6 +433,16 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
 
     if (instancePrimvarsDirty) {
+      /* Karma's fake caustics per instance (instance_override in Karma): the values reach the
+       * shaders as instance primvars, causticsenable as the object state (UpdateObjectSettings). */
+      _instanceFakeCaustics = false;
+      _instanceCausticsEnable.clear();
+      for (const HdCyclesInstancer::Primvar &pv : instancePrimvars) {
+        _instanceFakeCaustics |= pv.width > 0 && isFakeCaustics(pv.name);
+        if (pv.name == karmaCaustics && pv.width == 1) {
+          _instanceCausticsEnable = pv.values;
+        }
+      }
       SetInstancePrimvars(lock.scene, primDs, instancePrimvars);
       _instanceSettings.clear();
       /* Light linking categories of the instances, from their instancers. */
@@ -762,6 +782,7 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
    * karma:object:* primvars, and whether it has them from KarmaFakeCaustics::objectAttribute. A
    * Cycles MNEE caustics caster has none unless causticsenable is authored (rm41 Q5): MNEE
    * already casts its shadow caustics, fake caustics would add the light again.
+   * The instancers' causticsenable per instance wins over the caster, the prim's own over both.
    * shortcut: per-instance caster settings of native instances are not read, only the prim's. */
   static const TfToken karmaCaustics("karma:object:causticsenable");
   static const TfToken karmaFakeCaustics[] = {TfToken("karma:object:fakecausticsbsdfenable"),
@@ -769,7 +790,7 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
                                               TfToken("karma:object:fakecausticsopacity"),
                                               TfToken("karma:object:fakecausticsfresneldarken")};
   const VtValue causticsEnable = VtValue::Cast<int>(ReadPrimvar(primvars, karmaCaustics));
-  bool fakeCausticsAuthored = !causticsEnable.IsEmpty();
+  bool fakeCausticsAuthored = !causticsEnable.IsEmpty() || _instanceFakeCaustics;
   for (const TfToken &name : karmaFakeCaustics) {
     fakeCausticsAuthored |= !ReadPrimvar(primvars, name).IsEmpty();
   }
@@ -844,7 +865,11 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
         SetNodeValue(instance, *setting.socket, value);
       }
     }
-    SetFakeCausticsAttribute(_session->session->scene.get(), instance, fakeCaustics);
+    SetFakeCausticsAttribute(_session->session->scene.get(),
+                             instance,
+                             causticsEnable.IsEmpty() && i < _instanceCausticsEnable.size() ?
+                                 std::optional(_instanceCausticsEnable[i] != 0.0f ? 1.0f : 0.0f) :
+                                 fakeCaustics);
     if (int(i) == bakeHidden) {
       _instanceVisibility[i] = 0;
     }

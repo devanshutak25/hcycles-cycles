@@ -180,12 +180,14 @@ bool PassAccessor::get_render_tile_pixels(const RenderBuffers *render_buffers,
       /* Shadow catcher pass. */
       get_pass_shadow_catcher(render_buffers, buffer_params, destination);
     }
-    else if ((pass_info.divide_type != PASS_NONE || pass_info.direct_type != PASS_NONE ||
-              pass_info.indirect_type != PASS_NONE) &&
-             mode != PassMode::DENOISED)
+    else if (((pass_info.divide_type != PASS_NONE || pass_info.direct_type != PASS_NONE ||
+               pass_info.indirect_type != PASS_NONE) &&
+              mode != PassMode::DENOISED) ||
+             (pass_info.divide_type != PASS_NONE && mode == PassMode::DENOISED))
     {
       /* RGB lighting passes that need to divide out color and/or sum direct and indirect.
-       * These can also optionally write alpha like the combined pass. */
+       * These can also optionally write alpha like the combined pass. hdCycles: a denoised one
+       * is denoised with the color, and divided here. */
       get_pass_light_path(render_buffers, buffer_params, destination);
       num_written_components = 4;
     }
@@ -284,7 +286,9 @@ void PassAccessor::init_kernel_film_convert(KernelFilmConvert *kfilm_convert,
   if (pass_info.direct_type != PASS_NONE && mode != PassMode::DENOISED) {
     kfilm_convert->pass_offset = buffer_params.get_pass_offset(pass_info.direct_type);
   }
-  kfilm_convert->pass_indirect = buffer_params.get_pass_offset(pass_info.indirect_type);
+  kfilm_convert->pass_indirect = (mode != PassMode::DENOISED) ?
+                                     buffer_params.get_pass_offset(pass_info.indirect_type) :
+                                     PASS_UNUSED;
   kfilm_convert->pass_divide = buffer_params.get_pass_offset(pass_info.divide_type);
 
   kfilm_convert->pass_combined = buffer_params.get_pass_offset(PASS_COMBINED);

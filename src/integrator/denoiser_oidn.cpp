@@ -197,8 +197,10 @@ class OIDNDenoiseContext {
         return false;
       }
       OIDNPass oidn_color_pass(*noisy_pass, "color");
-      /* Read the way the denoised pass is read: with or without the color. */
-      oidn_color_pass.include_albedo = pass.include_albedo;
+      /* Read with the color, which the pass accessor divides out of the denoised pass. Without it
+       * a light pass has no coverage at silhouettes, which the albedo and normal have, and OIDN
+       * adds halos there. */
+      oidn_color_pass.include_albedo = true;
       OIDNPass oidn_output_pass(pass, "output");
       if (!denoise_pass(oidn_color_pass, oidn_output_pass)) {
         return false;

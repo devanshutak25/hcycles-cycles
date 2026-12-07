@@ -213,6 +213,14 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
 
   /* Path to write NGX logs to. */
   const wstring app_data_path = string_to_wstring(path_cache_get());
+  /* hdCycles: the same feature search path as the NGX init, so an nvngx_dlssd.dll in the Cycles
+   * root path is found. Without it, drivers that do not bundle the RR runtime (before 620) fail
+   * the query with NotImplemented even though the DLL would work. */
+  const wstring app_path = string_to_wstring(path_get());
+  const wchar_t *const app_paths[] = {app_path.c_str()};
+  NVSDK_NGX_FeatureCommonInfo feature_info = {};
+  feature_info.PathListInfo.Path = app_paths;
+  feature_info.PathListInfo.Length = 1;
 
   CUdevice cuDevice = 0;
   cuDeviceGet(&cuDevice, device.num);
@@ -225,6 +233,7 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
   discovery_info.Identifier.v.ProjectDesc = {
       NGX_PROJECT_ID, NVSDK_NGX_ENGINE_TYPE_CUSTOM, NGX_ENGINE_VERSION};
   discovery_info.ApplicationDataPath = app_data_path.c_str();
+  discovery_info.FeatureInfo = &feature_info;
 
   NVSDK_NGX_FeatureRequirement requirement = {NVSDK_NGX_FeatureSupportResult_Supported};
 

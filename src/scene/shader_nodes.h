@@ -622,6 +622,7 @@ class OpenPBRBsdfNode : public BsdfBaseNode {
   void expand(ShaderGraph *graph) override;
   bool has_bump() override;
   bool has_bssrdf_bump() override;
+  bool has_implicit_volume() override;
   /* OpenPBR 1.2 specular haze: extra closures (ShaderGraph::get_num_closures). */
   bool has_specular_haze();
 
@@ -631,8 +632,6 @@ class OpenPBRBsdfNode : public BsdfBaseNode {
   /* Checks whether the mode is surely thin-walled. */
   bool is_thin_wall();
   bool subsurface_has_positive_weight();
-  /* If there is an implicit volume created by transmission depth. */
-  bool has_volume();
 };
 
 /* Disney principled BRDF */

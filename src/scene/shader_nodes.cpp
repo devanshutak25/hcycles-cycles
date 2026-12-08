@@ -3054,12 +3054,12 @@ bool OpenPBRBsdfNode::has_surface_bssrdf()
   return subsurface_has_positive_weight();
 }
 
-bool OpenPBRBsdfNode::has_volume()
+bool OpenPBRBsdfNode::has_implicit_volume()
 {
-  /* A thin wall has no interior and ignores the depth (OpenPBR Surface specification v1.1,
-   * Section 3.9). Without this it would lose its transmission color to the volume. */
-  return !is_thin_wall() && is_possibly_nonzero("Transmission Weight") &&
-         is_possibly_nonzero("Transmission Depth");
+  if (is_thin_wall() || output("BSDF")->links.empty()) {
+    return false;
+  }
+  return is_possibly_nonzero("Transmission Weight") && is_possibly_nonzero("Transmission Depth");
 }
 
 bool OpenPBRBsdfNode::has_dispersion()
@@ -3189,7 +3189,7 @@ void OpenPBRBsdfNode::simplify_settings(Scene * /* scene */)
  * When the sockets are linked, we create math nodes that give the equivalent conversion. */
 void OpenPBRBsdfNode::expand(ShaderGraph *graph)
 {
-  if (!has_volume() || output("BSDF")->links.empty()) {
+  if (!has_implicit_volume()) {
     return;
   }
 

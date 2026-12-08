@@ -119,17 +119,15 @@ MaterialWarningScope::~MaterialWarningScope()
 }
 
 /* Normalize a material network node name to a full SdfPath. The schema may
- * provide either a full path or a bare identifier. */
+ * provide a full path, a bare identifier, or a path relative to the material
+ * for a node inside a node graph. */
 static SdfPath MaterialNodeNameToSdfPath(const TfToken &nodeName)
 {
   const std::string &s = nodeName.GetString();
-  if (s.empty()) {
+  if (!SdfPath::IsValidPathString(s)) {
     return SdfPath::EmptyPath();
   }
-  if (s[0] == '/' && SdfPath::IsValidPathString(s)) {
-    return SdfPath(s);
-  }
-  return SdfPath::AbsoluteRootPath().AppendChild(nodeName);
+  return SdfPath(s).MakeAbsolutePath(SdfPath::AbsoluteRootPath());
 }
 
 /* Houdini's AOV Output node has a "shader" input passed through to its "out" output, see

@@ -448,11 +448,10 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
   }
 
   /* Like Karma's, a line is the fraction of the rays traced that find the edge (0.5 for a straight
-   * edge through the shading point), at most 0.75. Where no rays are traced, the count is 0 and so
-   * are the lines. */
-  constexpr float maxLine = 0.75f;
+   * edge through the shading point, 1 where every ray does, e.g. a thin strip). Where no rays are
+   * traced, the count is 0 and so are the lines. */
   const auto coverage = [&](const Value &hits) {
-    return math(graph, NODE_MATH_MINIMUM, math(graph, NODE_MATH_DIVIDE, hits, count), maxLine);
+    return math(graph, NODE_MATH_DIVIDE, hits, count);
   };
   ShaderOutput *contour = coverage(math(graph, NODE_MATH_SUBTRACT, count, blockedHits));
   ShaderOutput *crease = coverage(creaseHits);

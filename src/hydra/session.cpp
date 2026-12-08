@@ -2630,6 +2630,7 @@ void HdCyclesSession::ResetConverged()
 {
   const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);
   ++_convergedResets;
+  _firstPixelTime = -1.0;
   for (const HdRenderPassAovBinding &aovBinding : _aovBindings) {
     if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
       renderBuffer->SetConverged(false);
@@ -2654,6 +2655,20 @@ void HdCyclesSession::MarkConverged(const unsigned int resets)
       renderBuffer->SetConverged(true);
     }
   }
+}
+
+void HdCyclesSession::MarkFirstPixel(const unsigned int resets, const double totalTime)
+{
+  const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);
+  if (resets == _convergedResets && _firstPixelTime < 0.0) {
+    _firstPixelTime = totalTime;
+  }
+}
+
+double HdCyclesSession::GetFirstPixelTime() const
+{
+  const std::lock_guard<std::mutex> lock(_aovBindingsReadMutex);
+  return _firstPixelTime;
 }
 
 void HdCyclesSession::SetCheckpoint(const Checkpoint &checkpoint)

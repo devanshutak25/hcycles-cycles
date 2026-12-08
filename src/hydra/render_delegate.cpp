@@ -31,9 +31,13 @@
 #include "scene/background.h"
 #include "scene/camera.h"
 #include "scene/film.h"
+#include "scene/hair.h"
 #include "scene/integrator.h"
+#include "scene/light.h"
+#include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/osl.h"
+#include "scene/pointcloud.h"
 #include "scene/scene.h"
 #include "scene/shader.h"
 #include "scene/shader_graph.h"
@@ -1815,6 +1819,7 @@ struct ProcessInfo {
   double sys = 0.0;
   int64_t memory = 0; /* Resident and peak resident bytes. */
   int64_t peakMemory = 0;
+  double wallclock = 0.0; /* Seconds since the process started. */
 };
 
 static ProcessInfo GetProcessInfo()
@@ -1831,6 +1836,9 @@ static ProcessInfo GetProcessInfo()
     };
     info.cpu = seconds(user);
     info.sys = seconds(kernel);
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    info.wallclock = seconds(now) - seconds(creation);
   }
   PROCESS_MEMORY_COUNTERS counters;
   if (K32GetProcessMemoryInfo(GetCurrentProcess(), &counters, sizeof(counters))) {
@@ -1862,8 +1870,104 @@ static ProcessInfo GetProcessInfo()
     info.memory = info.peakMemory;
   }
 #endif
+  /* Whole seconds (shortcut: no process start time with sub-second precision used off Windows). */
+  if (info.wallclock <= 0.0) {
+    info.wallclock = double(time(nullptr) - ArchGetAppLaunchTime());
+  }
   info.hostname = name;
   return info;
+}
+
+/* Karma's object counts, light types and geometry counts of the render report, from the Cycles
+ * scene: totals over the objects (instances included), unique over their geometry. Triangles
+ * are counted after Cycles tessellated the meshes. */
+static void CountScene(const Scene &scene,
+                       VtDictionary &objectCounts,
+                       VtDictionary &lightTypes,
+                       VtDictionary &geometryCounts)
+{
+  using Count = std::pair<int64_t, int64_t>; /* total, unique */
+  std::map<std::string, Count> objects = {{"camera", {1, 1}},
+                                          {"polygonmesh", {}},
+                                          {"subdivisionmesh", {}},
+                                          {"curvemesh", {}},
+                                          {"pointmesh", {}},
+                                          {"volume", {}},
+                                          {"light", {}}};
+  std::map<std::string, int64_t> lights = {{"distant", 0},
+                                           {"environment", 0},
+                                           {"disk", 0},
+                                           {"point", 0},
+                                           {"rect", 0},
+                                           {"sphere", 0}};
+  std::map<std::string, Count> elements = {{"triangle", {}}, {"curve", {}}, {"point", {}}};
+  std::set<const Geometry *> counted;
+  for (const Object *object : scene.objects) {
+    const Geometry *const geom = object->get_geometry();
+    if (!geom) {
+      continue;
+    }
+    const bool unique = counted.insert(geom).second;
+    const char *type = "light";
+    const char *element = nullptr;
+    int64_t size = 0;
+    switch (geom->geometry_type) {
+      case Geometry::MESH: {
+        const Mesh *const mesh = static_cast<const Mesh *>(geom);
+        type = mesh->get_subdivision_type() == Mesh::SUBDIVISION_NONE ? "polygonmesh" :
+                                                                         "subdivisionmesh";
+        element = "triangle";
+        size = mesh->num_triangles();
+        break;
+      }
+      case Geometry::HAIR:
+        type = "curvemesh";
+        element = "curve";
+        size = static_cast<const Hair *>(geom)->num_curves();
+        break;
+      case Geometry::POINTCLOUD:
+        type = "pointmesh";
+        element = "point";
+        size = static_cast<const PointCloud *>(geom)->num_points();
+        break;
+      case Geometry::VOLUME:
+        type = "volume";
+        break;
+      case Geometry::AREA_LIGHT:
+        lights[static_cast<const AreaLight *>(geom)->get_ellipse() ? "disk" : "rect"]++;
+        break;
+      case Geometry::POINT_LIGHT:
+      case Geometry::SPOT_LIGHT:
+        lights[static_cast<const PointLight *>(geom)->get_radius() > 0.0f ? "sphere" : "point"]++;
+        break;
+      case Geometry::SUN_LIGHT:
+        lights["distant"]++;
+        break;
+      case Geometry::BACKGROUND_LIGHT:
+        lights["environment"]++;
+        break;
+    }
+    objects[type].first++;
+    objects[type].second += unique;
+    if (element) {
+      elements[element].first += size;
+      elements[element].second += unique ? size : 0;
+    }
+  }
+  const auto toDictionary = [](const std::map<std::string, Count> &counts) {
+    VtDictionary dictionary;
+    for (const auto &[name, count] : counts) {
+      dictionary[name] = VtValue(VtDictionary{{"total", VtValue(count.first)},
+                                              {"unique", VtValue(count.second)}});
+    }
+    return dictionary;
+  };
+  objectCounts = toDictionary(objects);
+  geometryCounts = toDictionary(elements);
+  lightTypes.clear();
+  for (const auto &[name, count] : lights) {
+    lightTypes[name] = VtValue(count);
+  }
 }
 
 VtDictionary HdCyclesDelegate::GetRenderStats() const
@@ -1961,7 +2065,7 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
   renderStats["threads"] = VtValue(TaskScheduler::max_concurrency());
   renderStats["system_time"] = VtValue(
       VtDictionary{{"wallclock", VtValue(totalTime)},
-                   {"totaltime", VtValue(double(time(nullptr) - ArchGetAppLaunchTime()))},
+                   {"totaltime", VtValue(process.wallclock)},
                    {"cpu", VtValue(process.cpu)},
                    {"sys", VtValue(process.sys)}});
   renderStats["load_time"] = VtValue(VtDictionary{{"wallclock", VtValue(totalTime - renderTime)}});
@@ -1975,9 +2079,32 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
                                                    {"indirect", VtValue(0)},
                                                    {"probe", VtValue(0)},
                                                    {"total", VtValue(0)}});
-  /* Karma's object and geometry counts: not counted, the render report needs the tables. */
-  renderStats["object_counts"] = VtValue(VtDictionary());
-  renderStats["geometry_counts"] = VtValue(VtDictionary());
+  if (!camera.path.IsEmpty()) {
+    renderStats["render_camera"] = VtValue(camera.path.GetString());
+  }
+  /* Read before the first pixel time: a reset in between clears that. */
+  const unsigned int resets = _renderParam->GetConvergedResets();
+  const double firstPixelTime = _renderParam->GetFirstPixelTime();
+  if (firstPixelTime >= 0.0) {
+    renderStats["ttfp"] = VtValue(firstPixelTime);
+  }
+  /* Counted once per final render, after its first pixels (meshes tessellated), when the session
+   * does not update the scene. Empty tables in the viewport: the render report needs them. */
+  {
+    const std::lock_guard<std::mutex> lock(_sceneCountsMutex);
+    if (session->params.background && firstPixelTime >= 0.0 && resets != _sceneCountsResets) {
+      const std::unique_lock<thread_mutex> sceneLock(scene->mutex, std::try_to_lock);
+      if (sceneLock.owns_lock()) {
+        CountScene(*scene, _objectCounts, _lightTypes, _geometryCounts);
+        _sceneCountsResets = resets;
+      }
+    }
+    renderStats["object_counts"] = VtValue(_objectCounts);
+    renderStats["geometry_counts"] = VtValue(_geometryCounts);
+    if (!_lightTypes.empty()) {
+      renderStats["light_types"] = VtValue(_lightTypes);
+    }
+  }
   renderStats["render_settings"] = VtValue(
       VtDictionary{{"samplesperpixel", VtValue(samplesTotal)},
                    {"pathtracedsamples", VtValue(samplesTotal)},

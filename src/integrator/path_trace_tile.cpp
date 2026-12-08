@@ -138,12 +138,22 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
   {
     return false;
   }
+  /* Motion vectors are in pixels of the rendered resolution: scale them to the tile's (x and y
+   * alternate: pre, post). */
+  const bool is_motion = pass_access_info.type == PASS_MOTION;
+  const float motion_scale[2] = {float(width) / float(low_width),
+                                 float(height) / float(low_height)};
   parallel_for(int64_t(0), height, [&](const int64_t y) {
     const float *low_row = low_pixels_.data() +
                            (y * low_height / height) * low_width * num_channels;
     float *row = pixels + y * width * num_channels;
     for (int64_t x = 0; x < width; x++) {
       std::copy_n(low_row + (x * low_width / width) * num_channels, num_channels, row);
+      if (is_motion) {
+        for (int c = 0; c < num_channels; c++) {
+          row[c] *= motion_scale[c % 2];
+        }
+      }
       row += num_channels;
     }
   });

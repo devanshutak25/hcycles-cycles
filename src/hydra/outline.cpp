@@ -8,6 +8,9 @@
 #include "device/device.h"
 #include "scene/scene.h"
 #include "scene/shader.h"
+#include "scene/shader_nodes.h"
+
+#include "util/log.h"
 
 #include <algorithm>
 
@@ -24,9 +27,12 @@ NODE_DEFINE(OutlineNode)
   SOCKET_IN_FLOAT(crease_threshold, "Crease Threshold", 0.1f);
   /* 0 keeps the line width on screen, 1 makes it a width in scene units, thinner when far. */
   SOCKET_IN_FLOAT(depth_blend, "Depth Blend", 0.0f);
-  /* With an Id Attribute, contour lines also where its value at the stencil hit differs by more
-   * than Id Threshold (Karma's export_outline_id and object Id Threshold). */
+  /* With an Id, contour lines also where its value at a stencil hit on the same object differs
+   * by more than Id Threshold (Karma's export_outline_id and object Id Threshold). Id linked: its
+   * graph (a texture, a primvar), read at the hit with the hit's attributes, position, normal and
+   * UV. Else the Id Attribute primvar, if any. */
   SOCKET_IN_FLOAT(id_threshold, "Id Threshold", 0.001f);
+  SOCKET_IN_FLOAT(id, "Id", 0.0f);
   SOCKET_STRING(id_attribute, "Id Attribute", ustring());
   /* Rays of the first ring; each further stencil ring has twice as many. */
   SOCKET_INT(samples, "Samples", 4);
@@ -83,6 +89,131 @@ bool can_raycast(const Scene *scene)
   return info.multi_devices.empty() ?
              cpu(info) :
              std::all_of(info.multi_devices.begin(), info.multi_devices.end(), cpu);
+}
+
+/* The nodes `input` depends on, like ShaderGraph::find_dependencies() (protected). */
+void find_dependencies(ShaderNodeSet &nodes, ShaderInput *input)
+{
+  ShaderNode *node = input->link ? input->link->parent : nullptr;
+  if (node && !nodes.contains(node)) {
+    for (ShaderInput *in : node->inputs) {
+      find_dependencies(nodes, in);
+    }
+    nodes.insert(node);
+  }
+}
+
+/* Where an output of a node that reads the shading point is found at a stencil hit: a ray output,
+ * or an attribute the ray reads there. False where Cycles cannot read it at the hit. */
+bool hit_source(const ShaderNode *node,
+                const ustring name,
+                ustring &rayOutput,
+                ustring &attribute,
+                RaycastNode::AttributeOutputType &type)
+{
+  if (node->type == GeometryNode::get_node_type()) {
+    rayOutput = name == "Position" ? ustring("Hit Position") :
+                name == "Normal"   ? ustring("Hit Normal") :
+                                     ustring();
+    return !rayOutput.empty();
+  }
+  if (node->type == TextureCoordinateNode::get_node_type()) {
+    attribute = ustring("uv");
+    type = RaycastNode::ATTR_OUTPUT_FLOAT3;
+    return name == "UV";
+  }
+  if (node->type == AttributeNode::get_node_type()) {
+    attribute = static_cast<const AttributeNode *>(node)->get_attribute();
+    type = name == "Fac"   ? RaycastNode::ATTR_OUTPUT_FLOAT :
+           name == "Alpha" ? RaycastNode::ATTR_OUTPUT_FLOAT_ALPHA :
+                             RaycastNode::ATTR_OUTPUT_FLOAT3;
+    return true;
+  }
+  return false;
+}
+
+bool is_hit_source(const ShaderNode *node)
+{
+  return node->type == GeometryNode::get_node_type() ||
+         node->type == TextureCoordinateNode::get_node_type() ||
+         node->type == AttributeNode::get_node_type();
+}
+
+/* Whether the graph of the id can be read at a hit: it reads the shading point only through
+ * attributes, position, normal and UV, and no texture uses its default coordinates. */
+bool readable_at_hit(const ShaderNodeSet &nodes)
+{
+  for (ShaderNode *node : nodes) {
+    for (const ShaderInput *in : node->inputs) {
+      if (!in->link && (in->flags() & SocketType::DEFAULT_LINK_MASK)) {
+        return false;
+      }
+    }
+    if (!is_hit_source(node)) {
+      if (node->has_spatial_varying()) {
+        return false;
+      }
+      continue;
+    }
+    for (const ShaderOutput *out : node->outputs) {
+      ustring rayOutput, attribute;
+      RaycastNode::AttributeOutputType type;
+      if (!out->links.empty() && !hit_source(node, out->name(), rayOutput, attribute, type)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/* The ray's output with the value at the hit of `name` of `node`, or nullptr. */
+ShaderOutput *read_at_hit(const ShaderNode *node, const ustring name, RaycastNode *ray)
+{
+  ustring rayOutput, attribute;
+  RaycastNode::AttributeOutputType type;
+  if (!is_hit_source(node) || !hit_source(node, name, rayOutput, attribute, type)) {
+    return nullptr;
+  }
+  if (rayOutput.empty()) {
+    rayOutput = ustring(attribute.string() + ":" + name.string());
+    if (!ray->output(rayOutput)) {
+      ray->add_output_attribute_socket(attribute, type, rayOutput);
+    }
+  }
+  return ray->output(rayOutput);
+}
+
+/* The value of the id graph `nodes` (output `id`) at the hit of `ray`: a copy of the graph that
+ * reads the hit, or the hit's attribute for a primvar id. */
+ShaderOutput *id_at_hit(ShaderGraph *graph,
+                        ShaderNodeSet &nodes,
+                        ShaderOutput *id,
+                        RaycastNode *ray)
+{
+  if (ShaderOutput *direct = read_at_hit(id->parent, id->name(), ray)) {
+    return direct;
+  }
+  /* Like ShaderGraph::copy_nodes() (protected). */
+  ShaderNodeMap copies;
+  for (ShaderNode *node : nodes) {
+    copies[node] = node->clone(graph);
+  }
+  for (ShaderNode *node : nodes) {
+    for (ShaderInput *in : node->inputs) {
+      if (in->link) {
+        graph->connect(copies[in->link->parent]->output(in->link->name()),
+                       copies[node]->input(in->name()));
+      }
+    }
+  }
+  for (const auto &[node, copy] : copies) {
+    for (ShaderOutput *out : copy->outputs) {
+      if (ShaderOutput *hit = read_at_hit(node, out->name(), ray)) {
+        graph->relink(out, hit);
+      }
+    }
+  }
+  return copies[id->parent]->output(id->name());
 }
 
 void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
@@ -215,13 +346,23 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
   const Value depthThreshold = in("Depth Threshold", outline->get_depth_threshold());
   ShaderOutput *creaseCosine = math(
       graph, NODE_MATH_SUBTRACT, 1.0f, in("Crease Threshold", outline->get_crease_threshold()));
-  /* The id of the shading point, compared with the id at each stencil hit. */
-  const ustring idAttribute = outline->get_id_attribute();
-  ShaderOutput *id = nullptr;
-  if (!idAttribute.empty()) {
+  /* The id of the shading point, compared with the id at each stencil hit. An unlinked Id is the
+   * same everywhere: no id lines. */
+  ShaderInput *idInput = outline->input("Id");
+  if (!idInput->link && !outline->get_id_attribute().empty()) {
     AttributeNode *node = graph->create_node<AttributeNode>();
-    node->set_attribute(idAttribute);
-    id = node->output("Fac");
+    node->set_attribute(outline->get_id_attribute());
+    graph->connect(node->output("Fac"), idInput);
+  }
+  ShaderOutput *id = idInput->link;
+  ShaderNodeSet idNodes;
+  if (id) {
+    find_dependencies(idNodes, idInput);
+    if (!readable_at_hit(idNodes)) {
+      LOG_WARNING << "Outline: the Id reads the shading point in a way the stencil hits cannot "
+                     "(only attributes, position, normal and UV): no id lines";
+      id = nullptr;
+    }
   }
   const Value idThreshold = in("Id Threshold", outline->get_id_threshold());
 
@@ -273,12 +414,11 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
     /* A hit on the same object blocks the contour, unless its id differs. */
     ShaderOutput *sameId = selfHit;
     if (id) {
-      const ustring idOutput("Id");
-      ray->add_output_attribute_socket(idAttribute, RaycastNode::ATTR_OUTPUT_FLOAT, idOutput);
-      sameId = math(graph,
-                    NODE_MATH_MULTIPLY,
-                    selfHit,
-                    math(graph, NODE_MATH_COMPARE, ray->output(idOutput), id, idThreshold));
+      sameId = math(
+          graph,
+          NODE_MATH_MULTIPLY,
+          selfHit,
+          math(graph, NODE_MATH_COMPARE, id_at_hit(graph, idNodes, id, ray), id, idThreshold));
     }
 
     /* Distance along the ray to the tangent plane of the shading point. */

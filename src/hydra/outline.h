@@ -20,6 +20,7 @@ class OutlineNode : public ShaderNode {
   NODE_SOCKET_API(float, crease_threshold)
   NODE_SOCKET_API(float, depth_blend)
   NODE_SOCKET_API(float, id_threshold)
+  NODE_SOCKET_API(float, id)
   NODE_SOCKET_API(ustring, id_attribute)
   NODE_SOCKET_API(int, samples)
   NODE_SOCKET_API(int, stencils)

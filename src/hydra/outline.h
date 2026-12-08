@@ -19,17 +19,21 @@ class OutlineNode : public ShaderNode {
   NODE_SOCKET_API(float, depth_threshold)
   NODE_SOCKET_API(float, crease_threshold)
   NODE_SOCKET_API(float, depth_blend)
+  NODE_SOCKET_API(float, id_threshold)
+  NODE_SOCKET_API(ustring, id_attribute)
   NODE_SOCKET_API(int, samples)
   NODE_SOCKET_API(int, stencils)
   NODE_SOCKET_API(int, secondary_samples)
+  NODE_SOCKET_API(int, secondary_stencils)
   NODE_SOCKET_API(bool, primary)
   NODE_SOCKET_API(bool, secondary)
   NODE_SOCKET_API(bool, random)
 };
 
 /* Replace every Outline node of the graph by rings of stencil rays around the shading point, cast
- * from the origin of the incoming ray: a ray that misses the object gives a contour line, a hit
- * off the tangent plane a depth line and a hit with another normal a crease line. With OSL on the
+ * from the origin of the incoming ray: a ray that misses the object (or hits a point whose Id
+ * Attribute differs) gives a contour line, a hit off the tangent plane a depth line and a hit
+ * with another normal a crease line. With OSL on the
  * GPU, which traces no rays, the outputs are 0 instead. */
 void expand_outline(ShaderGraph *graph, const Scene *scene);
 

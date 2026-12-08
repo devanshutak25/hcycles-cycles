@@ -31,6 +31,7 @@ CCL_NAMESPACE_BEGIN
 
 /* Constants */
 #define OBJECT_MOTION_PASS_SIZE 2
+#define OBJECT_MOTION_PASS_NONE 0xFFFFFFFFu
 #define FILTER_TABLE_SIZE 1024
 #define RAMP_TABLE_SIZE 256
 #define SHUTTER_TABLE_SIZE 256
@@ -1726,7 +1727,10 @@ struct KernelObjectRow {
   uint motion_offset;
   float alpha;
   float color[3];
-  uint spare;
+  /* Index of the row's pair of transforms in object_motion_pass, or OBJECT_MOTION_PASS_NONE: the
+   * pass transforms are then the identity, or the row transform with vertex motion (the rows of
+   * an instance array in a final render). */
+  uint motion_pass_offset;
 };
 static_assert_align(KernelObjectRow, 16);
 

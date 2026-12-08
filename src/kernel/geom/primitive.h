@@ -267,13 +267,22 @@ ccl_device_forceinline void primitive_motion_data_without_camera(KernelGlobals k
 
   /* object motion. note that depending on the mesh having motion vectors, this
    * transformation was set match the world/object space of motion_pre/post */
-  Transform tfm;
+  const uint motion_pass_offset = kernel_object_row(sd->object).motion_pass_offset;
+  if (motion_pass_offset != OBJECT_MOTION_PASS_NONE) {
+    Transform tfm;
 
-  tfm = object_fetch_motion_pass_transform(kg, sd->object, OBJECT_PASS_MOTION_PRE);
-  *motion_pre = transform_point(&tfm, *motion_pre);
+    tfm = object_fetch_motion_pass_transform(kg, motion_pass_offset, OBJECT_PASS_MOTION_PRE);
+    *motion_pre = transform_point(&tfm, *motion_pre);
 
-  tfm = object_fetch_motion_pass_transform(kg, sd->object, OBJECT_PASS_MOTION_POST);
-  *motion_post = transform_point(&tfm, *motion_post);
+    tfm = object_fetch_motion_pass_transform(kg, motion_pass_offset, OBJECT_PASS_MOTION_POST);
+    *motion_post = transform_point(&tfm, *motion_post);
+  }
+  else if (sd->object_flag & SD_OBJECT_HAS_VERTEX_MOTION) {
+    /* No object motion: the object transform for both, the identity without vertex motion. */
+    const Transform tfm = object_fetch_transform(kg, sd->object, OBJECT_TRANSFORM);
+    *motion_pre = transform_point(&tfm, *motion_pre);
+    *motion_post = transform_point(&tfm, *motion_post);
+  }
 }
 
 /* Motion vector for motion pass */

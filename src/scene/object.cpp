@@ -57,6 +57,10 @@ struct UpdateObjectTransformState {
   /* Motion offsets for each object. */
   array<uint> motion_offset;
 
+  /* Index of the object's first pair in object_motion_pass, by class index, or
+   * OBJECT_MOTION_PASS_NONE. */
+  array<uint> motion_pass_offset;
+
   /* Packed object arrays. Those will be filled in. */
   uint *object_flag;
   uint *object_visibility;
@@ -695,7 +699,7 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
   krow.color[0] = color.x;
   krow.color[1] = color.y;
   krow.color[2] = color.z;
-  krow.spare = 0;
+  krow.motion_pass_offset = OBJECT_MOTION_PASS_NONE;
   kobject.pass_id = pass_id;
   kobject.particle_index = particle_index;
   kobject.first_row = ob->index;
@@ -801,9 +805,12 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
       }
     }
 
-    const int motion_pass_offset = ob->index * OBJECT_MOTION_PASS_SIZE;
-    object_motion_pass[motion_pass_offset + 0] = tfm_pre;
-    object_motion_pass[motion_pass_offset + 1] = tfm_post;
+    krow.motion_pass_offset = state->motion_pass_offset[ob->class_index];
+    if (krow.motion_pass_offset != OBJECT_MOTION_PASS_NONE) {
+      const size_t motion_pass_offset = size_t(krow.motion_pass_offset) * OBJECT_MOTION_PASS_SIZE;
+      object_motion_pass[motion_pass_offset + 0] = tfm_pre;
+      object_motion_pass[motion_pass_offset + 1] = tfm_post;
+    }
   }
   else if (state->need_motion == Scene::MOTION_BLUR) {
     if (ob->use_motion()) {
@@ -946,17 +953,20 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
             state->object_flag[row] = base_flag | (transform_negative_scale(row_tfm) ?
                                                        SD_OBJECT_NEGATIVE_SCALE :
                                                        0);
-            if (object_motion_pass) {
+            if (base_row.motion_pass_offset != OBJECT_MOTION_PASS_NONE) {
               /* Like the code above, with the previous transform as motion[0]: a row that did
                * not move has no object motion. */
+              krow.motion_pass_offset = base_row.motion_pass_offset + uint(k);
               const Transform motion_tfm = vertex_motion ? row_tfm : transform_identity();
               Transform tfm_pre = motion_tfm;
               if (row_motion && ob->instance_tfm_prev[k] != row_tfm) {
                 tfm_pre = vertex_motion ? ob->instance_tfm_prev[k] :
                                           ob->instance_tfm_prev[k] * krow.itfm;
               }
-              object_motion_pass[row * OBJECT_MOTION_PASS_SIZE + 0] = tfm_pre;
-              object_motion_pass[row * OBJECT_MOTION_PASS_SIZE + 1] = motion_tfm;
+              const size_t motion_pass_offset = size_t(krow.motion_pass_offset) *
+                                                OBJECT_MOTION_PASS_SIZE;
+              object_motion_pass[motion_pass_offset + 0] = tfm_pre;
+              object_motion_pass[motion_pass_offset + 1] = motion_tfm;
             }
           }
         });
@@ -1079,8 +1089,22 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   if (state.need_motion == Scene::MOTION_PASS ||
       state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
   {
+    /* In final renders the rows of instance arrays (no object motion) get no pass transforms:
+     * the kernel uses their transform (vertex motion) or the identity. Interactive updates keep a
+     * pair per row, for the rows that moved since the previous update. */
+    uint *motion_pass_offsets = state.motion_pass_offset.resize(num_object_classes);
+    size_t num_motion_pass = 0;
+    for (const Object *ob : scene->objects) {
+      if (state.need_motion == Scene::MOTION_PASS && ob->is_instance_array()) {
+        motion_pass_offsets[ob->class_index] = OBJECT_MOTION_PASS_NONE;
+      }
+      else {
+        motion_pass_offsets[ob->class_index] = uint(num_motion_pass);
+        num_motion_pass += ob->num_rows();
+      }
+    }
     state.object_motion_pass = dscene->object_motion_pass.alloc(OBJECT_MOTION_PASS_SIZE *
-                                                                num_object_rows);
+                                                                num_motion_pass);
   }
   else if (state.need_motion == Scene::MOTION_BLUR && partial) {
     /* Instance arrays have no motion: only first rows have an offset. */
@@ -1221,9 +1245,13 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
     if (state.need_motion == Scene::MOTION_PASS ||
         state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
     {
-      copy_ranges(dscene->object_motion_pass, [](const Object *ob) {
-        return DeviceMemoryRange{size_t(ob->index) * OBJECT_MOTION_PASS_SIZE * sizeof(Transform),
-                                 ob->num_rows() * OBJECT_MOTION_PASS_SIZE * sizeof(Transform)};
+      copy_ranges(dscene->object_motion_pass, [&](const Object *ob) {
+        const uint offset = state.motion_pass_offset[ob->class_index];
+        return offset == OBJECT_MOTION_PASS_NONE ?
+                   DeviceMemoryRange{0, 0} :
+                   DeviceMemoryRange{size_t(offset) * OBJECT_MOTION_PASS_SIZE * sizeof(Transform),
+                                     ob->num_rows() * OBJECT_MOTION_PASS_SIZE *
+                                         sizeof(Transform)};
       });
     }
     else if (state.need_motion == Scene::MOTION_BLUR) {

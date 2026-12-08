@@ -357,7 +357,7 @@ class Translator {
         {"disney_bsdf_2015", "scatterDistance"},
         /* Only with a readable profile ("cannot read the IES file" otherwise). */
         {"measured_edf", "normal"},
-        /* Only without a file name, as image's. */
+        /* Only without a readable file, as image's. */
         {"hextiledimage", "default"},
         {"hextilednormalmap", "default"},
         /* Only for the interior volume of a closed surface (transmission_depth > 0). */
@@ -3153,6 +3153,12 @@ class Translator {
       if (file.str.empty()) {
         return input("default");
       }
+      /* A missing file reads the default value at every lookup, as Karma's texture() calls
+       * (mxstd.h): the image blends 3 equal values. */
+      const bool missing = FileMissing(file.str);
+      if (missing && category == "hextiledimage") {
+        return input("default");
+      }
       std::vector<std::pair<const char *, Val>> params = {
           {"Vector", VMath("multiply", input("texcoord"), input("tiling"))},
           {"Rotation", input("rotation")},
@@ -3164,7 +3170,8 @@ class Translator {
           {"Falloff", input("falloff")}};
       if (category == "hextilednormalmap") {
         return MxHextiledNormal(params,
-                                file.str,
+                                missing ? std::string() : file.str,
+                                input("default"),
                                 input("strength"),
                                 input("flip_g").c.x != 0.0f,
                                 input("normal"),
@@ -3330,9 +3337,11 @@ class Translator {
   }
 
   /* MaterialX's hextilednormalmap: each lookup is a tangent space normal in the frame turned with
-   * its coordinates, the normals are blended by their surface gradients (Mikkelsen 2020). */
+   * its coordinates, the normals are blended by their surface gradients (Mikkelsen 2020). Without
+   * a file every lookup is the default texel. */
   ccl_never_inline Val MxHextiledNormal(const std::vector<std::pair<const char *, Val>> &params,
                                         const std::string &file,
+                                        const Val &texel,
                                         const Val &strength,
                                         const bool flipG,
                                         const Val &normal,
@@ -3340,7 +3349,8 @@ class Translator {
                                         const Val &bitangent)
   {
     ShaderNode *tiles = Hextile(false, params);
-    const std::vector<Val> c = HextileLookups(tiles, file, u_colorspace_data);
+    const std::vector<Val> c = file.empty() ? std::vector<Val>(3, texel) :
+                                              HextileLookups(tiles, file, u_colorspace_data);
     const Val n = normal;
     const Val t = tangent.geomDefault ? UvTangent() : tangent;
     const Val b = !bitangent.geomDefault ? bitangent :
@@ -3618,6 +3628,20 @@ class Translator {
     return colorspace;
   }
 
+  /* Whether a texture file is missing (warned when named). Not checked: Houdini's op: paths and
+   * other schemes (not a drive letter). */
+  bool FileMissing(const std::string &file)
+  {
+    const size_t colon = file.find(':');
+    if ((colon != std::string::npos && colon != 1) || path_exists(ResolvePackagedFile(file))) {
+      return false;
+    }
+    if (!file.empty()) {
+      Warn("image file \"" + file + "\" not found: the default value of the image");
+    }
+    return true;
+  }
+
   template<typename InputFn>
   Val Image(const InputFn &input, const Kind kind, const std::string &outType)
   {
@@ -3631,14 +3655,8 @@ class Translator {
     const std::string filter = input("filtertype").str;
     const Val texcoord = input("texcoord");
     /* A missing file reads the default value, as in Karma, instead of Cycles' magenta. Not
-     * checked: UDIM patterns, and Houdini's op: paths and other schemes (not a drive letter). */
-    const size_t colon = file.str.find(':');
-    if (!udim && (colon == std::string::npos || colon == 1) &&
-        !path_exists(ResolvePackagedFile(file.str)))
-    {
-      if (!file.str.empty()) {
-        Warn("image file \"" + file.str + "\" not found: the default value of the image");
-      }
+     * checked: UDIM patterns. */
+    if (!udim && FileMissing(file.str)) {
       return input("default");
     }
     ShaderNode *image = Create("image_texture");

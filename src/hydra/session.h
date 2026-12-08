@@ -861,6 +861,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
    * motion blur (no motion pass then). Warns once when it is on but cannot run. Called with the
    * scene locked. */
   bool UseTemporalDenoise() const;
+  /* Whether DLSS denoises this final render (cycles:denoising_dlss_final, the delegate keeps
+   * DLSS only then): its motion guides need the motion samples, and it keeps the history of the
+   * frame before. Warns once when that history cannot be used. Called with the scene locked. */
+  bool UseDlssFinal() const;
 
   // Primvar AOVs as (Cycles pass name, primvar name): every shader writes the primvar to the pass
   const std::vector<std::pair<std::string, std::string>> &GetPrimvarAovs() const
@@ -1263,6 +1267,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   bool _syncedLightgroupWantsDenoise = false;
   bool _syncedTemporalDenoise = false;
   mutable bool _temporalDenoiseWarned = false;
+  bool _syncedDlssFinal = false;
+  mutable bool _dlssFinalWarned = false;
   std::string _perSampleCountPass;
   mutable std::mutex _bakeMutex;
   BakeSettings _bake;

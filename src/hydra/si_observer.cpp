@@ -5,6 +5,7 @@
 #include "hydra/si_observer.h"
 #include "hydra/cylinder_light.h"
 #include "hydra/field.h"
+#include "hydra/instancer.h"
 #include "hydra/light.h"
 #include "hydra/material.h"
 #include "hydra/render_delegate.h"
@@ -38,8 +39,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
 namespace {
 
 /* A prim type the scene index observer can own: its Hydra type, its renamed type, the flag that
- * moves it, and its phase (HdCyclesSceneIndexObserver::Phase: 0 fields, 1 lights, 2 materials,
- * 3 geometry). Geometry keeps its type (HdCyclesHandleRprim). */
+ * moves it, and its phase (HdCyclesSceneIndexObserver::Phase: 0 instancers, 1 fields, 2 lights,
+ * 3 materials, 4 geometry). Geometry keeps its type (HdCyclesHandleRprim). */
 struct MovedType {
   TfToken primType;
   TfToken retyped;
@@ -50,28 +51,29 @@ struct MovedType {
 const std::vector<MovedType> &MovedTypes()
 {
   static const std::vector<MovedType> types = {
+      {HdPrimTypeTokens->instancer, HdCyclesPrimTypeTokens->instancer, OBSERVE_INSTANCERS, 0},
 #ifdef WITH_OPENVDB
-      {_tokens->openvdbAsset, HdCyclesPrimTypeTokens->openvdbAsset, OBSERVE_LIGHTS, 0},
+      {_tokens->openvdbAsset, HdCyclesPrimTypeTokens->openvdbAsset, OBSERVE_LIGHTS, 1},
 #endif
 #ifdef WITH_HOUDINI_VOLUMES
       {_tokens->houdiniFieldAsset,
        HdCyclesPrimTypeTokens->houdiniFieldAsset,
        OBSERVE_LIGHTS,
-       0},
+       1},
 #endif
-      {HdPrimTypeTokens->cylinderLight, HdCyclesPrimTypeTokens->cylinderLight, OBSERVE_LIGHTS, 1},
-      {HdPrimTypeTokens->diskLight, HdCyclesPrimTypeTokens->diskLight, OBSERVE_LIGHTS, 1},
-      {HdPrimTypeTokens->distantLight, HdCyclesPrimTypeTokens->distantLight, OBSERVE_LIGHTS, 1},
-      {HdPrimTypeTokens->domeLight, HdCyclesPrimTypeTokens->domeLight, OBSERVE_LIGHTS, 1},
-      {HdPrimTypeTokens->rectLight, HdCyclesPrimTypeTokens->rectLight, OBSERVE_LIGHTS, 1},
-      {HdPrimTypeTokens->sphereLight, HdCyclesPrimTypeTokens->sphereLight, OBSERVE_LIGHTS, 1},
-      {HdPrimTypeTokens->material, HdCyclesPrimTypeTokens->material, OBSERVE_MATERIALS, 2},
-      {HdPrimTypeTokens->mesh, HdPrimTypeTokens->mesh, OBSERVE_GEOMETRY, 3},
-      {HdPrimTypeTokens->basisCurves, HdPrimTypeTokens->basisCurves, OBSERVE_GEOMETRY, 3},
-      {HdPrimTypeTokens->points, HdPrimTypeTokens->points, OBSERVE_GEOMETRY, 3},
-      {HdPrimTypeTokens->particleField, HdPrimTypeTokens->particleField, OBSERVE_GEOMETRY, 3},
+      {HdPrimTypeTokens->cylinderLight, HdCyclesPrimTypeTokens->cylinderLight, OBSERVE_LIGHTS, 2},
+      {HdPrimTypeTokens->diskLight, HdCyclesPrimTypeTokens->diskLight, OBSERVE_LIGHTS, 2},
+      {HdPrimTypeTokens->distantLight, HdCyclesPrimTypeTokens->distantLight, OBSERVE_LIGHTS, 2},
+      {HdPrimTypeTokens->domeLight, HdCyclesPrimTypeTokens->domeLight, OBSERVE_LIGHTS, 2},
+      {HdPrimTypeTokens->rectLight, HdCyclesPrimTypeTokens->rectLight, OBSERVE_LIGHTS, 2},
+      {HdPrimTypeTokens->sphereLight, HdCyclesPrimTypeTokens->sphereLight, OBSERVE_LIGHTS, 2},
+      {HdPrimTypeTokens->material, HdCyclesPrimTypeTokens->material, OBSERVE_MATERIALS, 3},
+      {HdPrimTypeTokens->mesh, HdPrimTypeTokens->mesh, OBSERVE_GEOMETRY, 4},
+      {HdPrimTypeTokens->basisCurves, HdPrimTypeTokens->basisCurves, OBSERVE_GEOMETRY, 4},
+      {HdPrimTypeTokens->points, HdPrimTypeTokens->points, OBSERVE_GEOMETRY, 4},
+      {HdPrimTypeTokens->particleField, HdPrimTypeTokens->particleField, OBSERVE_GEOMETRY, 4},
 #ifdef WITH_OPENVDB
-      {HdPrimTypeTokens->volume, HdPrimTypeTokens->volume, OBSERVE_GEOMETRY, 3},
+      {HdPrimTypeTokens->volume, HdPrimTypeTokens->volume, OBSERVE_GEOMETRY, 4},
 #endif
   };
   return types;
@@ -88,6 +90,18 @@ const MovedType *FindRetyped(const TfToken &retyped)
   return nullptr;
 }
 
+/* The instancer of `path` (the first of instancedBy, as HdSceneDelegate::GetInstancerId). */
+SdfPath ReadInstancerId(const HdSceneIndexBase &sceneIndex, const SdfPath &path)
+{
+  const HdPathArrayDataSourceHandle pathsDs =
+      HdInstancedBySchema::GetFromParent(sceneIndex.GetPrim(path).dataSource).GetPaths();
+  const VtArray<SdfPath> paths = pathsDs ? pathsDs->GetTypedValue(0.0f) : VtArray<SdfPath>();
+  return paths.empty() ? SdfPath() : paths.front();
+}
+
+/* The observer whose Process() syncs lights on this thread, for FindInstancer(). */
+thread_local const HdCyclesSceneIndexObserver *t_observer = nullptr;
+
 }  // namespace
 
 unsigned GetSceneIndexObserverFlags()
@@ -101,7 +115,7 @@ unsigned GetSceneIndexObserverFlags()
         continue;
       }
       if (name == "1") {
-        result |= OBSERVE_MATERIALS | OBSERVE_LIGHTS | OBSERVE_GEOMETRY;
+        result |= OBSERVE_MATERIALS | OBSERVE_LIGHTS | OBSERVE_GEOMETRY | OBSERVE_INSTANCERS;
       }
       else if (name == "materials") {
         result |= OBSERVE_MATERIALS;
@@ -112,9 +126,15 @@ unsigned GetSceneIndexObserverFlags()
       else if (name == "geometry") {
         result |= OBSERVE_GEOMETRY;
       }
+      /* Every prim an instancer instances is then the observer's. */
+      else if (name == "instancers") {
+        result |= OBSERVE_INSTANCERS | OBSERVE_LIGHTS | OBSERVE_GEOMETRY;
+      }
       else {
-        TF_WARN("HD_CYCLES_SCENE_INDEX_OBSERVER: unknown value '%s' (materials, lights, geometry)",
-                name.c_str());
+        TF_WARN(
+            "HD_CYCLES_SCENE_INDEX_OBSERVER: unknown value '%s' (materials, lights, geometry, "
+            "instancers)",
+            name.c_str());
       }
     }
     return result;
@@ -127,7 +147,8 @@ unsigned GetSceneIndexObserverFlags()
 HdSceneIndexBaseRefPtr HdCyclesRetypeSceneIndex::New(const HdSceneIndexBaseRefPtr &input)
 {
   /* Only the renamed prim types: geometry keeps its type. */
-  const unsigned flags = GetSceneIndexObserverFlags() & (OBSERVE_MATERIALS | OBSERVE_LIGHTS);
+  const unsigned flags = GetSceneIndexObserverFlags() &
+                         (OBSERVE_MATERIALS | OBSERVE_LIGHTS | OBSERVE_INSTANCERS);
   if (!flags) {
     return input;
   }
@@ -148,9 +169,9 @@ const TfToken &HdCyclesRetypeSceneIndex::Retype(const SdfPath &primPath,
     if (type.primType != primType || !(_flags & type.flag)) {
       continue;
     }
-    /* Instanced lights stay with the render index: they read their instancer from it
-     * (HdCyclesLightInstances). */
-    if (HdPrimTypeIsLight(primType)) {
+    /* Instanced lights stay with the render index when its instancers do: they read their
+     * instancer from it (HdCyclesLightInstances). */
+    if (HdPrimTypeIsLight(primType) && !(_flags & OBSERVE_INSTANCERS)) {
       if (!dataSource) {
         dataSource = _GetInputSceneIndex()->GetPrim(primPath).dataSource;
       }
@@ -198,7 +219,7 @@ void HdCyclesRetypeSceneIndex::_PrimsDirtied(
 {
   /* A light that became instanced or no longer is changes owner: added again with its type. */
   HdSceneIndexObserver::AddedPrimEntries readded;
-  if (_flags & OBSERVE_LIGHTS) {
+  if ((_flags & OBSERVE_LIGHTS) && !(_flags & OBSERVE_INSTANCERS)) {
     for (const HdSceneIndexObserver::DirtiedPrimEntry &entry : entries) {
       if (entry.dirtyLocators.Intersects(HdInstancedBySchema::GetDefaultLocator())) {
         const HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(entry.primPath);
@@ -244,6 +265,9 @@ HdCyclesSceneIndexObserver::~HdCyclesSceneIndexObserver()
       }
       else if (prim.bprim) {
         prim.bprim->Finalize(_session);
+      }
+      else if (prim.instancer) {
+        prim.instancer->Finalize(_session);
       }
       else {
         prim.rprim->Finalize(_session);
@@ -362,16 +386,49 @@ void HdCyclesSceneIndexObserver::Process()
     else if (prim.bprim) {
       prim.bprim->Finalize(_session);
     }
+    else if (prim.instancer) {
+      prim.instancer->Finalize(_session);
+    }
     else {
       prim.rprim->Finalize(_session);
     }
   };
 
+  /* With `instancers`, the instancer of each instanced prim, read when the prim is added or its
+   * instancedBy changes, like HdRprim::_UpdateInstancer registers it with the change tracker.
+   * shortcut: one GetPrim per added light, geometry or instancer; keep the instancer path the
+   * prims read in their own sync if this shows in the load time of scenes with millions of
+   * prims. */
+  const bool readInstancers = (GetSceneIndexObserverFlags() & OBSERVE_INSTANCERS) && _sceneIndex;
+  const auto setInstancer = [&](const SdfPath &path, Prim &prim, const SdfPath &instancerId) {
+    if (instancerId == prim.instancerId) {
+      return false;
+    }
+    if (!prim.instancerId.IsEmpty()) {
+      const auto it = _dependents.find(prim.instancerId);
+      if (it != _dependents.end() && it->second.erase(path) && it->second.empty()) {
+        _dependents.erase(it);
+      }
+    }
+    if (!instancerId.IsEmpty()) {
+      _dependents[instancerId].insert(path);
+    }
+    prim.instancerId = instancerId;
+    return true;
+  };
+  const auto updateInstancer = [&](const int phase, const SdfPath &path, Prim &prim) {
+    return readInstancers && (phase == INSTANCERS || phase == LIGHTS || phase == GEOMETRY) &&
+           setInstancer(path, prim, ReadInstancerId(*_sceneIndex, path));
+  };
+  /* Instancers edited, with their dirty bits: their prims see the edit below. */
+  std::map<SdfPath, HdDirtyBits> editedInstancers;
+
   /* What HdSceneIndexAdapterSceneDelegate and the render index do with these notices. */
   for (const Event &event : events) {
     switch (event.kind) {
       case Event::ADDED: {
-        static_assert(FIELDS == 0 && LIGHTS == 1 && MATERIALS == 2 && GEOMETRY == 3,
+        static_assert(INSTANCERS == 0 && FIELDS == 1 && LIGHTS == 2 && MATERIALS == 3 &&
+                          GEOMETRY == 4,
                       "MovedTypes() phases");
         const MovedType *type = nullptr;
         for (const MovedType &moved : MovedTypes()) {
@@ -381,7 +438,8 @@ void HdCyclesSceneIndexObserver::Process()
         }
         /* Added again: a resync of the whole prim, a new prim if its type changed. */
         bool resync = false;
-        for (std::map<SdfPath, Prim> &prims : _prims) {
+        for (int phase = 0; phase < NUM_PHASES; ++phase) {
+          std::map<SdfPath, Prim> &prims = _prims[phase];
           const auto it = prims.find(event.path);
           if (it == prims.end()) {
             continue;
@@ -392,8 +450,13 @@ void HdCyclesSceneIndexObserver::Process()
             if (it->second.rprim) {
               _dirtyGeometry.insert(event.path);
             }
+            updateInstancer(phase, event.path, it->second);
+            if (phase == INSTANCERS) {
+              editedInstancers[event.path] |= HdChangeTracker::AllDirty;
+            }
           }
           else {
+            setInstancer(event.path, it->second, SdfPath());
             finalize(it->second);
             prims.erase(it);
           }
@@ -403,6 +466,13 @@ void HdCyclesSceneIndexObserver::Process()
         }
         Prim &prim = _prims[type->phase][event.path];
         prim.primType = event.primType;
+        updateInstancer(type->phase, event.path, prim);
+        if (type->phase == INSTANCERS) {
+          prim.instancer = std::make_unique<HdCyclesInstancer>(this, event.path);
+          prim.dirtyBits = prim.instancer->GetInitialDirtyBitsMask();
+          editedInstancers[event.path] |= prim.dirtyBits;
+          break;
+        }
         if (type->phase == GEOMETRY) {
           /* Synced once its handle rprim synced (SyncGeometry). */
           prim.rprim.reset(_delegate->CreateGeometry(event.primType, event.path));
@@ -435,6 +505,7 @@ void HdCyclesSceneIndexObserver::Process()
         for (std::map<SdfPath, Prim> &prims : _prims) {
           auto it = prims.lower_bound(event.path);
           while (it != prims.end() && it->first.HasPrefix(event.path)) {
+            setInstancer(it->first, it->second, SdfPath());
             finalize(it->second);
             it = prims.erase(it);
           }
@@ -448,19 +519,62 @@ void HdCyclesSceneIndexObserver::Process()
             continue;
           }
           const TfToken &primType = it->second.primType;
-          const HdDirtyBits bits =
+          HdDirtyBits bits =
               event.bits |
-              (phase == FIELDS ?
+              (phase == INSTANCERS ?
+                   HdDirtyBitsTranslator::InstancerLocatorSetToDirtyBits(primType,
+                                                                         event.locators) :
+               phase == FIELDS ?
                    HdDirtyBitsTranslator::BprimLocatorSetToDirtyBits(primType, event.locators) :
                phase == GEOMETRY ?
                    HdDirtyBitsTranslator::RprimLocatorSetToDirtyBits(primType, event.locators) :
                    HdDirtyBitsTranslator::SprimLocatorSetToDirtyBits(primType, event.locators));
+          if (event.locators.Intersects(HdInstancedBySchema::GetDefaultLocator()) &&
+              updateInstancer(phase, event.path, it->second))
+          {
+            bits |= HdChangeTracker::DirtyInstancer;
+          }
           it->second.dirtyBits |= bits;
           if (phase == GEOMETRY && bits) {
             _dirtyGeometry.insert(event.path);
           }
+          if (phase == INSTANCERS && bits) {
+            editedInstancers[event.path] |= bits;
+          }
         }
         break;
+      }
+    }
+  }
+
+  /* Like HdChangeTracker::MarkInstancerDirty: the prims of an edited instancer, through nested
+   * instancers, get DirtyInstancer, and DirtyInstanceIndex when its instance indices changed. */
+  static_assert(HdLight::DirtyInstancer == HdChangeTracker::DirtyInstancer, "light bits");
+  std::vector<std::pair<SdfPath, HdDirtyBits>> edited(editedInstancers.begin(),
+                                                      editedInstancers.end());
+  std::set<SdfPath> visited;
+  while (!edited.empty()) {
+    const auto [id, bits] = edited.back();
+    edited.pop_back();
+    const auto dependents = _dependents.find(id);
+    if (dependents == _dependents.end()) {
+      continue;
+    }
+    const HdDirtyBits propagate = HdChangeTracker::DirtyInstancer |
+                                  (bits & HdChangeTracker::DirtyInstanceIndex);
+    for (const SdfPath &path : dependents->second) {
+      for (const int phase : {INSTANCERS, LIGHTS, GEOMETRY}) {
+        const auto it = _prims[phase].find(path);
+        if (it == _prims[phase].end()) {
+          continue;
+        }
+        it->second.dirtyBits |= phase == LIGHTS ? HdDirtyBits(HdLight::DirtyInstancer) : propagate;
+        if (phase == GEOMETRY) {
+          _dirtyGeometry.insert(path);
+        }
+        else if (phase == INSTANCERS && visited.insert(path).second) {
+          edited.emplace_back(path, propagate);
+        }
       }
     }
   }
@@ -476,6 +590,8 @@ void HdCyclesSceneIndexObserver::Process()
   }
   _materialsPending = !_prims[MATERIALS].empty();
   const ScopedSceneIndex scope(get_pointer(_sceneIndex));
+  /* Instancers, then the lights that find them (FindInstancer). */
+  t_observer = this;
   /* By type in MovedTypes() order, then by path, like the render index syncs (and so creates)
    * them: the Cycles light order changes the samples (a distant light and a dome light).
    * shortcut: one pass over the phase per type; fine for thousands of lights. */
@@ -490,11 +606,17 @@ void HdCyclesSceneIndexObserver::Process()
       if (prim.sprim) {
         prim.sprim->Sync(nullptr, _session, &prim.dirtyBits);
       }
-      else {
+      else if (prim.bprim) {
         prim.bprim->Sync(nullptr, _session, &prim.dirtyBits);
+      }
+      else {
+        /* Clean afterwards, as HdInstancer::_SyncInstancerAndParents leaves it. */
+        prim.instancer->Sync(nullptr, _session, &prim.dirtyBits);
+        prim.dirtyBits = HdChangeTracker::Clean;
       }
     }
   }
+  t_observer = nullptr;
 }
 
 void HdCyclesSceneIndexObserver::SyncMaterials()
@@ -533,6 +655,14 @@ HdCyclesField *HdCyclesSceneIndexObserver::FindField(const SdfPath &id) const
   const auto it = _prims[FIELDS].find(id);
   return it != _prims[FIELDS].end() ? static_cast<HdCyclesField *>(it->second.bprim.get()) :
                                       nullptr;
+}
+
+HdCyclesInstancer *HdCyclesSceneIndexObserver::FindInstancer(const SdfPath &id) const
+{
+  const auto it = _prims[INSTANCERS].find(id);
+  return it != _prims[INSTANCERS].end() ?
+             static_cast<HdCyclesInstancer *>(it->second.instancer.get()) :
+             nullptr;
 }
 
 void HdCyclesSceneIndexObserver::HandleSynced(const SdfPath &id,
@@ -663,6 +793,33 @@ HdCyclesField *FindField(const HdRenderIndex &renderIndex, const SdfPath &id)
     return static_cast<HdCyclesField *>(field);
   }
   return static_cast<HdCyclesField *>(renderIndex.GetBprim(_tokens->houdiniFieldAsset, id));
+}
+
+/* Whether the render delegate of `renderIndex` has an observer that owns instancers. */
+static const HdCyclesSceneIndexObserver *InstancerObserver(const HdRenderIndex &renderIndex)
+{
+  if (!(GetSceneIndexObserverFlags() & OBSERVE_INSTANCERS)) {
+    return nullptr;
+  }
+  return static_cast<HdCyclesDelegate *>(renderIndex.GetRenderDelegate())->GetSceneIndexObserver();
+}
+
+void SyncInstancer(HdRenderIndex &renderIndex, const SdfPath &id)
+{
+  if (!InstancerObserver(renderIndex)) {
+    HdInstancer::_SyncInstancerAndParents(renderIndex, id);
+  }
+}
+
+HdCyclesInstancer *FindInstancer(const HdRenderIndex *renderIndex, const SdfPath &id)
+{
+  if (!renderIndex) {
+    return t_observer ? t_observer->FindInstancer(id) : nullptr;
+  }
+  if (const HdCyclesSceneIndexObserver *observer = InstancerObserver(*renderIndex)) {
+    return observer->FindInstancer(id);
+  }
+  return static_cast<HdCyclesInstancer *>(renderIndex->GetInstancer(id));
 }
 
 void SyncObserverMaterials(HdRenderIndex &renderIndex)

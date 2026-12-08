@@ -14,6 +14,7 @@
 #  include "hydra/houdini_image.h"
 #endif
 #include "hydra/session.h"
+#include "hydra/si_observer.h"
 #include "hydra/util.h"
 #include "kernel/svm/math_util.h"
 #include "kernel/types.h"
@@ -34,6 +35,7 @@
 #include "util/transform.h"
 
 #include <pxr/base/tf/stringUtils.h>
+#include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/materialBindingSchema.h>
 #include <pxr/imaging/hd/materialBindingsSchema.h>
@@ -2684,18 +2686,28 @@ void HdCyclesLightInstances::Sync(HdSceneDelegate *sceneDelegate,
                                   const HdContainerDataSourceHandle &primDs,
                                   HdDirtyBits *dirtyBits)
 {
-  /* Lights of the scene index observer have no scene delegate: they are never instanced
-   * (HdCyclesRetypeSceneIndex leaves instanced lights to the render index). */
+  /* Lights of the scene index observer have no scene delegate: instanced only when the observer
+   * owns instancers (else HdCyclesRetypeSceneIndex leaves instanced lights to the render index),
+   * which then marks them DirtyInstancer on instancer edits itself. */
   if (sceneDelegate) {
     _tracker = &sceneDelegate->GetRenderIndex().GetChangeTracker();
   }
   /* Instancer changes mark the light DirtyInstancer through this dependency. */
-  const SdfPath instancerId = sceneDelegate ? sceneDelegate->GetInstancerId(id) : SdfPath();
+  SdfPath instancerId;
+  if (sceneDelegate) {
+    instancerId = sceneDelegate->GetInstancerId(id);
+  }
+  else if (HdPathArrayDataSourceHandle pathsDs =
+               HdInstancedBySchema::GetFromParent(primDs).GetPaths())
+  {
+    const VtArray<SdfPath> paths = pathsDs->GetTypedValue(0.0f);
+    instancerId = paths.empty() ? SdfPath() : paths.front();
+  }
   if (instancerId != _instancerId) {
-    if (!_instancerId.IsEmpty()) {
+    if (_tracker && !_instancerId.IsEmpty()) {
       _tracker->RemoveInstancerSprimDependency(_instancerId, id);
     }
-    if (!instancerId.IsEmpty()) {
+    if (_tracker && !instancerId.IsEmpty()) {
       _tracker->AddInstancerSprimDependency(instancerId, id);
     }
     _instancerId = instancerId;
@@ -2714,11 +2726,12 @@ void HdCyclesLightInstances::Sync(HdSceneDelegate *sceneDelegate,
   }
   _transforms.clear();
   if (!_instancerId.IsEmpty()) {
-    HdRenderIndex &renderIndex = sceneDelegate->GetRenderIndex();
-    HdInstancer::_SyncInstancerAndParents(renderIndex, _instancerId);
+    HdRenderIndex *renderIndex = sceneDelegate ? &sceneDelegate->GetRenderIndex() : nullptr;
+    if (renderIndex) {
+      SyncInstancer(*renderIndex, _instancerId);
+    }
     /* shortcut: instances at the current frame only, lights have no motion blur. */
-    if (auto *instancer = static_cast<HdCyclesInstancer *>(renderIndex.GetInstancer(_instancerId)))
-    {
+    if (HdCyclesInstancer *instancer = FindInstancer(renderIndex, _instancerId)) {
       _transforms = instancer->ComputeInstanceTransforms(id, {}).front();
     }
   }

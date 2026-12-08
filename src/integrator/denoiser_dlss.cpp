@@ -569,13 +569,27 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
 
   /* hdCycles: drop the history of another view (a camera cut, DenoiseParams::history_id) instead
    * of blending it in through motion vectors that do not connect the two views. */
-  const bool reset = reset_history_ || last_history_id_ != context.denoise_params.history_id;
+  const DenoiseParams &denoise_params = context.denoise_params;
+  bool reset = reset_history_ || last_history_id_ != denoise_params.history_id;
+  /* hdCycles: a final render frame sequence (temporally stable) keeps the history only from the
+   * frame before: the motion vectors lead there. A gap, the same frame denoised again or no frame
+   * number starts again. */
+  const bool final_render = denoise_params.temporally_stable;
+  if (final_render) {
+    reset |= denoise_params.frame == INT_MIN || last_frame_ == INT_MIN ||
+             denoise_params.frame != last_frame_ + 1;
+    LOG_DEBUG << "DLSS final render frame " << denoise_params.frame
+              << (reset ? ": no previous frame, history reset" : ": history kept");
+  }
   params->Set(NVSDK_NGX_Parameter_Reset, reset ? 1 : 0);
 
   /* hdCycles: NGX takes the jitter as applied to the projection, i.e. the sample is at the pixel
    * centre minus the jitter. The camera samples at raster - pixel_jitter and the pixel centre is
-   * at raster + 0.5 (see Integrator::device_update). */
-  const float2 jitter = context.pixel_jitter + make_float2(0.5f, 0.5f);
+   * at raster + 0.5 (see Integrator::device_update). Final renders accumulate their samples with
+   * the pixel filter, centred on the pixel: no jitter. */
+  const float2 jitter = final_render || context.pixel_jitter.x == FLT_MAX ?
+                            zero_float2() :
+                            context.pixel_jitter + make_float2(0.5f, 0.5f);
   params->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, jitter.x);
   params->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, jitter.y);
 
@@ -643,10 +657,11 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
   /* hdCycles: the reset is done once an evaluation used it. */
   if (NVSDK_NGX_SUCCEED(result)) {
     if (reset) {
-      LOG_DEBUG << "DLSS history reset, history id " << context.denoise_params.history_id;
+      LOG_DEBUG << "DLSS history reset, history id " << denoise_params.history_id;
     }
     reset_history_ = false;
-    last_history_id_ = context.denoise_params.history_id;
+    last_history_id_ = denoise_params.history_id;
+    last_frame_ = final_render ? denoise_params.frame : INT_MIN;
   }
 
   return NVSDK_NGX_SUCCEED(result);

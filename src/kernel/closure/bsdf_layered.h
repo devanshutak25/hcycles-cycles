@@ -42,7 +42,7 @@ struct LayeredBsdf {
   /* Absorption of the layer medium, as optical depth at normal incidence (-log of the tint). */
   Spectrum sigma_a;
   /* GGX alpha and relative IOR of the coat interface. A negative IOR selects the multiple
-   * scattering energy compensation of the coat. */
+   * scattering energy compensation of the coat and of the conductor base. */
   float coat_alpha;
   float coat_ior;
   /* GGX alpha of the conductor base. A negative value selects the Lambert base. */
@@ -236,8 +236,42 @@ ccl_device_inline Spectrum layered_schlick(const Spectrum F0, const float cos_th
   return F0 + (one_spectrum() - F0) * (m2 * m2 * m);
 }
 
-/* Base value (no cosine) and pdf, for `wo` and `wi` above the base. */
-ccl_device Spectrum layered_base_eval(const ccl_private LayeredBsdf *bsdf,
+/* Cosine weighted integral of the energy missing from the single scattering conductor base,
+ * pi (1 - E_avg), when the energy compensation is on (negative coat IOR), else 0. Same GGX albedo
+ * tables as the Metallic BSDF's multiple scattering. A near smooth base loses nothing; the table
+ * noise must not blow up the lobe. */
+ccl_device_inline float layered_base_missing_avg(KernelGlobals kg,
+                                                 const ccl_private LayeredBsdf *bsdf)
+{
+  if (bsdf->coat_ior > 0.0f || bsdf->base_alpha < 0.0f) {
+    return 0.0f;
+  }
+  const float a = M_PI_F * (1.0f - lookup_table_read(kg,
+                                                     sqrtf(bsdf->base_alpha),
+                                                     kernel_data.tables.ggx_Eavg,
+                                                     GGX_E_RES_ROUGH));
+  return (a > 1e-4f) ? a : 0.0f;
+}
+
+/* Energy missing from the single scattering conductor base for a direction above it. */
+ccl_device_inline float layered_base_missing(KernelGlobals kg,
+                                             const ccl_private LayeredBsdf *bsdf,
+                                             const float cos_theta)
+{
+  return fmaxf(0.0f,
+               1.0f - lookup_table_read_2D(kg,
+                                           sqrtf(bsdf->base_alpha),
+                                           mu_to_y_index(cos_theta),
+                                           kernel_data.tables.ggx_E,
+                                           GGX_E_RES_ROUGH,
+                                           GGX_E_RES_MU));
+}
+
+/* Base value (no cosine) and pdf, for `wo` and `wi` above the base. With the energy compensation
+ * the conductor gets the multiple scattering lobe of Kulla and Conty (see below at the coat),
+ * F_ms (1 - E(wo)) (1 - E(wi)) / (pi (1 - E_avg)), sampled with probability 1 - E(wo). */
+ccl_device Spectrum layered_base_eval(KernelGlobals kg,
+                                      const ccl_private LayeredBsdf *bsdf,
                                       const float3 wo,
                                       const float3 wi,
                                       ccl_private float *pdf)
@@ -253,14 +287,27 @@ ccl_device Spectrum layered_base_eval(const ccl_private LayeredBsdf *bsdf,
   const float alpha2 = sqr(bsdf->base_alpha);
   const float3 wm = normalize(wo + wi);
   *pdf = layered_ggx_vis_pdf(alpha2, wo, wm) / (4.0f * dot(wo, wm));
-  return layered_schlick(bsdf->base_color, dot(wo, wm)) *
-         (bsdf_D<MicrofacetType::GGX>(alpha2, wm.z) *
-          bsdf_G<MicrofacetType::GGX>(alpha2, wo.z, wi.z) / (4.0f * wo.z * wi.z));
+  Spectrum f = layered_schlick(bsdf->base_color, dot(wo, wm)) *
+               (bsdf_D<MicrofacetType::GGX>(alpha2, wm.z) *
+                bsdf_G<MicrofacetType::GGX>(alpha2, wo.z, wi.z) / (4.0f * wo.z * wi.z));
+
+  const float a = layered_base_missing_avg(kg, bsdf);
+  if (a > 0.0f) {
+    /* Hemispherical average of the Schlick Fresnel, and the colour of the multiple scattering. */
+    const Spectrum F_avg = bsdf->base_color + (one_spectrum() - bsdf->base_color) / 21.0f;
+    const float E_avg = 1.0f - a * M_1_PI_F;
+    const Spectrum F_ms = sqr(F_avg) * E_avg / (one_spectrum() - F_avg * (1.0f - E_avg));
+    const float m_o = layered_base_missing(kg, bsdf, wo.z);
+    f += F_ms * (m_o * layered_base_missing(kg, bsdf, wi.z) / a);
+    *pdf = (1.0f - m_o) * *pdf + m_o * wi.z * M_1_PI_F;
+  }
+  return f;
 }
 
-ccl_device bool layered_base_sample(const ccl_private LayeredBsdf *bsdf,
+ccl_device bool layered_base_sample(KernelGlobals kg,
+                                    const ccl_private LayeredBsdf *bsdf,
                                     const float3 wo,
-                                    const float2 rand,
+                                    float2 rand,
                                     ccl_private Spectrum *f,
                                     ccl_private float3 *wi,
                                     ccl_private float *pdf)
@@ -268,15 +315,23 @@ ccl_device bool layered_base_sample(const ccl_private LayeredBsdf *bsdf,
   if (wo.z <= 0.0f) {
     return false;
   }
-  if (bsdf->base_alpha < 0.0f) {
+  /* Cosine sampling with probability m (Lambert, or the compensation lobe of the conductor),
+   * reusing rand.x. */
+  float m = 1.0f;
+  if (bsdf->base_alpha >= 0.0f) {
+    m = (layered_base_missing_avg(kg, bsdf) > 0.0f) ? layered_base_missing(kg, bsdf, wo.z) : 0.0f;
+  }
+  if (rand.x < m) {
+    rand.x /= m;
     const float2 d = sample_uniform_disk(rand);
     *wi = make_float3(d.x, d.y, safe_sqrtf(1.0f - len_squared(d)));
   }
   else {
+    rand.x = (rand.x - m) / (1.0f - m);
     const float3 wm = layered_ggx_sample_wm(bsdf->base_alpha, wo, rand);
     *wi = 2.0f * dot(wo, wm) * wm - wo;
   }
-  *f = layered_base_eval(bsdf, wo, *wi, pdf);
+  *f = layered_base_eval(kg, bsdf, wo, *wi, pdf);
   return *pdf > 0.0f;
 }
 
@@ -532,7 +587,7 @@ ccl_device_noinline Spectrum bsdf_layered_f(KernelGlobals kg,
     else {
       /* Next event at the base along the presampled light refraction. */
       float pdf_b;
-      const Spectrum f_b = layered_base_eval(bsdf, -w, -w_l, &pdf_b);
+      const Spectrum f_b = layered_base_eval(kg, bsdf, -w, -w_l, &pdf_b);
       if (pdf_b > 0.0f) {
         f += beta * f_b *
              (fabsf(w_l.z) * power_heuristic(pdf_l, pdf_b) * light_weight) *
@@ -543,7 +598,7 @@ ccl_device_noinline Spectrum bsdf_layered_f(KernelGlobals kg,
       Spectrum f_s;
       float pdf_s;
       float3 w_s;
-      if (!layered_base_sample(bsdf, -w, layered_rand2(&rng), &f_s, &w_s, &pdf_s)) {
+      if (!layered_base_sample(kg, bsdf, -w, layered_rand2(&rng), &f_s, &w_s, &pdf_s)) {
         break;
       }
       beta *= f_s * (w_s.z / pdf_s);

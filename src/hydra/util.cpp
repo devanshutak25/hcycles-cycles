@@ -613,12 +613,6 @@ static int KarmaCurveStyle(const VtValue &value)
 int KarmaCurveShape(const VtValue &value)
 {
   const int style = KarmaCurveStyle(value);
-  if (style == 2) {
-    KarmaObjectWarning(SdfPath(),
-                       "curve_style",
-                       "Karma Render Curves As Oriented Ribbons is not supported as a render "
-                       "setting: curves render round, set it on the curves");
-  }
   return style == 0 ? CURVE_RIBBON : style > 0 ? CURVE_THICK : -1;
 }
 
@@ -657,20 +651,9 @@ float KarmaWidthScale(const HdPrimvarsSchema &primvars)
 
 void WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value, const SdfPath &id)
 {
-  static const TfToken pointStyle("karma:object:point_style");
   static const TfToken cullBackface("karma:object:cull_backface");
   static const TfToken thinWall("karma:object:thinwallatrefractlimit");
-  if (name == pointStyle) {
-    /* Prims: KarmaPointShape. */
-    const int style = KarmaMenuIndex(value, {"Discs", "Spheres", "Oriented Discs"});
-    if (id.IsEmpty() && (style == 0 || style == 2)) {
-      KarmaObjectWarning(id,
-                         "point_style",
-                         "Karma Render Points As discs is not supported as a render setting: "
-                         "points render as spheres, set it on the points");
-    }
-  }
-  else if (name == cullBackface &&
+  if (name == cullBackface &&
            KarmaMenuIndex(value, {"Off", "Cull Backface", "Cull Frontface"}) > 0)
   {
     KarmaObjectWarning(id, "cull_backface", "Karma Cull Backface is not supported: ignored");

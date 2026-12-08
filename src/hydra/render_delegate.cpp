@@ -2466,6 +2466,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   /* Authored or unset: no longer from Karma (unset gets Karma's value again at the end). */
   _karmaFallbacks.erase(key);
+  if (key == HdCyclesRenderSettingsTokens->curveShape) {
+    UpdateKarmaObjectStyles();
+  }
   if (!value.IsEmpty()) {
     WarnUnknownCyclesSetting(scene, key);
   }
@@ -3095,6 +3098,24 @@ void HdCyclesDelegate::ApplyKarmaFallbacks(const TfToken &key)
     if (!value.IsEmpty()) {
       _karmaFallbacks.insert(fallback.cycles);
     }
+  }
+  /* After the fallbacks: whether the Cycles Curve Shape comes from Karma's. */
+  UpdateKarmaObjectStyles();
+}
+
+void HdCyclesDelegate::UpdateKarmaObjectStyles()
+{
+  const auto find = [&](const TfToken &key) {
+    const auto it = _settingsMap.find(key);
+    return it != _settingsMap.end() ? it->second : VtValue();
+  };
+  const TfToken &curveShape = HdCyclesRenderSettingsTokens->curveShape;
+  const bool cyclesShape = _settingsMap.count(curveShape) && !_karmaFallbacks.count(curveShape);
+  if (_renderParam->SetKarmaObjectStyles(
+          cyclesShape ? VtValue() : find(TfToken("karma:object:curve_style")),
+          find(TfToken("karma:object:point_style"))))
+  {
+    SendResync();
   }
 }
 

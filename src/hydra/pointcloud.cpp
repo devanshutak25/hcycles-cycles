@@ -175,10 +175,15 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
       _widthScale = widthScale;
       dirtyBits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths;
     }
+    /* Karma's Render Points As of the object, else of the render settings. */
     static const TfToken pointStyle("karma:object:point_style");
+    VtValue style = ReadPrimvar(primvars, pointStyle);
+    if (style.IsEmpty()) {
+      style = _session->GetKarmaPointStyle();
+    }
     const HdInterpolation normals = ReadPrimvarInterpolation(primvars, HdTokens->normals);
     _geom->set_point_shape(
-        KarmaPointShape(ReadPrimvar(primvars, pointStyle),
+        KarmaPointShape(style,
                         normals == HdInterpolationVertex || normals == HdInterpolationVarying,
                         GetId()));
   }

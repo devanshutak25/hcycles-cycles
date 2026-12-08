@@ -7,6 +7,7 @@
 
 #include "util/log.h"
 #include "util/path.h"
+#include "util/time.h"
 
 #include <OpenImageIO/deepdata.h>
 #include <OpenImageIO/filesystem.h>
@@ -194,17 +195,42 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
                      const std::string &outputColorSpace,
                      const std::string &path)
 {
+  const double startTime = CCL_NS::time_dt();
   const int width = tile.size.x;
   const int height = tile.size.y;
   const size_t numPixels = size_t(width) * height;
 
-  /* Samples per pixel: the sample count pass holds the fraction of the tile's samples. */
   const auto *const pathTraceTile = dynamic_cast<const CCL_NS::PathTraceTile *>(&tile);
-  std::vector<float> samples(numPixels);
-  if (!pathTraceTile || !tile.get_pass_pixels(sampleCountPass, 1, samples.data())) {
-    LOG_WARNING << "Deep output " << path << ": no sample count pass, not written";
+  if (!pathTraceTile) {
+    LOG_WARNING << "Deep output " << path << ": no path trace tile, not written";
     return false;
   }
+
+  /* The sample count, the slots and the beauty, in one sweep over the render buffers. */
+  std::vector<float> samples(numPixels);
+  std::vector<std::vector<float>> passes(2 * size_t(slots), std::vector<float>(numPixels * 4));
+  std::vector<float> beauty(numPixels * 4, 0.0f);
+  CCL_NS::vector<CCL_NS::PathTraceTile::PassPixels> reads;
+  reads.push_back({sampleCountPass, 1, samples.data()});
+  for (size_t i = 0; i < passes.size(); ++i) {
+    char name[32];
+    snprintf(name, sizeof(name), "%s%02d", kDeepPassPrefix, int(i));
+    reads.push_back({name, 4, passes[i].data()});
+  }
+  if (!beautyPass.empty()) {
+    reads.push_back({beautyPass, 4, beauty.data()});
+  }
+  pathTraceTile->get_passes_pixels(reads);
+  for (size_t i = 0; i <= passes.size(); ++i) {
+    if (!reads[i].read) {
+      LOG_WARNING << "Deep output " << path << ": no pass " << reads[i].pass_name
+                  << ", not written";
+      return false;
+    }
+  }
+  const double readTime = CCL_NS::time_dt() - startTime;
+
+  /* Samples per pixel: the sample count pass holds the fraction of the tile's samples. */
   const float tileSamples = float(pathTraceTile->get_num_samples());
   for (float &count : samples) {
     count = std::round(count * tileSamples);
@@ -212,19 +238,8 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
 
   /* The beauty's alpha, which holds the shadows of shadow catchers (Film's approximate shadow
    * catcher). Without it, shadow catchers are samples without coverage. */
-  std::vector<float> beauty(numPixels * 4, 0.0f);
-  if (beautyPass.empty() || !tile.get_pass_pixels(beautyPass, 4, beauty.data())) {
+  if (!beautyPass.empty() && !reads.back().read) {
     std::fill(beauty.begin(), beauty.end(), 0.0f);
-  }
-
-  std::vector<std::vector<float>> passes(2 * size_t(slots), std::vector<float>(numPixels * 4));
-  for (size_t i = 0; i < passes.size(); ++i) {
-    char name[32];
-    snprintf(name, sizeof(name), "%s%02d", kDeepPassPrefix, int(i));
-    if (!tile.get_pass_pixels(name, 4, passes[i].data())) {
-      LOG_WARNING << "Deep output " << path << ": no pass " << name << ", not written";
-      return false;
-    }
   }
 
   /* Cycles' rows go up, the file's down: the data window flipped in the display window. Karma's
@@ -323,7 +338,8 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
     std::filesystem::remove(temporary, ec);
     return false;
   }
-  LOG_INFO << "Wrote deep output " << path;
+  LOG_INFO << "Wrote deep output " << path << " (read " << readTime << " s, total "
+           << CCL_NS::time_dt() - startTime << " s)";
   return true;
 }
 

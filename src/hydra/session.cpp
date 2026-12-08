@@ -1908,7 +1908,28 @@ bool HdCyclesSession::AovDenoiseChanged() const
   return useDenoise != _syncedUseDenoise ||
          (useDenoise && _syncedLightgroupWantsDenoise &&
           Film::use_lightgroup_denoise(integrator) != _syncedLightgroupDenoise) ||
-         UseTemporalDenoise() != _syncedTemporalDenoise;
+         UseTemporalDenoise() != _syncedTemporalDenoise || UseDlssFinal() != _syncedDlssFinal;
+}
+
+bool HdCyclesSession::UseDlssFinal() const
+{
+  const Integrator *const integrator = session->scene->integrator;
+  if (_viewport || !integrator->get_use_denoise() ||
+      integrator->get_denoiser_type() != DENOISER_DLSS)
+  {
+    return false;
+  }
+  const char *reason = integrator->get_motion_blur()  ? "motion blur (no motion vectors)" :
+                       temporalDenoiseFrame == INT_MIN ? "no houdini:frame render setting" :
+                                                         nullptr;
+  if (reason && !_dlssFinalWarned) {
+    _dlssFinalWarned = true;
+    const std::string message = std::string("DLSS denoises each frame on its own: ") + reason;
+    TF_WARN("%s", message.c_str());
+    /* husk hides TF warnings, the Cycles log reaches its output. */
+    LOG_WARNING << message;
+  }
+  return true;
 }
 
 bool HdCyclesSession::UseTemporalDenoise() const
@@ -2419,6 +2440,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     pass->set_name(ustring("__temporal_denoise_motion"));
     motionPassBound = true;
   }
+  /* DLSS in final renders: its motion guides (denoiser passes) need the motion samples. */
+  _syncedDlssFinal = UseDlssFinal();
+  motionPassBound |= _syncedDlssFinal;
 
   /* A motion pass added or removed while rendering, which the render settings did not have. */
   const std::vector<float> motionTimes = GetMotionTimes();

@@ -2063,13 +2063,19 @@ Object *ObjectManager::object_for_row(Scene *scene, const int row)
   return size_t(row - object->index) < object->num_rows() ? object : nullptr;
 }
 
+/* Lights write no Cryptomatte (shade_light), so they have no ID to look up. */
+static bool object_is_light(const Object *object)
+{
+  return object->get_geometry() && object->get_geometry()->is_light();
+}
+
 string ObjectManager::get_cryptomatte_objects(Scene *scene)
 {
   string manifest = "{";
 
   unordered_set<ustring> objects;
   for (Object *object : scene->objects) {
-    if (objects.contains(object->name)) {
+    if (object_is_light(object) || objects.contains(object->name)) {
       continue;
     }
     objects.insert(object->name);
@@ -2088,7 +2094,7 @@ string ObjectManager::get_cryptomatte_assets(Scene *scene)
   string manifest = "{";
   unordered_set<ustring> assets;
   for (Object *ob : scene->objects) {
-    if (assets.contains(ob->asset_name)) {
+    if (object_is_light(ob) || assets.contains(ob->asset_name)) {
       continue;
     }
     assets.insert(ob->asset_name);

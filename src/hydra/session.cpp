@@ -2091,6 +2091,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       }
       motionPassBound = true;
     }
+    /* The denoising motion vectors need the motion samples too. */
+    motionPassBound |= type == PASS_DENOISING_BACKWARD_MOTION ||
+                       type == PASS_DENOISING_SPECULAR_MOTION;
 
     string lightgroup;
     LightgroupOf(sourceName, sceneLightgroups, lightgroup);

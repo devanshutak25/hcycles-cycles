@@ -1045,6 +1045,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     // Karma's DCM Z-Bias: absolute depth buckets when > 0
     float zBias = 0.0f;
     bool excludeHoldouts = false;
+    // Depth range of world volumes (nothing behind) in mean free paths
+    float worldDepth = 3.0f;
     // Karma's DCM Of Size 3: colour opacity channels RA GA BA (all equal to A)
     bool colorOpacity = false;
     // husk's source / output colour space of the product or its first render var, else empty
@@ -1055,7 +1057,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   {
     const std::lock_guard<std::mutex> lock(_deepMutex);
     if (deep.slots != _deep.slots || deep.zTolerance != _deep.zTolerance ||
-        deep.zBias != _deep.zBias || deep.excludeHoldouts != _deep.excludeHoldouts)
+        deep.zBias != _deep.zBias || deep.excludeHoldouts != _deep.excludeHoldouts ||
+        deep.worldDepth != _deep.worldDepth)
     {
       deepChanged = true;
     }

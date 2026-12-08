@@ -3043,13 +3043,13 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
     return;
   }
 
-  /* What Blender's viewport sets for DLSS, plus the specular hit distance guide. Every sample is
-   * denoised. */
+  /* What Blender's viewport sets for DLSS. Every sample is denoised. No specular hit distance
+   * guide: Ray Reconstruction ignores it when specular motion vectors are given (same output with
+   * and without it, s61), so it only cost a pass. */
   integrator->set_denoiser_passes(DENOISER_PASS_ALBEDO | DENOISER_PASS_SPECULAR_ALBEDO |
                                   DENOISER_PASS_NORMAL | DENOISER_PASS_ROUGHNESS |
                                   DENOISER_PASS_DEPTH | DENOISER_PASS_BACKWARD_MOTION |
-                                  DENOISER_PASS_SPECULAR_MOTION |
-                                  DENOISER_PASS_SPECULAR_HIT_DISTANCE);
+                                  DENOISER_PASS_SPECULAR_MOTION);
   integrator->set_denoise_start_sample(0);
   /* Blender's viewport Upscale Mode (sync.cpp), None by default: path trace at 1 / factor of the
    * resolution, DLSS upscales the color, the output driver upsamples the other AOVs (nearest). */

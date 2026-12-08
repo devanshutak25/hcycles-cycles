@@ -3397,6 +3397,10 @@ NODE_DEFINE(PrincipledBsdfNode)
   SOCKET_IN_NORMAL(normal, "Normal", zero_float3(), SocketType::LINK_NORMAL);
 
   SOCKET_IN_FLOAT(diffuse_roughness, "Diffuse Roughness", 0.0f);
+  /* Off: MaterialX's qualitative Oren-Nayar without energy compensation (standard_surface's
+   * diffuse). Not a UI socket: SVM reads it directly, OSL gets it as a parameter. */
+  SOCKET_BOOLEAN(
+      diffuse_energy_compensation, "Diffuse Energy Compensation", true, SocketType::SVM_INTERNAL);
 
   SOCKET_IN_FLOAT(subsurface_weight, "Subsurface Weight", 0.0f);
   SOCKET_IN_FLOAT(subsurface_scale, "Subsurface Scale", 0.005f);
@@ -3601,6 +3605,7 @@ void PrincipledBsdfNode::compile(SVMCompiler &compiler)
           .normal_offset = compiler.input_link("Normal"),
           .tangent_offset = tangent_offset,
           .coat_normal_offset = compiler.input_link("Coat Normal"),
+          .diffuse_energy_compensation = diffuse_energy_compensation,
           /* Specular. */
           .specular_tint = compiler.input_float3("Specular Tint"),
           .specular_ior_level = compiler.input_float("Specular IOR Level"),
@@ -3640,6 +3645,7 @@ void PrincipledBsdfNode::compile(OSLCompiler &compiler)
 {
   compiler.parameter(this, "distribution");
   compiler.parameter(this, "subsurface_method");
+  compiler.parameter("diffuse_energy_compensation", diffuse_energy_compensation);
   compiler.add(this, "node_principled_bsdf");
 }
 

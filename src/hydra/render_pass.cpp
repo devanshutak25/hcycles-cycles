@@ -511,9 +511,13 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         ++scene->integrator->denoise_history_id;
       }
     }
-    /* OptiX temporal denoising: the frame whose result the denoiser keeps for the next one. */
-    scene->integrator->denoise_temporal = _renderParam->UseTemporalDenoise();
-    scene->integrator->denoise_frame = _renderParam->temporalDenoiseFrame;
+    /* OptiX temporal denoising and DLSS in final renders: the frame whose result the denoiser
+     * keeps for the next one. With motion blur DLSS has no motion vectors: no history. */
+    const bool dlssFinal = _renderParam->UseDlssFinal();
+    scene->integrator->denoise_temporal = _renderParam->UseTemporalDenoise() || dlssFinal;
+    scene->integrator->denoise_frame = dlssFinal && scene->integrator->get_motion_blur() ?
+                                           INT_MIN :
+                                           int(_renderParam->temporalDenoiseFrame);
     /* The interactive motion pass moves the camera from motion[0]: after a cut that is the other
      * camera, after motion blur a shutter sample. Start without camera motion then. */
     const bool interactiveMotion = scene->need_motion() == Scene::MOTION_PASS_INTERACTIVE;

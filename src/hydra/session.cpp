@@ -39,6 +39,7 @@
 #  include <unistd.h>
 #endif
 
+#include <pxr/base/arch/export.h>
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/hash.h>
 #include <pxr/imaging/hd/renderBuffer.h>
@@ -48,7 +49,9 @@
 #include <cctype>
 #include <cfloat>
 #include <cstring>
+#include <iostream>
 #include <numeric>
+#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -2833,6 +2836,44 @@ void HdCyclesSession::RemoveAovBinding(HdRenderBuffer *renderBuffer)
   if (renderBuffer == _displayAovBinding.renderBuffer) {
     _displayAovBinding.renderBuffer = nullptr;
   }
+}
+
+// The light path expression check of the Cycles Render Settings LOP (houdini/python3.13libs/
+// cycles_lpe.py calls it through ctypes): 1 when a render var with the expression renders, else 0
+// and why in `error` (`size` bytes with the terminating null).
+extern "C" ARCH_EXPORT int HdCyclesCheckLpe(const char *authored, char *error, const int size)
+{
+  const string lpe = NormalizeLpe(authored ? authored : "");
+  string prefix;
+  string expr;
+  // Hydra renders `shadow;X` from X and `unoccluded;X` with the same prefixes.
+  const string checked = SplitLpeShadow(lpe, prefix, expr) ? prefix + expr : lpe;
+  string message;
+  if (checked.empty()) {
+    message = "empty expression";
+  }
+  else if (LpeToPassType(checked) == PASS_LPE) {
+    // shortcut: OSL prints why it cannot parse to std::cerr only, so cerr is redirected for the
+    // check; another thread's cerr output in that moment lands in the message. A UI check only.
+    std::ostringstream parser;
+    std::streambuf *const cerr = std::cerr.rdbuf(parser.rdbuf());
+    message = LpeErrors({checked})[0];
+    std::cerr.rdbuf(cerr);
+    const string said = parser.str();
+    // "[pathexp] Parse error<why> at char <n>", once per compile of the expression
+    const size_t at = said.find("Parse error");
+    if (!message.empty() && at != string::npos) {
+      const size_t begin = at + strlen("Parse error");
+      message = "parse error: " +
+                string_strip(said.substr(begin, said.find('\n', begin) - begin));
+    }
+  }
+  if (error && size > 0) {
+    const size_t n = std::min(message.size(), size_t(size - 1));
+    memcpy(error, message.data(), n);
+    error[n] = '\0';
+  }
+  return message.empty() ? 1 : 0;
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

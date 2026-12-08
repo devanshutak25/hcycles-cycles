@@ -226,6 +226,9 @@ ccl_device_forceinline void film_write_denoising_features_surface(KernelGlobals 
                             denoising_specular_motion.x);
       film_write_pass_float(buffer + kernel_data.film.pass_denoising_specular_motion + 1,
                             denoising_specular_motion.y);
+      /* Only the first surface of the reflection: transparent ones go on at bounce 1, and the
+       * state's ray P is no longer the reflector behind them. */
+      INTEGRATOR_STATE_WRITE(state, path, flag) |= PATH_RAY_SPECULAR_MOTION_DONE;
     }
 
     if (kernel_data.film.pass_denoising_specular_hit_distance != PASS_UNUSED) {

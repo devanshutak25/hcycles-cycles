@@ -255,6 +255,10 @@ class HdCyclesHandleRprim final : public PXR_NS::HdRprim, public HdCyclesRenderT
  * render index's material sprim. */
 HdCyclesMaterial *FindMaterial(PXR_NS::HdRenderIndex &renderIndex, const PXR_NS::SdfPath &id);
 
+/* The material bound to a prim (or geometry subset) for #HdCyclesDelegate::GetMaterialBindingPurpose
+ * ("full"), else its all-purpose binding, as USD resolves purposes. Empty without a binding. */
+PXR_NS::SdfPath GetMaterialBindingPath(const PXR_NS::HdContainerDataSourceHandle &primDs);
+
 /* The volume field `id` (openvdbAsset or houdiniFieldAsset), from the scene index observer when
  * it owns lights and fields, else the render index's bprim. */
 HdCyclesField *FindField(const PXR_NS::HdRenderIndex &renderIndex, const PXR_NS::SdfPath &id);

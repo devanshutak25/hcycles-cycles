@@ -927,7 +927,10 @@ if(DEFINED SYCL_ROOT_DIR AND _cycles_bundle_sycl)
   unset(_sycl_runtime_libraries)
 endif()
 
-if(WIN32 AND DEFINED LEVEL_ZERO_ROOT_DIR AND _cycles_bundle_sycl)
+# Not for Houdini: the Intel graphics driver installs ze_loader.dll in System32, which Windows
+# finds before the plugin's PATH entry, and on machines without that driver the bundled loader
+# crashed in zeInitDrivers when the oneAPI device was enumerated.
+if(WIN32 AND DEFINED LEVEL_ZERO_ROOT_DIR AND _cycles_bundle_sycl AND NOT HOUDINI_FOUND)
   file(GLOB _ze_runtime_libraries ${LEVEL_ZERO_ROOT_DIR}/bin/*.dll)
   foreach(_bundled_lib ${_ze_runtime_libraries})
     if(${_bundled_lib} MATCHES "_d.dll$")

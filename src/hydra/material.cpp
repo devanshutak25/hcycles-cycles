@@ -1621,14 +1621,16 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
       if (!map) {
         return nullptr;
       }
-      /* Flip X / Y invert the red / green channel. */
-      const bool flipX = GetParameter(params, TfToken(layer + "Normal_flipX"), 0) != 0;
-      const bool flipY = GetParameter(params, TfToken(layer + "Normal_flipY"), 0) != 0;
-      if (flipX || flipY) {
+      /* Karma's tangent space has the opposite X of Cycles' (a normal map tilting along U
+       * lights the other side of its stripes), so X is inverted unless Flip X is on. Flip Y
+       * inverts the green channel. */
+      const bool invertX = GetParameter(params, TfToken(layer + "Normal_flipX"), 0) == 0;
+      const bool invertY = GetParameter(params, TfToken(layer + "Normal_flipY"), 0) != 0;
+      if (invertX || invertY) {
         VectorMathNode *flip = graph->create_node<VectorMathNode>();
         flip->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
-        flip->set_vector2(make_float3(flipX ? -1.0f : 1.0f, flipY ? -1.0f : 1.0f, 1.0f));
-        flip->set_vector3(make_float3(flipX ? 1.0f : 0.0f, flipY ? 1.0f : 0.0f, 0.0f));
+        flip->set_vector2(make_float3(invertX ? -1.0f : 1.0f, invertY ? -1.0f : 1.0f, 1.0f));
+        flip->set_vector3(make_float3(invertX ? 1.0f : 0.0f, invertY ? 1.0f : 0.0f, 0.0f));
         graph->connect(map, flip->input("Vector1"));
         map = flip->output("Vector");
       }

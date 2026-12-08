@@ -36,6 +36,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((useMis, "inputs:cycles:light:use_mis"))
     ((lightgroup, "inputs:cycles:light:lightgroup"))
     ((karmaLpeTag, "inputs:karma:light:lpetag"))
+    ((karmaContributesCaustics, "inputs:karma:light:contributescaustics"))
 );
 // clang-format on
 
@@ -196,6 +197,12 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
                         GetId().GetString() + "\nmultiplier");
         break;
       }
+    }
+    if (!GetTypedValue<bool>(lightDs, _tokens->karmaContributesCaustics, true)) {
+      MaterialWarning("Light " + GetId().GetString() +
+                          ": Karma Contributes to Caustics off is not supported: the light "
+                          "lights caustic paths",
+                      GetId().GetString() + "\ncontributescaustics");
     }
 
     /* Like the other lights: invisible to the camera unless asked to, and it casts no shadows

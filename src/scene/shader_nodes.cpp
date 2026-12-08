@@ -2810,7 +2810,7 @@ NODE_DEFINE(DiffuseBsdfNode)
   SOCKET_IN_NORMAL(normal, "Normal", zero_float3(), SocketType::LINK_NORMAL);
   SOCKET_IN_FLOAT(surface_mix_weight, "SurfaceMixWeight", 0.0f, SocketType::SVM_INTERNAL);
   SOCKET_IN_FLOAT(roughness, "Roughness", 0.0f);
-  /* Off: Oren-Nayar without the multiple scattering term (MaterialX's oren_nayar_diffuse_bsdf
+  /* Off: MaterialX's qualitative Oren-Nayar without energy compensation (the oren_nayar_diffuse_bsdf
    * default). Not a UI socket: SVM reads it directly, OSL gets it as a parameter. */
   SOCKET_BOOLEAN(energy_compensation, "Energy Compensation", true, SocketType::SVM_INTERNAL);
 

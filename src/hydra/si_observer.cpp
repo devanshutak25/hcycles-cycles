@@ -117,11 +117,6 @@ unsigned GetSceneIndexObserverFlags()
                 name.c_str());
       }
     }
-    /* In the husk log, to tell the two modes apart. */
-    if (result) {
-      printf("hdCycles: scene index observer on (HD_CYCLES_SCENE_INDEX_OBSERVER=%s)\n",
-             TfGetenv("HD_CYCLES_SCENE_INDEX_OBSERVER", "1 (default)").c_str());
-    }
     return result;
   }();
   return flags;

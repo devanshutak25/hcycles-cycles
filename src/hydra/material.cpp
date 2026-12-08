@@ -1348,9 +1348,11 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     const float luminance = dot(max(base, zero_float3()), make_float3(0.2126f, 0.7152f, 0.0722f));
     const float3 hue = luminance > 0.0f ? max(base, zero_float3()) / luminance : one_float3();
     bsdf->set_specular_tint(interp(one_float3(), hue, value("reflecttint", 0.0f)));
-    /* Karma renders a negative anisotropy like the positive one. Direction 1 is 180 degrees. */
-    bsdf->set_anisotropic(fabsf(value("aniso", 0.0f)));
+    /* Direction 1 is 180 degrees; a negative anisotropy swaps the tangents (below). */
+    const float aniso = value("aniso", 0.0f);
+    bsdf->set_anisotropic(fabsf(aniso));
     bsdf->set_anisotropic_rotation(0.5f * value("anisodir", 0.0f));
+    uvTangent(graph, bsdf);
     /* Karma's coat is a GGX reflection weighted 0.25 x Coat, with a roughness of
      * 0.1 + 0.45 x Coat Roughness (remapped after its texture below). */
     bsdf->set_coat_weight(0.25f * value("coat", 0.0f));
@@ -1446,6 +1448,22 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
       multiply(graph, map, input);
     }
 
+    /* A negative anisotropy turns the direction (after its texture) by 90 degrees. */
+    if (aniso < 0.0f) {
+      ShaderInput *rotation = bsdf->input("Anisotropic Rotation");
+      if (ShaderOutput *link = rotation->link) {
+        MathNode *turn = graph->create_node<MathNode>();
+        turn->set_math_type(NODE_MATH_ADD);
+        turn->set_value2(0.25f);
+        graph->disconnect(rotation);
+        graph->connect(link, turn->input("Value1"));
+        graph->connect(turn->output("Value"), rotation);
+      }
+      else {
+        bsdf->set_anisotropic_rotation(bsdf->get_anisotropic_rotation() + 0.25f);
+      }
+    }
+
     ShaderInput *coatRough = bsdf->input("Coat Roughness");
     if (coatRough->link) {
       MathNode *remap = graph->create_node<MathNode>();
@@ -1513,6 +1531,29 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
   }
 
  protected:
+  /* Karma's anisotropy follows the UV tangent (dP/du), not Cycles' default radial tangent around
+   * the object's Z axis. Without UVs (a zero UV tangent) the default tangent stays. */
+  static void uvTangent(ShaderGraph *graph, PrincipledBsdfNode *bsdf)
+  {
+    if (bsdf->get_anisotropic() == 0.0f) {
+      return;
+    }
+    TangentNode *tangent = graph->create_node<TangentNode>();
+    tangent->set_direction_type(NODE_TANGENT_UVMAP);
+    VectorMathNode *length = graph->create_node<VectorMathNode>();
+    length->set_math_type(NODE_VECTOR_MATH_LENGTH);
+    graph->connect(tangent->output("Tangent"), length->input("Vector1"));
+    MathNode *found = graph->create_node<MathNode>();
+    found->set_math_type(NODE_MATH_GREATER_THAN);
+    found->set_value2(1e-6f);
+    graph->connect(length->output("Value"), found->input("Value1"));
+    MixNode *mix = graph->create_node<MixNode>();
+    graph->connect(found->output("Value"), mix->input("Fac"));
+    graph->connect(graph->create_node<GeometryNode>()->output("Tangent"), mix->input("Color1"));
+    graph->connect(tangent->output("Tangent"), mix->input("Color2"));
+    graph->connect(mix->output("Color"), bsdf->input("Tangent"));
+  }
+
   /* Transmission Color is the color after At Distance inside the surface: an absorption. */
   static void absorption(ShaderGraph *graph, const float3 transColor, const float distance)
   {
@@ -1825,8 +1866,12 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
     bsdf->set_specular_ior_level(reflEnable ? 0.5f * value("spec_int", 1.0f) : 0.0f);
     bsdf->set_specular_tint(color("spec_color", 1.0f));
     bsdf->set_roughness(value("spec_rough", 0.3f));
-    bsdf->set_anisotropic(fabsf(value("spec_aniso", 0.0f)));
-    bsdf->set_anisotropic_rotation(0.5f * value("spec_anisodir", 0.0f));
+    /* A negative anisotropy swaps the tangents: 90 degrees. */
+    const float aniso = value("spec_aniso", 0.0f);
+    bsdf->set_anisotropic(fabsf(aniso));
+    bsdf->set_anisotropic_rotation(0.5f * value("spec_anisodir", 0.0f) +
+                                   (aniso < 0.0f ? 0.25f : 0.0f));
+    uvTangent(graph, bsdf);
     const float metallic = reflEnable ? value("spec_metallic", 0.0f) : 0.0f;
     bsdf->set_metallic(metallic);
 

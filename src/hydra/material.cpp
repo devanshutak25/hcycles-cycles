@@ -2948,16 +2948,7 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
   };
   const Value color = exportedValue(exported("export_outline_color"), "Color", settings.color);
   const Value thickness = exportedValue(exported("export_outline_thickness"), "Value", 1.0f);
-  /* The id is compared at the stencil hits, where only primvars can be read: the primvar an id
-   * export reads, else the primvar export_outline_id. shortcut: an id export that is not a primvar
-   * (a constant, a texture) is not read; read it at the hits once Cycles can evaluate them. */
-  ustring idAttribute("export_outline_id");
-  if (OutputAOVNode *aov = exported("export_outline_id")) {
-    const ShaderOutput *link = aov->input("Value")->link;
-    if (link && link->parent->type == AttributeNode::get_node_type()) {
-      idAttribute = static_cast<const AttributeNode *>(link->parent)->get_attribute();
-    }
-  }
+  OutputAOVNode *const idExport = exported("export_outline_id");
 
   OutlineNode *outline = graph->create_node<OutlineNode>();
   outline->set_samples(settings.primarySamples);
@@ -2968,7 +2959,12 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
   outline->set_secondary(settings.secondary);
   outline->set_random(settings.random);
   outline->set_depth_blend(settings.depthBlend);
-  outline->set_id_attribute(idAttribute);
+  /* Like Karma (s67 probes): an id export (a texture, a primvar) is read at the shading point and
+   * at the stencil hits; a constant one is the same everywhere (no id lines). Karma does not read
+   * a primvar export_outline_id without an export. */
+  if (ShaderOutput *link = idExport ? idExport->input("Value")->link : nullptr) {
+    graph->connect(link, outline->input("Id"));
+  }
   graph->connect(math(graph,
                       NODE_MATH_MULTIPLY,
                       math(graph, NODE_MATH_MULTIPLY, object("radius", 0.002f), settings.radius),
@@ -3035,7 +3031,7 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
   /* Karma's Debug: the outline data of the shading point, unless the material exports it. */
   if (settings.debug) {
     AttributeNode *id = graph->create_node<AttributeNode>();
-    id->set_attribute(idAttribute);
+    id->set_attribute(ustring("export_outline_id"));
     const std::pair<const char *, Value> data[] = {{"export_outline_id", id->output("Fac")},
                                                    {"export_outline_thickness", thickness},
                                                    {"export_outline_color", color}};

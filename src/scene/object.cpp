@@ -1072,6 +1072,19 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
         partial_objects.push_back(ob);
       }
     }
+    if (partial && state.need_motion == Scene::MOTION_PASS) {
+      /* The pass transform offsets of the previous write hold only when no object starts or
+       * stops having object motion. */
+      for (Object *ob : partial_objects) {
+        ob->update_motion(state.need_motion);
+        if (ob->use_motion() !=
+            (state.object_rows[ob->index].motion_pass_offset != OBJECT_MOTION_PASS_NONE))
+        {
+          partial = false;
+          break;
+        }
+      }
+    }
     if (partial && state.need_motion == Scene::MOTION_BLUR) {
       /* The motion offsets of the previous write hold only when no object changes its number of
        * motion steps (written as num_tfm_steps). */
@@ -1089,13 +1102,15 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   if (state.need_motion == Scene::MOTION_PASS ||
       state.need_motion == Scene::MOTION_PASS_INTERACTIVE)
   {
-    /* In final renders the rows of instance arrays (no object motion) get no pass transforms:
-     * the kernel uses their transform (vertex motion) or the identity. Interactive updates keep a
-     * pair per row, for the rows that moved since the previous update. */
+    /* In final renders objects without object motion (instance arrays never have it) get no pass
+     * transforms: the kernel uses their transform (vertex motion) or the identity. Interactive
+     * updates keep a pair per row, for the objects and rows that moved since the previous update
+     * (their motion comes and goes with every move). */
     uint *motion_pass_offsets = state.motion_pass_offset.resize(num_object_classes);
     size_t num_motion_pass = 0;
-    for (const Object *ob : scene->objects) {
-      if (state.need_motion == Scene::MOTION_PASS && ob->is_instance_array()) {
+    for (Object *ob : scene->objects) {
+      ob->update_motion(state.need_motion);
+      if (state.need_motion == Scene::MOTION_PASS && !ob->use_motion()) {
         motion_pass_offsets[ob->class_index] = OBJECT_MOTION_PASS_NONE;
       }
       else {

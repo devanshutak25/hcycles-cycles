@@ -192,6 +192,9 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * syncs them. Scene indices must not send notices during a sync: called after setting changes,
    * after a sync (CommitResources) and after the render pass. */
   void SendResync();
+  /* Sync every light again (DeferSync), for settings their sync reads: Override Lighting, the
+   * light mix weights. */
+  void ResyncLights();
 
   PXR_NS::TfToken GetMaterialBindingPurpose() const override;
 

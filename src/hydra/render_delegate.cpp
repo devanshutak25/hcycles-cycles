@@ -1659,11 +1659,35 @@ void HdCyclesDelegate::Update()
     ++_settingsVersion;
   }
   _renderParam->deferredPending = false;
+  _renderParam->LightMixLightsSynced();
   /* Before the render index syncs its prims: its materials see the lights synced here. The
    * observer's materials sync after the render index's lights and render settings
    * (SyncMaterials). */
   if (_observer) {
     _observer->Process();
+  }
+}
+
+void HdCyclesDelegate::ResyncLights()
+{
+  if (!_renderIndex) {
+    return;
+  }
+  for (const TfToken &type : {HdPrimTypeTokens->cylinderLight,
+                              HdPrimTypeTokens->diskLight,
+                              HdPrimTypeTokens->distantLight,
+                              HdPrimTypeTokens->domeLight,
+                              HdPrimTypeTokens->rectLight,
+                              HdPrimTypeTokens->sphereLight})
+  {
+    for (const SdfPath &id : _renderIndex->GetSprimSubtree(type, SdfPath::AbsoluteRootPath())) {
+      _renderParam->DeferSync(id, type);
+    }
+    if (_observer) {
+      for (const SdfPath &id : _observer->GetPaths(type)) {
+        _renderParam->DeferSync(id, type);
+      }
+    }
   }
 }
 
@@ -2618,7 +2642,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     }
   }
   else if (key == _tokens->viewportLightMixWeights) {
-    /* No restart: the render pass shows them (HdCyclesSession::LightMixPending). */
+    /* No restart now: the render pass shows them (HdCyclesSession::LightMixPending), and gives
+     * them to the lights once the edits settle (one restart, ApplyLightMixScene). */
     _renderParam->SetLightMixWeights(ParseLightMixWeights(GetStringSetting(value, "")));
   }
   else if (TfStringStartsWith(key.GetString(), "cycles:viewport_studio_")) {
@@ -2646,24 +2671,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       _renderParam->SetOverrideLighting(mode);
     }
     /* The lights read the mode in their sync (zero strength while overridden). */
-    if (_renderIndex && wasOff != (_renderParam->GetOverrideLighting() == 0)) {
-      for (const TfToken &type : {HdPrimTypeTokens->cylinderLight,
-                                  HdPrimTypeTokens->diskLight,
-                                  HdPrimTypeTokens->distantLight,
-                                  HdPrimTypeTokens->domeLight,
-                                  HdPrimTypeTokens->rectLight,
-                                  HdPrimTypeTokens->sphereLight})
-      {
-        for (const SdfPath &id : _renderIndex->GetSprimSubtree(type, SdfPath::AbsoluteRootPath()))
-        {
-          _renderParam->DeferSync(id, type);
-        }
-        if (_observer) {
-          for (const SdfPath &id : _observer->GetPaths(type)) {
-            _renderParam->DeferSync(id, type);
-          }
-        }
-      }
+    if (wasOff != (_renderParam->GetOverrideLighting() == 0)) {
+      ResyncLights();
     }
   }
   else if (key == HdCyclesRenderSettingsTokens->bakeObject ||

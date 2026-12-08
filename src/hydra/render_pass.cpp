@@ -222,8 +222,8 @@ bool HdCyclesRenderPass::IsConverged() const
   if (_focusBox != GfVec2i(0) || _renderParam->GetFocus().second != _lastFocusVersion) {
     return false;
   }
-  /* New light mix weights, which the next execute shows. */
-  if (_renderParam->LightMixPending()) {
+  /* New light mix weights, which the next execute shows, and gives to the lights once settled. */
+  if (_renderParam->LightMixPending() || _renderParam->LightMixRestartPending()) {
     return false;
   }
 
@@ -609,6 +609,14 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     }
     _renderParam->SetRenderCamera(renderCamera);
 
+    /* Light mix weights that settled: the lights sync them, and the render restarts after. Mix
+     * off: the lights back to their own strength. */
+    if (_renderParam->GetLightMix() ? _renderParam->ApplyLightMixScene(scene) :
+                                      _renderParam->ClearLightMixScene())
+    {
+      renderDelegate->ResyncLights();
+    }
+
     // Reset session if the session, scene, camera or AOV bindings changed. The session thread may
     // have updated the scene since the sync changed it (sceneChanged).
     const bool sceneChanged = _renderParam->sceneChanged.exchange(false);
@@ -633,6 +641,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
 
       // Reset convergence state of all render buffers
       _renderParam->ResetConverged();
+      _renderParam->LightMixSceneRendered();
 
       // The buffer holds the data window, placed at its offset in the camera's raster (the
       // display window). The window is the whole buffer: Cycles' window is the part of the

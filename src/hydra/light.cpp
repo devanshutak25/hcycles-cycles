@@ -1010,6 +1010,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
 
+    /* The viewport light mix's settled weight of the light's group (domes: the world's). */
+    strength *= static_cast<HdCyclesSession *>(renderParam)->LightMixSceneWeight(lightgroup);
+
     bool visible = true;
     if (auto ds = HdVisibilitySchema::GetFromParent(primDs).GetVisibility()) {
       visible = ds->GetTypedValue(0.0f);

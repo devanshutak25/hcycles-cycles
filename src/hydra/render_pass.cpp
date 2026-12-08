@@ -53,6 +53,21 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
+/* Point `index` (from 1) of the Halton (2, 3) sequence, in [0, 1). */
+float2 HaltonPoint(const unsigned index)
+{
+  const auto radicalInverse = [](unsigned i, const unsigned base) {
+    float result = 0.0f;
+    float scale = 1.0f;
+    for (; i != 0; i /= base) {
+      scale /= float(base);
+      result += scale * float(i % base);
+    }
+    return result;
+  };
+  return make_float2(radicalInverse(index, 2), radicalInverse(index, 3));
+}
+
 /* Names of the modified sockets of a node. */
 std::string ModifiedSockets(const Node *node)
 {
@@ -518,6 +533,28 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     scene->integrator->denoise_frame = dlssFinal && scene->integrator->get_motion_blur() ?
                                            INT_MIN :
                                            int(_renderParam->temporalDenoiseFrame);
+    /* DLSS upscaling a final render: every sample of a frame at one sub-pixel offset, which
+     * moves from frame to frame (Halton, 8 x factor^2 phases as NVIDIA advises) so DLSS gathers
+     * the detail of the full resolution over the sequence. From the frame number, so a frame
+     * renders the same alone. The viewport jitters every sample (Integrator::device_update). */
+    if (!_renderParam->IsViewport()) {
+      Integrator *const integrator = scene->integrator;
+      const float factor = integrator->get_denoiser_upscale_factor();
+      const bool jitter = dlssFinal && factor != 1.0f;
+      if (jitter) {
+        const int64_t phases = int64_t(std::ceil(8.0f * factor * factor));
+        const int frame = integrator->denoise_frame == INT_MIN ? 0 : integrator->denoise_frame;
+        /* Same convention as the viewport's: the pixel centre is at +0.5. */
+        const float2 offset = HaltonPoint(unsigned(1 + (frame % phases + phases) % phases)) -
+                              make_float2(0.5f, 0.5f);
+        array<float> sample(2);
+        sample[0] = offset.x;
+        sample[1] = offset.y;
+        integrator->set_custom_pixel_jitter_sample(sample);
+      }
+      integrator->set_use_pixel_jitter(jitter);
+      integrator->set_use_custom_pixel_jitter_sample(jitter);
+    }
     /* The interactive motion pass moves the camera from motion[0]: after a cut that is the other
      * camera, after motion blur a shutter sample. Start without camera motion then. */
     const bool interactiveMotion = scene->need_motion() == Scene::MOTION_PASS_INTERACTIVE;

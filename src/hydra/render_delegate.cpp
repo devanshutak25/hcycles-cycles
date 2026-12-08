@@ -2594,7 +2594,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   else if (key == HdCyclesRenderSettingsTokens->denoisingTemporal) {
     /* Set with the frame below. */
   }
-  else if (key == HdCyclesRenderSettingsTokens->denoisingDlssFinal) {
+  else if (key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
+           key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale)
+  {
     /* Read by UpdateDenoiser() below. */
   }
   else if (key == HdCyclesRenderSettingsTokens->materialOverride) {
@@ -2956,6 +2958,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       key == HdCyclesRenderSettingsTokens->previewDenoisingQuality ||
       key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality ||
       key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
+      key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale ||
       key == HdCyclesRenderSettingsTokens->houdiniViewport)
   {
     /* The menus have no socket of their own: restart the render when they change the passes, so
@@ -2965,7 +2968,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
                              key == HdCyclesRenderSettingsTokens->previewDenoisingPrefilter ||
                              key == HdCyclesRenderSettingsTokens->previewDenoisingQuality ||
                              key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality ||
-                             key == HdCyclesRenderSettingsTokens->denoisingDlssFinal))
+                             key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
+                             key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale))
     {
       ++_settingsVersion;
     }
@@ -3196,16 +3200,12 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
                                   DENOISER_PASS_DEPTH | DENOISER_PASS_BACKWARD_MOTION |
                                   DENOISER_PASS_SPECULAR_MOTION);
   integrator->set_denoise_start_sample(0);
-  if (finalRender) {
-    /* shortcut: final renders denoise at full resolution (DLAA); upscale them when asked. */
-    integrator->set_denoiser_quality(DENOISER_QUALITY_HIGH);
-    integrator->set_denoiser_upscale_factor(1.0f);
-    return;
-  }
   /* Blender's viewport Upscale Mode (sync.cpp), None by default: path trace at 1 / factor of the
-   * resolution, DLSS upscales the color, the output driver upsamples the other AOVs (nearest). */
+   * resolution, DLSS upscales the color, the output driver upsamples the other AOVs (nearest).
+   * Final renders have their own menu; they jitter each frame (HdCyclesRenderPass). */
   const auto upscale = _settingsMap.find(
-      HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality);
+      finalRender ? HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale :
+                    HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality);
   const std::string mode = upscale != _settingsMap.end() ? GetStringSetting(upscale->second, "") :
                                                            "none";
   float factor = 1.0f;

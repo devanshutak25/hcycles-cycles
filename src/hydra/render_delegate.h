@@ -81,6 +81,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((denoisingInputPasses, "cycles:denoising_input_passes")) \
     ((denoisingTemporal, "cycles:denoising_temporal")) \
     ((denoisingDlssFinal, "cycles:denoising_dlss_final")) \
+    ((denoisingDlssFinalUpscale, "cycles:denoising_dlss_final_upscale")) \
     ((previewDenoisingInputPasses, "cycles:preview_denoising_input_passes")) \
     ((previewDenoisingPrefilter, "cycles:preview_denoising_prefilter")) \
     ((previewDenoisingQuality, "cycles:preview_denoising_quality")) \

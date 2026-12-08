@@ -32,7 +32,10 @@ void HdCyclesRenderSettings::_Sync(HdSceneDelegate * /*sceneDelegate*/,
   bool motionPass = false;
   for (const RenderProduct &product : GetRenderProducts()) {
     for (const RenderProduct::RenderVar &var : product.renderVars) {
-      motionPass |= HdCyclesSession::GetPassType(TfToken(var.sourceName)) == PASS_MOTION;
+      // The denoising motion vectors need the motion samples too
+      const PassType type = HdCyclesSession::GetPassType(TfToken(var.sourceName));
+      motionPass |= type == PASS_MOTION || type == PASS_DENOISING_BACKWARD_MOTION ||
+                    type == PASS_DENOISING_SPECULAR_MOTION;
       // AOVs are bound under the name of the render var prim
       const std::string primvar = HdCyclesSession::GetPrimvar(var.sourceName, var.sourceType);
       const std::pair<std::string, std::string> aov(var.varPath.GetName(), primvar);

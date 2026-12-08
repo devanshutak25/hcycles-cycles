@@ -1011,9 +1011,26 @@ float3 ShaderManager::rec709_to_scene_linear(const float3 c)
 string ShaderManager::get_cryptomatte_materials(Scene *scene)
 {
   string manifest = "{";
+  /* Only the shaders of the objects Cryptomatte can hit: lights and the world write none, so
+   * their shaders and the unused built-in default_* shaders have no ID to look up. */
+  unordered_set<const Node *> used;
+  for (const Object *object : scene->objects) {
+    const Geometry *geom = object->get_geometry();
+    if (!geom || geom->is_light()) {
+      continue;
+    }
+    for (const Node *shader : geom->get_used_shaders()) {
+      used.insert(shader);
+    }
+    if (geom->get_used_shaders().empty()) {
+      /* The fallback of Mesh::pack_shaders, Hair::pack_curves and PointCloud::pack. */
+      used.insert(geom->primitive_type() & PRIMITIVE_GSPLAT ? scene->default_gsplat :
+                                                               scene->default_surface);
+    }
+  }
   unordered_set<ustring> materials;
   for (Shader *shader : scene->shaders) {
-    if (materials.contains(shader->name)) {
+    if (!used.contains(shader) || materials.contains(shader->name)) {
       continue;
     }
     materials.insert(shader->name);

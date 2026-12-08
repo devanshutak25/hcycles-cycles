@@ -13,6 +13,7 @@
 #include "util/log.h"
 #include "util/path.h"
 
+#include <pxr/base/arch/export.h>
 #include <pxr/base/arch/fileSystem.h>
 #include <pxr/base/plug/plugin.h>
 #include <pxr/base/plug/thisPlugin.h>
@@ -213,3 +214,12 @@ TF_REGISTRY_FUNCTION(HdSceneIndexPlugin)
 #endif
 
 PXR_NAMESPACE_CLOSE_SCOPE
+
+/* The Cycles Light Mixer panel (Houdini plugin, cycles_lightmixer.py) calls this through ctypes:
+ * Houdini's Python cannot set a render delegate's display options. The viewport light mix on /
+ * off (1 / 0, -1 keeps it) and its weights string (NULL keeps them). Returns the number of
+ * viewport render delegates. */
+extern "C" ARCH_EXPORT int HdCyclesSetViewportLightMix(const int enable, const char *weights)
+{
+  return HD_CYCLES_NS::HdCyclesDelegate::SetViewportLightMix(enable, weights);
+}

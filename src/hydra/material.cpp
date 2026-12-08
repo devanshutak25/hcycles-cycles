@@ -1885,14 +1885,38 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
       return dot(max(c, zero_float3()), make_float3(0.2126f, 0.7152f, 0.0722f));
     };
 
+    const float ior = value("ior_in", 1.33f) / std::max(value("ior_out", 1.0f), 1e-4f);
+    const bool reflEnable = flag("refl_enable", 1);
+    /* Diffuse and Refraction Minimum: Karma weights them by lerp(1 - F, 1, Minimum) for the base
+     * reflection's Fresnel F, Cycles always by about 1 - F, so Minimum gives some of it back with
+     * the average Fresnel of the IOR (Kulla and Conty's fit).
+     * shortcut: the average F, not per angle; use a Fresnel node if Karma renders show the
+     * angle. Subsurface Minimum only weights the subsurface diffuse, which is not translated. */
+    const float eta = std::max(ior, 1.0f / std::max(ior, 1e-4f));
+    const float fresnel = reflEnable ? (eta - 1.0f) / (4.08567f + 1.00071f * eta) : 0.0f;
+    const auto minimum = [&](const char *name) {
+      return 1.0f / (1.0f - std::clamp(value(name, 0.0f), 0.0f, 1.0f) * fresnel);
+    };
+    /* Karma's Phong lobe of exponent 2 / r^2 - 2 around the mirror direction is about a Blinn
+     * lobe of 4x that exponent, a GGX of alpha^2 = r^2 / (4 - 3 r^2); the Cone angle is that
+     * Phong lobe's half width; Blinn's exponent gives GGX's alpha = r^2.
+     * shortcut: matched lobe widths, not shapes, and a roughness texture scales the mapped
+     * value; fit per model if Karma renders differ. */
+    const auto roughness = [&](const char *model, const char *fallback, const float r) {
+      const string name = GetParameter(params, TfToken(model), string(fallback));
+      const float r2 = sqr(std::clamp(r, 0.0f, 1.0f));
+      return name == "phong" || name == "cone" ? std::pow(r2 / (4.0f - 3.0f * r2), 0.25f) : r;
+    };
+
     const float3 diffColor = (flag("diff_colorUseBaseColor", 1) ? color("diff_color", 0.2f) :
                                                                    one_float3()) *
                              value("diff_int", 1.0f);
-    const float3 diffuse = flag("diff_enable", 1) ? diffColor : zero_float3();
+    const float3 diffuse = flag("diff_enable", 1) ? diffColor * minimum("diff_min") :
+                                                    zero_float3();
     const bool refrEnable = flag("refr_enable", 0);
-    const float3 refraction = refrEnable ?
-                                  color("refr_colorBaseColor", 1.0f) * value("refr_int", 1.0f) :
-                                  zero_float3();
+    const float3 refraction = refrEnable ? color("refr_colorBaseColor", 1.0f) *
+                                               value("refr_int", 1.0f) * minimum("refr_min") :
+                                           zero_float3();
     /* Physically Based (point cloud) subsurface is Mantra's only: no subsurface lobe. */
     const string sssModel = GetParameter(params, TfToken("sss_model"), string("approxsss"));
     const bool sssEnable = flag("sss_enable", 0);
@@ -1928,9 +1952,10 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
     bsdf->set_transmission_weight(transmission);
     /* shortcut: the Diffuse refraction model (a translucency) is the roughest refraction. */
     const string refrModel = GetParameter(params, TfToken("refr_model"), string("phong"));
-    bsdf->set_transmission_roughness(refrModel == "diffuse" ? 1.0f : value("refr_rough", 0.0f));
+    bsdf->set_transmission_roughness(
+        refrModel == "diffuse" ? 1.0f :
+                                 roughness("refr_model", "phong", value("refr_rough", 0.0f)));
     bsdf->set_thin_wall(flag("refr_thin", 0));
-    const float ior = value("ior_in", 1.33f) / std::max(value("ior_out", 1.0f), 1e-4f);
     bsdf->set_ior(ior);
     /* Karma disperses the GGX refraction only. */
     if (refrModel == "ggx") {
@@ -1938,12 +1963,16 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
     }
 
     /* Base reflection: Intensity scales the reflectance like the IOR Level from 0.5, Color
-     * tints it. shortcut: every Model is GGX; Minimum, Reflect Lights / Objects and separate
-     * object reflection parameters are ignored. */
-    const bool reflEnable = flag("refl_enable", 1);
-    bsdf->set_specular_ior_level(reflEnable ? 0.5f * value("spec_int", 1.0f) : 0.0f);
+     * tints it, Minimum raises the Fresnel reflectance F to lerp(F, 1, Minimum) (here at normal
+     * incidence). shortcut: Reflect Lights / Objects and separate object reflection parameters
+     * are ignored. */
+    const float f0 = std::max(sqr((ior - 1.0f) / (ior + 1.0f)), 1e-4f);
+    const float specMin = std::clamp(value("spec_min", 0.0f), 0.0f, 1.0f);
+    bsdf->set_specular_ior_level(
+        reflEnable ? 0.5f * value("spec_int", 1.0f) * (1.0f + specMin * (1.0f / f0 - 1.0f)) :
+                     0.0f);
     bsdf->set_specular_tint(color("spec_color", 1.0f));
-    bsdf->set_roughness(value("spec_rough", 0.3f));
+    bsdf->set_roughness(roughness("spec_model", "ggx", value("spec_rough", 0.3f)));
     /* A negative anisotropy swaps the tangents: 90 degrees. */
     const float aniso = value("spec_aniso", 0.0f);
     bsdf->set_anisotropic(fabsf(aniso));
@@ -1957,7 +1986,7 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
      * shortcut: its Color only scales the weight (luminance). */
     if (flag("refl_enable2", 0)) {
       bsdf->set_coat_weight(value("spec_int2", 1.0f) * lum(color("spec_color2", 1.0f)));
-      bsdf->set_coat_roughness(value("spec_rough2", 0.0f));
+      bsdf->set_coat_roughness(roughness("spec_model2", "ggx", value("spec_rough2", 0.0f)));
       bsdf->set_coat_ior(ior);
     }
 

@@ -40,13 +40,14 @@ ccl_device_inline Transform object_fetch_transform(KernelGlobals kg,
   return kernel_object_row(object).tfm;
 }
 
-/* Object to world space transformation for motion vectors */
+/* Object to world space transformation for motion vectors, by the row's motion_pass_offset (not
+ * OBJECT_MOTION_PASS_NONE). */
 
 ccl_device_inline Transform object_fetch_motion_pass_transform(KernelGlobals kg,
-                                                               const int object,
+                                                               const uint motion_pass_offset,
                                                                enum ObjectVectorTransform type)
 {
-  const int offset = object * OBJECT_MOTION_PASS_SIZE + (int)type;
+  const uint offset = motion_pass_offset * OBJECT_MOTION_PASS_SIZE + (uint)type;
   return kernel_data_fetch(object_motion_pass, offset);
 }
 

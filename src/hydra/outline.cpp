@@ -141,11 +141,11 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
       graph, NODE_MATH_MULTIPLY, math(graph, NODE_MATH_ADD, primary, secondary), maxDistance);
   ShaderOutput *lengthPrimary = math(graph, NODE_MATH_MULTIPLY, primary, maxDistance);
   ShaderOutput *lengthSecondary = math(graph, NODE_MATH_MULTIPLY, secondary, maxDistance);
-  ShaderOutput *halfCount = math(graph,
-                                 NODE_MATH_MULTIPLY_ADD,
-                                 primary,
-                                 0.5f * primaryRays,
-                                 math(graph, NODE_MATH_MULTIPLY, secondary, 0.5f * secondaryRays));
+  ShaderOutput *count = math(graph,
+                             NODE_MATH_MULTIPLY_ADD,
+                             primary,
+                             float(primaryRays),
+                             math(graph, NODE_MATH_MULTIPLY, secondary, float(secondaryRays)));
 
   /* The stencil rays start at the origin of the incoming ray, the camera or the reflecting point,
    * moved a little towards the shading point to not hit the surface they start from. */
@@ -280,15 +280,14 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
     creaseHits = math(graph, NODE_MATH_MULTIPLY_ADD, selfHit, creaseEdge, creaseHits);
   }
 
-  /* Full line where half of the rays traced find an edge. Where no rays are traced, the count is
-   * 0 and so are the lines. */
+  /* Like Karma's, a line is the fraction of the rays traced that find the edge (0.5 for a straight
+   * edge through the shading point), at most 0.75. Where no rays are traced, the count is 0 and so
+   * are the lines. */
+  constexpr float maxLine = 0.75f;
   const auto coverage = [&](const Value &hits) {
-    ShaderOutput *out = math(graph, NODE_MATH_DIVIDE, hits, halfCount);
-    static_cast<MathNode *>(out->parent)->set_use_clamp(true);
-    return out;
+    return math(graph, NODE_MATH_MINIMUM, math(graph, NODE_MATH_DIVIDE, hits, count), maxLine);
   };
-  ShaderOutput *contour = coverage(math(
-      graph, NODE_MATH_SUBTRACT, math(graph, NODE_MATH_MULTIPLY, halfCount, 2.0f), blockedHits));
+  ShaderOutput *contour = coverage(math(graph, NODE_MATH_SUBTRACT, count, blockedHits));
   ShaderOutput *crease = coverage(creaseHits);
   ShaderOutput *depth = coverage(depthHits);
   ShaderOutput *results[] = {

@@ -545,6 +545,7 @@ class DiffuseBsdfNode : public BsdfNode {
   }
 
   NODE_SOCKET_API(float, roughness)
+  NODE_SOCKET_API(bool, energy_compensation)
 };
 
 class OpenPBRBsdfNode : public BsdfBaseNode {

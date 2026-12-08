@@ -213,7 +213,9 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
     }
   });
 
-  if (use_denoise && denoiser_type == DENOISER_DLSS) {
+  /* hdCycles: not in background (final) renders, which accumulate their samples with the pixel
+   * filter and denoise once at the end. */
+  if (use_denoise && denoiser_type == DENOISER_DLSS && !scene->params.background) {
     use_pixel_jitter = true;
   }
 

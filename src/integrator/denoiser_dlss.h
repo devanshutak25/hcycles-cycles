@@ -70,6 +70,9 @@ class DLSSDenoiser : public DenoiserGPU {
   /* hdCycles: NGX Reset for the next evaluation. */
   bool reset_history_ = true;
   int last_history_id_ = 0;
+  /* hdCycles: frame of the last evaluation of a final render frame sequence
+   * (DenoiseParams::temporally_stable), INT_MIN for none. */
+  int last_frame_ = INT_MIN;
 };
 
 CCL_NAMESPACE_END

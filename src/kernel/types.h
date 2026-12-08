@@ -318,7 +318,8 @@ enum PathRayFlag : uint32_t {
    * expressions only (KERNEL_FEATURE_LPE_HOLDOUT): it writes no other pass. */
   PATH_RAY_LPE_HOLDOUT = (1U << 29U),
 
-  /* hdCycles: a depth-peeled Gaussian splat wrote the specular motion of this reflection. */
+  /* hdCycles: the specular motion of this reflection is written (its first surface or a
+   * depth-peeled Gaussian splat). */
   PATH_RAY_SPECULAR_MOTION_DONE = (1U << 30U),
 };
 

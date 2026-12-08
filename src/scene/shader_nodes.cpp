@@ -4580,7 +4580,7 @@ NODE_DEFINE(LayeredBsdfNode)
   SOCKET_IN_FLOAT(coat_scatter, "Coat Scatter", 0.0f);
   /* Adds the multiple scattering energy of the rough coat interface and of a rough metal base
    * (Kulla-Conty), so that a white base under a rough coat stays white in a furnace. */
-  SOCKET_BOOLEAN(coat_energy_compensation, "Coat Energy Compensation", true);
+  SOCKET_BOOLEAN(coat_energy_compensation, "Energy Compensation", true);
 
   SOCKET_OUT_CLOSURE(BSDF, "BSDF");
 

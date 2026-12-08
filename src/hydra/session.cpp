@@ -1958,6 +1958,114 @@ bool HdCyclesSession::UseTemporalDenoise() const
   return reason && !*reason;
 }
 
+namespace {
+// Weight edits within this time are one edit: the lights take the weights after it (seconds)
+const double kLightMixSettle = 0.5;
+}  // namespace
+
+void HdCyclesSession::SetLightMixWeights(std::map<std::string, float> weights)
+{
+  const std::lock_guard<std::mutex> lock(_lightMixMutex);
+  if (weights != _lightMixWeights) {
+    _lightMixWeights = std::move(weights);
+    ++_lightMixVersion;
+    _lightMixEditTime = time_dt();
+  }
+}
+
+std::pair<std::map<std::string, float>, unsigned int> HdCyclesSession::GetLightMixWeights() const
+{
+  const std::lock_guard<std::mutex> lock(_lightMixMutex);
+  std::map<std::string, float> relative = _lightMixWeights;
+  for (auto &[group, weight] : relative) {
+    const auto rendered = _lightMixRendered.find(group);
+    if (rendered != _lightMixRendered.end()) {
+      // A group rendered at 0 has no light to scale: it shows after the restart
+      weight = rendered->second != 0.0f ? weight / rendered->second : 1.0f;
+    }
+  }
+  /* Groups the lights render weighted but the weights no longer name (back to 1). */
+  for (const auto &[group, rendered] : _lightMixRendered) {
+    if (!_lightMixWeights.count(group)) {
+      relative[group] = rendered != 0.0f ? 1.0f / rendered : 1.0f;
+    }
+  }
+  return {relative, _lightMixVersion};
+}
+
+float HdCyclesSession::LightMixSceneWeight(const std::string &group) const
+{
+  const std::lock_guard<std::mutex> lock(_lightMixMutex);
+  const auto weight = _lightMixScene.find(group);
+  return weight != _lightMixScene.end() ? weight->second : 1.0f;
+}
+
+bool HdCyclesSession::LightMixRestartPending() const
+{
+  if (!lightMixActive || !GetLightMix()) {
+    return false;
+  }
+  const std::lock_guard<std::mutex> lock(_lightMixMutex);
+  return _lightMixWeights != _lightMixSceneSource;
+}
+
+bool HdCyclesSession::ApplyLightMixScene(const Scene *scene)
+{
+  if (!LightMixRestartPending()) {
+    return false;
+  }
+  {
+    const std::lock_guard<std::mutex> lock(_lightMixMutex);
+    if (time_dt() - _lightMixEditTime < kLightMixSettle) {
+      return false;
+    }
+  }
+  /* Groups that hold objects other than lights stay remixed: their emission has no strength. */
+  std::set<std::string> objectGroups;
+  for (const Object *object : scene->objects) {
+    const Geometry *geom = object->get_geometry();
+    if (!object->get_lightgroup().empty() && !(geom && geom->is_light())) {
+      objectGroups.insert(object->get_lightgroup().string());
+    }
+  }
+  const std::lock_guard<std::mutex> lock(_lightMixMutex);
+  std::map<std::string, float> sceneWeights;
+  for (const auto &[group, weight] : _lightMixWeights) {
+    if (weight != 1.0f && !objectGroups.count(group)) {
+      sceneWeights[group] = weight;
+    }
+  }
+  _lightMixSceneSource = _lightMixWeights;
+  if (sceneWeights == _lightMixScene) {
+    return false;
+  }
+  _lightMixScene = std::move(sceneWeights);
+  _lightMixLightsPending = true;
+  return true;
+}
+
+bool HdCyclesSession::ClearLightMixScene()
+{
+  const std::lock_guard<std::mutex> lock(_lightMixMutex);
+  _lightMixSceneSource.clear();
+  _lightMixRendered.clear();
+  if (_lightMixScene.empty()) {
+    return false;
+  }
+  _lightMixScene.clear();
+  return true;
+}
+
+void HdCyclesSession::LightMixSceneRendered()
+{
+  const std::lock_guard<std::mutex> lock(_lightMixMutex);
+  /* Lights that did not sync the applied weights yet render with the last ones: the reset after
+   * their sync takes these. */
+  if (!_lightMixLightsPending) {
+    _lightMixRendered = _lightMixScene;
+  }
+}
+
 bool HdCyclesSession::LightMixGroupsChanged() const
 {
   /* shortcut: walks all objects on every scene change while the mix is on, cheap next to the

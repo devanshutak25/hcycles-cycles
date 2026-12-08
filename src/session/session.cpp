@@ -536,7 +536,12 @@ int2 Session::get_effective_tile_size() const
   const int image_width = buffer_params_.width;
   const int image_height = buffer_params_.height;
 
-  if (!params.use_auto_tile) {
+  /* hdCycles: the denoiser upscale renders at a lower resolution, which the tile file and the
+   * resume checks do not support (Blender upscales only the viewport, untiled): one tile. */
+  const Integrator *integrator = scene->integrator;
+  if (!params.use_auto_tile ||
+      (integrator->get_use_denoise() && integrator->get_denoiser_upscale_factor() != 1.0f))
+  {
     return make_int2(image_width, image_height);
   }
 

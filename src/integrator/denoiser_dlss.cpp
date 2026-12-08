@@ -586,8 +586,9 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
   /* hdCycles: NGX takes the jitter as applied to the projection, i.e. the sample is at the pixel
    * centre minus the jitter. The camera samples at raster - pixel_jitter and the pixel centre is
    * at raster + 0.5 (see Integrator::device_update). Final renders accumulate their samples with
-   * the pixel filter, centred on the pixel: no jitter. */
-  const float2 jitter = final_render || context.pixel_jitter.x == FLT_MAX ?
+   * the pixel filter, centred on the pixel (no jitter), unless the host jitters each frame for
+   * the upscale (custom jitter, the same convention). */
+  const float2 jitter = context.pixel_jitter.x == FLT_MAX ?
                             zero_float2() :
                             context.pixel_jitter + make_float2(0.5f, 0.5f);
   params->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, jitter.x);

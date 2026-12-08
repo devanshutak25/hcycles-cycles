@@ -726,8 +726,7 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
         Object::get_node_type()->find_input(ustring("shadow_terminator_geometry_offset")),
         VtValue(0.0f));
   }
-  static const TfToken karmaUnsupported[] = {TfToken("karma:object:point_style"),
-                                             TfToken("karma:object:cull_backface"),
+  static const TfToken karmaUnsupported[] = {TfToken("karma:object:cull_backface"),
                                              TfToken("karma:object:thinwallatrefractlimit")};
   for (const TfToken &name : karmaUnsupported) {
     WarnUnsupportedKarmaSetting(name, ReadPrimvar(primvars, name), Base::GetId());

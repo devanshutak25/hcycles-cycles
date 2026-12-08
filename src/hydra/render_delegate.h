@@ -259,6 +259,10 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   /* Set the Cycles settings that have a Karma fallback (GetKarmaFallbacks) using the Karma or
    * Cycles setting `key`, from Karma's settings while the Cycles setting is not authored. */
   void ApplyKarmaFallbacks(const PXR_NS::TfToken &key);
+  /* Set the session's Karma Render Curves As and Render Points As render settings, the default
+   * of curves and points without their own. An authored Cycles Curve Shape wins over Karma's
+   * Render Curves As, as for the scene's shape. */
+  void UpdateKarmaObjectStyles();
   /* Cycles settings in the settings map that were set from Karma's. */
   PXR_NS::TfToken::Set _karmaFallbacks;
 

@@ -1277,6 +1277,7 @@ static std::string GetVexSourceAsset(const HdContainerDataSourceHandle &typeInfo
 
 static const char *const kVexPrincipledDisplacement =
     "opdef:/Vop/principledshader::2.0?DisplacementVexCode";
+static const char *const kVexClassicDisplacement = "opdef:/Vop/classicshader?DisplacementVexCode";
 
 static bool IsVexPrincipledShader(const std::string &sourceAsset)
 {
@@ -1713,15 +1714,14 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
     if (GetParameter(params, TfToken("dispNoise_enable"), 0) != 0 ||
         GetParameter(params, TfToken("dispInput_enable"), 0) != 0)
     {
-      MaterialWarning("Principled Shader noise and input displacement are not supported");
+      MaterialWarning("VEX shader noise and input displacement are not supported");
     }
     if (GetParameter(params, TfToken("dispTex_enable"), 0) == 0) {
       return;
     }
     if (GetParameter(params, TfToken("dispTex_type"), string("disp")) != "disp") {
       MaterialWarning(
-          "Principled Shader texture displacement: only Displacement Along Normal is "
-          "supported");
+          "VEX shader texture displacement: only Displacement Along Normal is supported");
       return;
     }
     ShaderOutput *map = image(graph,
@@ -2101,7 +2101,10 @@ class UsdToCycles {
     if (IsVexClassicShader(sourceAsset)) {
       return &VexClassic;
     }
-    if (TfStringStartsWith(sourceAsset, kVexPrincipledDisplacement)) {
+    /* The Classic Shader's displacement has the Principled Shader's parameters. */
+    if (TfStringStartsWith(sourceAsset, kVexPrincipledDisplacement) ||
+        TfStringStartsWith(sourceAsset, kVexClassicDisplacement))
+    {
       return &VexPrincipledDisplacement;
     }
     return nullptr;

@@ -164,6 +164,7 @@ bool DenoiserGPU::denoise_filter_guiding_preprocess(DenoiseContext &context)
                                    &context.pass_denoising_albedo,
                                    &context.pass_denoising_normal,
                                    &context.pass_motion,
+                                   &context.pass_motion_weight,
                                    &buffer_params.full_x,
                                    &buffer_params.full_y,
                                    &buffer_params.width,
@@ -192,6 +193,7 @@ DenoiserGPU::DenoiseContext::DenoiseContext(Device *device,
       pixel_jitter(pixel_jitter)
 {
   pass_motion = buffer_params.get_pass_offset(PASS_MOTION);
+  pass_motion_weight = buffer_params.get_pass_offset(PASS_MOTION_WEIGHT);
   pass_sample_count = buffer_params.get_pass_offset(PASS_SAMPLE_COUNT);
 
   if (params.passes & DENOISER_PASS_ALBEDO) {

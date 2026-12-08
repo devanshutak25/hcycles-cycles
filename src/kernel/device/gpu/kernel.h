@@ -1088,6 +1088,7 @@ ccl_gpu_kernel(GPU_KERNEL_BLOCK_NUM_THREADS, GPU_KERNEL_MAX_REGISTERS)
                              const int render_pass_denoising_albedo,
                              const int render_pass_denoising_normal,
                              const int render_pass_motion,
+                             const int render_pass_motion_weight,
                              const int full_x,
                              const int full_y,
                              const int width,
@@ -1147,8 +1148,17 @@ ccl_gpu_kernel(GPU_KERNEL_BLOCK_NUM_THREADS, GPU_KERNEL_MAX_REGISTERS)
     const ccl_global float *motion_in = buffer + render_pass_motion;
     ccl_global float *flow_out = guiding_pixel + guiding_pass_flow;
 
-    flow_out[0] = -motion_in[0] * pixel_scale;
-    flow_out[1] = -motion_in[1] * pixel_scale;
+    /* Motion is only written by samples that hit a surface: average it over those, as the motion
+     * pass read-back does. Buffers without the weight pass (denoising of image files) keep the
+     * sample count. */
+    float motion_scale = pixel_scale;
+    if (render_pass_motion_weight != PASS_UNUSED) {
+      const float weight = buffer[render_pass_motion_weight];
+      motion_scale = (weight > 0.0f) ? 1.0f / weight : 0.0f;
+    }
+
+    flow_out[0] = -motion_in[0] * motion_scale;
+    flow_out[1] = -motion_in[1] * motion_scale;
   }
 }
 ccl_gpu_kernel_postfix

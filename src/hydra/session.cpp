@@ -956,9 +956,11 @@ void HdCyclesSession::UpdateScene()
   {
     const int overrideLighting = GetOverrideLighting();
     UpdateHeadlightNode(scene, overrideLighting == 2);
-    /* The viewport's Dome Light Only (not an authored Override Lighting) uses the studio HDRI. */
-    const bool studio = overrideLighting == 3 && _overrideLighting == 0 &&
-                        !_studioLight.file.empty();
+    /* The viewport's Dome Light Only (not an authored Override Lighting) uses the studio HDRI. Its
+     * background is transparent (but for the studio light's World Opacity), also when Film >
+     * Transparent is authored off: a lighting preview, like Karma's. */
+    const bool viewportDome = overrideLighting == 3 && _overrideLighting == 0;
+    const bool studio = viewportDome && !_studioLight.file.empty();
     UpdateStudioLight(scene, studio);
 
     /* Cycles has one world: several dome lights are added into it, like Karma adds them. The
@@ -1030,7 +1032,8 @@ void HdCyclesSession::UpdateScene()
       /* Override Lighting Dome Light is a white dome, but camera rays see a transparent
        * background as in Karma (not opaque like a scene with a dome light). */
       const bool domeOverride = overrideLighting == 3;
-      scene->background->set_transparent(_transparentBackground.value_or(true) || baking);
+      scene->background->set_transparent(_transparentBackground.value_or(true) || viewportDome ||
+                                         baking);
       scene->background->set_visibility(PATH_RAY_VISIBILITY_ALL);
       scene->background->set_lightgroup(ustring());
 
@@ -1074,8 +1077,7 @@ void HdCyclesSession::UpdateScene()
     /* After the default world above (the light manager follows its new light). */
     if (studio) {
       scene->background->set_shader(_studioWorld);
-      scene->background->set_transparent(
-          _transparentBackground.value_or(_studioLight.opacity == 0.0f) || baking);
+      scene->background->set_transparent(_studioLight.opacity == 0.0f || baking);
     }
 
     scene->background->tag_update(scene);

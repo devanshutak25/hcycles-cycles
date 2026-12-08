@@ -23,8 +23,6 @@
 #include <pxr/base/tf/getenv.h>
 #include <pxr/imaging/hd/categoriesSchema.h>
 #include <pxr/imaging/hd/lightSchema.h>
-#include <pxr/imaging/hd/materialBindingSchema.h>
-#include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/tokens.h>
@@ -114,14 +112,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   const HdContainerDataSourceHandle &primDs = prim.dataSource;
 
   if (*dirtyBits & HdChangeTracker::DirtyMaterialId) {
-    SdfPath materialId;
-    /* Purpose here matches #HdCyclesDelegate::GetMaterialBindingPurpose. */
-    if (auto pathDs =
-            HdMaterialBindingsSchema::GetFromParent(primDs).GetMaterialBinding().GetPath())
-    {
-      materialId = pathDs->GetTypedValue(0.0f);
-    }
-    Base::SetMaterialId(materialId);
+    Base::SetMaterialId(GetMaterialBindingPath(primDs));
 
     const HdCyclesMaterial *const material = FindMaterial(sceneDelegate->GetRenderIndex(),
                                                           Base::GetMaterialId());

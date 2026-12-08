@@ -14,8 +14,6 @@
 #include <pxr/base/gf/vec2f.h>
 #include <pxr/imaging/hd/geomSubsetSchema.h>
 #include <pxr/imaging/hd/legacyDisplayStyleSchema.h>
-#include <pxr/imaging/hd/materialBindingSchema.h>
-#include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/meshSchema.h>
 #include <pxr/imaging/hd/meshTopologySchema.h>
 #include <pxr/imaging/hd/sceneIndex.h>
@@ -897,12 +895,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
       if (auto ds = subsetSchema.GetIndices()) {
         subset.indices = ds->GetTypedValue(0.0f);
       }
-      if (auto pathDs = HdMaterialBindingsSchema::GetFromParent(childPrim.dataSource)
-                            .GetMaterialBinding()
-                            .GetPath())
-      {
-        subset.materialId = pathDs->GetTypedValue(0.0f);
-      }
+      subset.materialId = GetMaterialBindingPath(childPrim.dataSource);
       geomSubsetsList.push_back(subset);
     }
   }

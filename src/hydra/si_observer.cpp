@@ -17,6 +17,7 @@
 #include <pxr/base/work/withScopedParallelism.h>
 #include <pxr/imaging/hd/dirtyBitsTranslator.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
+#include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/sceneIndexPrimView.h>
 #include <pxr/imaging/hd/tokens.h>
@@ -640,6 +641,17 @@ HdCyclesMaterial *FindMaterial(HdRenderIndex &renderIndex, const SdfPath &id)
     }
   }
   return static_cast<HdCyclesMaterial *>(renderIndex.GetSprim(HdPrimTypeTokens->material, id));
+}
+
+SdfPath GetMaterialBindingPath(const HdContainerDataSourceHandle &primDs)
+{
+  const HdMaterialBindingsSchema bindings = HdMaterialBindingsSchema::GetFromParent(primDs);
+  HdMaterialBindingSchema binding = bindings.GetMaterialBinding(HdTokens->full);
+  if (!binding) {
+    binding = bindings.GetMaterialBinding();
+  }
+  const HdPathDataSourceHandle pathDs = binding.GetPath();
+  return pathDs ? pathDs->GetTypedValue(0.0f) : SdfPath();
 }
 
 HdCyclesField *FindField(const HdRenderIndex &renderIndex, const SdfPath &id)

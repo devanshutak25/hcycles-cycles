@@ -143,7 +143,9 @@ ccl_device void osl_closure_oren_nayar_diffuse_bsdf_setup(
 
   const float3 N = safe_normalize_fallback(closure->N, sd->N);
   const Spectrum closure_weight = rgb_to_spectrum(weight * closure->albedo);
-  const Spectrum color = rgb_to_spectrum(closure->albedo);
+  /* The color only scales the multiple scattering term: black turns it off. */
+  const Spectrum color = closure->no_energy_compensation ? zero_spectrum() :
+                                                           rgb_to_spectrum(closure->albedo);
   bsdf_oren_nayar_setup(sd, N, closure_weight, closure->roughness, color);
 }
 

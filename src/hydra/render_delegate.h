@@ -195,6 +195,11 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   /* Sync every light again (DeferSync), for settings their sync reads: Override Lighting, the
    * light mix weights. */
   void ResyncLights();
+  /* The light mix of every viewport delegate, from any thread: on / off (enable 1 / 0, -1 keeps
+   * it) and the weights string (nullptr keeps them), like the display options set them. For the
+   * Cycles Light Mixer panel (HdCyclesSetViewportLightMix), as Houdini's Python cannot set display
+   * options. Returns the number of viewport delegates. */
+  static int SetViewportLightMix(int enable, const char *weights);
 
   PXR_NS::TfToken GetMaterialBindingPurpose() const override;
 

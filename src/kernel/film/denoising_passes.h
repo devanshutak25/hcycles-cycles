@@ -214,7 +214,9 @@ ccl_device_forceinline void film_write_denoising_features_surface(KernelGlobals 
     }
   }
   else if (INTEGRATOR_STATE(state, path, bounce) == 1 && (path_flag & PATH_RAY_REFLECT)) {
-    if (kernel_data.film.pass_denoising_specular_motion != PASS_UNUSED) {
+    if (kernel_data.film.pass_denoising_specular_motion != PASS_UNUSED &&
+        !(path_flag & PATH_RAY_SPECULAR_MOTION_DONE))
+    {
       const float3 reflector_P = INTEGRATOR_STATE(state, ray, P);
       const float3 reflector_N = INTEGRATOR_STATE(state, path, mis_origin_n);
 

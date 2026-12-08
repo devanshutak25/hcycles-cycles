@@ -95,6 +95,8 @@ enum PathTraceDimension {
   /* Not 7: PRNG_VOLUME_SHADE_OFFSET uses it in the same bounce when the ray crossed a volume. */
   PRNG_SURFACE_LPE = 13,
   PRNG_SURFACE_LPE_NEE = 14,
+  /* hdCycles: the depth-peeled Gaussian splat a stochastic splat path would hit, and its AO ray. */
+  PRNG_GSPLAT_PEEL = 15,
 
   /* Guiding RIS */
   PRNG_SURFACE_RIS_GUIDING_0 = 10,
@@ -315,6 +317,9 @@ enum PathRayFlag : uint32_t {
   /* hdCycles: the camera path hit a Matte holdout and goes on for the `holdout;` light path
    * expressions only (KERNEL_FEATURE_LPE_HOLDOUT): it writes no other pass. */
   PATH_RAY_LPE_HOLDOUT = (1U << 29U),
+
+  /* hdCycles: a depth-peeled Gaussian splat wrote the specular motion of this reflection. */
+  PATH_RAY_SPECULAR_MOTION_DONE = (1U << 30U),
 };
 
 // 8bit enum, just in case we need to move more variables in it

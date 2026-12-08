@@ -1076,7 +1076,8 @@ struct SVMNodeDiffuseBsdfData {
   SVMInputFloat3 color;
   SVMInputFloat roughness;
   SVMStackOffset normal_offset;
-  uint8_t _pad[3];
+  uint8_t energy_compensation;
+  uint8_t _pad[2];
 };
 static_assert(alignof(SVMNodeDiffuseBsdfData) <= alignof(uint));
 static_assert(sizeof(SVMNodeDiffuseBsdfData) % sizeof(uint) == 0);

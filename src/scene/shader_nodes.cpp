@@ -2810,6 +2810,9 @@ NODE_DEFINE(DiffuseBsdfNode)
   SOCKET_IN_NORMAL(normal, "Normal", zero_float3(), SocketType::LINK_NORMAL);
   SOCKET_IN_FLOAT(surface_mix_weight, "SurfaceMixWeight", 0.0f, SocketType::SVM_INTERNAL);
   SOCKET_IN_FLOAT(roughness, "Roughness", 0.0f);
+  /* Off: Oren-Nayar without the multiple scattering term (MaterialX's oren_nayar_diffuse_bsdf
+   * default). SVM only, OSL always compensates. */
+  SOCKET_BOOLEAN(energy_compensation, "Energy Compensation", true, SocketType::SVM_INTERNAL);
 
   SOCKET_OUT_CLOSURE(BSDF, "BSDF");
 
@@ -2826,7 +2829,8 @@ void DiffuseBsdfNode::compile(SVMCompiler &compiler)
   BsdfNode::compile(compiler,
                     SVMNodeDiffuseBsdfData{.color = compiler.input_float3("Color"),
                                            .roughness = compiler.input_float("Roughness"),
-                                           .normal_offset = compiler.input_link("Normal")});
+                                           .normal_offset = compiler.input_link("Normal"),
+                                           .energy_compensation = energy_compensation});
 }
 
 void DiffuseBsdfNode::compile(OSLCompiler &compiler)

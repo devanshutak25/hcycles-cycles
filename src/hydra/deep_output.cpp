@@ -12,6 +12,10 @@
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
 
+#ifdef WITH_OCIO
+#  include <OpenColorIO/OpenColorIO.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -144,6 +148,38 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
   }
 }
 
+#ifdef WITH_OCIO
+namespace OCIO = OCIO_NAMESPACE;
+
+/* The conversion husk applies to the beauty of an EXR at `path`: from scene linear (or `source`)
+ * to `output`, else to the OCIO file rule's space of the path. Null when it changes nothing or
+ * fails (logged). `space` is set to the output space, empty on failure. */
+OCIO::ConstCPUProcessorRcPtr ColorProcessor(const std::string &path,
+                                            const std::string &source,
+                                            const std::string &output,
+                                            std::string &space)
+{
+  space.clear();
+  try {
+    const OCIO::ConstConfigRcPtr config = OCIO::GetCurrentConfig();
+    const std::string from = source.empty() ? OCIO::ROLE_SCENE_LINEAR : source;
+    const std::string to = output.empty() ? config->getColorSpaceFromFilepath(path.c_str()) :
+                                            output;
+    const OCIO::ConstProcessorRcPtr processor = config->getProcessor(from.c_str(), to.c_str());
+    OCIO::ConstCPUProcessorRcPtr cpu = processor->isNoOp() ? nullptr :
+                                                             processor->getDefaultCPUProcessor();
+    const OCIO::ConstColorSpaceRcPtr toSpace = config->getColorSpace(to.c_str());
+    space = toSpace ? toSpace->getName() : to;
+    return cpu;
+  }
+  catch (const OCIO::Exception &exception) {
+    LOG_WARNING << "Deep output " << path << ": colors left in scene linear, "
+                << exception.what();
+  }
+  return nullptr;
+}
+#endif
+
 }  // namespace
 
 bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
@@ -154,6 +190,8 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
                      const CCL_NS::int2 origin,
                      const CCL_NS::int2 displaySize,
                      const bool colorOpacity,
+                     const std::string &sourceColorSpace,
+                     const std::string &outputColorSpace,
                      const std::string &path)
 {
   const int width = tile.size.x;
@@ -209,6 +247,17 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
   spec.deep = true;
   spec.attribute("compression", "zips");
 
+  /* The colors in the space husk writes the beauty in, tagged. A linear conversion of each
+   * sample's share of the pixel keeps the flattened sum the converted beauty. */
+  std::string colorSpace;
+#ifdef WITH_OCIO
+  const OCIO::ConstCPUProcessorRcPtr toFile = ColorProcessor(
+      path, sourceColorSpace, outputColorSpace, colorSpace);
+#endif
+  if (!colorSpace.empty()) {
+    spec.attribute("oiio:ColorSpace", colorSpace);
+  }
+
   /* "Over" samples front to back: a pixel's slot holds the coverage c_k it takes of the pixel,
    * the sample alpha is c_k / (1 - sum of c_j in front), the color the same way, so the
    * flattened sum is the sum of the slots. */
@@ -234,9 +283,16 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
     int index = 0;
     for (const DeepSample &sample : pixelSamples[pixel]) {
       const float behind = std::max(1.0f - covered, 1e-6f);
-      deep.set_deep_value(pixel, 0, index, sample.rgb[0] * exposure / behind);
-      deep.set_deep_value(pixel, 1, index, sample.rgb[1] * exposure / behind);
-      deep.set_deep_value(pixel, 2, index, sample.rgb[2] * exposure / behind);
+      float rgb[3] = {
+          sample.rgb[0] * exposure, sample.rgb[1] * exposure, sample.rgb[2] * exposure};
+#ifdef WITH_OCIO
+      if (toFile) {
+        toFile->applyRGB(rgb);
+      }
+#endif
+      for (int c = 0; c < 3; ++c) {
+        deep.set_deep_value(pixel, c, index, rgb[c] / behind);
+      }
       const float alpha = std::clamp(sample.coverage / behind, 0.0f, 1.0f);
       for (int c = 3; c < 4 + opacity; ++c) {
         deep.set_deep_value(pixel, c, index, alpha);

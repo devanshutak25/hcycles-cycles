@@ -1221,7 +1221,7 @@ struct SVMNodePrincipledBsdfData {
   SVMStackOffset normal_offset;
   SVMStackOffset tangent_offset;
   SVMStackOffset coat_normal_offset;
-  uint8_t _pad[1];
+  uint8_t diffuse_energy_compensation;
   /* Specular. */
   SVMInputFloat3 specular_tint;
   SVMInputFloat specular_ior_level;

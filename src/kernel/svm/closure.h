@@ -687,7 +687,12 @@ ccl_device
         bsdf_diffuse_setup(sd, N, diffuse_weight);
       }
       else {
-        bsdf_oren_nayar_setup(sd, N, diffuse_weight, diffuse_roughness, base_color);
+        bsdf_oren_nayar_setup(sd,
+                              N,
+                              diffuse_weight,
+                              diffuse_roughness,
+                              base_color,
+                              data.diffuse_energy_compensation);
       }
 
       break;

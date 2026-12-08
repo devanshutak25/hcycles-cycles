@@ -1030,8 +1030,7 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
       {TfToken("cycles:integrator:max_transmission_bounce"),
        {refractLimit},
        [=](const Settings &, const VtValue &first) { return limit(first); }},
-      /* Karma's Thinwall at Refract Limit, only when authored: Karma's default is on, Cycles'
-       * is off. */
+      /* Karma's Thinwall at Refract Limit, only when authored (on by default in both). */
       {TfToken("cycles:integrator:thin_wall_at_transmission_limit"),
        {TfToken("karma:object:thinwallatrefractlimit")},
        [](const Settings &, const VtValue &first) { return VtValue::Cast<bool>(first); }},

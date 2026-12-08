@@ -2931,7 +2931,9 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
               math(graph, NODE_MATH_SUBTRACT, line, settings.fitMin),
               std::max(settings.fitMax - settings.fitMin, 1e-6f));
   static_cast<MathNode *>(line->parent)->set_use_clamp(true);
+  /* Lines are at most 0.75 (Karma's): Intensity above 1 makes them opaque. */
   line = math(graph, NODE_MATH_MULTIPLY, line, settings.intensity);
+  static_cast<MathNode *>(line->parent)->set_use_clamp(true);
 
   const auto aov = [&](const char *name, ShaderOutput *value, const bool color) {
     OutputAOVNode *node = graph->create_node<OutputAOVNode>();

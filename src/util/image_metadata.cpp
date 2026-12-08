@@ -124,6 +124,14 @@ size_t ImageMetaData::memory_size() const
 
 void ImageMetaData::finalize(const ImageAlphaType alpha_type, const bool decode_srgb_tile)
 {
+  /* Automatic detection (also the sRGB of float images) reads 8-bit files as sRGB, also when
+   * OpenImageIO tags them linear (TGA gamma 1.0, PNG gAMA 1.0: lin_srgb), like Karma. */
+  if ((colorspace == u_colorspace_auto || colorspace == u_colorspace_srgb_float) &&
+      (type == IMAGE_DATA_TYPE_BYTE || type == IMAGE_DATA_TYPE_BYTE4) &&
+      string_startswith(string_to_lower(colorspace_file_hint), "lin"))
+  {
+    colorspace_file_hint.clear();
+  }
   /* Convert used specified color spaces to one we know how to handle. */
   colorspace = ColorSpaceManager::detect_known_colorspace(
       colorspace, colorspace_file_hint.c_str(), colorspace_file_format, is_float());

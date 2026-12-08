@@ -2594,6 +2594,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   else if (key == HdCyclesRenderSettingsTokens->denoisingTemporal) {
     /* Set with the frame below. */
   }
+  else if (key == HdCyclesRenderSettingsTokens->denoisingDlssFinal) {
+    /* Read by UpdateDenoiser() below. */
+  }
   else if (key == HdCyclesRenderSettingsTokens->materialOverride) {
     _renderParam->SetMaterialOverride(GetStringSetting(value, ""));
   }
@@ -2952,6 +2955,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       key == HdCyclesRenderSettingsTokens->previewDenoisingPrefilter ||
       key == HdCyclesRenderSettingsTokens->previewDenoisingQuality ||
       key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality ||
+      key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
       key == HdCyclesRenderSettingsTokens->houdiniViewport)
   {
     /* The menus have no socket of their own: restart the render when they change the passes, so
@@ -2960,7 +2964,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
                              key == HdCyclesRenderSettingsTokens->previewDenoisingInputPasses ||
                              key == HdCyclesRenderSettingsTokens->previewDenoisingPrefilter ||
                              key == HdCyclesRenderSettingsTokens->previewDenoisingQuality ||
-                             key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality))
+                             key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality ||
+                             key == HdCyclesRenderSettingsTokens->denoisingDlssFinal))
     {
       ++_settingsVersion;
     }
@@ -3135,8 +3140,9 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
     return;
   }
 
-  /* Like Blender, DLSS only denoises interactive renders. It needs an NVIDIA RTX GPU and a
-   * driver with the DLSS Ray Reconstruction runtime (620 or newer). */
+  /* Like Blender, DLSS denoises interactive renders, and husk renders with DLSS in Final Renders
+   * on. It needs an NVIDIA RTX GPU and a driver with the DLSS Ray Reconstruction runtime (620 or
+   * newer, or its nvngx_dlssd.dll in the install root). */
   const DeviceInfo &device = _renderParam->session->params.denoise_device;
   /* The device list's DLSS bit is only a candidate (device/cuda/device.cpp): ask the driver,
    * once per GPU (cached), when DLSS is picked. Not under the scene lock (a scratch integrator,
@@ -3154,17 +3160,29 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
                  Denoiser::is_device_supported(DENOISER_DLSS, sub);
         });
   };
-  if (!_renderParam->IsViewport() || !dlssSupported(device)) {
-    const DenoiserType fallback = _renderParam->IsViewport() ?
-                                      Denoiser::automatic_viewport_denoiser_type(device) :
-                                      DENOISER_OPENIMAGEDENOISE;
+  const auto finalSetting = _settingsMap.find(HdCyclesRenderSettingsTokens->denoisingDlssFinal);
+  const bool finalRender = !viewport;
+  const char *const reason =
+      finalRender && (finalSetting == _settingsMap.end() ||
+                      !VtValue::Cast<bool>(finalSetting->second).GetWithDefault(false)) ?
+          "only denoises final renders with DLSS in Final Renders on" :
+      finalRender && !_renderParam->session->params.background ?
+          "only denoises batch (husk) final renders" :
+      !dlssSupported(device) ? "is not supported by this GPU or driver" :
+                               nullptr;
+  if (reason) {
+    const DenoiserType fallback = viewport ? Denoiser::automatic_viewport_denoiser_type(device) :
+                                             DENOISER_OPENIMAGEDENOISE;
     integrator->set_denoiser_type(fallback != DENOISER_NONE ? fallback :
                                                               DENOISER_OPENIMAGEDENOISE);
     if (!_dlssWarned) {
-      TF_WARN("Cycles: DLSS %s, denoising with %s instead",
-              _renderParam->IsViewport() ? "is not supported by this GPU or driver" :
-                                           "only denoises the viewport",
-              denoiserTypeToHumanReadable(integrator->get_denoiser_type()));
+      const std::string message = TfStringPrintf(
+          "Cycles: DLSS %s, denoising with %s instead",
+          reason,
+          denoiserTypeToHumanReadable(integrator->get_denoiser_type()));
+      TF_WARN("%s", message.c_str());
+      /* husk hides TF warnings, the Cycles log reaches its output. */
+      LOG_WARNING << message;
       _dlssWarned = true;
     }
     return;
@@ -3178,6 +3196,12 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
                                   DENOISER_PASS_DEPTH | DENOISER_PASS_BACKWARD_MOTION |
                                   DENOISER_PASS_SPECULAR_MOTION);
   integrator->set_denoise_start_sample(0);
+  if (finalRender) {
+    /* shortcut: final renders denoise at full resolution (DLAA); upscale them when asked. */
+    integrator->set_denoiser_quality(DENOISER_QUALITY_HIGH);
+    integrator->set_denoiser_upscale_factor(1.0f);
+    return;
+  }
   /* Blender's viewport Upscale Mode (sync.cpp), None by default: path trace at 1 / factor of the
    * resolution, DLSS upscales the color, the output driver upsamples the other AOVs (nearest). */
   const auto upscale = _settingsMap.find(

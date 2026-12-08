@@ -403,7 +403,10 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
       ++pixel_jitter_frame;
     }
     else {
-      kintegrator->pixel_jitter = pixel_jitter_state.next();
+      /* hdCycles: the camera samples at raster - pixel_jitter, and the pixel centre is at +0.5
+       * (the filter table is centred there). Shift by half a pixel so the Halton offsets stay inside
+       * the pixel, around its centre, as DLSS expects. */
+      kintegrator->pixel_jitter = pixel_jitter_state.next() - make_float2(0.5f, 0.5f);
     }
   }
   else {

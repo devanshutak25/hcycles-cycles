@@ -222,8 +222,11 @@ bool HdCyclesRenderPass::IsConverged() const
   if (_focusBox != GfVec2i(0) || _renderParam->GetFocus().second != _lastFocusVersion) {
     return false;
   }
-  /* New light mix weights, which the next execute shows, and gives to the lights once settled. */
-  if (_renderParam->LightMixPending() || _renderParam->LightMixRestartPending()) {
+  /* New light mix weights, which the next execute shows, and gives to the lights once settled,
+   * or the mix turned on or off. */
+  if (_renderParam->LightMixPending() || _renderParam->LightMixRestartPending() ||
+      _renderParam->lightMixChanged)
+  {
     return false;
   }
 
@@ -620,9 +623,11 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     // Reset session if the session, scene, camera or AOV bindings changed. The session thread may
     // have updated the scene since the sync changed it (sceneChanged).
     const bool sceneChanged = _renderParam->sceneChanged.exchange(false);
+    /* The light mix on or off also from the Cycles Light Mixer panel, which bumps no settings
+     * version. */
     const bool reset = scene->need_reset() || sceneChanged ||
                        settingsVersion != _lastSettingsVersion || displayChanged ||
-                       framing.dataWindow != _lastDataWindow;
+                       framing.dataWindow != _lastDataWindow || lightMixChanged;
     if (reset) {
       static const bool debugRestart = TfGetenvBool("HD_CYCLES_DEBUG_RESTART", false);
       if (debugRestart) {

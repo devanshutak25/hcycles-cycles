@@ -264,6 +264,18 @@ OutlineSettings GetOutlineSettings(const HdRenderSettingsMap &settings)
   return s;
 }
 
+/* The delegates alive, for SetViewportLightMix(). */
+std::mutex &LiveDelegatesMutex()
+{
+  static std::mutex mutex;
+  return mutex;
+}
+std::set<HdCyclesDelegate *> &LiveDelegates()
+{
+  static std::set<HdCyclesDelegate *> delegates;
+  return delegates;
+}
+
 /* The viewport light mix weights (rm78): "<group>=<weight>" separated by spaces or commas, e.g.
  * "key=1.5 fill=0.4 Environment=0.8". Light group names cannot hold spaces, commas or '='.
  * Malformed entries are warned and skipped. */
@@ -1309,9 +1321,38 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
   UpdateDicing();
   /* The default studio HDRI (forest), unless set above. */
   _renderParam->SetStudioLight(GetStudioLight(_settingsMap));
+
+  const std::lock_guard<std::mutex> lock(LiveDelegatesMutex());
+  LiveDelegates().insert(this);
 }
 
-HdCyclesDelegate::~HdCyclesDelegate() = default;
+HdCyclesDelegate::~HdCyclesDelegate()
+{
+  const std::lock_guard<std::mutex> lock(LiveDelegatesMutex());
+  LiveDelegates().erase(this);
+}
+
+int HdCyclesDelegate::SetViewportLightMix(const int enable, const char *weights)
+{
+  const std::lock_guard<std::mutex> lock(LiveDelegatesMutex());
+  int viewports = 0;
+  for (HdCyclesDelegate *delegate : LiveDelegates()) {
+    HdCyclesSession *const session = delegate->_renderParam.get();
+    if (!session->IsViewport()) {
+      continue;
+    }
+    /* Both thread safe: the render pass takes them up at its next execute (as from the
+     * display options, which also set them). */
+    if (enable >= 0) {
+      session->SetLightMix(enable != 0);
+    }
+    if (weights) {
+      session->SetLightMixWeights(ParseLightMixWeights(weights));
+    }
+    ++viewports;
+  }
+  return viewports;
+}
 
 void HdCyclesDelegate::SetDrivers(const HdDriverVector &drivers)
 {

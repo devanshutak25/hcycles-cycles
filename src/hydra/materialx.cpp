@@ -4381,6 +4381,8 @@ class Translator {
     Val sheenWeight, sheenRoughness, sheenTint;
     Val emissionColor, emissionStrength;
     Val thinFilmThickness, thinFilmIor, thinWall;
+    /* Off: MaterialX's uncompensated Oren-Nayar diffuse (standard_surface). */
+    bool diffuseEnergyCompensation = true;
   };
 
   Val CreatePrincipled(const Principled &p)
@@ -4395,6 +4397,7 @@ class Translator {
     set(p.alpha, "Alpha");
     LinkGeom(p.normal, In(bsdf, "Normal"));
     set(p.diffuseRoughness, "Diffuse Roughness");
+    SetBool(bsdf, "diffuse_energy_compensation", p.diffuseEnergyCompensation);
     set(p.subsurfaceWeight, "Subsurface Weight");
     set(p.subsurfaceRadius, "Subsurface Radius");
     set(p.subsurfaceScale, "Subsurface Scale");
@@ -4586,6 +4589,8 @@ class Translator {
     };
     p.metallic = metalness;
     p.diffuseRoughness = input("diffuse_roughness");
+    /* MaterialX's standard_surface graph: oren_nayar_diffuse_bsdf without energy compensation. */
+    p.diffuseEnergyCompensation = false;
     p.roughness = underCoat(input("specular_roughness"));
     p.ior = input("specular_IOR");
     p.specularLevel = Math("multiply", input("specular"), Const(0.5f));

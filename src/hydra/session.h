@@ -650,19 +650,30 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   {
     return _lightMix && _viewport;
   }
-  void SetLightMixWeights(std::map<std::string, float> weights)
+  void SetLightMixWeights(std::map<std::string, float> weights);
+  /* The weights by light group name relative to the ones the lights render with (the mix
+   * factors of the shown render), and their version. */
+  std::pair<std::map<std::string, float>, unsigned int> GetLightMixWeights() const;
+  /* Once weight edits settle for half a second, the lights render with the weights: one restart
+   * gives a clean (denoised) render of the mix, the remix shows the edits in between. Only groups
+   * of lights (domes included): emissive objects have no strength to scale, their groups stay
+   * remixed. */
+  // The weight a light of the group renders with
+  float LightMixSceneWeight(const std::string &group) const;
+  // Weights not given to the lights yet: the render pass keeps executing until they are
+  bool LightMixRestartPending() const;
+  /* Give the settled weights to the lights, scene locked. Whether the lights need to sync again
+   * (HdCyclesDelegate::ResyncLights), which restarts the render. */
+  bool ApplyLightMixScene(const CCL_NS::Scene *scene);
+  // Mix off: the lights back to their own strength. Whether they need to sync again.
+  bool ClearLightMixScene();
+  // At a render reset: the weights the lights render with from now on (once they synced them)
+  void LightMixSceneRendered();
+  // The lights sync the applied weights now (HdCyclesDelegate::Update, before the syncs)
+  void LightMixLightsSynced()
   {
     const std::lock_guard<std::mutex> lock(_lightMixMutex);
-    if (weights != _lightMixWeights) {
-      _lightMixWeights = std::move(weights);
-      ++_lightMixVersion;
-    }
-  }
-  // The weights by light group name, and their version
-  std::pair<std::map<std::string, float>, unsigned int> GetLightMixWeights() const
-  {
-    const std::lock_guard<std::mutex> lock(_lightMixMutex);
-    return {_lightMixWeights, _lightMixVersion};
+    _lightMixLightsPending = false;
   }
   // Weights not written to the shown image yet: the render pass writes them (WriteLightMix)
   bool LightMixPending() const
@@ -1298,6 +1309,14 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::map<std::string, float> _lightMixWeights;
   unsigned int _lightMixVersion = 0;
   unsigned int _lightMixApplied = 0;
+  // When the weights last changed (time_dt)
+  double _lightMixEditTime = 0.0;
+  /* The weights given to the lights (those != 1 of groups of lights only), the weights they came
+   * from, the ones the current render uses, and whether the lights still have to sync them. */
+  std::map<std::string, float> _lightMixScene;
+  std::map<std::string, float> _lightMixSceneSource;
+  std::map<std::string, float> _lightMixRendered;
+  bool _lightMixLightsPending = false;
   mutable std::mutex _materialWarningsMutex;
   /* The warnings of the last sync of a material. */
   struct MaterialWarnings {

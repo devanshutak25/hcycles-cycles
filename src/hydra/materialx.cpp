@@ -328,9 +328,6 @@ class Translator {
         {"UsdPreviewSurface", "displacement"},
         {"gltf_pbr", "dispersion"},
         {"surfacematerial", "displacementshader"},
-        /* Cycles' diffuse always compensates: only the default (false) differs, and defaults
-         * are not authored. */
-        {"oren_nayar_diffuse_bsdf", "energy_compensation"},
         /* Only for a missing file: library graphs set it (hmtlxpbrtextureset). */
         {"image", "default"},
         /* Only ggx exists. */
@@ -3734,6 +3731,10 @@ class Translator {
       Link(Mul(Kind::Vec3, input("color"), input("weight")), In(bsdf, "Color"));
       Link(input("roughness"), In(bsdf, "Roughness"));
       LinkGeom(input("normal"), In(bsdf, "Normal"));
+      /* MaterialX's Oren-Nayar compensates only when asked (default off; Karma does the same). */
+      if (category == "oren_nayar_diffuse_bsdf") {
+        SetBool(bsdf, "energy_compensation", input("energy_compensation").c.x != 0.0f);
+      }
       return WithThroughput(Of(Out(bsdf, "BSDF"), Kind::Closure), Const(0.0f));
     }
     if (category == "translucent_bsdf") {

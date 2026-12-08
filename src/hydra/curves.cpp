@@ -661,10 +661,14 @@ int HdCyclesCurves::GetCurveShape(const HdPrimvarsSchema &primvars,
     oriented = shape == "oriented";
     return shape == "thick" ? CURVE_THICK : CURVE_RIBBON;
   }
-  /* Karma's Render Curves As (its Flat Ribbons shade flat), else the scene's shape (also from
-   * Karma's, GetSceneParams, with Cycles' rounded normals). */
+  /* Karma's Render Curves As of the object, else of the render settings unless a Cycles Shape is
+   * authored (its Flat Ribbons shade flat), else the scene's shape (with Cycles' rounded
+   * normals). */
   static const TfToken karmaCurveStyle("karma:object:curve_style");
-  const VtValue karmaStyle = ReadPrimvar(primvars, karmaCurveStyle);
+  VtValue karmaStyle = ReadPrimvar(primvars, karmaCurveStyle);
+  if (karmaStyle.IsEmpty()) {
+    karmaStyle = _session->GetKarmaCurveStyle();
+  }
   const int karma = KarmaCurveShape(karmaStyle, hasNormals, oriented);
   if (karma >= 0) {
     flat = KarmaFlatRibbons(karmaStyle);

@@ -597,6 +597,33 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     }
   }
 
+  /* Karma's Render Curves As and Render Points As render settings (karma:object:curve_style,
+   * point_style): the shape of the curves and points without their own. Set outside of syncs
+   * (empty when not used), read by rprim syncs. Returns whether they changed. */
+  bool SetKarmaObjectStyles(const PXR_NS::VtValue &curveStyle, const PXR_NS::VtValue &pointStyle)
+  {
+    {
+      const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
+      if (curveStyle == _karmaCurveStyle && pointStyle == _karmaPointStyle) {
+        return false;
+      }
+      _karmaCurveStyle = curveStyle;
+      _karmaPointStyle = pointStyle;
+    }
+    RequestResync(false, true);
+    return true;
+  }
+  PXR_NS::VtValue GetKarmaCurveStyle() const
+  {
+    const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
+    return _karmaCurveStyle;
+  }
+  PXR_NS::VtValue GetKarmaPointStyle() const
+  {
+    const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
+    return _karmaPointStyle;
+  }
+
   /* Karma's Override Lighting (cycles:override_lighting): 0 Off, 1 Emissive Objects (no light
    * sources, a black world), 2 Headlight (also a distant light from the camera), 3 Dome Light (a
    * white world instead). Light syncs read it, UpdateScene() sets the world and the headlight. */
@@ -1294,6 +1321,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   FakeCausticsSettings _fakeCaustics;
   OutlineSettings _outlines;
   std::set<PXR_NS::SdfPath> _fakeCausticsPrims;
+  PXR_NS::VtValue _karmaCurveStyle;
+  PXR_NS::VtValue _karmaPointStyle;
   std::atomic<int> _overrideLighting = 0;
   std::atomic<int> _viewportLighting = 0;
   // The session's distant light of Override Lighting Headlight, nullptr in the other modes

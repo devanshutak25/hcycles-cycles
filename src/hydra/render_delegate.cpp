@@ -104,6 +104,10 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (delegateRenderProducts)
     (productName)
     (productType)
+    (orderedVars)
+    ((aovSettings, "aovDescriptor.aovSettings"))
+    ((sourceColorspace, "source_colorspace"))
+    ((outputColorspace, "output_colorspace"))
     (saveFrequency)
     (resume)
     ((deepSlots, "deep_slots"))
@@ -189,6 +193,15 @@ std::vector<HdAovSettingsMap> GetDelegateRenderProducts(const VtValue &value)
     for (const auto &[key, item] : products[i]) {
       LOG_DEBUG << "delegateRenderProducts[" << i << "] " << key << " (" << item.GetTypeName()
                 << ") = " << TfStringify(item);
+      if (item.IsHolding<VtArray<HdAovSettingsMap>>()) {
+        const auto &vars = item.UncheckedGet<VtArray<HdAovSettingsMap>>();
+        for (size_t v = 0; v < vars.size(); ++v) {
+          for (const auto &[varKey, varItem] : vars[v]) {
+            LOG_DEBUG << "delegateRenderProducts[" << i << "] " << key << "[" << v << "] "
+                      << varKey << " (" << varItem.GetTypeName() << ") = " << TfStringify(varItem);
+          }
+        }
+      }
     }
   }
   return products;
@@ -208,6 +221,38 @@ VtValue GetProductValue(const HdAovSettingsMap &product, const TfToken &key)
     }
   }
   return VtValue();
+}
+
+/* husk's colour space setting `key` (source_colorspace, output_colorspace, any namespace) of the
+ * product's first render var (its driver:parameters:aov:* settings are in the var's
+ * aovDescriptor.aovSettings), else of the product, else empty (husk's default). */
+std::string GetProductColorSpace(const HdAovSettingsMap &product, const TfToken &key)
+{
+  const VtValue vars = GetProductValue(product, _tokens->orderedVars);
+  if (vars.IsHolding<VtArray<HdAovSettingsMap>>() &&
+      !vars.UncheckedGet<VtArray<HdAovSettingsMap>>().empty())
+  {
+    const HdAovSettingsMap &var = vars.UncheckedGet<VtArray<HdAovSettingsMap>>()[0];
+    std::string space = GetStringSetting(GetProductValue(var, key), "");
+    const auto settings = var.find(_tokens->aovSettings);
+    if (space.empty() && settings != var.end()) {
+      if (settings->second.IsHolding<HdAovSettingsMap>()) {
+        space = GetStringSetting(
+            GetProductValue(settings->second.UncheckedGet<HdAovSettingsMap>(), key), "");
+      }
+      else if (settings->second.IsHolding<VtDictionary>()) {
+        HdAovSettingsMap map;
+        for (const auto &[name, value] : settings->second.UncheckedGet<VtDictionary>()) {
+          map[TfToken(name)] = value;
+        }
+        space = GetStringSetting(GetProductValue(map, key), "");
+      }
+    }
+    if (!space.empty()) {
+      return space;
+    }
+  }
+  return GetStringSetting(GetProductValue(product, key), "");
 }
 
 /* The cycles:override_lighting tokens, by HdCyclesSession::OverrideLighting mode, Karma's order. */
@@ -2849,6 +2894,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       }
       deep.colorOpacity =
           VtValue::Cast<int>(GetProductValue(product, _tokens->dcmofsize)).GetWithDefault(1) == 3;
+      deep.sourceColorSpace = GetProductColorSpace(product, _tokens->sourceColorspace);
+      deep.outputColorSpace = GetProductColorSpace(product, _tokens->outputColorspace);
       const auto karmaExclude = _settingsMap.find(_tokens->karmaDcmExcludeHoldouts);
       deep.excludeHoldouts =
           VtValue::Cast<bool>(GetProductValue(product, _tokens->deepExcludeHoldouts))

@@ -1047,6 +1047,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     bool excludeHoldouts = false;
     // Karma's DCM Of Size 3: colour opacity channels RA GA BA (all equal to A)
     bool colorOpacity = false;
+    // husk's source / output colour space of the product or its first render var, else empty
+    std::string sourceColorSpace;
+    std::string outputColorSpace;
   };
   void SetDeepOutput(const DeepOutput &deep)
   {

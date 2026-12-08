@@ -572,8 +572,12 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
   const bool reset = reset_history_ || last_history_id_ != context.denoise_params.history_id;
   params->Set(NVSDK_NGX_Parameter_Reset, reset ? 1 : 0);
 
-  params->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, context.pixel_jitter.x);
-  params->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, context.pixel_jitter.y);
+  /* hdCycles: NGX takes the jitter as applied to the projection, i.e. the sample is at the pixel
+   * centre minus the jitter. The camera samples at raster - pixel_jitter and the pixel centre is
+   * at raster + 0.5 (see Integrator::device_update). */
+  const float2 jitter = context.pixel_jitter + make_float2(0.5f, 0.5f);
+  params->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, jitter.x);
+  params->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, jitter.y);
 
   params->Set(NVSDK_NGX_Parameter_Color, &tex_color_.texture_handle);
   params->Set(NVSDK_NGX_Parameter_Depth, &tex_depth_.texture_handle);

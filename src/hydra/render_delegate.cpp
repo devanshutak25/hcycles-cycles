@@ -248,11 +248,13 @@ OutlineSettings GetOutlineSettings(const HdRenderSettingsMap &settings)
   s.primaryStencils = get("primary_stencils", s.primaryStencils);
   s.secondary = get("secondary", s.secondary);
   s.secondarySamples = get("secondary_samples", s.secondarySamples);
+  s.secondaryStencils = get("secondary_stencils", s.secondaryStencils);
   s.intensity = get("intensity", s.intensity);
   s.fitMin = get("fit_min", s.fitMin);
   s.fitMax = get("fit_max", s.fitMax);
   s.depthBlend = get("depth_blend", s.depthBlend);
   s.depthThreshold = get("depth_threshold", s.depthThreshold);
+  s.debug = get("debug", s.debug);
   /* The menu token, or Karma's index (0 Determined, 1 Random). */
   const VtValue mode = find("mode");
   s.random = GetStringSetting(mode, "") == "random" ||
@@ -1010,6 +1012,7 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
       outline("primary_stencils", "primary_stencils"),
       outline("secondary", "secondary"),
       outline("secondary_samples", "secondary_samples"),
+      outline("secondary_stencils", "secondary_stencils"),
       outline("mode", "mode"),
       outline("intensity", "intensity"),
       outline("fit_min", "fitmin"),
@@ -1017,6 +1020,7 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
       outline("depth_blend", "depthblend"),
       outline("depth_threshold", "depththreshold"),
       outline("color", "color"),
+      outline("debug", "debug"),
       /* Path Traced Samples: Cycles is a path tracer (one indirect ray per bounce). */
       {HdCyclesRenderSettingsTokens->samples,
        {TfToken("karma:global:pathtracedsamples")},

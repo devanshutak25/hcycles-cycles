@@ -1369,7 +1369,11 @@ bool PathTraceWorkGPU::kernel_creates_shadow_paths(DeviceKernel kernel)
           kernel == DEVICE_KERNEL_INTEGRATOR_INTERSECT_MNEE ||
           kernel == DEVICE_KERNEL_INTEGRATOR_SHADE_VOLUME ||
           kernel == DEVICE_KERNEL_INTEGRATOR_SHADE_VOLUME_RAY_MARCHING ||
-          kernel == DEVICE_KERNEL_INTEGRATOR_SHADE_DEDICATED_LIGHT);
+          kernel == DEVICE_KERNEL_INTEGRATOR_SHADE_DEDICATED_LIGHT ||
+          /* AO pass rays of depth-peeled Gaussian splats (gsplat_peel_ao()). */
+          (kernel == DEVICE_KERNEL_INTEGRATOR_INTERSECT_CLOSEST &&
+           (device_scene_->data.kernel_features & KERNEL_FEATURE_AO_PASS) &&
+           device_scene_->data.bvh.gsplat_peel_visibility != 0));
 }
 
 bool PathTraceWorkGPU::kernel_creates_ao_paths(DeviceKernel kernel)

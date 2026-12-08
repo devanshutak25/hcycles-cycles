@@ -19,6 +19,11 @@
 #include "kernel/geom/primitive.h"
 #include "kernel/geom/shader_data.h"
 
+#include "kernel/integrator/path_state.h"
+#include "kernel/integrator/state_util.h"
+
+#include "kernel/sample/mapping.h"
+
 #include "kernel/util/colorspace.h"
 
 CCL_NAMESPACE_BEGIN
@@ -46,14 +51,96 @@ ccl_device_inline float3 gsplat_peel_decode(KernelGlobals kg,
              zero_float3();
 }
 
+/* Whether peeled splats make AO pass rays, as integrate_surface_ao() for their stochastic hits:
+ * with no BSDF the rays add no light, so only for the AO pass. */
+ccl_device_inline bool gsplat_peel_write_ao(KernelGlobals kg, ConstIntegratorState state)
+{
+#  ifdef __AO__
+  return (kernel_data.kernel_features & KERNEL_FEATURE_AO_PASS) &&
+         (INTEGRATOR_STATE(state, path, visibility) & PATH_RAY_VISIBILITY_CAMERA) &&
+         !(INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_PASS);
+#  else
+  return false;
+#  endif
+}
+
+#  ifdef __AO__
+/* The AO ray of a peeled splat, as integrate_surface_ao() makes it for a stochastic hit with no
+ * BSDF: around the shading normal, from the splat's center, skipping the splat. The Cycles GPU
+ * scheduler then counts a shadow path per intersect_closest path
+ * (PathTraceWorkGPU::kernel_creates_shadow_paths). */
+ccl_device_inline void gsplat_peel_ao(KernelGlobals kg,
+                                      IntegratorState state,
+                                      const ccl_private ShaderData *ccl_restrict sd,
+                                      const float2 rand)
+{
+  float3 ao_D;
+  float ao_pdf;
+  sample_cos_hemisphere(sd->N, rand, &ao_D, &ao_pdf);
+
+  Ray ray ccl_optional_struct_init;
+  ray.P = sd->P;
+  ray.D = ao_D;
+  ray.tmin = 0.0f;
+  ray.tmax = kernel_data.integrator.ao_bounces_distance;
+  ray.time = sd->time;
+  ray.self.object = sd->object;
+  ray.self.prim = sd->prim;
+  ray.self.light_object = OBJECT_NONE;
+  ray.self.light_prim = PRIM_NONE;
+  ray.dP = differential_zero_compact();
+  ray.dD = differential_zero_compact();
+
+  IntegratorShadowState shadow_state = integrator_shadow_path_init(
+      kg, state, DEVICE_KERNEL_INTEGRATOR_INTERSECT_SHADOW, true);
+#    ifdef __VOLUME__
+  integrator_state_copy_volume_stack_to_shadow(kg, shadow_state, state);
+#    endif
+  integrator_state_write_shadow_ray(shadow_state, &ray);
+  integrator_state_write_shadow_ray_self(shadow_state, &ray);
+
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, render_pixel_index) = INTEGRATOR_STATE(
+      state, path, render_pixel_index);
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, rng_offset) = INTEGRATOR_STATE(
+      state, path, rng_offset);
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, rng_pixel) = INTEGRATOR_STATE(
+      state, path, rng_pixel);
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, sample) = INTEGRATOR_STATE(
+      state, path, sample);
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, visibility) = INTEGRATOR_STATE(
+      state, path, visibility);
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, flag) = INTEGRATOR_STATE(state, path, flag) |
+                                                            PATH_RAY_SHADOW_FOR_AO;
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, bounce) = INTEGRATOR_STATE(
+      state, path, bounce);
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, transparent_bounce) = INTEGRATOR_STATE(
+      state, path, transparent_bounce);
+  if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, deep_slot) = INTEGRATOR_STATE(
+        state, path, deep_slot);
+  }
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, volume_bounds_bounce) = INTEGRATOR_STATE(
+      state, path, volume_bounds_bounce);
+  /* The whole path: the splat is hit with the probability of its part of it. */
+  INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, throughput) = INTEGRATOR_STATE(
+      state, path, throughput);
+  if (kernel_data.kernel_features & KERNEL_FEATURE_AO_ADDITIVE) {
+    /* No diffuse closure: no AO light (surface_shader_ao()). */
+    INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, unshadowed_throughput) = zero_spectrum();
+  }
+}
+#  endif
+
 /* Passes of one peeled splat, which stochastic splats get from their hit: on the camera chain a
  * deep sample, Cryptomatte, mist and the first-hit data passes, and the denoising depth and
- * motion. Its coverage is the transmittance it takes (all that is left when the composite stops
- * there), its light the change of the decoded composite it makes, so the deep samples add up to
- * the composite and every front part of them is the composite of the splats in it. Peeled splats
- * have the default splat shader, an emission: like their stochastic hits they have roughness 1,
- * no albedo, normal or color in the denoising and color passes, and no shader AOVs. Not inlined:
- * only with these passes, and kept out of the registers of the intersect kernel. */
+ * motion; the AO ray and the specular motion of a reflection if it is the splat a stochastic
+ * splat path would hit. Its coverage is the transmittance it takes (all that is left when the
+ * composite stops there), its light the change of the decoded composite it makes, so the deep
+ * samples add up to the composite and every front part of them is the composite of the splats
+ * in it. Peeled splats have the default splat shader, an emission: like their stochastic hits
+ * they have roughness 1, no albedo, normal or color in the denoising and color passes, and no
+ * shader AOVs. Not inlined: only with these passes, and kept out of the registers of the
+ * intersect kernel. */
 ccl_device_noinline void integrator_intersect_gsplat_peel_passes(
     KernelGlobals kg,
     IntegratorState state,
@@ -136,6 +223,28 @@ ccl_device_noinline void integrator_intersect_gsplat_peel_passes(
 #  ifdef __DENOISING_FEATURES__
   const bool denoising = (path_flag & PATH_RAY_DENOISING_FEATURES) &&
                          !(path_flag & PATH_RAY_SHADOW_CATCHER_PASS);
+  const bool write_specular_motion = denoising && bounce == 1 && (path_flag & PATH_RAY_REFLECT) &&
+                                     kernel_data.film.pass_denoising_specular_motion !=
+                                         PASS_UNUSED &&
+                                     !(path_flag & PATH_RAY_SPECULAR_MOTION_DONE);
+#  else
+  const bool write_specular_motion = false;
+#  endif
+
+  /* The AO ray and the specular motion come from the splat a stochastic splat path would hit,
+   * chosen with the probability of its part of the path, so the surfaces behind keep the rest
+   * of them, as with stochastic splats. */
+  const bool write_ao = gsplat_peel_write_ao(kg, state);
+  float3 rand = zero_float3();
+  bool hit = false;
+  if (write_ao || write_specular_motion) {
+    RNGState rng_state;
+    path_state_rng_load(state, &rng_state);
+    rand = path_state_rng_3D(kg, &rng_state, PRNG_GSPLAT_PEEL);
+    hit = (rand.x < transmittance_before) && (rand.x >= transmittance_before - weight);
+  }
+
+#  ifdef __DENOISING_FEATURES__
   const bool follow_reflections = (kernel_data.film.denoising_pass_options_flag &
                                    DENOISING_PASS_FOLLOW_REFLECTIONS) != 0;
   const bool write_denoising_depth = denoising &&
@@ -155,7 +264,7 @@ ccl_device_noinline void integrator_intersect_gsplat_peel_passes(
                           ((pass_flag & GSPLAT_PEEL_DATA_PASSES) || write_backward_motion) &&
                           (1.0f - transmittance_after >= kernel_data.film.pass_alpha_threshold ||
                            transmittance_after < GSPLAT_PEEL_TRANSMITTANCE_MIN);
-  if (!write_data && !write_denoising_depth) {
+  if (!write_data && !write_denoising_depth && !hit) {
     return;
   }
 
@@ -179,8 +288,23 @@ ccl_device_noinline void integrator_intersect_gsplat_peel_passes(
         buffer + kernel_data.film.pass_denoising_depth,
         denoising_depth_compute(kg, state, sd, feature_throughput * weight, follow_reflections));
   }
-  /* shortcut: no specular motion or hit distance of splats seen in a reflection (bounce 1),
-   * write them as film_write_denoising_features_surface() when asked for. */
+  if (hit && write_specular_motion) {
+    /* As film_write_denoising_features_surface(), which then writes none behind. shortcut: no
+     * specular hit distance, which DLSS-RR ignores when it has the specular motion (the Hydra
+     * delegate does not ask for it); write it here too if something does. */
+    const float4 specular_motion = primitive_motion_vector_reflection(
+        kg, INTEGRATOR_STATE(state, ray, P), INTEGRATOR_STATE(state, path, mis_origin_n), sd);
+    film_write_pass_float(buffer + kernel_data.film.pass_denoising_specular_motion + 0,
+                          specular_motion.x);
+    film_write_pass_float(buffer + kernel_data.film.pass_denoising_specular_motion + 1,
+                          specular_motion.y);
+    INTEGRATOR_STATE_WRITE(state, path, flag) |= PATH_RAY_SPECULAR_MOTION_DONE;
+  }
+#  endif
+#  ifdef __AO__
+  if (hit && write_ao) {
+    gsplat_peel_ao(kg, state, sd, make_float2(rand.y, rand.z));
+  }
 #  endif
 
   if (!write_data) {
@@ -252,8 +376,8 @@ ccl_device_inline bool integrator_intersect_gsplat_peel(KernelGlobals kg,
   int first_object = OBJECT_NONE;
   int cached_object = OBJECT_NONE;
   float3 direction = zero_float3();
-  /* Deep, Cryptomatte, mist and data passes of the splats on the camera chain, denoising depth and
-   * motion. */
+  /* Deep, Cryptomatte, mist and data passes of the splats on the camera chain, denoising depth,
+   * motion and specular motion, AO. */
   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
   const bool write_passes = (((kernel_data.kernel_features & KERNEL_FEATURE_DEEP) ||
                               kernel_data.film.cryptomatte_passes ||
@@ -262,7 +386,10 @@ ccl_device_inline bool integrator_intersect_gsplat_peel(KernelGlobals kg,
                              (path_flag & PATH_RAY_TRANSPARENT_BACKGROUND)) ||
                             ((path_flag & PATH_RAY_DENOISING_FEATURES) &&
                              (kernel_data.film.pass_denoising_depth != PASS_UNUSED ||
-                              kernel_data.film.pass_denoising_backward_motion != PASS_UNUSED));
+                              kernel_data.film.pass_denoising_backward_motion != PASS_UNUSED ||
+                              (kernel_data.film.pass_denoising_specular_motion != PASS_UNUSED &&
+                               (path_flag & PATH_RAY_REFLECT)))) ||
+                            gsplat_peel_write_ao(kg, state);
 
   for (int round = 0; round < GSPLAT_PEEL_MAX_ROUNDS; round++) {
     buffer.num = 0;

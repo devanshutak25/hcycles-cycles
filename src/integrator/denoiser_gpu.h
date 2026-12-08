@@ -164,6 +164,7 @@ class DenoiserGPU : public Denoiser {
     int pass_denoising_albedo = PASS_UNUSED;
     int pass_denoising_normal = PASS_UNUSED;
     int pass_motion = PASS_UNUSED;
+    int pass_motion_weight = PASS_UNUSED;
 
     /* For passes which don't need albedo channel for denoising we replace the actual albedo with
      * the (0.5, 0.5, 0.5). This flag indicates that the real albedo pass has been replaced with

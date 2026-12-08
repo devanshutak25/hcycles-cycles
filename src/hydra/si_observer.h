@@ -210,6 +210,9 @@ class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
     PXR_NS::HdDirtyBits dirtyBits;
   };
 
+  /* Removes the prims of `phase` that are synced or gone from _dirty. */
+  void ForgetClean(int phase);
+
   void Record(Event::Kind kind,
               const PXR_NS::SdfPath &path,
               const PXR_NS::HdDataSourceLocatorSet &locators = {},
@@ -232,12 +235,14 @@ class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
 
   /* Render thread only, by phase. Sorted: removing a prim removes its descendants too. */
   std::map<PXR_NS::SdfPath, Prim> _prims[NUM_PHASES];
-  /* Geometry that may need a sync. */
-  std::set<PXR_NS::SdfPath> _dirtyGeometry;
+  /* Prims that may need a sync, by phase. Process() syncs those before materials, SyncMaterials()
+   * the materials, SyncGeometry() the geometry. */
+  std::set<PXR_NS::SdfPath> _dirty[NUM_PHASES];
   /* With `instancers`: the owned prims of each instancer path (Prim::instancerId), which its
    * edits dirty, like the instancer dependencies of the change tracker. */
   std::map<PXR_NS::SdfPath, std::set<PXR_NS::SdfPath>> _dependents;
-  /* Set by Process(), cleared by SyncMaterials(), which the mutex makes run once. */
+  /* Set by Process() when a material is dirty, cleared by SyncMaterials(), which the mutex makes
+   * run once. */
   std::atomic<bool> _materialsPending = false;
   std::mutex _materialsMutex;
 };

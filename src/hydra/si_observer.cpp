@@ -447,9 +447,7 @@ void HdCyclesSceneIndexObserver::Process()
           if (it->second.primType == event.primType) {
             it->second.dirtyBits = HdChangeTracker::AllDirty;
             resync = true;
-            if (it->second.rprim) {
-              _dirtyGeometry.insert(event.path);
-            }
+            _dirty[phase].insert(event.path);
             updateInstancer(phase, event.path, it->second);
             if (phase == INSTANCERS) {
               editedInstancers[event.path] |= HdChangeTracker::AllDirty;
@@ -466,6 +464,7 @@ void HdCyclesSceneIndexObserver::Process()
         }
         Prim &prim = _prims[type->phase][event.path];
         prim.primType = event.primType;
+        _dirty[type->phase].insert(event.path);
         updateInstancer(type->phase, event.path, prim);
         if (type->phase == INSTANCERS) {
           prim.instancer = std::make_unique<HdCyclesInstancer>(this, event.path);
@@ -481,7 +480,6 @@ void HdCyclesSceneIndexObserver::Process()
             break;
           }
           prim.dirtyBits = prim.rprim->GetInitialDirtyBitsMask();
-          _dirtyGeometry.insert(event.path);
           break;
         }
         if (type->phase == FIELDS) {
@@ -535,8 +533,8 @@ void HdCyclesSceneIndexObserver::Process()
             bits |= HdChangeTracker::DirtyInstancer;
           }
           it->second.dirtyBits |= bits;
-          if (phase == GEOMETRY && bits) {
-            _dirtyGeometry.insert(event.path);
+          if (bits) {
+            _dirty[phase].insert(event.path);
           }
           if (phase == INSTANCERS && bits) {
             editedInstancers[event.path] |= bits;
@@ -569,10 +567,8 @@ void HdCyclesSceneIndexObserver::Process()
           continue;
         }
         it->second.dirtyBits |= phase == LIGHTS ? HdDirtyBits(HdLight::DirtyInstancer) : propagate;
-        if (phase == GEOMETRY) {
-          _dirtyGeometry.insert(path);
-        }
-        else if (phase == INSTANCERS && visited.insert(path).second) {
+        _dirty[phase].insert(path);
+        if (phase == INSTANCERS && visited.insert(path).second) {
           edited.emplace_back(path, propagate);
         }
       }
@@ -581,28 +577,29 @@ void HdCyclesSceneIndexObserver::Process()
 
   /* The prims read their prim without a scene delegate (GetPrim), fields, then lights here,
    * before the render index syncs its materials; the materials in SyncMaterials(). A sync that
-   * found the scene locked keeps its dirty bits, like the render index does, and syncs again
-   * next time.
-   * shortcut: visits every prim each sync; keep a dirty list if scenes with very many materials
-   * or lights show this in the sync time. */
+   * found the scene locked clears its dirty bits and asks for a sync again
+   * (HdCyclesSession::DeferSync, HdCyclesDelegate::SendResync -> Dirty()). */
   if (!_sceneIndex) {
     return;
   }
-  _materialsPending = !_prims[MATERIALS].empty();
+  _materialsPending = !_dirty[MATERIALS].empty();
   const ScopedSceneIndex scope(get_pointer(_sceneIndex));
   /* Instancers, then the lights that find them (FindInstancer). */
   t_observer = this;
   /* By type in MovedTypes() order, then by path, like the render index syncs (and so creates)
-   * them: the Cycles light order changes the samples (a distant light and a dome light).
-   * shortcut: one pass over the phase per type; fine for thousands of lights. */
+   * them: the Cycles light order changes the samples (a distant light and a dome light). */
   for (const MovedType &type : MovedTypes()) {
     if (type.phase >= MATERIALS) {
       continue;
     }
-    for (auto &[path, prim] : _prims[type.phase]) {
-      if (prim.primType != type.primType || prim.dirtyBits == HdChangeTracker::Clean) {
+    for (const SdfPath &path : _dirty[type.phase]) {
+      const auto it = _prims[type.phase].find(path);
+      if (it == _prims[type.phase].end() || it->second.primType != type.primType ||
+          it->second.dirtyBits == HdChangeTracker::Clean)
+      {
         continue;
       }
+      Prim &prim = it->second;
       if (prim.sprim) {
         prim.sprim->Sync(nullptr, _session, &prim.dirtyBits);
       }
@@ -617,6 +614,22 @@ void HdCyclesSceneIndexObserver::Process()
     }
   }
   t_observer = nullptr;
+  for (int phase = 0; phase < MATERIALS; ++phase) {
+    ForgetClean(phase);
+  }
+}
+
+void HdCyclesSceneIndexObserver::ForgetClean(const int phase)
+{
+  for (auto it = _dirty[phase].begin(); it != _dirty[phase].end();) {
+    const auto prim = _prims[phase].find(*it);
+    if (prim == _prims[phase].end() || prim->second.dirtyBits == HdChangeTracker::Clean) {
+      it = _dirty[phase].erase(it);
+    }
+    else {
+      ++it;
+    }
+  }
 }
 
 void HdCyclesSceneIndexObserver::SyncMaterials()
@@ -633,13 +646,15 @@ void HdCyclesSceneIndexObserver::SyncMaterials()
   WorkWithScopedParallelism(
       [&] {
         const ScopedSceneIndex scope(get_pointer(_sceneIndex));
-        for (auto &[path, prim] : _prims[MATERIALS]) {
-          if (prim.dirtyBits != HdChangeTracker::Clean) {
-            prim.sprim->Sync(nullptr, _session, &prim.dirtyBits);
+        for (const SdfPath &path : _dirty[MATERIALS]) {
+          const auto it = _prims[MATERIALS].find(path);
+          if (it != _prims[MATERIALS].end() && it->second.dirtyBits != HdChangeTracker::Clean) {
+            it->second.sprim->Sync(nullptr, _session, &it->second.dirtyBits);
           }
         }
       },
       false);
+  ForgetClean(MATERIALS);
   _materialsPending = false;
 }
 
@@ -695,20 +710,20 @@ void HdCyclesSceneIndexObserver::SyncGeometry()
       prim.rprim->SetPrimId(handle.primId);
       prim.dirtyBits |= HdChangeTracker::DirtyPrimID;
     }
-    _dirtyGeometry.insert(handle.path);
+    _dirty[GEOMETRY].insert(handle.path);
   }
 
   /* Geometry whose handle did not sync yet is of a render tag not drawn, like a Hydra 1.0 rprim
    * the render index does not sync: it syncs with all its dirty bits when its handle does. */
   std::vector<Prim *> dirty;
-  for (auto it = _dirtyGeometry.begin(); it != _dirtyGeometry.end();) {
+  for (auto it = _dirty[GEOMETRY].begin(); it != _dirty[GEOMETRY].end();) {
     const auto prim = geometry.find(*it);
     if (prim != geometry.end() && prim->second.sceneDelegate &&
         prim->second.dirtyBits != HdChangeTracker::Clean)
     {
       dirty.push_back(&prim->second);
     }
-    it = _dirtyGeometry.erase(it);
+    it = _dirty[GEOMETRY].erase(it);
   }
   /* In parallel like the render index's rprim sync: the Cycles part of each sync takes the scene
    * lock. The scene delegate is the render index's: it reads the terminal scene index. */
@@ -722,7 +737,7 @@ void HdCyclesSceneIndexObserver::SyncGeometry()
    * (HdCyclesSession::DeferSync, HdCyclesDelegate::SendResync -> Dirty()). */
   for (Prim *prim : dirty) {
     if (prim->dirtyBits != HdChangeTracker::Clean) {
-      _dirtyGeometry.insert(prim->rprim->GetId());
+      _dirty[GEOMETRY].insert(prim->rprim->GetId());
     }
   }
 }

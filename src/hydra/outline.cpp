@@ -24,10 +24,15 @@ NODE_DEFINE(OutlineNode)
   SOCKET_IN_FLOAT(crease_threshold, "Crease Threshold", 0.1f);
   /* 0 keeps the line width on screen, 1 makes it a width in scene units, thinner when far. */
   SOCKET_IN_FLOAT(depth_blend, "Depth Blend", 0.0f);
+  /* With an Id Attribute, contour lines also where its value at the stencil hit differs by more
+   * than Id Threshold (Karma's export_outline_id and object Id Threshold). */
+  SOCKET_IN_FLOAT(id_threshold, "Id Threshold", 0.001f);
+  SOCKET_STRING(id_attribute, "Id Attribute", ustring());
   /* Rays of the first ring; each further stencil ring has twice as many. */
   SOCKET_INT(samples, "Samples", 4);
   SOCKET_INT(stencils, "Stencils", 1);
   SOCKET_INT(secondary_samples, "Secondary Samples", 4);
+  SOCKET_INT(secondary_stencils, "Secondary Stencils", 1);
   /* Lines on camera rays, and on glossy reflection and refraction rays. */
   SOCKET_BOOLEAN(primary, "Primary", true);
   SOCKET_BOOLEAN(secondary, "Secondary", true);
@@ -110,11 +115,13 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
   };
   /* Rays per shading point are graph constants. */
   const int stencils = clamp(outline->get_stencils(), 1, 4);
-  const int rings = (1 << stencils) - 1;
+  const int secondaryStencils = clamp(outline->get_secondary_stencils(), 1, 4);
   const int samples = clamp(outline->get_samples(), 1, 64);
   const int secondarySamples = clamp(outline->get_secondary_samples(), 1, 64);
-  const int primaryRays = outline->get_primary() ? samples * rings : 0;
-  const int secondaryRays = outline->get_secondary() ? secondarySamples * rings : 0;
+  const int primaryRays = outline->get_primary() ? samples * ((1 << stencils) - 1) : 0;
+  const int secondaryRays = outline->get_secondary() ?
+                                secondarySamples * ((1 << secondaryStencils) - 1) :
+                                0;
 
   GeometryNode *geometry = graph->create_node<GeometryNode>();
   LightPathNode *lightPath = graph->create_node<LightPathNode>();
@@ -208,6 +215,15 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
   const Value depthThreshold = in("Depth Threshold", outline->get_depth_threshold());
   ShaderOutput *creaseCosine = math(
       graph, NODE_MATH_SUBTRACT, 1.0f, in("Crease Threshold", outline->get_crease_threshold()));
+  /* The id of the shading point, compared with the id at each stencil hit. */
+  const ustring idAttribute = outline->get_id_attribute();
+  ShaderOutput *id = nullptr;
+  if (!idAttribute.empty()) {
+    AttributeNode *node = graph->create_node<AttributeNode>();
+    node->set_attribute(idAttribute);
+    id = node->output("Fac");
+  }
+  const Value idThreshold = in("Id Threshold", outline->get_id_threshold());
 
   /* Per stencil ray: 1 for a hit on the same object, and for those hits whether they are off the
    * tangent plane of the shading point or have another normal. Missed rays return 0.
@@ -221,8 +237,9 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
   for (int i = 0; i < max(primaryRays, secondaryRays); ++i) {
     const bool isPrimary = i < primaryRays;
     const bool isSecondary = i < secondaryRays;
-    const float2 offsetSecondary = isSecondary ? stencil_offset(i, secondarySamples, stencils) :
-                                                 zero_float2();
+    const float2 offsetSecondary = isSecondary ?
+                                       stencil_offset(i, secondarySamples, secondaryStencils) :
+                                       zero_float2();
     const float2 offsetPrimary = isPrimary ? stencil_offset(i, samples, stencils) :
                                              offsetSecondary;
     /* Camera rays and secondary rays use their own ring patterns. */
@@ -253,6 +270,16 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
                    ray->input("Length"));
     ShaderOutput *selfHit = ray->output("Self Hit");
     ShaderOutput *hitDistance = ray->output("Hit Distance");
+    /* A hit on the same object blocks the contour, unless its id differs. */
+    ShaderOutput *sameId = selfHit;
+    if (id) {
+      const ustring idOutput("Id");
+      ray->add_output_attribute_socket(idAttribute, RaycastNode::ATTR_OUTPUT_FLOAT, idOutput);
+      sameId = math(graph,
+                    NODE_MATH_MULTIPLY,
+                    selfHit,
+                    math(graph, NODE_MATH_COMPARE, ray->output(idOutput), id, idThreshold));
+    }
 
     /* Distance along the ray to the tangent plane of the shading point. */
     ShaderOutput *plane = math(graph, NODE_MATH_DIVIDE, planeDistance, dot(direction, normal));
@@ -274,7 +301,7 @@ void expand(ShaderGraph *graph, OutlineNode *outline, const bool raycast)
     blockedHits = math(graph,
                        NODE_MATH_MULTIPLY_ADD,
                        ray->output("Is Hit"),
-                       math(graph, NODE_MATH_MAXIMUM, selfHit, nearer),
+                       math(graph, NODE_MATH_MAXIMUM, sameId, nearer),
                        blockedHits);
     depthHits = math(graph, NODE_MATH_MULTIPLY_ADD, selfHit, depthEdge, depthHits);
     creaseHits = math(graph, NODE_MATH_MULTIPLY_ADD, selfHit, creaseEdge, creaseHits);

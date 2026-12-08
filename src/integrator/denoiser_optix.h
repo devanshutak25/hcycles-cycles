@@ -64,8 +64,14 @@ class OptiXDenoiser : public DenoiserGPU {
   /* hdCycles: temporal denoising of frame sequences (DenoiseParams::frame). Two slots of the
    * denoised beauty (RGB, w * h * 3 floats): the frame before, and the one denoised now. */
   struct History {
-    explicit History(Device *device) : pixels(device, "__denoiser_history", true) {}
+    explicit History(Device *device)
+        : pixels(device, "__denoiser_history", true), guide(device, "__denoiser_guide", true)
+    {
+    }
     device_only_memory<float> pixels;
+    /* The model's internal guide layer of that frame, when a temporal invoke wrote it. */
+    device_only_memory<unsigned char> guide;
+    bool guide_valid = false;
     int frame = INT_MIN;
     int history_id = 0;
     int2 size = make_int2(0, 0);
@@ -75,6 +81,8 @@ class OptiXDenoiser : public DenoiserGPU {
    * beauty in, -1 to store none. Set per denoise_buffer(). */
   int history_prev_ = -1;
   int history_store_ = -1;
+  /* Internal guide layers of temporal invokes without history (other passes): previous, output. */
+  device_only_memory<unsigned char> guide_scratch_;
 };
 
 CCL_NAMESPACE_END

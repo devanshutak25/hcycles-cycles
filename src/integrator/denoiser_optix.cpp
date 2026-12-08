@@ -15,7 +15,9 @@
 CCL_NAMESPACE_BEGIN
 
 OptiXDenoiser::OptiXDenoiser(Device *denoiser_device, const DenoiseParams &params)
-    : DenoiserGPU(denoiser_device, params), state_(denoiser_device, "__denoiser_state", true)
+    : DenoiserGPU(denoiser_device, params),
+      state_(denoiser_device, "__denoiser_state", true),
+      guide_scratch_(denoiser_device, "__denoiser_guide_scratch", true)
 {
 }
 
@@ -332,6 +334,60 @@ bool OptiXDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass
   OptixDenoiserParams params = {}; /* All parameters are disabled/zero. */
   /* hdCycles: the previous output is valid (OptiX ignores it at 0). */
   params.temporalModeUsePreviousLayers = use_pass_motion_ && prev_output_layer.data != 0;
+
+  /* hdCycles: the history holds the beauty. Other passes of a temporal frame (light groups,
+   * shadow catcher) get the first frame's inputs: their own noisy image, no previous layers. */
+  const bool beauty = pass.type == PASS_COMBINED && !pass.is_lightgroup;
+  if (use_pass_motion_ && history_prev_ != -1 && !beauty) {
+    prev_output_layer = color_layer;
+    params.temporalModeUsePreviousLayers = 0;
+  }
+
+  /* hdCycles: the temporal models' internal guide layers (OptiX 8: required in temporal modes),
+   * the beauty's kept with the history. A previous one not written by a temporal invoke is zero
+   * and not used. */
+  const size_t guide_pixel_size = sizes_.internalGuideLayerPixelSizeInBytes;
+  if (use_pass_motion_ && guide_pixel_size > 0) {
+    const BufferParams &denoised = context.denoised_buffer_params;
+    const size_t guide_size = guide_pixel_size * denoised.width * denoised.height;
+    const CUstream stream = static_cast<OptiXDeviceQueue *>(denoiser_queue_.get())->stream();
+    device_ptr prev_guide, output_guide;
+    if (beauty && history_prev_ != -1 && history_store_ != -1) {
+      History &prev = history_[history_prev_];
+      History &store = history_[history_store_];
+      if (!prev.guide_valid || prev.guide.memory_size() != guide_size) {
+        prev.guide.alloc_to_device(guide_size);
+        cuda_device_assert(denoiser_device_,
+                           cuMemsetD8Async(prev.guide.device_pointer, 0, guide_size, stream));
+        params.temporalModeUsePreviousLayers = 0;
+      }
+      store.guide.alloc_to_device(guide_size);
+      store.guide_valid = true;
+      prev_guide = prev.guide.device_pointer;
+      output_guide = store.guide.device_pointer;
+    }
+    else {
+      guide_scratch_.alloc_to_device(guide_size * 2);
+      cuda_device_assert(denoiser_device_,
+                         cuMemsetD8Async(guide_scratch_.device_pointer, 0, guide_size, stream));
+      params.temporalModeUsePreviousLayers = 0;
+      prev_guide = guide_scratch_.device_pointer;
+      output_guide = guide_scratch_.device_pointer + guide_size;
+    }
+    for (auto [layer, data] : {std::pair(&guide_layers.previousOutputInternalGuideLayer, prev_guide),
+                               std::pair(&guide_layers.outputInternalGuideLayer, output_guide)})
+    {
+      layer->data = data;
+      layer->width = denoised.width;
+      layer->height = denoised.height;
+      layer->pixelStrideInBytes = guide_pixel_size;
+      layer->rowStrideInBytes = guide_pixel_size * denoised.width;
+      layer->format = OPTIX_PIXEL_FORMAT_INTERNAL_GUIDE_LAYER;
+    }
+  }
+  else if (history_store_ != -1 && beauty) {
+    history_[history_store_].guide_valid = false;
+  }
 
   optix_device_assert(denoiser_device_,
                       optixUtilDenoiserInvokeTiled(

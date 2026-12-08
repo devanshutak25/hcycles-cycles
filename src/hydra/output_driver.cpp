@@ -245,6 +245,8 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
                     hasWindow ? window.offset + tile.offset : tile.offset,
                     hasWindow ? window.size : tile.full_size,
                     deep.colorOpacity,
+                    deep.sourceColorSpace,
+                    deep.outputColorSpace,
                     deep.path);
   }
 

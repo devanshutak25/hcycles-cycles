@@ -880,6 +880,53 @@ void HdCyclesSession::FlushDeletedNodes()
   }
 }
 
+/* Whether a closure output can emit light: a node with surface emission, or one that mixes or adds
+ * closures that can (Shader::estimate_emission, which runs only when the shader compiles). */
+static bool ClosureEmits(const ShaderOutput *output)
+{
+  if (!output) {
+    return false;
+  }
+  ShaderNode *node = output->parent;
+  if (node->type == EmissionNode::get_node_type()) {
+    /* Not a constant zero emission, which compiling folds away. */
+    const EmissionNode *emission = static_cast<const EmissionNode *>(node);
+    return (node->input("Strength")->link || emission->get_strength() != 0.0f) &&
+           (node->input("Color")->link || !is_zero(emission->get_color()));
+  }
+  if (node->has_surface_emission()) {
+    return true;
+  }
+  return std::any_of(node->inputs.begin(), node->inputs.end(), [](const ShaderInput *input) {
+    return input->type() == SocketType::CLOSURE && ClosureEmits(input->link);
+  });
+}
+
+/* Whether an object that is not a light and not hidden from all rays has an emissive surface
+ * shader. Read from the shader graphs (also before they compile), so emission edits count. */
+static bool HasEmissiveObjects(const Scene *scene)
+{
+  std::set<const Node *> emissive;
+  for (const Shader *shader : scene->shaders) {
+    if (shader->graph && ClosureEmits(shader->graph->output()->input("Surface")->link)) {
+      emissive.insert(shader);
+    }
+  }
+  if (emissive.empty()) {
+    return false;
+  }
+  return std::any_of(scene->objects.begin(), scene->objects.end(), [&](const Object *object) {
+    const Geometry *geom = object->get_geometry();
+    if (geom->is_light() || !(object->get_visibility() & PATH_RAY_VISIBILITY_ALL)) {
+      return false;
+    }
+    const array<Node *> &shaders = geom->get_used_shaders();
+    return std::any_of(shaders.begin(), shaders.end(), [&](const Node *shader) {
+      return emissive.count(shader) != 0;
+    });
+  });
+}
+
 void HdCyclesSession::UpdateScene()
 {
   Scene *const scene = session->scene.get();
@@ -893,9 +940,20 @@ void HdCyclesSession::UpdateScene()
     SortSceneNodes();
   }
 
+  /* Without lights, emissive objects count as lights for the default world (no grey world). Their
+   * shaders and objects change without a light update: decide again after every sync. */
+  bool emissiveChanged = false;
+  if (!_haveLights) {
+    const bool emissive = HasEmissiveObjects(scene);
+    emissiveChanged = emissive != _emissiveObjects;
+    _emissiveObjects = emissive;
+  }
+
   // Update background depending on presence of a background light. The session thread may have
   // cleared the light manager's tags since a light was added or removed.
-  if (std::exchange(lightsChanged, false) || scene->light_manager->need_update()) {
+  if (std::exchange(lightsChanged, false) || scene->light_manager->need_update() ||
+      emissiveChanged)
+  {
     const int overrideLighting = GetOverrideLighting();
     UpdateHeadlightNode(scene, overrideLighting == 2);
     /* The viewport's Dome Light Only (not an authored Override Lighting) uses the studio HDRI. */
@@ -919,6 +977,10 @@ void HdCyclesSession::UpdateScene()
         domeObjects.push_back(object);
       }
     }
+    if (!have_lights && _haveLights) {
+      _emissiveObjects = HasEmissiveObjects(scene);
+    }
+    _haveLights = have_lights;
     /* Hidden dome lights have zero strength: they add nothing and do not sample the world,
      * unless all of them are hidden (a black world, as before). */
     const auto isVisible = [](const Object *object) {
@@ -975,9 +1037,10 @@ void HdCyclesSession::UpdateScene()
       /* Set background color depending to non-zero value if there are no
        * lights in the scene, to match behavior of other renderers. Override Lighting: black but
        * for its Dome Light (white, strength 1). */
-      const float3 color = domeOverride                       ? one_float3() :
-                           (have_lights || overrideLighting) ? zero_float3() :
-                                                                make_float3(0.5f);
+      const float3 color = domeOverride ? one_float3() :
+                           (have_lights || _emissiveObjects || overrideLighting) ?
+                                          zero_float3() :
+                                          make_float3(0.5f);
       for (ShaderNode *node : scene->default_background->graph->nodes) {
         if (node->is_a(BackgroundNode::get_node_type())) {
           BackgroundNode *bgNode = static_cast<BackgroundNode *>(node);

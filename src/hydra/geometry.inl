@@ -105,7 +105,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   const double heldStart = timeLock ? time_dt() : 0.0;
 
   Base::_UpdateInstancer(sceneDelegate, dirtyBits);
-  HdInstancer::_SyncInstancerAndParents(sceneDelegate->GetRenderIndex(), Base::GetInstancerId());
+  SyncInstancer(sceneDelegate->GetRenderIndex(), Base::GetInstancerId());
   Base::_UpdateVisibility(sceneDelegate, dirtyBits);
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, id);
@@ -226,8 +226,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                                (*dirtyBits &
                                 (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyMaterialId));
   if (HdChangeTracker::IsTransformDirty(*dirtyBits, id) || instancePrimvarsDirty) {
-    auto *const instancer = static_cast<HdCyclesInstancer *>(
-        sceneDelegate->GetRenderIndex().GetInstancer(Base::GetInstancerId()));
+    HdCyclesInstancer *const instancer = FindInstancer(&sceneDelegate->GetRenderIndex(),
+                                                       Base::GetInstancerId());
 
     /* Instance transforms at the motion steps when the instances move, else only at the current
      * frame. */

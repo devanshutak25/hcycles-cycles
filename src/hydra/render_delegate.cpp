@@ -113,6 +113,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((deepSlots, "deep_slots"))
     ((deepZTolerance, "deep_z_tolerance"))
     ((deepExcludeHoldouts, "deep_exclude_holdouts"))
+    ((deepWorldDepth, "deep_world_depth"))
     ((karmaDcmExcludeHoldouts, "karma:global:dcm_excludeholdouts"))
     (dcmzbias)
     (dcmofsize)
@@ -2865,7 +2866,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
 
     /* A deep product: ours, Karma's Deep Camera Map or USD's deep raster. Off unless one is
      * authored. Its deep_* properties in any namespace, else 8 slots, a relative depth tolerance
-     * of 1e-3 and holdouts in the deep samples unless Karma's render setting leaves them out. */
+     * of 1e-3, world volumes binned down to 3 mean free paths and holdouts in the deep samples
+     * unless Karma's render setting leaves them out. */
     HdCyclesSession::DeepOutput deep;
     for (const HdAovSettingsMap &product : products) {
       const std::string type = GetStringSetting(GetProductValue(product, _tokens->productType),
@@ -2894,6 +2896,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       }
       deep.colorOpacity =
           VtValue::Cast<int>(GetProductValue(product, _tokens->dcmofsize)).GetWithDefault(1) == 3;
+      deep.worldDepth = VtValue::Cast<float>(GetProductValue(product, _tokens->deepWorldDepth))
+                            .GetWithDefault(3.0f);
       deep.sourceColorSpace = GetProductColorSpace(product, _tokens->sourceColorspace);
       deep.outputColorSpace = GetProductColorSpace(product, _tokens->outputColorspace);
       const auto karmaExclude = _settingsMap.find(_tokens->karmaDcmExcludeHoldouts);

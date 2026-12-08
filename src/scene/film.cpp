@@ -123,6 +123,7 @@ NODE_DEFINE(Film)
   SOCKET_FLOAT(deep_z_tolerance, "Deep Z Tolerance", 1e-3f);
   SOCKET_FLOAT(deep_z_bias, "Deep Z Bias", 0.0f);
   SOCKET_BOOLEAN(deep_exclude_holdouts, "Deep Exclude Holdouts", false);
+  SOCKET_FLOAT(deep_world_depth, "Deep World Depth", 3.0f);
 
   SOCKET_BOOLEAN(use_approximate_shadow_catcher, "Use Approximate Shadow Catcher", false);
 
@@ -517,6 +518,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
                                  -1.0f / deep_z_bias :
                                  1.0f / log2f(1.0f + max(deep_z_tolerance, 1e-6f));
   kfilm->deep_exclude_holdouts = deep_exclude_holdouts;
+  kfilm->deep_world_depth = max(deep_world_depth, 0.01f);
 
   /* denoiser pass parameters */
   kfilm->denoising_pass_options_flag = 0;

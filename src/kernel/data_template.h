@@ -183,7 +183,9 @@ KERNEL_STRUCT_MEMBER(film, int, lpe_num_classes)
 KERNEL_STRUCT_MEMBER(film, int, pass_ray_count)
 KERNEL_STRUCT_MEMBER(film, int, pass_indirect_ray_count)
 KERNEL_STRUCT_MEMBER(film, int, pad_ray_count1)
-KERNEL_STRUCT_MEMBER(film, int, pad_ray_count2)
+/* Deep output: the optical depth the bins of a world volume end at (integrator/shade_volume.h),
+ * in the place of a padding member. */
+KERNEL_STRUCT_MEMBER(film, float, deep_world_depth)
 KERNEL_STRUCT_END(KernelFilm)
 
 /* Integrator. */

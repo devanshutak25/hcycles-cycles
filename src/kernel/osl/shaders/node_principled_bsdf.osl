@@ -43,6 +43,7 @@ shader node_principled_bsdf(string distribution = "ggx",
                             normal Normal = N,
                             normal CoatNormal = N,
                             normal Tangent = normalize(dPdu),
+                            int diffuse_energy_compensation = 1,
                             output closure color BSDF = 0)
 {
   float CLOSURE_WEIGHT_CUTOFF = 1e-5;
@@ -92,7 +93,11 @@ shader node_principled_bsdf(string distribution = "ggx",
     }
 
     if (diffuse_roughness > CLOSURE_WEIGHT_CUTOFF) {
-      BSDF = oren_nayar_diffuse_bsdf(Normal, base_color, diffuse_roughness);
+      BSDF = oren_nayar_diffuse_bsdf(Normal,
+                                     base_color,
+                                     diffuse_roughness,
+                                     "no_energy_compensation",
+                                     !diffuse_energy_compensation);
     }
     else {
       BSDF = base_color * diffuse(Normal);

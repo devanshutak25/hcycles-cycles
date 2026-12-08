@@ -1554,15 +1554,16 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     graph->connect(mix->output("Color"), bsdf->input("Tangent"));
   }
 
-  /* Karma's ggx() Dispersion spreads the IOR over the wavelengths. Houdini's MaterialX Standard
-   * Surface turns an Abbe number V into it as 0.28 x IOR^2 / V (mxpbr.h), so a Dispersion of 1 is
-   * an Abbe number of 0.28 x IOR^2 and the Dispersion is Cycles' Dispersion Scale (both 0 to 1).
-   * shortcut: SideFX's fit, not measured against Karma and an IOR texture does not change the
-   * Abbe number; refit the 0.28 from the Karma prism renders (test s66_vexleft). */
+  /* Karma's ggx() Dispersion d spreads the IOR over the wavelengths by ((1 - f)^2 - 0.2348) x d
+   * (dispersion.h), so n_F - n_C = 0.444 x d whatever the IOR, and Cycles' n_F - n_C is
+   * (IOR - 1) x Dispersion Scale / Abbe number. Dispersion Scale = d, Abbe number = 2.1 x (IOR - 1):
+   * 2.1 is fitted to Karma prism renders (red - blue spread within 3 % at IOR 1.5 and 1.8, test
+   * s67_prism; 1 / 0.444 = 2.25 matches the Fraunhofer lines only). IOR <= 1: no dispersion.
+   * shortcut: an IOR texture does not change the Abbe number. */
   static void dispersion(PrincipledBsdfNode *bsdf, const float amount)
   {
     bsdf->set_transmission_dispersion_scale(amount);
-    bsdf->set_transmission_dispersion_abbe_number(0.28f * sqr(bsdf->get_ior()));
+    bsdf->set_transmission_dispersion_abbe_number(2.1f * (bsdf->get_ior() - 1.0f));
   }
 
   /* Transmission Color is the color after At Distance inside the surface: an absorption. */

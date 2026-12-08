@@ -82,6 +82,7 @@ struct OutlineSettings {
   int primaryStencils = 1;
   bool secondary = true;
   int secondarySamples = 4;
+  int secondaryStencils = 1;
   bool random = false; /* Karma's Random mode, else Determined. */
   float intensity = 1.0f;
   float fitMin = 0.0f;
@@ -89,6 +90,7 @@ struct OutlineSettings {
   float depthBlend = 0.0f;
   float depthThreshold = 1.0f; /* Scale of the objects' depth threshold. */
   CCL_NS::float3 color = CCL_NS::zero_float3();
+  bool debug = false; /* Karma's Debug: the export_outline_id, _thickness and _color AOVs. */
   bool operator==(const OutlineSettings &other) const = default;
 };
 

@@ -2895,15 +2895,54 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
     node->set_missing(make_float3(missing));
     return node->output("Fac");
   };
+  /* Karma's shader exports export_outline_color, _thickness and _id: AOV outputs of the material
+   * with these names. A value linked to an export, or its constant. */
+  const auto exported = [&](const char *name) -> OutputAOVNode * {
+    for (ShaderNode *node : graph->nodes) {
+      if (node->type == OutputAOVNode::get_node_type() &&
+          static_cast<OutputAOVNode *>(node)->get_name() == name)
+      {
+        return static_cast<OutputAOVNode *>(node);
+      }
+    }
+    return nullptr;
+  };
+  const auto exportedValue = [](OutputAOVNode *aov, const char *input, const Value &constant) {
+    if (!aov) {
+      return constant;
+    }
+    ShaderInput *in = aov->input(input);
+    return in->link ? Value(in->link) :
+           in->type() == SocketType::FLOAT ? Value(aov->get_value()) :
+                                             Value(aov->get_color());
+  };
+  const Value color = exportedValue(exported("export_outline_color"), "Color", settings.color);
+  const Value thickness = exportedValue(exported("export_outline_thickness"), "Value", 1.0f);
+  /* The id is compared at the stencil hits, where only primvars can be read: the primvar an id
+   * export reads, else the primvar export_outline_id. shortcut: an id export that is not a primvar
+   * (a constant, a texture) is not read; read it at the hits once Cycles can evaluate them. */
+  ustring idAttribute("export_outline_id");
+  if (OutputAOVNode *aov = exported("export_outline_id")) {
+    const ShaderOutput *link = aov->input("Value")->link;
+    if (link && link->parent->type == AttributeNode::get_node_type()) {
+      idAttribute = static_cast<const AttributeNode *>(link->parent)->get_attribute();
+    }
+  }
+
   OutlineNode *outline = graph->create_node<OutlineNode>();
   outline->set_samples(settings.primarySamples);
   outline->set_stencils(settings.primaryStencils);
   outline->set_secondary_samples(settings.secondarySamples);
+  outline->set_secondary_stencils(settings.secondaryStencils);
   outline->set_primary(settings.primary);
   outline->set_secondary(settings.secondary);
   outline->set_random(settings.random);
   outline->set_depth_blend(settings.depthBlend);
-  graph->connect(math(graph, NODE_MATH_MULTIPLY, object("radius", 0.002f), settings.radius),
+  outline->set_id_attribute(idAttribute);
+  graph->connect(math(graph,
+                      NODE_MATH_MULTIPLY,
+                      math(graph, NODE_MATH_MULTIPLY, object("radius", 0.002f), settings.radius),
+                      thickness),
                  outline->input("Radius"));
   graph->connect(math(graph,
                       NODE_MATH_MULTIPLY,
@@ -2911,6 +2950,7 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
                       settings.depthThreshold),
                  outline->input("Depth Threshold"));
   graph->connect(object("creasethreshold", 0.1f), outline->input("Crease Threshold"));
+  graph->connect(object("idthreshold", 0.001f), outline->input("Id Threshold"));
 
   /* The line types the object draws, the object's enable, then Karma's Fit and Intensity. */
   ShaderOutput *contour = math(
@@ -2926,6 +2966,15 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
                                  contour,
                                  math(graph, NODE_MATH_MAXIMUM, crease, depth)),
                             object("enable", 1.0f));
+  /* The object's Secondary: its lines in reflections and refractions (not on camera rays). */
+  LightPathNode *lightPath = graph->create_node<LightPathNode>();
+  line = math(graph,
+              NODE_MATH_MULTIPLY,
+              line,
+              math(graph,
+                   NODE_MATH_MAXIMUM,
+                   object("secondary", 1.0f),
+                   lightPath->output("Is Camera Ray")));
   line = math(graph,
               NODE_MATH_DIVIDE,
               math(graph, NODE_MATH_SUBTRACT, line, settings.fitMin),
@@ -2935,17 +2984,12 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
   line = math(graph, NODE_MATH_MULTIPLY, line, settings.intensity);
   static_cast<MathNode *>(line->parent)->set_use_clamp(true);
 
-  const auto aov = [&](const char *name, ShaderOutput *value, const bool color) {
+  const auto aov = [&](const char *name, ShaderOutput *value, const bool withColor) {
     OutputAOVNode *node = graph->create_node<OutputAOVNode>();
     node->set_name(ustring(name));
     graph->connect(value, node->input("Value"));
-    if (color) {
-      graph->connect(vector_math(graph,
-                                 NODE_VECTOR_MATH_SCALE,
-                                 settings.color,
-                                 0.0f,
-                                 0.0f,
-                                 value),
+    if (withColor) {
+      graph->connect(vector_math(graph, NODE_VECTOR_MATH_SCALE, color, 0.0f, 0.0f, value),
                      node->input("Color"));
     }
     else {
@@ -2958,11 +3002,25 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
     aov("outline_crease", crease, false);
     aov("outline_depth", depth, false);
   }
+  /* Karma's Debug: the outline data of the shading point, unless the material exports it. */
+  if (settings.debug) {
+    AttributeNode *id = graph->create_node<AttributeNode>();
+    id->set_attribute(idAttribute);
+    const std::pair<const char *, Value> data[] = {{"export_outline_id", id->output("Fac")},
+                                                   {"export_outline_thickness", thickness},
+                                                   {"export_outline_color", color}};
+    for (const auto &[name, value] : data) {
+      if (ShaderNode *node = AddKarmaAOV(graph, name)) {
+        set_input(graph, node->input("Value"), value);
+        set_input(graph, node->input("Color"), value);
+      }
+    }
+  }
 
   if (settings.apply) {
     /* Karma composites the line color over the beauty: an emission of it, mixed by the line. */
     EmissionNode *emission = graph->create_node<EmissionNode>();
-    emission->set_color(settings.color);
+    set_input(graph, emission->input("Color"), color);
     emission->set_strength(1.0f);
     MixClosureNode *mix = graph->create_node<MixClosureNode>();
     ShaderOutput *const closure = surface->link;

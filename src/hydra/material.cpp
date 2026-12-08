@@ -1406,8 +1406,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
 
     ShaderOutput *uv = uvTransform(graph, params);
 
-    /* shortcut: textures of the transmission color and distance, dispersion and anisotropy
-     * direction are ignored. */
+    /* shortcut: textures of the transmission color and distance and dispersion are ignored. */
     static const std::pair<const char *, const char *> maps[] = {
         {"basecolor", "Base Color"},
         {"rough", "Roughness"},
@@ -1415,6 +1414,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
         {"ior", "IOR"},
         {"reflect", "Specular IOR Level"},
         {"aniso", "Anisotropic"},
+        {"anisodir", "Anisotropic Rotation"},
         {"coat", "Coat Weight"},
         {"coatrough", "Coat Roughness"},
         {"transparency", "Transmission Weight"},

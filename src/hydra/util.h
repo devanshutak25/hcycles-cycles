@@ -228,10 +228,11 @@ CCL_NS::ustring UsdImageColorSpace(const std::string &colorSpace);
  * -1 when empty or unknown. */
 int VelocityBlurMode(const PXR_NS::VtValue &value);
 
-/* Cycles curve shape (CurveShapeType) of Karma's Render Curves As (karma:object:curve_style) as a
- * render setting, from the menu index or its label like VelocityBlurMode: Flat Ribbons are
- * ribbons, Rounded Curves, Oriented Ribbons (warned once: only curves have oriented ribbons) and
- * USD Default Behaviour are 3D curves. -1 when empty or unknown. */
+/* Cycles curve shape (CurveShapeType) of the scene for Karma's Render Curves As
+ * (karma:object:curve_style) as a render setting, from the menu index or its label like
+ * VelocityBlurMode: Flat Ribbons are ribbons, Rounded Curves, Oriented Ribbons and USD Default
+ * Behaviour are 3D curves (curves without their own style take it per object, which has oriented
+ * ribbons). -1 when empty or unknown. */
 int KarmaCurveShape(const PXR_NS::VtValue &value);
 
 /* The same for curves, which have oriented ribbons: Oriented Ribbons, and USD Default Behaviour
@@ -254,9 +255,8 @@ CCL_NS::PointShapeType KarmaPointShape(const PXR_NS::VtValue &value,
 float KarmaWidthScale(const PXR_NS::HdPrimvarsSchema &primvars);
 
 /* Warns once per prim `id` (once without one, for render settings) for each Karma object setting
- * without a Cycles counterpart, when it is not at Karma's default: Render Points As
- * (karma:object:point_style) discs as a render setting (only prims have disc points), and Cull
- * Backface (karma:object:cull_backface). Thinwall at Refract Limit
+ * without a Cycles counterpart, when it is not at Karma's default: Cull Backface
+ * (karma:object:cull_backface). Thinwall at Refract Limit
  * (karma:object:thinwallatrefractlimit) warns when authored on a prim, Cycles' being a render
  * setting. Other settings are ignored. */
 void WarnUnsupportedKarmaSetting(const PXR_NS::TfToken &name,

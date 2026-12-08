@@ -166,7 +166,7 @@ PassType LpeToPassType(const string &lpe)
 }
 
 // Why the LPE engine writes nothing for each of the expressions (sorted, as Film compiles them),
-// or an empty string. One compile when all are fine; one more per expression it drops.
+// or an empty string. One compile: the engine logs each dropped expression once (KNOWN_ISSUES #131).
 std::vector<string> LpeErrors(const std::vector<string> &lpes)
 {
   vector<std::pair<ustring, int>> all;
@@ -174,34 +174,20 @@ std::vector<string> LpeErrors(const std::vector<string> &lpes)
     all.emplace_back(ustring(lpe), int(all.size()));
   }
   LpeTables tables;
-  lpe_compile(all, tables);
+  vector<string> failed;
+  lpe_compile(all, tables, &failed);
   std::vector<bool> written(lpes.size(), false);
   for (const int2 &rule : tables.rule) {
     written[rule.x] = true;
   }
 
+  // Parse errors, prefixes, the rule and state limits come from the compile; an expression
+  // that compiled but is in no state's rules can never match.
   std::vector<string> errors(lpes.size());
-  int parsed = 0;
   for (size_t i = 0; i < lpes.size(); i++) {
-    if (written[i]) {
-      parsed++;
-      continue;
+    if (!written[i]) {
+      errors[i] = failed[i].empty() ? string("it can never match a light path") : failed[i];
     }
-    vector<string> error;
-    lpe_compile({all[i]}, tables, &error);
-    /* An empty entry, or none, when it compiled. */
-    const auto failed = std::find_if(
-        error.begin(), error.end(), [](const string &message) { return !message.empty(); });
-    if (failed != error.end()) {
-      errors[i] = *failed;
-      continue;
-    }
-    errors[i] = tables.rule.empty()     ? string("it can never match a light path") :
-                parsed >= LPE_MAX_RULES ? string_printf("more than %d light path expressions",
-                                                        LPE_MAX_RULES) :
-                                          string_printf("the expressions need more than %d states",
-                                                        LPE_MAX_STATES);
-    parsed++;
   }
   return errors;
 }

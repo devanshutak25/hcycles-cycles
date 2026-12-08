@@ -360,6 +360,8 @@ class Translator {
         /* Only without a readable file, as image's. */
         {"hextiledimage", "default"},
         {"hextilednormalmap", "default"},
+        /* Unused in MaterialX 1.39 too (stdlib_defs.mtlx: "to be removed"). */
+        {"time", "fps"},
         /* Only for the interior volume of a closed surface (transmission_depth > 0). */
         {"standard_surface", "transmission_scatter_anisotropy"},
     };

@@ -1006,7 +1006,10 @@ ccl_device
         bsdf_diffuse_setup(sd, N, weight);
       }
       else {
-        const Spectrum color = saturate(rgb_to_spectrum(stack_load(stack, bsdf_data.color)));
+        /* The color only scales the multiple scattering term: black turns it off. */
+        const Spectrum color = bsdf_data.energy_compensation ?
+                                   saturate(rgb_to_spectrum(stack_load(stack, bsdf_data.color))) :
+                                   zero_spectrum();
         bsdf_oren_nayar_setup(sd, N, weight, roughness, color);
       }
       break;

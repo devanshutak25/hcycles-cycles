@@ -340,8 +340,11 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
     kintegrator->blue_noise_sequence_length -= 1;
   }
 
-  /* Randomize the seed every frame when applying pixel jitter. */
-  if (use_pixel_jitter) {
+  /* Randomize the seed every frame when applying pixel jitter.
+   * hdCycles: not in background (final) renders with a custom jitter: the host sets one jitter per
+   * frame (DLSS upscale), the update runs again at every render iteration
+   * (Scene::update_camera_resolution) and the seed must stay the frame's (Animated Seed). */
+  if (use_pixel_jitter && !(use_custom_pixel_jitter_sample && scene->params.background)) {
     if (use_custom_pixel_jitter_sample) {
       kintegrator->seed = hash_uint2(seed, pixel_jitter_frame);
     }

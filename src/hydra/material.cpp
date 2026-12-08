@@ -2965,11 +2965,12 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
   if (ShaderOutput *link = idExport ? idExport->input("Value")->link : nullptr) {
     graph->connect(link, outline->input("Id"));
   }
-  graph->connect(math(graph,
-                      NODE_MATH_MULTIPLY,
-                      math(graph, NODE_MATH_MULTIPLY, object("radius", 0.002f), settings.radius),
-                      thickness),
-                 outline->input("Radius"));
+  ShaderOutput *radius = math(
+      graph,
+      NODE_MATH_MULTIPLY,
+      math(graph, NODE_MATH_MULTIPLY, object("radius", 0.002f), settings.radius),
+      thickness);
+  graph->connect(radius, outline->input("Radius"));
   graph->connect(math(graph,
                       NODE_MATH_MULTIPLY,
                       object("depththreshold", 0.5f),
@@ -3028,13 +3029,14 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
     aov("outline_crease", crease, false);
     aov("outline_depth", depth, false);
   }
-  /* Karma's Debug: the outline data of the shading point, unless the material exports it. */
+  /* Karma's Debug: the outline data of the shading point, unless the material exports it. Like
+   * Karma's (s67 probes): the id is the object's automatic id, a random value per object, and the
+   * thickness is the outline radius. */
   if (settings.debug) {
-    AttributeNode *id = graph->create_node<AttributeNode>();
-    id->set_attribute(ustring("export_outline_id"));
-    const std::pair<const char *, Value> data[] = {{"export_outline_id", id->output("Fac")},
-                                                   {"export_outline_thickness", thickness},
-                                                   {"export_outline_color", color}};
+    const std::pair<const char *, Value> data[] = {
+        {"export_outline_id", graph->create_node<ObjectInfoNode>()->output("Random")},
+        {"export_outline_thickness", radius},
+        {"export_outline_color", color}};
     for (const auto &[name, value] : data) {
       if (ShaderNode *node = AddKarmaAOV(graph, name)) {
         set_input(graph, node->input("Value"), value);

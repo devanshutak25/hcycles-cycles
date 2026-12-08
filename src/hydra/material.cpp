@@ -1401,7 +1401,6 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
 
     ShaderOutput *uv = uvTransform(graph, params);
 
-    /* shortcut: textures of the transmission color and distance are ignored. */
     static const std::pair<const char *, const char *> maps[] = {
         {"basecolor", "Base Color"},
         {"rough", "Roughness"},
@@ -1529,6 +1528,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
 
     if (transparency > 0.0f) {
       absorption(graph, color("transcolor", 1.0f), value("transdist", 0.1f));
+      transmissionTextures(graph, bsdf, params, transparency, uv);
     }
   }
 
@@ -1580,6 +1580,67 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     volume->set_density(density);
     volume->set_color(one_float3() - absorption / density);
     graph->connect(volume->output("Volume"), graph->output()->input("Volume"));
+  }
+
+  /* Textures of the Transmission Color and At Distance. Karma absorbs with the textured values at
+   * the surface the ray enters; Cycles' absorption volume has no UVs, so the glass surface takes
+   * what the textures change at a depth of At Distance: (color x texture) ^ (1 / distance
+   * texture) / color, mixed in by Transparency (a tint of the Base Color).
+   * shortcut: right at a depth of At Distance only; upgrade when volumes can read UVs. */
+  static void transmissionTextures(ShaderGraph *graph,
+                                   PrincipledBsdfNode *bsdf,
+                                   const HdMaterialNodeParameterContainerSchema &params,
+                                   const float transparency,
+                                   ShaderOutput *uv)
+  {
+    const auto texture = [&](const string &name, const char *colorspace) {
+      return GetParameter(params, TfToken(name + "_useTexture"), 0) != 0 ?
+                 image(graph,
+                       params,
+                       name + "_texture",
+                       name + "_textureColorSpace",
+                       name + "_textureWrap",
+                       colorspace,
+                       uv) :
+                 nullptr;
+    };
+    ShaderOutput *colorMap = texture("transcolor", "auto");
+    ShaderOutput *distanceMap = texture("transdist", "linear");
+    if (!colorMap && !distanceMap) {
+      return;
+    }
+    const GfVec3f c = GetParameter(params, TfToken("transcolor"), GfVec3f(1.0f));
+    const float3 transColor = max(make_float3(c[0], c[1], c[2]), make_float3(1e-4f));
+    VectorMathNode *power = graph->create_node<VectorMathNode>();
+    power->set_math_type(NODE_VECTOR_MATH_POWER);
+    power->set_vector1(transColor);
+    power->set_vector2(one_float3());
+    if (colorMap) {
+      multiply(graph,
+               intensity(graph,
+                         colorMap,
+                         GetParameter(params, TfToken("transcolor_textureIntensity"), 1.0f)),
+               power->input("Vector1"));
+    }
+    if (distanceMap) {
+      MathNode *distance = graph->create_node<MathNode>();
+      distance->set_math_type(NODE_MATH_MAXIMUM);
+      distance->set_value2(1e-4f);
+      graph->connect(
+          channel(graph, distanceMap, GetParameter(params, TfToken("transdist_monoChannel"), 0)),
+          distance->input("Value1"));
+      MathNode *inverse = graph->create_node<MathNode>();
+      inverse->set_math_type(NODE_MATH_DIVIDE);
+      inverse->set_value1(1.0f);
+      graph->connect(distance->output("Value"), inverse->input("Value2"));
+      graph->connect(inverse->output("Value"), power->input("Vector2"));
+    }
+    VectorMathNode *tint = graph->create_node<VectorMathNode>();
+    tint->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
+    tint->set_vector2(transparency / transColor);
+    tint->set_vector3(make_float3(1.0f - transparency));
+    graph->connect(power->output("Vector"), tint->input("Vector1"));
+    multiply(graph, tint->output("Vector"), bsdf->input("Base Color"));
   }
 
   /* The image of a texture parameter, or nullptr without a file. `uv` is the texture

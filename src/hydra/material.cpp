@@ -1283,6 +1283,11 @@ static bool IsVexPrincipledShader(const std::string &sourceAsset)
   return TfStringStartsWith(sourceAsset, "opdef:/Vop/principledshader::2.0?SurfaceVexCode");
 }
 
+static bool IsVexClassicShader(const std::string &sourceAsset)
+{
+  return TfStringStartsWith(sourceAsset, "opdef:/Vop/classicshader?SurfaceVexCode");
+}
+
 /* Houdini's Principled Shader VOP 2.0 as a Principled BSDF. It is a VEX shader on the "vex"
  * render context; the UsdPreviewSurface Houdini also authors for it has no subsurface,
  * transmission, sheen or anisotropy. All inputs are read in finalize(), unauthored ones with the
@@ -1501,20 +1506,27 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
                bsdf->input("Emission Strength"));
     }
 
-    /* Transmission Color is the color after At Distance inside the surface: an absorption. */
-    const float3 transColor = color("transcolor", 1.0f);
-    if (transparency > 0.0f && !isequal(transColor, one_float3())) {
-      const float3 absorption = -log(max(transColor, make_float3(1e-4f))) /
-                                std::max(value("transdist", 0.1f), 1e-4f);
-      const float density = reduce_max(absorption);
-      AbsorptionVolumeNode *volume = graph->create_node<AbsorptionVolumeNode>();
-      volume->set_density(density);
-      volume->set_color(one_float3() - absorption / density);
-      graph->connect(volume->output("Volume"), graph->output()->input("Volume"));
+    if (transparency > 0.0f) {
+      absorption(graph, color("transcolor", 1.0f), value("transdist", 0.1f));
     }
   }
 
  protected:
+  /* Transmission Color is the color after At Distance inside the surface: an absorption. */
+  static void absorption(ShaderGraph *graph, const float3 transColor, const float distance)
+  {
+    if (isequal(transColor, one_float3())) {
+      return;
+    }
+    const float3 absorption = -log(max(transColor, make_float3(1e-4f))) /
+                              std::max(distance, 1e-4f);
+    const float density = reduce_max(absorption);
+    AbsorptionVolumeNode *volume = graph->create_node<AbsorptionVolumeNode>();
+    volume->set_density(density);
+    volume->set_color(one_float3() - absorption / density);
+    graph->connect(volume->output("Volume"), graph->output()->input("Volume"));
+  }
+
   /* The image of a texture parameter, or nullptr without a file. `uv` is the texture
    * coordinate, nullptr for the default UV map. */
   static ShaderOutput *image(ShaderGraph *graph,
@@ -1603,7 +1615,9 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
                                     const HdMaterialNodeParameterContainerSchema &params,
                                     const string &layer,
                                     const bool enabled,
-                                    ShaderOutput *uv)
+                                    ShaderOutput *uv,
+                                    const char *bumpTexture = "Bump_bumpTexture",
+                                    const char *bumpScale = "Bump_bumpScale")
   {
     if (GetParameter(params, TfToken(layer + "BumpAndNormal_enable"), int(enabled)) == 0) {
       return nullptr;
@@ -1640,7 +1654,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     }
     ShaderOutput *map = image(graph,
                               params,
-                              layer + "Bump_bumpTexture",
+                              layer + bumpTexture,
                               layer + "Bump_colorSpace",
                               layer + "Bump_wrap",
                               "linear",
@@ -1649,7 +1663,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
       return nullptr;
     }
     BumpNode *bump = graph->create_node<BumpNode>();
-    bump->set_distance(GetParameter(params, TfToken(layer + "Bump_bumpScale"), 0.05f));
+    bump->set_distance(GetParameter(params, TfToken(layer + bumpScale), 0.05f));
     graph->connect(channel(graph, map, GetParameter(params, TfToken(layer + "Bump_channel"), 0)),
                    bump->input("Height"));
     return bump->output("Normal");
@@ -1728,6 +1742,275 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
   }
 };
 
+/* Houdini's Classic Shader VOP (Mantra's layered surface model) as a Principled BSDF, like the
+ * Principled Shader above. In the VOP the layers add up: diffuse and refraction weighted by the
+ * transmittance of the base reflection (IOR = Inside IOR / Outside IOR), the reflection, the coat
+ * reflection (without darkening the base) and the subsurface; Conserve Energy then scales the sum
+ * down to an albedo of 1. Diffuse, subsurface and refraction share Cycles' Base Color. */
+class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
+ public:
+  using UsdToCyclesVexPrincipled::UsdToCyclesVexPrincipled;
+
+  void finalize(ShaderGraph *graph,
+                ShaderNode *&node,
+                const HdMaterialNodeParameterContainerSchema &params) const override
+  {
+    PrincipledBsdfNode *bsdf = static_cast<PrincipledBsdfNode *>(node);
+    const auto value = [&](const string &name, const float fallback) {
+      return GetParameter(params, TfToken(name), fallback);
+    };
+    const auto color = [&](const string &name, const float fallback) {
+      const GfVec3f c = GetParameter(params, TfToken(name), GfVec3f(fallback));
+      return make_float3(c[0], c[1], c[2]);
+    };
+    const auto flag = [&](const string &name, const int fallback) {
+      return GetParameter(params, TfToken(name), fallback) != 0;
+    };
+    const auto lum = [](const float3 c) {
+      return dot(max(c, zero_float3()), make_float3(0.2126f, 0.7152f, 0.0722f));
+    };
+
+    const float3 diffColor = (flag("diff_colorUseBaseColor", 1) ? color("diff_color", 0.2f) :
+                                                                   one_float3()) *
+                             value("diff_int", 1.0f);
+    const float3 diffuse = flag("diff_enable", 1) ? diffColor : zero_float3();
+    const bool refrEnable = flag("refr_enable", 0);
+    const float3 refraction = refrEnable ?
+                                  color("refr_colorBaseColor", 1.0f) * value("refr_int", 1.0f) :
+                                  zero_float3();
+    /* Physically Based (point cloud) subsurface is Mantra's only: no subsurface lobe. */
+    const string sssModel = GetParameter(params, TfToken("sss_model"), string("approxsss"));
+    const bool sssEnable = flag("sss_enable", 0);
+    const float sss = sssEnable && sssModel != "physicalsss" ?
+                          std::clamp(value("sss_int", 1.0f), 0.0f, 1.0f) :
+                          0.0f;
+    /* Conserve Energy: the albedo counts diffuse and refraction (and with subsurface on a diffuse
+     * of Subsurface Diffuse Color x Amount), not the subsurface lobe.
+     * shortcut: the reflection and textures are not counted. */
+    const float sssDiffuse = sssEnable ? value("sss_albedoint", 0.5f) *
+                                             lum(color("sss_diffColor", 1.0f)) :
+                                         0.0f;
+    const float albedo = lum(diffuse) * (1.0f - sss) + lum(refraction) + sssDiffuse;
+    const float scale = flag("conserveenergy", 1) ? 1.0f / std::max(albedo, 1.0f) : 1.0f;
+    /* Karma's rough diffuse is darker than Cycles' (see the Principled Shader), the subsurface
+     * albedo is the diffuse color (even with diffuse off). */
+    const float rough = value("diff_rough", 0.0f);
+    const float3 surface = interp(diffuse / (1.0f + 0.345f * std::clamp(rough, 0.0f, 1.0f)),
+                                  diffColor,
+                                  sss);
+    const float3 base = (surface + refraction) * scale;
+    bsdf->set_base_color(base);
+    bsdf->set_diffuse_roughness(rough);
+    bsdf->set_subsurface_weight(sss);
+    bsdf->set_subsurface_radius(color("sss_color", 1.0f));
+    bsdf->set_subsurface_scale(value("sss_dist", 0.1f));
+    bsdf->set_subsurface_anisotropy(value("sss_phase", 0.0f));
+    /* The refraction's part of the Base Color.
+     * shortcut: diffuse and refraction share its hue, and either texture tints both. */
+    const float transmission = lum(refraction) > 0.0f ?
+                                   lum(refraction) / lum(surface + refraction) :
+                                   0.0f;
+    bsdf->set_transmission_weight(transmission);
+    /* shortcut: the Diffuse refraction model (a translucency) is the roughest refraction. */
+    const string refrModel = GetParameter(params, TfToken("refr_model"), string("phong"));
+    bsdf->set_transmission_roughness(refrModel == "diffuse" ? 1.0f : value("refr_rough", 0.0f));
+    bsdf->set_thin_wall(flag("refr_thin", 0));
+    const float ior = value("ior_in", 1.33f) / std::max(value("ior_out", 1.0f), 1e-4f);
+    bsdf->set_ior(ior);
+
+    /* Base reflection: Intensity scales the reflectance like the IOR Level from 0.5, Color
+     * tints it. shortcut: every Model is GGX; Minimum, Reflect Lights / Objects and separate
+     * object reflection parameters are ignored. */
+    const bool reflEnable = flag("refl_enable", 1);
+    bsdf->set_specular_ior_level(reflEnable ? 0.5f * value("spec_int", 1.0f) : 0.0f);
+    bsdf->set_specular_tint(color("spec_color", 1.0f));
+    bsdf->set_roughness(value("spec_rough", 0.3f));
+    bsdf->set_anisotropic(fabsf(value("spec_aniso", 0.0f)));
+    bsdf->set_anisotropic_rotation(0.5f * value("spec_anisodir", 0.0f));
+    const float metallic = reflEnable ? value("spec_metallic", 0.0f) : 0.0f;
+    bsdf->set_metallic(metallic);
+
+    /* Coat reflection: a GGX reflection of the same IOR, weighted by Intensity.
+     * shortcut: its Color only scales the weight (luminance). */
+    if (flag("refl_enable2", 0)) {
+      bsdf->set_coat_weight(value("spec_int2", 1.0f) * lum(color("spec_color2", 1.0f)));
+      bsdf->set_coat_roughness(value("spec_rough2", 0.0f));
+      bsdf->set_coat_ior(ior);
+    }
+
+    if (flag("emit_enable", 0)) {
+      bsdf->set_emission_color(color("emission_color", 1.0f));
+      bsdf->set_emission_strength(value("emit_int", 1.0f));
+    }
+
+    const float3 opacity = color("opacity_color", 1.0f) * value("opac_int", 1.0f);
+    bsdf->set_alpha(average(opacity));
+
+    /* Textures multiply their parameter: color ones with Tint Intensity, mono ones by Channel. */
+    const auto map = [&](const string &use,
+                         const string &file,
+                         const string &colorspace,
+                         const string &wrap,
+                         const string &intensityOrChannel,
+                         const bool mono,
+                         ShaderInput *input) -> ShaderOutput * {
+      if (!flag(use, 0)) {
+        return nullptr;
+      }
+      ShaderOutput *tex = image(
+          graph, params, file, colorspace, wrap, mono ? "linear" : "auto", nullptr);
+      if (!tex) {
+        return nullptr;
+      }
+      multiply(graph,
+               mono ? channel(graph, tex, GetParameter(params, TfToken(intensityOrChannel), 0)) :
+                      intensity(graph, tex, value(intensityOrChannel, 1.0f)),
+               input);
+      return tex;
+    };
+    /* Most are named <prefix>UseTexture, <prefix>Texture, ... (<suffix> 2 for the coat). */
+    const auto layerMap = [&](const string &prefix,
+                              const bool mono,
+                              ShaderInput *input,
+                              const string &suffix = string()) {
+      return map(prefix + "UseTexture" + suffix,
+                 prefix + "Texture" + suffix,
+                 prefix + "TextureColorSpace" + suffix,
+                 prefix + "TextureWrap" + suffix,
+                 prefix + (mono ? "MonoChannel" : "TextureIntensity") + suffix,
+                 mono,
+                 input);
+    };
+    ShaderOutput *diffMap = layerMap("diff_color", false, bsdf->input("Base Color"));
+    layerMap("refr_color", false, bsdf->input("Base Color"));
+    layerMap("refr_mask", true, bsdf->input("Base Color"));
+    layerMap("sss_color", false, bsdf->input("Subsurface Radius"));
+    layerMap("refl_color", false, bsdf->input("Specular Tint"));
+    layerMap("refl_mask", true, bsdf->input("Specular Tint"));
+    layerMap("refl_rough", true, bsdf->input("Roughness"));
+    layerMap("refr_rough", true, bsdf->input("Transmission Roughness"));
+    layerMap("refl_rough", true, bsdf->input("Coat Roughness"), "2");
+    map("emission_useTexture",
+        "emission_texture",
+        "emission_textureColorSpace",
+        "emission_textureWrap",
+        "emission_textureIntensity",
+        false,
+        bsdf->input("Emission Color"));
+    map("opacity_colorUseTexture",
+        "opacity_colorTexture",
+        "textureSourceColorSpace",
+        "opacity_colorTextureWrap",
+        "opacity_colorTextureIntensity",
+        false,
+        bsdf->input("Alpha"));
+    if (diffMap && flag("diff_enable", 1) && flag("diff_colorTextureUseAlpha", 0)) {
+      multiply(graph, diffMap->parent->output("Alpha"), bsdf->input("Alpha"));
+    }
+
+    /* Use Point Color: displayColor tints the diffuse color, Use Point Alpha: displayOpacity
+     * scales the opacity, 1 without them. */
+    if (flag("diff_colorUsePointColor", 1)) {
+      AttributeNode *cd = graph->create_node<AttributeNode>();
+      cd->set_attribute(ustring(HdTokens->displayColor.GetString()));
+      cd->set_missing(one_float3());
+      multiply(graph, cd->output("Color"), bsdf->input("Base Color"));
+    }
+    if (flag("usePointAlpha", 1)) {
+      AttributeNode *alpha = graph->create_node<AttributeNode>();
+      alpha->set_attribute(ustring(HdTokens->displayOpacity.GetString()));
+      alpha->set_missing(one_float3());
+      multiply(graph, alpha->output("Fac"), bsdf->input("Alpha"));
+    }
+
+    /* Metallic reflection: the reflectance at normal incidence is the reflection color, Metallic
+     * Edge Tint the color at grazing angles (Cycles' metallic Base Color and Specular Tint).
+     * shortcut: Cycles' metal has no diffuse under it, and Intensity does not scale it. */
+    ShaderOutput *metallicMap = layerMap("refl_metallic", true, bsdf->input("Metallic"));
+    if (metallic > 0.0f || metallicMap) {
+      ShaderInput *fac = bsdf->input("Metallic");
+      MixNode *edge = graph->create_node<MixNode>();
+      edge->set_color2(color("spec_edgetint", 1.0f));
+      layerMap("refl_edgeTint", false, edge->input("Color2"));
+      copy(graph, fac, edge->input("Fac"));
+      copy(graph, bsdf->input("Specular Tint"), edge->input("Color1"));
+      MixNode *metal = graph->create_node<MixNode>();
+      copy(graph, fac, metal->input("Fac"));
+      copy(graph, bsdf->input("Base Color"), metal->input("Color1"));
+      copy(graph, bsdf->input("Specular Tint"), metal->input("Color2"));
+      graph->disconnect(bsdf->input("Base Color"));
+      graph->connect(metal->output("Color"), bsdf->input("Base Color"));
+      graph->disconnect(bsdf->input("Specular Tint"));
+      graph->connect(edge->output("Color"), bsdf->input("Specular Tint"));
+    }
+
+    /* The base normal or bump map, also of the coat unless it has its own. */
+    ShaderOutput *baseNormal = bumpOrNormal(
+        graph, params, "base", false, nullptr, "Bump_texture", "Bump_scale");
+    ShaderOutput *coatNormal = flag("separateCoatNormals", 0) ?
+                                   bumpOrNormal(graph,
+                                                params,
+                                                "coat",
+                                                true,
+                                                nullptr,
+                                                "Bump_texture",
+                                                "Bump_scale") :
+                                   baseNormal;
+    if (baseNormal) {
+      graph->connect(baseNormal, bsdf->input("Normal"));
+    }
+    if (coatNormal) {
+      graph->connect(coatNormal, bsdf->input("Coat Normal"));
+    }
+
+    if (flag("emit_enable", 0) && !flag("emit_illum", 1)) {
+      multiply(graph,
+               graph->create_node<LightPathNode>()->output("Is Camera Ray"),
+               bsdf->input("Emission Strength"));
+    }
+
+    /* Opacity Falloff: Parallel Opacity where the view is along the normal, Perp Opacity at
+     * grazing angles: lerp(perp, para, |N.I| ^ (1 / Rolloff)), as in the VOP. */
+    if (flag("opac_falloff", 0)) {
+      MathNode *cosine = graph->create_node<MathNode>();
+      cosine->set_math_type(NODE_MATH_SUBTRACT);
+      cosine->set_value1(1.0f);
+      graph->connect(graph->create_node<LayerWeightNode>()->output("Facing"),
+                     cosine->input("Value2"));
+      MathNode *power = graph->create_node<MathNode>();
+      power->set_math_type(NODE_MATH_POWER);
+      power->set_value2(1.0f / std::max(value("opac_rolloff", 1.0f), 1e-4f));
+      graph->connect(cosine->output("Value"), power->input("Value1"));
+      MathNode *falloff = graph->create_node<MathNode>();
+      falloff->set_math_type(NODE_MATH_MULTIPLY_ADD);
+      const float perp = value("opac_perp", 1.0f);
+      falloff->set_value2(value("opac_para", 0.0f) - perp);
+      falloff->set_value3(perp);
+      graph->connect(power->output("Value"), falloff->input("Value1"));
+      multiply(graph, falloff->output("Value"), bsdf->input("Alpha"));
+    }
+
+    if (refrEnable) {
+      absorption(graph, color("refr_transcolor", 1.0f), value("refr_transdist", 0.1f));
+    }
+  }
+
+ private:
+  /* Copies an input's link or value to another input. */
+  static void copy(ShaderGraph *graph, ShaderInput *from, ShaderInput *to)
+  {
+    if (from->link) {
+      graph->connect(from->link, to);
+    }
+    else if (from->type() == SocketType::FLOAT) {
+      to->parent->set(to->socket_type, from->parent->get_float(from->socket_type));
+    }
+    else {
+      to->parent->set(to->socket_type, from->parent->get_float3(from->socket_type));
+    }
+  }
+};
+
 namespace {
 
 class UsdToCycles {
@@ -1773,6 +2056,7 @@ class UsdToCycles {
   const UsdToCyclesKarmaFur KarmaFur{KarmaHair};
   const UsdToCyclesVexPrincipled VexPrincipled = {"principled_bsdf", {}};
   const UsdToCyclesVexPrincipledDisplacement VexPrincipledDisplacement = {"displacement", {}};
+  const UsdToCyclesVexClassic VexClassic = {"principled_bsdf", {}};
 
  public:
   const UsdToCyclesMapping *findUsd(const TfToken &usdNodeType)
@@ -1813,6 +2097,9 @@ class UsdToCycles {
   {
     if (IsVexPrincipledShader(sourceAsset)) {
       return &VexPrincipled;
+    }
+    if (IsVexClassicShader(sourceAsset)) {
+      return &VexClassic;
     }
     if (TfStringStartsWith(sourceAsset, kVexPrincipledDisplacement)) {
       return &VexPrincipledDisplacement;
@@ -2941,19 +3228,21 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         }
       }
 #endif
-      /* Houdini's Principled Shader VOP: its VEX shader instead of the UsdPreviewSurface Houdini
-       * authors for it (UsdToCyclesVexPrincipled). */
+      /* Houdini's Principled and Classic Shader VOPs: their VEX shader instead of the
+       * UsdPreviewSurface Houdini authors for them (UsdToCyclesVexPrincipled, -Classic). */
       if (!network) {
         const HdMaterialNetworkSchema vex = matSchema.GetMaterialNetwork(
             CyclesMaterialTokens->vex);
         const HdMaterialConnectionSchema surface = vex.GetTerminals().Get(
             HdMaterialTerminalTokens->surface);
-        if (surface.GetUpstreamNodePath() &&
-            IsVexPrincipledShader(GetVexSourceAsset(
-                vex.GetNodes()
-                    .Get(surface.GetUpstreamNodePath()->GetTypedValue(0.0f))
-                    .GetNodeTypeInfo())))
-        {
+        const std::string asset = surface.GetUpstreamNodePath() ?
+                                      GetVexSourceAsset(
+                                          vex.GetNodes()
+                                              .Get(surface.GetUpstreamNodePath()->GetTypedValue(
+                                                  0.0f))
+                                              .GetNodeTypeInfo()) :
+                                      std::string();
+        if (IsVexPrincipledShader(asset) || IsVexClassicShader(asset)) {
           network = vex;
         }
       }

@@ -1253,6 +1253,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // World materials with Dome Texture nodes: rebuilt when their dome light's shader changes
   std::set<std::string> _domeTextureMaterials;
   uint64_t _worldSourceVersion = 0;
+  /* UpdateScene: the scene has lights, or (without lights) emissive objects (HasEmissiveObjects),
+   * either of which turns off the grey default world. */
+  bool _haveLights = false;
+  bool _emissiveObjects = false;
   std::map<const CCL_NS::Light *, bool> _domeUseMis;
   void UpdateSun();
   struct Sun {

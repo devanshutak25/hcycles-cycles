@@ -12,6 +12,7 @@
 #include <pxr/imaging/hgi/hgi.h>
 
 #include <atomic>
+#include <climits>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -257,6 +258,14 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   mutable std::vector<std::string> _checkedTextures;
   mutable std::string _missingTexture;
   mutable std::atomic<bool> _abortReported = false;
+
+  /* The scene counts of the render report (GetRenderStats), counted once per final render:
+   * the ConvergedResets() of the render counted, and the counts. */
+  mutable std::mutex _sceneCountsMutex;
+  mutable unsigned int _sceneCountsResets = UINT_MAX;
+  mutable PXR_NS::VtDictionary _objectCounts;
+  mutable PXR_NS::VtDictionary _lightTypes;
+  mutable PXR_NS::VtDictionary _geometryCounts;
 
   /* houdini:cop_texture_changed arrived: the next CommitResources converts the op: images
    * again. */

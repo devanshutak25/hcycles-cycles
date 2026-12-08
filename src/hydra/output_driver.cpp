@@ -346,6 +346,12 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
   const auto bindingsLock = _renderParam->LockAovBindings();
   std::vector<float> pixels;
 
+  // The render report's time to first pixel
+  double totalTime;
+  double renderTime;
+  _renderParam->session->progress.get_time(totalTime, renderTime);
+  _renderParam->MarkFirstPixel(_renderParam->GetConvergedResets(), totalTime);
+
   // The Cycles display driver updates the display AOV texture while rendering. Until its texture
   // holds an image (no GL context yet, render done before the first upload) the buffer gets the
   // updates. The final image also goes to the buffer, which Houdini reads for slap comps and

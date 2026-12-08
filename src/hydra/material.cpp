@@ -1342,10 +1342,9 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     const float luminance = dot(max(base, zero_float3()), make_float3(0.2126f, 0.7152f, 0.0722f));
     const float3 hue = luminance > 0.0f ? max(base, zero_float3()) / luminance : one_float3();
     bsdf->set_specular_tint(interp(one_float3(), hue, value("reflecttint", 0.0f)));
-    /* Negative anisotropy stretches across the direction; Direction 1 is 180 degrees. */
-    const float aniso = value("aniso", 0.0f);
-    bsdf->set_anisotropic(fabsf(aniso));
-    bsdf->set_anisotropic_rotation(0.5f * value("anisodir", 0.0f) + (aniso < 0.0f ? 0.25f : 0.0f));
+    /* Karma renders a negative anisotropy like the positive one. Direction 1 is 180 degrees. */
+    bsdf->set_anisotropic(fabsf(value("aniso", 0.0f)));
+    bsdf->set_anisotropic_rotation(0.5f * value("anisodir", 0.0f));
     /* Karma's coat is a GGX reflection weighted 0.25 x Coat, with a roughness of
      * 0.1 + 0.45 x Coat Roughness (remapped after its texture below). */
     bsdf->set_coat_weight(0.25f * value("coat", 0.0f));

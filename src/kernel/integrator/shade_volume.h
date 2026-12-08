@@ -70,9 +70,9 @@ ccl_device_inline bool volume_deep_camera(KernelGlobals kg, ConstIntegratorState
 }
 
 /* The bins of a segment without an end (a world volume, nothing behind) end at the camera depth
- * where a homogeneous medium straight ahead lets exp(-DEEP_WORLD_OPTICAL_DEPTH) through: the same
- * depth for all rays of a pixel, so their bins share slots. The last bin takes what is beyond. */
-#  define DEEP_WORLD_OPTICAL_DEPTH 3.0f
+ * where a homogeneous medium straight ahead lets exp(-kernel_data.film.deep_world_depth) through
+ * (3 mean free paths by default): the same depth for all rays of a pixel, so their bins share
+ * slots. The last bin takes what is beyond. */
 
 /* The end of the binned depth range of the segment: its end, else the one of a world volume
  * (VolumeIntegrateResult::deep_far), else FLT_MAX (no bins inside the integration). */
@@ -1892,7 +1892,7 @@ ccl_device_inline void volume_deep_homogeneous(KernelGlobals kg,
     const float depth_rate = camera_z_depth(kg, ray->P + ray->D * (ray->tmin + 1.0f)) -
                              camera_z_depth(kg, ray->P + ray->D * ray->tmin);
     if (depth_rate > 0.0f) {
-      result.deep_far = ray->tmin + DEEP_WORLD_OPTICAL_DEPTH / (sigma * depth_rate);
+      result.deep_far = ray->tmin + kernel_data.film.deep_world_depth / (sigma * depth_rate);
     }
   }
   if (!(runtime_flag & SR_EMISSION)) {
@@ -3268,7 +3268,7 @@ ccl_device_inline void integrate_volume_deep_end(KernelGlobals kg,
   float z = camera_z_depth(kg, ray->P + ray->D * ray->tmin);
   /* The transmittance to the end of the bins of a world volume, from their depth range. */
   const float transmit = (endless && tmax != ray->tmin) ?
-                             expf(-DEEP_WORLD_OPTICAL_DEPTH * (tmax - ray->tmin) /
+                             expf(-kernel_data.film.deep_world_depth * (tmax - ray->tmin) /
                                   (camera_z_depth(kg, ray->P + ray->D * tmax) - z)) :
                              max(out / hit.throughput, 0.0f);
   const int n = volume_deep_num_bins(kg, ray, tmax);

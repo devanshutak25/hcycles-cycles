@@ -66,6 +66,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((karmaSpread, "inputs:karma:light:spread"))
     ((karmaSingleSided, "inputs:karma:light:singlesided"))
     ((karmaGeoCastsShadow, "inputs:karma:light:lightgeocastsshadow"))
+    ((karmaContributesCaustics, "inputs:karma:light:contributescaustics"))
     (falloff)
     ((visibleCamera, "inputs:cycles:light:visible_camera"))
     ((useMis, "inputs:cycles:light:use_mis"))
@@ -872,6 +873,12 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                           ": Karma Single Sided off is not supported: Cycles area lights emit "
                           "from their front only",
                       id.GetString() + "\nsinglesided");
+    }
+    if (!GetTypedValue<bool>(lightDs, _tokens->karmaContributesCaustics, true)) {
+      MaterialWarning("Light " + id.GetString() +
+                          ": Karma Contributes to Caustics off is not supported: the light "
+                          "lights caustic paths",
+                      id.GetString() + "\ncontributescaustics");
     }
     if (dome || (diffuse == 0.0f && specular == 0.0f)) {
       if (diffuse == 0.0f) {

@@ -563,6 +563,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       renderCamera.shutterOpen = float(camera->GetShutterOpen());
       renderCamera.shutterClose = float(camera->GetShutterClose());
     }
+    if (const HdCamera *const camera = renderPassState->GetCamera()) {
+      renderCamera.path = camera->GetId();
+    }
     _renderParam->SetRenderCamera(renderCamera);
 
     // Reset session if the session, scene, camera or AOV bindings changed. The session thread may

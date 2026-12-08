@@ -209,6 +209,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     /* For the image metadata (GetRenderStats). */
     float farclip = 0.0f;
     PXR_NS::GfMatrix4d worldToCamera = PXR_NS::GfMatrix4d(1.0);
+    /* The camera prim (empty without one), for the render report. */
+    PXR_NS::SdfPath path;
   };
   RenderCamera GetRenderCamera() const
   {
@@ -970,6 +972,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   /* Mark the render buffers as converged, unless ResetConverged() ran after `resets` was read:
    * it does not wait for the output driver's final write. */
   void MarkConverged(unsigned int resets);
+  /* The render's total time when the output driver first wrote pixels (Karma's ttfp stat),
+   * unless ResetConverged() ran after `resets` was read. Negative until then. */
+  void MarkFirstPixel(unsigned int resets, double totalTime);
+  double GetFirstPixelTime() const;
 
   /* A checkpoint render product (husk's delegateRenderProducts): final renders save themselves
    * to `path` every `interval` seconds (0: never), and with `resume` continue from a file whose
@@ -1300,7 +1306,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   double _framesPerSecond = 0.0;
   std::optional<bool> _transparentBackground;
   mutable std::recursive_mutex _aovBindingsMutex;
-  // Guards _aovBindings, _displayAovBinding and _convergedResets (see LockAovBindings)
+  // Guards _aovBindings, _displayAovBinding, _convergedResets and _firstPixelTime (see
+  // LockAovBindings)
   mutable std::mutex _aovBindingsReadMutex;
   // The checkpoint, also read by the session thread (Session::checkpoint_cb)
   std::mutex _checkpointMutex;
@@ -1310,6 +1317,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // This render wrote its own checkpoint: no longer resume from the file
   bool _checkpointWritten = false;
   unsigned int _convergedResets = 0;
+  double _firstPixelTime = -1.0;
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
   std::unordered_map<PXR_NS::TfToken, std::string, PXR_NS::TfToken::HashFunctor> _passNames;
   std::unordered_map<PXR_NS::TfToken, std::string, PXR_NS::TfToken::HashFunctor>

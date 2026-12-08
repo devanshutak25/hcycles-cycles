@@ -1358,6 +1358,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     bsdf->set_coat_weight(0.25f * value("coat", 0.0f));
     bsdf->set_coat_roughness(value("coatrough", 0.0f));
     bsdf->set_transmission_weight(transparency);
+    dispersion(bsdf, value("dispersion", 0.0f));
     bsdf->set_subsurface_weight(sss);
     /* The Subsurface Color scales the distance per channel: in Karma a red one gives a bluish
      * surface, the red light travelling further. */
@@ -1400,7 +1401,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
 
     ShaderOutput *uv = uvTransform(graph, params);
 
-    /* shortcut: textures of the transmission color and distance and dispersion are ignored. */
+    /* shortcut: textures of the transmission color and distance are ignored. */
     static const std::pair<const char *, const char *> maps[] = {
         {"basecolor", "Base Color"},
         {"rough", "Roughness"},
@@ -1412,6 +1413,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
         {"coat", "Coat Weight"},
         {"coatrough", "Coat Roughness"},
         {"transparency", "Transmission Weight"},
+        {"dispersion", "Transmission Dispersion Scale"},
         {"sss", "Subsurface Weight"},
         {"sssdist", "Subsurface Scale"},
         {"ssscolor", "Subsurface Radius"},
@@ -1552,6 +1554,17 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     graph->connect(graph->create_node<GeometryNode>()->output("Tangent"), mix->input("Color1"));
     graph->connect(tangent->output("Tangent"), mix->input("Color2"));
     graph->connect(mix->output("Color"), bsdf->input("Tangent"));
+  }
+
+  /* Karma's ggx() Dispersion spreads the IOR over the wavelengths. Houdini's MaterialX Standard
+   * Surface turns an Abbe number V into it as 0.28 x IOR^2 / V (mxpbr.h), so a Dispersion of 1 is
+   * an Abbe number of 0.28 x IOR^2 and the Dispersion is Cycles' Dispersion Scale (both 0 to 1).
+   * shortcut: SideFX's fit, not measured against Karma and an IOR texture does not change the
+   * Abbe number; refit the 0.28 from the Karma prism renders (test s66_vexleft). */
+  static void dispersion(PrincipledBsdfNode *bsdf, const float amount)
+  {
+    bsdf->set_transmission_dispersion_scale(amount);
+    bsdf->set_transmission_dispersion_abbe_number(0.28f * sqr(bsdf->get_ior()));
   }
 
   /* Transmission Color is the color after At Distance inside the surface: an absorption. */
@@ -1858,6 +1871,10 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
     bsdf->set_thin_wall(flag("refr_thin", 0));
     const float ior = value("ior_in", 1.33f) / std::max(value("ior_out", 1.0f), 1e-4f);
     bsdf->set_ior(ior);
+    /* Karma disperses the GGX refraction only. */
+    if (refrModel == "ggx") {
+      dispersion(bsdf, value("refr_disp", 0.0f));
+    }
 
     /* Base reflection: Intensity scales the reflectance like the IOR Level from 0.5, Color
      * tints it. shortcut: every Model is GGX; Minimum, Reflect Lights / Objects and separate

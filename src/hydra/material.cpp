@@ -1982,14 +1982,6 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
     const float metallic = reflEnable ? value("spec_metallic", 0.0f) : 0.0f;
     bsdf->set_metallic(metallic);
 
-    /* Coat reflection: a GGX reflection of the same IOR, weighted by Intensity.
-     * shortcut: its Color only scales the weight (luminance). */
-    if (flag("refl_enable2", 0)) {
-      bsdf->set_coat_weight(value("spec_int2", 1.0f) * lum(color("spec_color2", 1.0f)));
-      bsdf->set_coat_roughness(roughness("spec_model2", "ggx", value("spec_rough2", 0.0f)));
-      bsdf->set_coat_ior(ior);
-    }
-
     if (flag("emit_enable", 0)) {
       bsdf->set_emission_color(color("emission_color", 1.0f));
       bsdf->set_emission_strength(value("emit_int", 1.0f));
@@ -2041,7 +2033,6 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
     layerMap("refl_mask", true, bsdf->input("Specular Tint"));
     layerMap("refl_rough", true, bsdf->input("Roughness"));
     layerMap("refr_rough", true, bsdf->input("Transmission Roughness"));
-    layerMap("refl_rough", true, bsdf->input("Coat Roughness"), "2");
     map("emission_useTexture",
         "emission_texture",
         "emission_textureColorSpace",
@@ -2111,9 +2102,6 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
     if (baseNormal) {
       graph->connect(baseNormal, bsdf->input("Normal"));
     }
-    if (coatNormal) {
-      graph->connect(coatNormal, bsdf->input("Coat Normal"));
-    }
 
     if (flag("emit_enable", 0) && !flag("emit_illum", 1)) {
       multiply(graph,
@@ -2144,6 +2132,42 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
 
     if (refrEnable) {
       absorption(graph, color("refr_transcolor", 1.0f), value("refr_transdist", 0.1f));
+    }
+
+    /* Coat reflection: added over the rest without darkening it, a GGX reflection of the same
+     * IOR weighted by its Fresnel F raised to lerp(F, 1, Minimum), Intensity, Color and the
+     * opacity. Cycles' coat would darken the base and cannot be colored: a Glossy BSDF added to
+     * the Principled BSDF. shortcut: the Fresnel of the shading normal, not per microfacet;
+     * fine for the usual smooth coats, a microfacet Fresnel would need a kernel closure. */
+    if (flag("refl_enable2", 0)) {
+      GlossyBsdfNode *coat = graph->create_node<GlossyBsdfNode>();
+      coat->set_distribution(CLOSURE_BSDF_MICROFACET_GGX_ID);
+      coat->set_roughness(roughness("spec_model2", "ggx", value("spec_rough2", 0.0f)));
+      ShaderInput *alpha = bsdf->input("Alpha");
+      coat->set_color(color("spec_color2", 1.0f) * value("spec_int2", 1.0f) *
+                      (alpha->link ? 1.0f : bsdf->get_alpha()));
+      layerMap("refl_rough", true, coat->input("Roughness"), "2");
+      layerMap("refl_color", false, coat->input("Color"), "2");
+      FresnelNode *fresnelNode = graph->create_node<FresnelNode>();
+      fresnelNode->set_IOR(ior);
+      const float coatMin = std::clamp(value("spec_min2", 0.0f), 0.0f, 1.0f);
+      MathNode *raised = graph->create_node<MathNode>();
+      raised->set_math_type(NODE_MATH_MULTIPLY_ADD);
+      raised->set_value2(1.0f - coatMin);
+      raised->set_value3(coatMin);
+      graph->connect(fresnelNode->output("Fac"), raised->input("Value1"));
+      multiply(graph, raised->output("Value"), coat->input("Color"));
+      if (alpha->link) {
+        multiply(graph, alpha->link, coat->input("Color"));
+      }
+      if (coatNormal) {
+        graph->connect(coatNormal, coat->input("Normal"));
+        graph->connect(coatNormal, fresnelNode->input("Normal"));
+      }
+      AddClosureNode *add = graph->create_node<AddClosureNode>();
+      graph->connect(bsdf->output("BSDF"), add->input("Closure1"));
+      graph->connect(coat->output("BSDF"), add->input("Closure2"));
+      node = add;
     }
   }
 

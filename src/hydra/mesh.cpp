@@ -518,6 +518,86 @@ template<typename NormalAt> static void add_normals_towards_winding(Mesh *geom, 
   }
 }
 
+/* Karma's normals for a polygon mesh without normals: smooth, but cusped where the faces turn
+ * more than the cusp angle. Stores corner normals, the angle-weighted normals of the triangles
+ * around each corner's vertex that turn less than the cusp angle from the corner's triangle.
+ * Returns false when nothing is cusped: Cycles' own vertex normals are smooth then.
+ * shortcut: compares the triangles around a vertex, not across edges (Houdini's vertex normals
+ * do the same), and keeps no motion normals; upgrade if deforming cusped meshes need them. */
+static bool add_cusped_normals(Mesh *geom, const float cusp_degrees)
+{
+  const array<int> &tris = geom->get_triangles();
+  const Attribute *attr_P = geom->attributes.find(ATTR_STD_POSITION);
+  if (!attr_P || tris.empty()) {
+    return false;
+  }
+  const packed_float3 *verts = attr_P->data<packed_float3>();
+  const size_t num_tris = tris.size() / 3;
+  const size_t num_verts = geom->num_verts();
+
+  std::vector<float3> tri_N(num_tris);
+  for (size_t t = 0; t < num_tris; ++t) {
+    const float3 P0 = float3(verts[tris[t * 3]]);
+    const float3 n = cross(float3(verts[tris[t * 3 + 1]]) - P0, float3(verts[tris[t * 3 + 2]]) - P0);
+    /* Degenerate triangles neither cusp nor contribute. */
+    tri_N[t] = len_squared(n) > 1e-24f ? normalize(n) : zero_float3();
+  }
+
+  /* The corners of each vertex. */
+  std::vector<int> start(num_verts + 1, 0);
+  for (const int v : tris) {
+    start[v + 1]++;
+  }
+  for (size_t v = 0; v < num_verts; ++v) {
+    start[v + 1] += start[v];
+  }
+  std::vector<int> fill(start.begin(), start.end() - 1);
+  std::vector<int> corners(tris.size());
+  for (size_t c = 0; c < tris.size(); ++c) {
+    corners[fill[tris[c]]++] = int(c);
+  }
+
+  const float cos_cusp = cosf(cusp_degrees * (M_PI_F / 180.0f));
+  const auto inside = [&](const float3 &a, const float3 &b) {
+    return is_zero(a) || is_zero(b) || dot(a, b) >= cos_cusp;
+  };
+  bool cusped = false;
+  for (size_t c = 0; c < tris.size() && !cusped; ++c) {
+    const int v = tris[c];
+    for (int k = start[v]; k < start[v + 1] && !cusped; ++k) {
+      cusped = !inside(tri_N[c / 3], tri_N[corners[k] / 3]);
+    }
+  }
+  if (!cusped) {
+    return false;
+  }
+
+  /* The angle of each corner, the weight of its triangle's normal at the vertex. */
+  const auto corner_angle = [&](const int c) {
+    const size_t t = c / 3 * 3;
+    const float3 P = float3(verts[tris[c]]);
+    const float3 a = float3(verts[tris[t + (c - t + 1) % 3]]) - P;
+    const float3 b = float3(verts[tris[t + (c - t + 2) % 3]]) - P;
+    return precise_angle(safe_normalize(a), safe_normalize(b));
+  };
+  packed_normal *const N =
+      geom->attributes.add(ATTR_STD_CORNER_NORMAL)->data_for_write<packed_normal>();
+  for (size_t c = 0; c < tris.size(); ++c) {
+    const float3 own = tri_N[c / 3];
+    const int v = tris[c];
+    float3 n = zero_float3();
+    for (int k = start[v]; k < start[v + 1]; ++k) {
+      const float3 other = tri_N[corners[k] / 3];
+      if (!is_zero(own) && dot(own, other) >= cos_cusp) {
+        n += corner_angle(corners[k]) * other;
+      }
+    }
+    /* Degenerate triangles (never hit) still need a unit normal. */
+    N[c] = packed_normal(!is_zero(n) ? normalize(n) : !is_zero(own) ? own : make_float3(0, 0, 1));
+  }
+  return true;
+}
+
 void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
 {
   _geom->attributes.remove(ATTR_STD_VERTEX_NORMAL);
@@ -533,14 +613,28 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   /* Also for subdivision schemes: Karma uses the authored normals at refine level 0. */
   const HdInterpolation interpolation = ReadPrimvarInterpolation(primvars, HdTokens->normals);
+  /* A polygon mesh (scheme "none") without normals is cusped like Karma: faceted where the faces
+   * turn more than Karma's Cusp Angle (60 degrees by default; Karma in husk ignores a
+   * primvars:vm_cuspangle, so does this). Cusp angle 0 is faceted, as USD specifies. */
+  const bool cusp = interpolation == HdInterpolationCount &&
+                    _topology.GetScheme() == PxOsdOpenSubdivTokens->none;
+  float cuspAngle = 180.0f;
+  if (cusp) {
+    const VtValue angle = ReadPrimvar(primvars, TfToken("karma:object:cuspangle"));
+    cuspAngle = VtValue::Cast<float>(angle).GetWithDefault(60.0f);
+  }
   /* Uniform normals are the faces' own (Cycles computes them in the kernel): flat faces. */
-  const bool smooth = !_flatShading && interpolation != HdInterpolationUniform;
+  const bool faceted = interpolation == HdInterpolationUniform || cuspAngle <= 0.0f;
+  const bool smooth = !_flatShading && !faceted;
   if (std::ranges::any_of(_geom->get_smooth(), [&](const bool s) { return s != smooth; })) {
     std::ranges::fill(_geom->get_smooth(), smooth);
     _geom->tag_smooth_modified();
   }
   if (interpolation == HdInterpolationCount) {
-    return;  // Ignore missing normals
+    if (smooth && cuspAngle < 180.0f) {
+      add_cusped_normals(_geom, cuspAngle);
+    }
+    return;  // Without cusps Cycles computes smooth vertex normals
   }
   const VtValue value = ReadPrimvar(primvars, HdTokens->normals);
 

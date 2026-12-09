@@ -1236,6 +1236,16 @@ void PathTrace::process_full_buffer_from_disk(string_view filename)
     /* If GPU should be used is not based on file metadata. */
     denoise_params.use_gpu = render_scheduler_.is_denoiser_gpu_used();
 
+    /* hdCycles: the file has only the sockets. The frame, history and view of a temporal denoiser
+     * (DLSS) are those of the frame just rendered, which the session gave the denoiser. */
+    if (denoiser_) {
+      const DenoiseParams &frame_params = denoiser_->get_params();
+      denoise_params.history_id = frame_params.history_id;
+      denoise_params.frame = frame_params.frame;
+      denoise_params.worldtocamera = frame_params.worldtocamera;
+      denoise_params.cameratondc = frame_params.cameratondc;
+    }
+
     /* Re-use the denoiser as much as possible, avoiding possible device re-initialization.
      *
      * It will not conflict with the regular rendering as:
@@ -1246,7 +1256,12 @@ void PathTrace::process_full_buffer_from_disk(string_view filename)
 
     /* Number of samples doesn't matter too much, since the samples count pass will be used. */
     render_state_.has_denoised_result = denoiser_->denoise_buffer(
-        full_frame_buffers.params, full_frame_buffers.params, &full_frame_buffers, 0, false);
+        full_frame_buffers.params,
+        full_frame_buffers.params,
+        &full_frame_buffers,
+        0,
+        false,
+        device_scene_->data.integrator.pixel_jitter);
   }
 
   full_frame_state_.render_buffers = &full_frame_buffers;

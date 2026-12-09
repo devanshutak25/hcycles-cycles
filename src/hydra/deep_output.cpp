@@ -37,6 +37,9 @@ const uint32_t kDeepKeyVolume = 0x00400000u;
 const uint32_t kDeepKeyCatcher = 0x00200000u;
 const uint32_t kDeepKeyBackground = 0x3F800000u;
 
+/* The coverage of a sample with light and none of its own (see GatherSlots). */
+const float kDeepMinCoverage = 1e-6f;
+
 struct DeepSample {
   float z, zBack, coverage, rgb[3], id;
   // Shadow catchers: the depth weight their coverage is shared by, else 0
@@ -146,6 +149,17 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
     }
     front += out[i].coverage;
     ++i;
+  }
+  /* Light seen through nothing that covers the pixel (visible lights, emissive volumes) is a
+   * sample without alpha, which OpenEXR adds to the flattened sum but Nuke drops: it gets a tiny
+   * coverage. Its depth stays; the flattened colour is unchanged and the alpha grows by at most
+   * kDeepMinCoverage per such sample (nothing where the samples behind cover the pixel). */
+  for (DeepSample &sample : out) {
+    if (!(sample.coverage > 0.0f) &&
+        (sample.rgb[0] != 0.0f || sample.rgb[1] != 0.0f || sample.rgb[2] != 0.0f))
+    {
+      sample.coverage = kDeepMinCoverage;
+    }
   }
 }
 

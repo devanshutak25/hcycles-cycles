@@ -3407,6 +3407,10 @@ NODE_DEFINE(PrincipledBsdfNode)
    * (reflectivity) and the specular tint x 2 x specular IOR level (edge color) as MaterialX's
    * artistic_ior (standard_surface's metal), instead of the F82 tint model. Not a UI socket. */
   SOCKET_BOOLEAN(metallic_artistic_ior, "Metallic Artistic IOR", false, SocketType::SVM_INTERNAL);
+  /* On: the coat is clear and the layers below it are multiplied by mix(1, coat tint, coat
+   * weight) at every angle, as MaterialX's standard_surface graph, instead of the coat tint being
+   * the transmittance at normal incidence of an absorbing slab (OpenPBR). Not a UI socket. */
+  SOCKET_BOOLEAN(coat_constant_tint, "Coat Constant Tint", false, SocketType::SVM_INTERNAL);
 
   SOCKET_IN_FLOAT(subsurface_weight, "Subsurface Weight", 0.0f);
   SOCKET_IN_FLOAT(subsurface_scale, "Subsurface Scale", 0.005f);
@@ -3645,6 +3649,7 @@ void PrincipledBsdfNode::compile(SVMCompiler &compiler)
           /* Thin wall. */
           .thin_wall = compiler.input_int("Thin Wall"),
           .metallic_artistic_ior = metallic_artistic_ior,
+          .coat_constant_tint = coat_constant_tint,
       });
 }
 
@@ -3654,6 +3659,7 @@ void PrincipledBsdfNode::compile(OSLCompiler &compiler)
   compiler.parameter(this, "subsurface_method");
   compiler.parameter("diffuse_energy_compensation", diffuse_energy_compensation);
   compiler.parameter("metallic_artistic_ior", metallic_artistic_ior);
+  compiler.parameter("coat_constant_tint", coat_constant_tint);
   compiler.add(this, "node_principled_bsdf");
 }
 

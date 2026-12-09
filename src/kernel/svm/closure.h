@@ -143,7 +143,10 @@ principled_bsdf_emission(KernelGlobals kg,
   /* Second layer: Coat */
   if (coat_weight > CLOSURE_WEIGHT_CUTOFF) {
     Coat coat;
-    coat.tint = rgb_to_spectrum(max(stack_load(stack, data.coat_tint), zero_float3()));
+    /* Constant tint: the coat itself is clear, its tint applies below (MaterialX). */
+    coat.tint = data.coat_constant_tint ?
+                    one_spectrum() :
+                    rgb_to_spectrum(max(stack_load(stack, data.coat_tint), zero_float3()));
     /* Nested dielectrics: against the medium outside, like the other dielectric layers (the
      * same in OSL's coat closure). At most as dense: the coat reflects nothing then. */
     coat.ior = fmaxf(stack_load(stack, data.coat_ior) / sd->opposite_ior, 1.0f);
@@ -155,6 +158,13 @@ principled_bsdf_emission(KernelGlobals kg,
     const Spectrum albedo = bsdf_coat_setup(kg, sd, ray_visibility, coat, weight);
 
     weight = closure_layering_weight(albedo, weight);
+    if (data.coat_constant_tint) {
+      /* MaterialX's standard_surface graph: the layers below the coat times mix(1, coat_color,
+       * coat), the same at every angle. Reloaded here, so the tint is not kept in registers. */
+      weight *= mix(one_spectrum(),
+                    rgb_to_spectrum(max(stack_load(stack, data.coat_tint), zero_float3())),
+                    saturatef(coat_weight));
+    }
   }
 
   /* Emission (attenuated by sheen and coat) */

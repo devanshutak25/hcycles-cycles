@@ -1260,7 +1260,9 @@ struct SVMNodePrincipledBsdfData {
   SVMInputInt thin_wall;
   /* Metal as a physical conductor of MaterialX's artistic_ior. */
   uint8_t metallic_artistic_ior;
-  uint8_t _pad[3];
+  /* Coat tint as a constant tint of the layers below (MaterialX), not a path length absorption. */
+  uint8_t coat_constant_tint;
+  uint8_t _pad[2];
 };
 static_assert(alignof(SVMNodePrincipledBsdfData) <= alignof(uint));
 static_assert(sizeof(SVMNodePrincipledBsdfData) % sizeof(uint) == 0);

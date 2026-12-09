@@ -45,6 +45,7 @@ shader node_principled_bsdf(string distribution = "ggx",
                             normal Tangent = normalize(dPdu),
                             int diffuse_energy_compensation = 1,
                             int metallic_artistic_ior = 0,
+                            int coat_constant_tint = 0,
                             output closure color BSDF = 0)
 {
   float CLOSURE_WEIGHT_CUTOFF = 1e-5;
@@ -293,8 +294,18 @@ shader node_principled_bsdf(string distribution = "ggx",
   if (coat_weight > CLOSURE_WEIGHT_CUTOFF) {
     float coat_ior = max(CoatIOR, 1.0);
     float coat_alpha = clamp(CoatRoughness, 0.0, 1.0);
-    closure color CoatBSDF = coat_bsdf(
-        CoatTint, coat_ior, coat_alpha, 0.0, 0.0, CoatNormal, vector(0.0));
+    closure color CoatBSDF = coat_bsdf(coat_constant_tint ? color(1.0) : CoatTint,
+                                       coat_ior,
+                                       coat_alpha,
+                                       0.0,
+                                       0.0,
+                                       CoatNormal,
+                                       vector(0.0));
+    if (coat_constant_tint) {
+      /* MaterialX's standard_surface graph: the layers below times mix(1, coat_color, coat),
+       * written as the kernel's mix() so that a white tint is exactly 1. */
+      BSDF *= color(1.0) + clamp(coat_weight, 0.0, 1.0) * (coat_tint - color(1.0));
+    }
     BSDF = layer(coat_weight * CoatBSDF, BSDF);
   }
 

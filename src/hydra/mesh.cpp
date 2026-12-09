@@ -220,8 +220,10 @@ void PopulateIslandAttributes(Mesh *mesh,
 
   /* Ptex coordinates of polygon meshes; the dicing writes them for subdivision meshes. Per face
    * corner the quad (u, v) from corner 0 (0, 0) along edge 0-1 to corner 2 (1, 1), per triangle
-   * the Ptex face id, numbered like subd_ptex_offset (an n-gon takes n ids). Left-handed meshes
-   * need no swap here: the corners keep their authored order. */
+   * the Ptex face id, numbered like subd_ptex_offset (an n-gon takes n ids). Triangles are for
+   * triangle mesh type files: corners (0, 0) (1, 0) (0, 1), so (u, v) are the weights of corners 1
+   * and 2, and face id -(face index + 2), which quad files read as the Missing color. Left-handed
+   * meshes need no swap here: the corners keep their authored order. */
   if (!subdivision) {
     attributes.remove(ATTR_STD_PTEX_UV);
     attributes.remove(ATTR_STD_PTEX_FACE_ID);
@@ -232,17 +234,25 @@ void PopulateIslandAttributes(Mesh *mesh,
     VtFloatArray faceIds;
     faceIds.reserve(topology.GetNumFaces());
     int ptexOffset = 0;
-    size_t nonQuads = 0;
+    size_t nonQuads = 0, triangles = 0;
     for (const int count : topology.GetFaceVertexCounts()) {
       for (int i = 0; i < count; ++i) {
         corners.push_back(count == 4 ? GfVec2f(float(i == 1 || i == 2), float(i >= 2)) :
+                          count == 3 ? GfVec2f(float(i == 1), float(i == 2)) :
                                        GfVec2f(0.0f));
       }
       /* shortcut: n-gon sub-faces need the subdivision, without it they read the Missing color
        * (face id -1); split them here if polygon meshes with Ptex n-gons show up. */
-      faceIds.push_back(count == 4 ? float(ptexOffset) : -1.0f);
+      faceIds.push_back(count == 4 ? float(ptexOffset) :
+                        count == 3 ? -float(faceIds.size() + 2) :
+                                     -1.0f);
       nonQuads += count != 4;
+      triangles += count == 3;
       ptexOffset += (count == 4) ? 1 : count;
+    }
+    /* An all-triangle mesh is for triangle mesh type files: no warning. */
+    if (triangles == faceIds.size()) {
+      nonQuads = 0;
     }
     const VtValue uv = ComputeTriangulatedFaceVaryingPrimvar(
         VtValue(corners), HdTypeFloatVec2, meshUtil);

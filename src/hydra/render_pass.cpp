@@ -549,12 +549,10 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       }
     }
     /* OptiX temporal denoising and DLSS in final renders: the frame whose result the denoiser
-     * keeps for the next one. With motion blur DLSS has no motion vectors: no history. */
+     * keeps for the next one. With motion blur the motion vectors come from the shutter. */
     const bool dlssFinal = _renderParam->UseDlssFinal();
     scene->integrator->denoise_temporal = _renderParam->UseTemporalDenoise() || dlssFinal;
-    scene->integrator->denoise_frame = dlssFinal && scene->integrator->get_motion_blur() ?
-                                           INT_MIN :
-                                           int(_renderParam->temporalDenoiseFrame);
+    scene->integrator->denoise_frame = int(_renderParam->temporalDenoiseFrame);
     /* DLSS upscaling a final render: every sample of a frame at one sub-pixel offset, which
      * moves from frame to frame (Halton, 8 x factor^2 phases as NVIDIA advises) so DLSS gathers
      * the detail of the full resolution over the sequence. From the frame number, so a frame

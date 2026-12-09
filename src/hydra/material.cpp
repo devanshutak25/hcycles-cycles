@@ -2014,13 +2014,17 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
 
   /* Noise displacement along the normal: Type at the object space position x Frequency - Offset
    * (the VOP's rest position), Turbulence octaves of halving size whose amplitude falls by
-   * Roughness, times Amplitude, to the power of Attenuation. Perlin (0..1, median 0.5), Simplex
-   * (centred: (noise - 0.5) / 2), Original Perlin (-1..1) and Sparse Convolution (-1.7..1.7)
-   * become Cycles' fBM Noise Texture (signed, not normalized: S = sum of Roughness^i x noise_i,
-   * -1..1 per octave) scaled to the VOP's range; Alligator (cellular, 0..1) becomes a fractal
-   * Voronoi F1 as 1 - distance per octave.
+   * Roughness, times Amplitude, to the power of Attenuation. Perlin and Simplex (the VOP's sums
+   * of noise() / xnoise() octaves), Original Perlin and Sparse Convolution (VEX's onoise() and
+   * snoise(), octaves averaged) become Cycles' fBM Noise Texture (signed, not normalized:
+   * S = sum of Roughness^i x noise_i); Alligator (anoise(), sparse bumps, octaves averaged)
+   * becomes a fractal Voronoi F1 distance, high near the cell points. Each is mapped linearly to
+   * the mean and standard deviation of the VEX noise per octave (sampled at 200k points in
+   * hython, Cycles' from its noise code, s69 vexnoise). VEX's octaves correlate (about 0.5 between
+   * neighbours), Cycles' do not: the deviation of the sum is scaled up to match.
    * shortcut: the object space position, not the rest primvar; Cycles' Perlin and Voronoi are
-   * not VEX's noises, only their scale and range match. */
+   * not VEX's noises, only their statistics match (VEX's builtins weight octaves differently at
+   * Roughness far from 0.5). */
   static ShaderNode *noiseDisplacement(ShaderGraph *graph,
                                        const HdMaterialNodeParameterContainerSchema &params)
   {
@@ -2042,15 +2046,28 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
     position->set_vector2(make_float3(freq[0], freq[1], freq[2]));
     position->set_vector3(-make_float3(offset[0], offset[1], offset[2]));
 
-    /* The sum of the octave amplitudes, for the offset of the 0..1 noises. */
+    /* The sum of the octave amplitudes M (the offset of the 0..1 noises, the builtins' average)
+     * and the deviation of a sum of octaves correlated by 0.5^distance relative to independent
+     * ones. */
     float octaves = 0.0f;
+    float independent = 0.0f;
+    float correlated = 0.0f;
     for (int i = 0; i < turb; i++) {
       octaves += powf(rough, float(i));
+      independent += powf(rough, 2.0f * i);
+      for (int j = 0; j < turb; j++) {
+        correlated += powf(rough, float(i + j)) * powf(0.5f, float(std::abs(i - j)));
+      }
     }
+    const float spread = sqrtf(correlated / std::max(independent, 1e-12f));
+    /* Per octave: Cycles' signed Perlin has a deviation of 0.2655 around 0, its Voronoi F1
+     * distance 0.1727 around 0.5203; VEX's noise() 0.1001 around 0.5, xnoise() 0.126 around 0.5,
+     * onoise() 0.2044 around 0, snoise() 0.2561 around 0.029, anoise() 0.1167 around 0.133. */
+    const float perlin = 0.2655f;
     /* noise = scale x S + bias. VEX's own onoise(), snoise() and anoise() attenuate before the
      * VOP multiplies by Amplitude, the VOP's Perlin and Simplex functions after. */
     const bool builtin = type == "onoise" || type == "snoise" || type == "anoise";
-    const float gain = builtin ? 1.0f : amp;
+    const float gain = builtin ? 1.0f / octaves : amp;
     float scale = gain;
     float bias = 0.0f;
     ShaderOutput *sum;
@@ -2066,8 +2083,10 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
       voronoi->set_lacunarity(2.0f);
       graph->connect(position->output("Vector"), voronoi->input("Vector"));
       sum = voronoi->output("Distance");
-      scale = -gain;
-      bias = gain * octaves;
+      /* 0.133 + 0.1167 / 0.1727 x (0.5203 - distance) per octave, averaged. */
+      const float slope = 0.1167f / 0.1727f * spread;
+      scale = -slope * gain;
+      bias = 0.133f + slope * 0.5203f;
     }
     else {
       NoiseTextureNode *noise = graph->create_node<NoiseTextureNode>();
@@ -2082,14 +2101,19 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
       graph->connect(position->output("Vector"), noise->input("Vector"));
       sum = noise->output("Fac");
       if (type == "xnoise" || type == "correctnoise") {
-        scale = 0.25f * gain;
+        /* amp x sum of Roughness^i x 0.5 (xnoise_i - 0.5). */
+        scale = 0.5f * 0.126f / perlin * spread * gain;
       }
       else if (type == "snoise") {
-        scale = 1.7f * gain;
+        scale = 0.2561f / perlin * spread * gain;
+        bias = 0.029f;
       }
-      else if (type != "onoise") {
-        /* Perlin: amp x sum of Roughness^i x (0.5 + 0.5 noise_i). */
-        scale = 0.5f * gain;
+      else if (type == "onoise") {
+        scale = 0.2044f / perlin * spread * gain;
+      }
+      else {
+        /* Perlin: amp x sum of Roughness^i x noise_i. */
+        scale = 0.1001f / perlin * spread * gain;
         bias = 0.5f * gain * octaves;
       }
     }
@@ -2097,6 +2121,8 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
     height->set_math_type(NODE_MATH_MULTIPLY_ADD);
     height->set_value2(scale);
     height->set_value3(bias);
+    /* anoise() is 0..1: no negative tail (Attenuation would zero it). */
+    height->set_use_clamp(type == "anoise");
     graph->connect(sum, height->input("Value1"));
     ShaderOutput *value = height->output("Value");
     if (atten != 1.0f) {

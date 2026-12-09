@@ -24,6 +24,8 @@
 #include <pxr/imaging/hd/materialNodeParameterSchema.h>
 #include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
+#include <pxr/imaging/hd/meshSchema.h>
+#include <pxr/imaging/hd/meshTopologySchema.h>
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
@@ -152,8 +154,9 @@ void PrintSkyForm(const SdfPath &path, const HdSceneIndexPrim &prim, const bool 
   fflush(stdout);
 }
 
-/* World space area of the triangles, or of the faces of a subdivision mesh. */
-float WorldArea(const Geometry *geom, const Transform &tfm)
+/* World space area of the triangles, or of the faces of a subdivision mesh. Hole faces count,
+ * like Karma: a hole does not brighten the rest of a normalized light. */
+float WorldArea(const Geometry *geom, const Transform &tfm, const HdContainerDataSourceHandle &primDs)
 {
   if (!geom->is_mesh()) {
     return 0.0f;
@@ -182,6 +185,31 @@ float WorldArea(const Geometry *geom, const Transform &tfm)
     const array<int> &triangles = mesh->get_triangles();
     for (size_t i = 0; i + 2 < triangles.size(); i += 3) {
       area += triangleArea(triangles[i], triangles[i + 1], triangles[i + 2]);
+    }
+    /* The triangulation left the hole faces out: add them, a fan per face (the points are the
+     * mesh vertices). */
+    const HdMeshTopologySchema topo = HdMeshSchema::GetFromParent(primDs).GetTopology();
+    const auto holesDs = topo.GetHoleIndices();
+    const VtIntArray holes = holesDs ? holesDs->GetTypedValue(0.0f) : VtIntArray();
+    if (holes.empty() || !topo.GetFaceVertexCounts() || !topo.GetFaceVertexIndices()) {
+      return area;
+    }
+    const VtIntArray counts = topo.GetFaceVertexCounts()->GetTypedValue(0.0f);
+    const VtIntArray indices = topo.GetFaceVertexIndices()->GetTypedValue(0.0f);
+    std::vector<size_t> start(counts.size() + 1, 0);
+    for (size_t f = 0; f < counts.size(); ++f) {
+      start[f + 1] = start[f] + std::max(0, counts[f]);
+    }
+    if (start.back() > indices.size()) {
+      return area;
+    }
+    for (const int f : holes) {
+      if (f < 0 || size_t(f) >= counts.size()) {
+        continue;
+      }
+      for (size_t c = start[f] + 2; c < start[f + 1]; ++c) {
+        area += triangleArea(indices[start[f]], indices[c - 1], indices[c]);
+      }
     }
     return area;
   }
@@ -441,7 +469,8 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
       const float area = WorldArea(geom,
                                    instances.empty() || geom->transform_applied ?
                                        transform_identity() :
-                                       instances[0]->get_tfm());
+                                       instances[0]->get_tfm(),
+                                   primDs);
       if (area > 0.0f) {
         strength /= area;
       }

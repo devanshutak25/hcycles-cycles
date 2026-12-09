@@ -1047,7 +1047,17 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
     int *subd_num_corners = _geom->get_subd_num_corners().data();
     int *subd_ptex_offset = _geom->get_subd_ptex_offset().data();
 
-    // TODO: Handle hole indices
+    /* Holes stay in the face list (indices of face-varying and per-face data unchanged) and are
+     * left out of the dicing, the limit surface around them stays that of the full cage like
+     * Karma and Storm (OpenSubdiv hole tags). */
+    _geom->subd_face_holes.clear();
+    for (const int hole : _topology.GetHoleIndices()) {
+      if (hole >= 0 && hole < _topology.GetNumFaces()) {
+        _geom->subd_face_holes.resize(_topology.GetNumFaces(), false);
+        _geom->subd_face_holes[hole] = true;
+      }
+    }
+
     int ptex_offset = 0;
     size_t faceIndex = 0;
     size_t indexOffset = 0;

@@ -567,6 +567,7 @@ void ImageTextureNode::compile(SVMCompiler &compiler)
                           .bump_offset = shader_bump_to_node_bump_offset(bump),
                           .out_offset = compiler.output("Color"),
                           .alpha_offset = compiler.output("Alpha"),
+                          .triangle = uint8_t(table.ptex_triangle),
                       });
     return;
   }
@@ -635,6 +636,7 @@ void ImageTextureNode::compile(OSLCompiler &compiler)
     compiler.parameter("ptex_table_width", std::max(int(table.width), 1));
     /* A table that failed to load gives 0 faces: the Missing color everywhere. */
     compiler.parameter("ptex_num_faces", int(table.width * table.height));
+    compiler.parameter("ptex_triangle", int(table.ptex_triangle));
     compiler.parameter("bump_offset",
                        (bump == SHADER_BUMP_DX) ? "dx" :
                        (bump == SHADER_BUMP_DY) ? "dy" :

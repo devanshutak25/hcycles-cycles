@@ -10,7 +10,7 @@
 
 CCL_NAMESPACE_BEGIN
 
-/* Loads a Ptex file (quad mesh type only) as two ordinary images:
+/* Loads a Ptex file as two ordinary images (triangle faces are resampled to the (u, v) square):
  * - ATLAS: all face textures packed into one image, each with a border of `border` texels (1 for
  *   closest and linear interpolation, 2 for cubic) filled from the adjacent faces.
  * - TABLE: one FLOAT4 texel per Ptex face with its atlas rectangle (u0, v0, du, dv) in normalized

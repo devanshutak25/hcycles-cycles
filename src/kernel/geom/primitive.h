@@ -140,7 +140,7 @@ ccl_device bool primitive_ptex(KernelGlobals kg,
   *uv = primitive_surface_attribute<T>(kg, sd, desc_uv);
   *face_id = (int)primitive_surface_attribute<float>(kg, sd, desc_face_id);
 
-  return *face_id >= 0;
+  return true;
 }
 
 /* Surface tangent */

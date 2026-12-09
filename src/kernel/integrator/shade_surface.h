@@ -289,7 +289,7 @@ ccl_device int integrate_surface_ray_portal(KernelGlobals kg,
   INTEGRATOR_STATE_WRITE(state, path, throughput) *= pc->weight / pick_pdf;
 
   const int label = LABEL_TRANSMIT | LABEL_RAY_PORTAL;
-  path_state_next(kg, state, label, sd->runtime_flag);
+  path_state_next(kg, state, label, sd->runtime_flag, false);
 
   return label;
 }
@@ -780,7 +780,11 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
 #endif
   }
 
-  path_state_next(kg, state, label, sd->runtime_flag);
+  path_state_next(kg,
+                  state,
+                  label,
+                  sd->runtime_flag,
+                  CLOSURE_IS_REFRACTION(sc->type) || CLOSURE_IS_GLASS(sc->type));
 
   guiding_record_surface_bounce(kg,
                                 state,

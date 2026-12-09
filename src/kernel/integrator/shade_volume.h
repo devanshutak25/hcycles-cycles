@@ -2954,7 +2954,7 @@ ccl_device_forceinline bool integrate_volume_phase_scatter(
   }
 #  endif
 
-  path_state_next(kg, state, label, sd->runtime_flag);
+  path_state_next(kg, state, label, sd->runtime_flag, false);
   return true;
 }
 

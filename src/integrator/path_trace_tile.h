@@ -47,7 +47,8 @@ class PathTraceTile : public OutputDriver::Tile {
 
  private:
   /* The access to a pass of the tile, false if there is none. `low_resolution`: read at the lower
-   * resolution of the denoiser upscale and scale up. */
+   * resolution the pass has (denoiser upscale, Pixel Size, start resolution divider) and scale
+   * up. */
   bool get_pass_access_info(const string_view pass_name,
                             PassAccessor::PassAccessInfo &pass_access_info,
                             bool &low_resolution) const;

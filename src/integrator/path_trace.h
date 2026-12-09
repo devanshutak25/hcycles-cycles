@@ -164,7 +164,9 @@ class PathTrace {
    *
    * hdCycles: with `use_effective_params` the noisy passes are read at the resolution they are
    * rendered at (`get_effective_render_tile_params()`), lower than the tile's with the denoiser
-   * upscale. Denoised passes always have the tile's resolution. */
+   * upscale, and the denoised passes at the denoised resolution
+   * (`get_effective_denoised_render_tile_params()`), lower than the tile's with a Pixel Size or
+   * a start resolution divider. */
   bool get_render_tile_pixels(const PassAccessor &pass_accessor,
                               const PassAccessor::Destination &destination,
                               bool use_effective_params = false);
@@ -195,6 +197,8 @@ class PathTrace {
   const BufferParams &get_render_tile_params() const;
   /* hdCycles: the same at the resolution the noisy passes are rendered at. */
   const BufferParams &get_effective_render_tile_params() const;
+  /* hdCycles: the same at the resolution of the denoised passes. */
+  const BufferParams &get_effective_denoised_render_tile_params() const;
 
   /* Generate full multi-line report of the rendering process, including rendering parameters,
    * times, and so on. */

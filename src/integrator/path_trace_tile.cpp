@@ -76,18 +76,17 @@ bool PathTraceTile::get_pass_access_info(const string_view pass_name,
       pass_access_info.use_approximate_shadow_catcher && !buffer_params.use_transparent_background;
 
   /* hdCycles: with the denoiser upscale (DLSS) the noisy passes are rendered at a lower
-   * resolution, packed at the start of the buffers; only the denoised ones have the tile's.
-   * Scale the noisy ones up to it (nearest pixel: IDs stay exact). Upstream Blender only shows
-   * the denoised display pass, through the display driver. The volume guiding passes are
-   * denoised in place, at the lower resolution. */
-  const BufferParams &low_params = path_trace_.get_effective_render_tile_params();
-  const int64_t low_width = low_params.window_width;
-  const int64_t low_height = low_params.window_height;
-  const int64_t width = buffer_params.window_width;
-  const int64_t height = buffer_params.window_height;
+   * resolution than the denoised ones, and with a Pixel Size or a start resolution divider
+   * (viewport) both are, packed at the start of the buffers. Scale them up to the tile's
+   * (nearest pixel: IDs stay exact). Upstream Blender only shows the display pass, through the
+   * display driver. The volume guiding passes are denoised in place, at the noisy resolution. */
+  const BufferParams &noisy_params = path_trace_.get_effective_render_tile_params();
+  const BufferParams &denoised_params = path_trace_.get_effective_denoised_render_tile_params();
+  const bool denoised = pass->mode == PassMode::DENOISED && !is_volume_guiding_pass(pass->type);
 
-  if (pass->mode == PassMode::DENOISED && !is_volume_guiding_pass(pass->type) &&
-      low_width > 0 && low_height > 0 && (low_width != width || low_height != height))
+  if (denoised && noisy_params.window_width > 0 && noisy_params.window_height > 0 &&
+      (noisy_params.window_width != denoised_params.window_width ||
+       noisy_params.window_height != denoised_params.window_height))
   {
     /* Like the display (PathTraceWork::get_display_pass_access_info): the upscaled denoised
      * pixels are already normalized, and the sample count pass is at the lower resolution. */
@@ -95,9 +94,10 @@ bool PathTraceTile::get_pass_access_info(const string_view pass_name,
     pass_access_info.use_approximate_shadow_catcher_background = false;
   }
 
-  low_resolution = !((pass->mode == PassMode::DENOISED && !is_volume_guiding_pass(pass->type)) ||
-                     low_width <= 0 || low_height <= 0 ||
-                     (low_width == width && low_height == height));
+  const BufferParams &low_params = denoised ? denoised_params : noisy_params;
+  low_resolution = low_params.window_width > 0 && low_params.window_height > 0 &&
+                   (low_params.window_width != buffer_params.window_width ||
+                    low_params.window_height != buffer_params.window_height);
   return true;
 }
 
@@ -124,7 +124,10 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
     return path_trace_.get_render_tile_pixels(pass_accessor, destination);
   }
 
-  const BufferParams &low_params = path_trace_.get_effective_render_tile_params();
+  const BufferParams &low_params = (pass_access_info.mode == PassMode::DENOISED &&
+                                    !is_volume_guiding_pass(pass_access_info.type)) ?
+                                       path_trace_.get_effective_denoised_render_tile_params() :
+                                       path_trace_.get_effective_render_tile_params();
   const int64_t low_width = low_params.window_width;
   const int64_t low_height = low_params.window_height;
   const int64_t width = buffer_params.window_width;

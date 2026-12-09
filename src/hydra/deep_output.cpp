@@ -153,8 +153,9 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
 namespace OCIO = OCIO_NAMESPACE;
 
 /* The conversion husk applies to the beauty of an EXR at `path`: from scene linear (or `source`)
- * to `output`, else to the OCIO file rule's space of the path. Null when it changes nothing or
- * fails (logged). `space` is set to the output space, empty on failure. */
+ * to `output`, else to the OCIO file rule's space of the path; none when only the Default rule
+ * matches, as husk does. Null when it changes nothing or fails (logged). `space` is set to the
+ * output space, empty on failure. */
 OCIO::ConstCPUProcessorRcPtr ColorProcessor(const std::string &path,
                                             const std::string &source,
                                             const std::string &output,
@@ -164,8 +165,10 @@ OCIO::ConstCPUProcessorRcPtr ColorProcessor(const std::string &path,
   try {
     const OCIO::ConstConfigRcPtr config = OCIO::GetCurrentConfig();
     const std::string from = source.empty() ? OCIO::ROLE_SCENE_LINEAR : source;
-    const std::string to = output.empty() ? config->getColorSpaceFromFilepath(path.c_str()) :
-                                            output;
+    const std::string to = !output.empty() ? output :
+                           config->filepathOnlyMatchesDefaultRule(path.c_str()) ?
+                                             from :
+                                             config->getColorSpaceFromFilepath(path.c_str());
     const OCIO::ConstProcessorRcPtr processor = config->getProcessor(from.c_str(), to.c_str());
     OCIO::ConstCPUProcessorRcPtr cpu = processor->isNoOp() ? nullptr :
                                                              processor->getDefaultCPUProcessor();

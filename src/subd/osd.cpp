@@ -72,6 +72,14 @@ bool TopologyRefinerFactory<OsdMesh>::assignComponentTags(TopologyRefiner &refin
   /* Historical maximum crease weight used at Pixar, influencing the maximum in OpenSubDiv. */
   static constexpr float CREASE_SCALE = 10.0f;
 
+  /* Holes produce no patches, their neighbours keep the limit surface of the full cage. The Ptex
+   * numbering still counts them, like the face list. */
+  for (int i = 0; i < int(mesh.subd_face_holes.size()); i++) {
+    if (mesh.subd_face_holes[i]) {
+      setBaseFaceHole(refiner, i, true);
+    }
+  }
+
   const size_t num_creases = mesh.get_subd_creases_weight().size();
   const size_t num_vertex_creases = mesh.get_subd_vert_creases().size();
 

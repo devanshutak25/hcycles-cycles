@@ -780,6 +780,11 @@ void DiagSplit::split_patches(const Patch *patches, const size_t patches_byte_st
 
   /* Split all faces in the mesh. */
   for (int f = 0; f < params.mesh->get_num_subd_faces(); f++) {
+    /* shortcut: base vertices used only by hole faces get no position (bounds may reach the
+     * origin), write the cage position in EdgeDice if that matters. */
+    if (params.mesh->is_subd_face_hole(f)) {
+      continue;
+    }
     Mesh::SubdFace face = params.mesh->get_subd_face(f);
     const Patch *patch = (const Patch *)(((char *)patches) +
                                          (face.ptex_offset * patches_byte_stride));

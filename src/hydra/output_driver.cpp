@@ -134,10 +134,11 @@ void add_near_clip(float *data,
   }
 }
 
-/* Cycles' motion pass (motion blur off) holds xy = raster(t - 1) - raster(t) and
- * zw = raster(t) - raster(t + 1) in pixels, y up. Karma's motion vector is the raster
- * displacement from shutter open to close (frames), z 0: with g(s) = raster(t + s) - raster(t)
- * from the linear motion between the frames, g(close) - g(open). In place, 4 to `channels`. */
+/* Cycles' motion pass holds xy = raster(t - 1) - raster(t) and zw = raster(t) - raster(t + 1)
+ * in pixels, y up (with motion blur: the motion over the shutter scaled to one frame, in both).
+ * Karma's motion vector is the raster displacement from shutter open to close (frames), z 0:
+ * with g(s) = raster(t + s) - raster(t) from the linear motion between the frames,
+ * g(close) - g(open). In place, 4 to `channels`. */
 /* Karma's per sample AOVs: the Cycles pass (a sum over the samples) divided by the pixel's
  * samples, which the sample count pass holds as a fraction of the tile's. In place. */
 void convert_per_sample(const OutputDriver::Tile &tile,

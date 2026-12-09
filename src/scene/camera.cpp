@@ -378,7 +378,11 @@ void Camera::update(Scene *scene)
     have_motion = have_motion || motion[i] != matrix;
   }
 
-  if (need_motion == Scene::MOTION_PASS || need_motion == Scene::MOTION_PASS_INTERACTIVE) {
+  /* With motion blur the motion vectors come from the shutter ends (camera_motion_vector_shutter).
+   * The blur itself reads none of these, only the motion vectors do. */
+  if (need_motion == Scene::MOTION_PASS || need_motion == Scene::MOTION_PASS_INTERACTIVE ||
+      need_motion == Scene::MOTION_BLUR)
+  {
     if (have_motion) {
       kcam->motion_pass_pre = transform_inverse(motion[0]);
       kcam->motion_pass_post = transform_inverse(motion[motion.size() - 1]);
@@ -434,7 +438,7 @@ void Camera::update(Scene *scene)
       }
     }
   }
-  else if (need_motion == Scene::MOTION_BLUR) {
+  if (need_motion == Scene::MOTION_BLUR) {
     if (have_motion) {
       kernel_camera_motion.resize(motion.size());
       transform_motion_decompose(kernel_camera_motion.data(), motion.data(), motion.size());
@@ -448,6 +452,8 @@ void Camera::update(Scene *scene)
       const ProjectionTransform screentocamera_post = projection_inverse(
           projection_perspective(fov_post, nearclip, farclip));
 
+      /* shortcut: replaces the motion vectors' world-to-raster above, so motion vectors with this
+       * zoom blur are wrong. Hydra uses the intrinsic motion instead; upgrade for Blender. */
       kcam->perspective_pre = screentocamera_pre * rastertoscreen;
       kcam->perspective_post = screentocamera_post * rastertoscreen;
       kcam->have_perspective_motion = 1;

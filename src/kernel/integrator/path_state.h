@@ -133,12 +133,13 @@ ccl_device_inline void path_state_init_integrator(KernelGlobals kg,
 }
 
 /* Flag for a path reaching a bounce limit. With thin wall at the transmission limit, a limit
- * reached on a surface with transmission (including total internal reflection in glass) lets
- * the path go on with refractive surfaces turned transparent, see surface_shader_thin_wall(). */
-ccl_device_inline uint32_t path_state_limit_flag(KernelGlobals kg, const int runtime_flag)
+ * reached by a bounce off a refraction or glass closure (including total internal reflection)
+ * lets the path go on with refractive surfaces turned transparent, see
+ * surface_shader_thin_wall(). Hair, translucent and other transmission closures never turn
+ * transparent, so a limit reached on them ends the path as usual. */
+ccl_device_inline uint32_t path_state_limit_flag(KernelGlobals kg, const bool refractive)
 {
-  return (kernel_data.integrator.thin_wall_at_transmission_limit &&
-          (runtime_flag & SR_BSDF_HAS_TRANSMISSION)) ?
+  return (kernel_data.integrator.thin_wall_at_transmission_limit && refractive) ?
              PATH_RAY_THIN_WALL :
              PATH_RAY_TERMINATE_AFTER_TRANSPARENT;
 }
@@ -146,7 +147,8 @@ ccl_device_inline uint32_t path_state_limit_flag(KernelGlobals kg, const int run
 ccl_device_inline void path_state_next(KernelGlobals kg,
                                        IntegratorState state,
                                        const int label,
-                                       const int runtime_flag)
+                                       const int runtime_flag,
+                                       const bool refractive)
 {
   PathRayVisibility visibility = INTEGRATOR_STATE(state, path, visibility);
   uint32_t flag = INTEGRATOR_STATE(state, path, flag);
@@ -183,7 +185,7 @@ ccl_device_inline void path_state_next(KernelGlobals kg,
 
   const int bounce = INTEGRATOR_STATE(state, path, bounce) + 1;
   if (bounce >= kernel_data.integrator.max_bounce) {
-    flag |= path_state_limit_flag(kg, runtime_flag);
+    flag |= path_state_limit_flag(kg, refractive);
   }
 
   visibility = PATH_RAY_VISIBILITY_NONE;
@@ -229,7 +231,7 @@ ccl_device_inline void path_state_next(KernelGlobals kg,
         const int glossy_bounce = INTEGRATOR_STATE(state, path, glossy_bounce) + 1;
         INTEGRATOR_STATE_WRITE(state, path, glossy_bounce) = glossy_bounce;
         if (glossy_bounce >= kernel_data.integrator.max_glossy_bounce) {
-          flag |= path_state_limit_flag(kg, runtime_flag);
+          flag |= path_state_limit_flag(kg, refractive);
         }
       }
     }
@@ -245,7 +247,7 @@ ccl_device_inline void path_state_next(KernelGlobals kg,
       const int transmission_bounce = INTEGRATOR_STATE(state, path, transmission_bounce) + 1;
       INTEGRATOR_STATE_WRITE(state, path, transmission_bounce) = transmission_bounce;
       if (transmission_bounce >= kernel_data.integrator.max_transmission_bounce) {
-        flag |= path_state_limit_flag(kg, runtime_flag);
+        flag |= path_state_limit_flag(kg, refractive);
       }
     }
 

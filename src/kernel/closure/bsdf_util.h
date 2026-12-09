@@ -286,6 +286,21 @@ ccl_device_inline Spectrum fresnel_conductor_Fss(const complex<Spectrum> ior)
   return saturate(fresnel_f82_Fss(F0, fresnel_f82_B(F0, F82)));
 }
 
+/* Complex IOR of a conductor from its normal incidence reflectivity and edge color, as
+ * MaterialX's artistic_ior (Gulbrandsen 2014, "Artist Friendly Metallic Fresnel"). */
+ccl_device_inline complex<Spectrum> fresnel_artistic_ior(const Spectrum reflectivity,
+                                                         const Spectrum edge_color)
+{
+  const Spectrum one = one_spectrum();
+  const Spectrum r = clamp(reflectivity, zero_spectrum(), make_spectrum(0.99f));
+  const Spectrum r_sqrt = sqrt(r);
+  const Spectrum n_min = (one - r) / (one + r);
+  const Spectrum n_max = (one + r_sqrt) / (one - r_sqrt);
+  const Spectrum n = mix(n_max, n_min, edge_color);
+  const Spectrum k2 = (sqr(n + one) * r - sqr(n - one)) / (one - r);
+  return {n, sqrt(max(k2, zero_spectrum()))};
+}
+
 ccl_device float ior_from_F0(const float f0)
 {
   const float sqrt_f0 = sqrtf(clamp(f0, 0.0f, 0.99f));

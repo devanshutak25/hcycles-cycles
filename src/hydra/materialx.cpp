@@ -2267,6 +2267,13 @@ class Translator {
       if (std::string(from) == to) {
         return input("in");
       }
+      if (category == "transformnormal") {
+        /* MaterialX does not normalize (OSL transform of a normal), Cycles' normal transform does.
+         * shortcut: keeps the input length, exact for rotations and translations; a scaled object
+         * would also scale it by 1 / scale in MaterialX. */
+        return Scale(Transform(input("in"), type, from, to),
+                     VMath("length", input("in"), Const(0.0f), Const(0.0f), true));
+      }
       return Transform(input("in"), type, from, to);
     }
 

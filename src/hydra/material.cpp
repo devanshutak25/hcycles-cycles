@@ -1844,9 +1844,11 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
   }
 };
 
-/* The Principled Shader's displacement, a VEX shader on the "vex" context's displacement terminal:
- * its Texture Displacement along the normal, (channel + Offset) x Effect Scale in world units, as
- * a Displacement node. Without it the node stays unlinked. */
+/* The Principled and Classic Shader's displacement, a VEX shader on the "vex" context's
+ * displacement terminal. The VOP adds the offsets of its enabled displacements: the texture (along
+ * the normal, (channel + Offset) x Effect Scale in world units, or a vector displacement), the
+ * noise along the normal and the input displacement (the Principled Shader's disp / vdisp
+ * values). Without any the Displacement node stays unlinked. */
 class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
  public:
   using UsdToCyclesVexPrincipled::UsdToCyclesVexPrincipled;
@@ -1855,19 +1857,124 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
                 ShaderNode *&node,
                 const HdMaterialNodeParameterContainerSchema &params) const override
   {
-    DisplacementNode *displacement = static_cast<DisplacementNode *>(node);
-    if (GetParameter(params, TfToken("dispNoise_enable"), 0) != 0 ||
-        GetParameter(params, TfToken("dispInput_enable"), 0) != 0)
-    {
-      MaterialWarning("VEX shader noise and input displacement are not supported");
+    vector<ShaderNode *> offsets;
+    if (GetParameter(params, TfToken("dispTex_enable"), 0) != 0) {
+      if (ShaderNode *texture = textureDisplacement(graph, params)) {
+        offsets.push_back(texture);
+      }
     }
-    if (GetParameter(params, TfToken("dispTex_enable"), 0) == 0) {
+    if (GetParameter(params, TfToken("dispNoise_enable"), 0) != 0) {
+      if (ShaderNode *noise = noiseDisplacement(graph, params)) {
+        offsets.push_back(noise);
+      }
+    }
+    if (GetParameter(params, TfToken("dispInput_enable"), 0) != 0) {
+      /* shortcut: the authored values only; VOPs wired into Normal / Vector Displacement are not
+       * followed (connections to VEX shader inputs are not translated). */
+      const float disp = GetParameter(params, TfToken("disp"), 0.0f);
+      const GfVec3f vdisp = GetParameter(params, TfToken("vdisp"), GfVec3f(0.0f));
+      if (disp != 0.0f) {
+        DisplacementNode *along = alongNormal(graph);
+        along->set_height(disp);
+        offsets.push_back(along);
+      }
+      if (vdisp != GfVec3f(0.0f)) {
+        CombineXYZNode *value = graph->create_node<CombineXYZNode>();
+        value->set_x(vdisp[0]);
+        value->set_y(vdisp[1]);
+        value->set_z(vdisp[2]);
+        offsets.push_back(vectorDisplacement(
+            graph,
+            GetParameter(params, TfToken("dispInput_vectorspace"), string("uvtangent")),
+            "xyz",
+            value->output("Vector")));
+      }
+    }
+    if (offsets.empty()) {
       return;
     }
-    if (GetParameter(params, TfToken("dispTex_type"), string("disp")) != "disp") {
-      MaterialWarning(
-          "VEX shader texture displacement: only Displacement Along Normal is supported");
+    if (offsets.size() == 1) {
+      node = offsets[0];
       return;
+    }
+    ShaderOutput *sum = offsets[0]->output("Displacement");
+    for (size_t i = 1; i < offsets.size(); i++) {
+      VectorMathNode *add = graph->create_node<VectorMathNode>();
+      add->set_math_type(NODE_VECTOR_MATH_ADD);
+      graph->connect(sum, add->input("Vector1"));
+      graph->connect(offsets[i]->output("Displacement"), add->input("Vector2"));
+      sum = add->output("Vector");
+    }
+    /* World space, midlevel 0 and scale 1 pass the sum through to the terminal. */
+    VectorDisplacementNode *total = vectorDisplacement(graph, "world", "xyz");
+    graph->connect(sum, total->input("Vector"));
+    node = total;
+  }
+
+ private:
+  /* A world space Displacement node with midlevel 0 and scale 1, like the VOP's
+   * vop_displaceAlongNormal(). */
+  static DisplacementNode *alongNormal(ShaderGraph *graph)
+  {
+    DisplacementNode *displacement = graph->create_node<DisplacementNode>();
+    displacement->set_space(NODE_NORMAL_MAP_WORLD);
+    displacement->set_midlevel(0.0f);
+    displacement->set_scale(1.0f);
+    return displacement;
+  }
+
+  /* A Vector Displacement node in the VOP's Vector Space (uvtangent, object, world) with midlevel 0
+   * and scale 1. In UV tangent space the VOP's X, Y, Z run along the U tangent, the V tangent and
+   * the normal, Cycles' X, Y, Z along the tangent, the normal and the bitangent: Y and Z swap, and
+   * X is flipped like the VEX normal maps (bumpOrNormal()). Channel Order XZY swaps Y and Z first.
+   * shortcut: X flip from the normal map tests (rightHanded meshes); in tangent space Cycles
+   * scales the offset with the object, the VOP does not. */
+  static VectorDisplacementNode *vectorDisplacement(ShaderGraph *graph,
+                                                    const string &space,
+                                                    const string &order,
+                                                    ShaderOutput *value = nullptr)
+  {
+    VectorDisplacementNode *displacement = graph->create_node<VectorDisplacementNode>();
+    const bool tangent = space != "object" && space != "world";
+    displacement->set_space(tangent           ? NODE_NORMAL_MAP_TANGENT :
+                            space == "object" ? NODE_NORMAL_MAP_OBJECT :
+                                                NODE_NORMAL_MAP_WORLD);
+    displacement->set_midlevel(0.0f);
+    displacement->set_scale(1.0f);
+    if (!value) {
+      return displacement;
+    }
+    const bool swap = tangent != (order == "xzy");
+    if (swap || tangent) {
+      SeparateXYZNode *separate = graph->create_node<SeparateXYZNode>();
+      graph->connect(value, separate->input("Vector"));
+      CombineXYZNode *combine = graph->create_node<CombineXYZNode>();
+      if (tangent) {
+        MathNode *flip = graph->create_node<MathNode>();
+        flip->set_math_type(NODE_MATH_MULTIPLY);
+        flip->set_value2(-1.0f);
+        graph->connect(separate->output("X"), flip->input("Value1"));
+        graph->connect(flip->output("Value"), combine->input("X"));
+      }
+      else {
+        graph->connect(separate->output("X"), combine->input("X"));
+      }
+      graph->connect(separate->output(swap ? "Z" : "Y"), combine->input("Y"));
+      graph->connect(separate->output(swap ? "Y" : "Z"), combine->input("Z"));
+      value = combine->output("Vector");
+    }
+    graph->connect(value, displacement->input("Vector"));
+    return displacement;
+  }
+
+  /* Texture displacement: along the normal or a Vector Displacement (no Offset). */
+  static ShaderNode *textureDisplacement(ShaderGraph *graph,
+                                         const HdMaterialNodeParameterContainerSchema &params)
+  {
+    const string type = GetParameter(params, TfToken("dispTex_type"), string("disp"));
+    if (type != "disp" && type != "vectordisp") {
+      MaterialWarning("VEX shader texture displacement: type '" + type + "' is not supported");
+      return nullptr;
     }
     ShaderOutput *map = image(graph,
                               params,
@@ -1877,13 +1984,124 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
                               "linear",
                               uvTransform(graph, params));
     if (!map) {
-      return;
+      return nullptr;
     }
-    displacement->set_space(NODE_NORMAL_MAP_WORLD);
+    const float scale = GetParameter(params, TfToken("dispTex_scale"), 0.05f);
+    if (type == "vectordisp") {
+      VectorDisplacementNode *displacement = vectorDisplacement(
+          graph,
+          GetParameter(params, TfToken("dispTex_vectorSpace"), string("uvtangent")),
+          GetParameter(params, TfToken("dispTex_channelOrder"), string("xyz")),
+          map);
+      displacement->set_scale(scale);
+      return displacement;
+    }
+    DisplacementNode *displacement = alongNormal(graph);
     displacement->set_midlevel(-GetParameter(params, TfToken("dispTex_offset"), -0.5f));
-    displacement->set_scale(GetParameter(params, TfToken("dispTex_scale"), 0.05f));
+    displacement->set_scale(scale);
     graph->connect(channel(graph, map, GetParameter(params, TfToken("dispTex_channel"), 0)),
                    displacement->input("Height"));
+    return displacement;
+  }
+
+  /* Noise displacement along the normal: Type at the object space position x Frequency - Offset
+   * (the VOP's rest position), Turbulence octaves of halving size whose amplitude falls by
+   * Roughness, times Amplitude, to the power of Attenuation. Perlin (0..1, median 0.5), Simplex
+   * (centred: (noise - 0.5) / 2), Original Perlin (-1..1) and Sparse Convolution (-1.7..1.7)
+   * become Cycles' fBM Noise Texture (signed, not normalized: S = sum of Roughness^i x noise_i,
+   * -1..1 per octave) scaled to the VOP's range; Alligator (cellular, 0..1) becomes a fractal
+   * Voronoi F1 as 1 - distance per octave.
+   * shortcut: the object space position, not the rest primvar; Cycles' Perlin and Voronoi are
+   * not VEX's noises, only their scale and range match. */
+  static ShaderNode *noiseDisplacement(ShaderGraph *graph,
+                                       const HdMaterialNodeParameterContainerSchema &params)
+  {
+    const string type = GetParameter(params, TfToken("dispNoise_type"), string("xnoise"));
+    const GfVec3f freq = GetParameter(params, TfToken("dispNoise_freq"), GfVec3f(10.0f));
+    const GfVec3f offset = GetParameter(params, TfToken("dispNoise_offset"), GfVec3f(0.0f));
+    const float amp = GetParameter(params, TfToken("dispNoise_amp"), 1.0f);
+    const float rough = GetParameter(params, TfToken("dispNoise_rough"), 0.5f);
+    const float atten = GetParameter(params, TfToken("dispNoise_atten"), 1.0f);
+    const int turb = GetParameter(params, TfToken("dispNoise_turb"), 5);
+    if (turb < 1 || amp == 0.0f) {
+      return nullptr;
+    }
+
+    VectorMathNode *position = graph->create_node<VectorMathNode>();
+    position->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
+    graph->connect(graph->create_node<TextureCoordinateNode>()->output("Object"),
+                   position->input("Vector1"));
+    position->set_vector2(make_float3(freq[0], freq[1], freq[2]));
+    position->set_vector3(-make_float3(offset[0], offset[1], offset[2]));
+
+    /* The sum of the octave amplitudes, for the offset of the 0..1 noises. */
+    float octaves = 0.0f;
+    for (int i = 0; i < turb; i++) {
+      octaves += powf(rough, float(i));
+    }
+    /* noise = scale x S + bias. VEX's own onoise(), snoise() and anoise() attenuate before the
+     * VOP multiplies by Amplitude, the VOP's Perlin and Simplex functions after. */
+    const bool builtin = type == "onoise" || type == "snoise" || type == "anoise";
+    const float gain = builtin ? 1.0f : amp;
+    float scale = gain;
+    float bias = 0.0f;
+    ShaderOutput *sum;
+    if (type == "anoise") {
+      VoronoiTextureNode *voronoi = graph->create_node<VoronoiTextureNode>();
+      voronoi->set_dimensions(3);
+      voronoi->set_feature(NODE_VORONOI_F1);
+      voronoi->set_metric(NODE_VORONOI_EUCLIDEAN);
+      voronoi->set_use_normalize(false);
+      voronoi->set_scale(1.0f);
+      voronoi->set_detail(float(turb - 1));
+      voronoi->set_roughness(rough);
+      voronoi->set_lacunarity(2.0f);
+      graph->connect(position->output("Vector"), voronoi->input("Vector"));
+      sum = voronoi->output("Distance");
+      scale = -gain;
+      bias = gain * octaves;
+    }
+    else {
+      NoiseTextureNode *noise = graph->create_node<NoiseTextureNode>();
+      noise->set_dimensions(3);
+      noise->set_type(NODE_NOISE_FBM);
+      noise->set_use_normalize(false);
+      noise->set_scale(1.0f);
+      noise->set_detail(float(turb - 1));
+      noise->set_roughness(rough);
+      noise->set_lacunarity(2.0f);
+      noise->set_distortion(0.0f);
+      graph->connect(position->output("Vector"), noise->input("Vector"));
+      sum = noise->output("Fac");
+      if (type == "xnoise" || type == "correctnoise") {
+        scale = 0.25f * gain;
+      }
+      else if (type == "snoise") {
+        scale = 1.7f * gain;
+      }
+      else if (type != "onoise") {
+        /* Perlin: amp x sum of Roughness^i x (0.5 + 0.5 noise_i). */
+        scale = 0.5f * gain;
+        bias = 0.5f * gain * octaves;
+      }
+    }
+    MathNode *height = graph->create_node<MathNode>();
+    height->set_math_type(NODE_MATH_MULTIPLY_ADD);
+    height->set_value2(scale);
+    height->set_value3(bias);
+    graph->connect(sum, height->input("Value1"));
+    ShaderOutput *value = height->output("Value");
+    if (atten != 1.0f) {
+      MathNode *power = graph->create_node<MathNode>();
+      power->set_math_type(NODE_MATH_POWER);
+      power->set_value2(atten);
+      graph->connect(value, power->input("Value1"));
+      value = power->output("Value");
+    }
+    DisplacementNode *displacement = alongNormal(graph);
+    displacement->set_scale(builtin ? amp : 1.0f);
+    graph->connect(value, displacement->input("Height"));
+    return displacement;
   }
 };
 
@@ -4328,7 +4546,10 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
         }
       }
       else if (nodeIt->second.mapping == sUsdToCyles->vexDisplacement()) {
-        if (!node->input("Height")->link) {
+        /* finalize() replaced the node by the displacement it found, if any. */
+        if (node->type->name == "displacement" && !node->input("Height")->link &&
+            static_cast<DisplacementNode *>(node)->get_height() == 0.0f)
+        {
           continue;
         }
       }

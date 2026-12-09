@@ -51,12 +51,12 @@ ccl_device_inline float bsdf_oren_nayar_G(const float cosTheta)
          2.0f / 3.0f * (sinTheta / cosTheta) * (1.0f - sqr(sinTheta) * sinTheta);
 }
 
-ccl_device Spectrum bsdf_oren_nayar_get_intensity(const ccl_private OrenNayarBsdf *bsdf,
-                                                  const float3 n,
-                                                  const float3 v,
-                                                  const float3 l)
+/* Value times the cosine, without the closure weight. Also used by the base of the layered BSDF. */
+ccl_device_inline Spectrum bsdf_oren_nayar_intensity(const OrenNayarParam param,
+                                                     const float3 n,
+                                                     const float3 v,
+                                                     const float3 l)
 {
-  const OrenNayarParam param = bsdf->param;
   const float nl = max(dot(n, l), 0.0f);
   if (param.b <= 0.0f) {
     return make_spectrum(nl * M_1_PI_F);
@@ -80,6 +80,14 @@ ccl_device Spectrum bsdf_oren_nayar_get_intensity(const ccl_private OrenNayarBsd
   const Spectrum multi_scatter = param.multiscatter_term * (1.0f - El);
 
   return nl * (make_spectrum(single_scatter) + multi_scatter);
+}
+
+ccl_device Spectrum bsdf_oren_nayar_get_intensity(const ccl_private OrenNayarBsdf *bsdf,
+                                                  const float3 n,
+                                                  const float3 v,
+                                                  const float3 l)
+{
+  return bsdf_oren_nayar_intensity(bsdf->param, n, v, l);
 }
 
 ccl_device_inline OrenNayarParam bsdf_oren_nayar_param(const Spectrum color,

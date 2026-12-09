@@ -1142,6 +1142,7 @@ class LayeredBsdfNode : public BsdfNode {
   NODE_SOCKET_API(float3, base_color)
   NODE_SOCKET_API(int, base_type)
   NODE_SOCKET_API(float, base_roughness)
+  NODE_SOCKET_API(float, diffuse_roughness)
   NODE_SOCKET_API(float, coat_roughness)
   NODE_SOCKET_API(float, coat_ior)
   NODE_SOCKET_API(float3, coat_tint)

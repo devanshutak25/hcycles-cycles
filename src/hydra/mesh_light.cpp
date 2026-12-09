@@ -188,6 +188,9 @@ float WorldArea(const Geometry *geom, const Transform &tfm)
   /* The control cage of subdivision meshes, a fan per face. */
   const array<int> &corners = mesh->get_subd_face_corners();
   for (size_t f = 0; f < mesh->get_num_subd_faces(); ++f) {
+    if (mesh->is_subd_face_hole(f)) {
+      continue;
+    }
     const Mesh::SubdFace face = mesh->get_subd_face(f);
     for (int c = 2; c < face.num_corners; ++c) {
       area += triangleArea(corners[face.start_corner],

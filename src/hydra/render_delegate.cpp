@@ -3291,7 +3291,7 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
   };
   const auto finalSetting = _settingsMap.find(HdCyclesRenderSettingsTokens->denoisingDlssFinal);
   const bool finalRender = !viewport;
-  const char *const reason =
+  const char *reason =
       finalRender && (finalSetting == _settingsMap.end() ||
                       !VtValue::Cast<bool>(finalSetting->second).GetWithDefault(false)) ?
           "only denoises final renders with DLSS in Final Renders on" :
@@ -3299,6 +3299,9 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
           "only denoises batch (husk) final renders" :
       !dlssSupported(device) ? "is not supported by this GPU or driver" :
                                nullptr;
+#ifndef WITH_DLSS
+  reason = "is not available in this build";
+#endif
   if (reason) {
     const DenoiserType fallback = viewport ? Denoiser::automatic_viewport_denoiser_type(device) :
                                              DENOISER_OPENIMAGEDENOISE;

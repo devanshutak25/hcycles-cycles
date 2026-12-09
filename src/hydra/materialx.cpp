@@ -4321,7 +4321,10 @@ class Translator {
    * base) as Cycles' exact layered BSDF, which simulates the light bouncing between coat and base
    * instead of weighting the base by the coat's throughput. Other stacks, and coats with a tint
    * (a reflection tint in MaterialX), thin film, retroreflection or a normal of their own, keep
-   * the approximate layering. The base's roughness (Oren-Nayar, Burley) is ignored: Lambert. */
+   * the approximate layering. A rough diffuse base (Oren-Nayar, Burley) is Oren-Nayar, as the
+   * Diffuse BSDF it maps to without layering.
+   * shortcut: the base's own `energy_compensation` is not read (the node's switch, on, covers coat
+   * and base); read it if an uncompensated base under a coat must match Karma closely. */
   template<typename InputFn>
   std::optional<Val> LayerExact(const mx::NodePtr &top,
                                 const mx::NodePtr &base,
@@ -4367,6 +4370,7 @@ class Translator {
     }
     else {
       Link(Mul(Kind::Vec3, under("color"), under("weight")), In(bsdf, "Base Color"));
+      Link(under("roughness"), In(bsdf, "Diffuse Roughness"));
     }
     /* A coat of weight w covers that part of the base: the base alone shows under the rest. The
      * stack is opaque (throughput 0), as its base. */

@@ -794,6 +794,9 @@ struct SVMNodeTexPtex {
   NodeBumpOffset bump_offset;
   SVMStackOffset out_offset;
   SVMStackOffset alpha_offset;
+  /* Triangle mesh type file: the face id attribute holds -(face + 2), see hydra/mesh.cpp. */
+  uint8_t triangle;
+  uint8_t _pad[3];
 };
 static_assert(alignof(SVMNodeTexPtex) <= alignof(uint));
 static_assert(sizeof(SVMNodeTexPtex) % sizeof(uint) == 0);

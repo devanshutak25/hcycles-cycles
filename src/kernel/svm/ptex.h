@@ -23,8 +23,14 @@ ccl_device_noinline void svm_node_tex_ptex(KernelGlobals kg,
   float4 f = make_float4(stack_load(stack, node.missing), stack_load(stack, node.missing_alpha));
 
   dual2 uv;
-  int face;
-  if (primitive_ptex(kg, sd, &uv, &face) && face < node.num_faces) {
+  int face = -1;
+  const bool found = primitive_ptex(kg, sd, &uv, &face);
+  if (node.triangle) {
+    /* Triangles of polygon meshes store -(face + 2); quad faces and diced patches turn negative,
+     * so they read the Missing color. */
+    face = -2 - face;
+  }
+  if (found && face >= 0 && face < node.num_faces) {
     /* Bump: same offset as the attribute node. */
     if (node.bump_offset == NODE_BUMP_OFFSET_DX) {
       uv.val += uv.dx * node.bump_filter_width;

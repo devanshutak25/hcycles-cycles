@@ -105,6 +105,7 @@ shader node_image_texture(int use_mapping = 0,
                           string ptex_table = "",
                           int ptex_table_width = 1,
                           int ptex_num_faces = 0,
+                          int ptex_triangle = 0,
                           string bump_offset = "center",
                           float bump_filter_width = BUMP_FILTER_WIDTH,
                           output color Color = 0.0,
@@ -253,6 +254,10 @@ shader node_image_texture(int use_mapping = 0,
     int face = -1;
     if (getattribute("geom:ptex_face_id", face_attr) && getattribute("geom:ptex_uv", uv)) {
       face = (int)face_attr;
+      if (ptex_triangle) {
+        /* Triangles of polygon meshes store -(face + 2), see svm_node_tex_ptex. */
+        face = -2 - face;
+      }
     }
     if (face >= 0 && face < ptex_num_faces) {
       if (bump_offset == "dx") {

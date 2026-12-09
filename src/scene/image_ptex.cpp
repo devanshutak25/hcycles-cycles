@@ -55,10 +55,6 @@ PtexTexturePtr ptex_open(const string &filepath)
     LOG_WARNING << "Ptex: can not open " << filepath << ": " << error.c_str();
     return nullptr;
   }
-  if (texture->meshType() != Ptex::mt_quad) {
-    LOG_WARNING << "Ptex: " << filepath << ": only quad mesh type files are supported";
-    return nullptr;
-  }
   if (texture->numFaces() <= 0 || texture->numChannels() <= 0) {
     LOG_WARNING << "Ptex: " << filepath << ": no faces or channels";
     return nullptr;
@@ -128,10 +124,16 @@ bool ptex_atlas_layout(Ptex::PtexTexture *texture,
 
 /* Texel (x, y) of a face for index i along its edge, counter-clockwise like the Ptex edges
  * (0 bottom, 1 right, 2 top, 3 left), in texel row `depth` from the edge: 0 is the first row
- * inside, -1 the first border row outside, -2 the second. */
-int2 ptex_edge_texel(const int edge, const int i, const int w, const int h, const int depth)
+ * inside, -1 the first border row outside, -2 the second. Triangle faces (see
+ * ptex_triangle_to_square) have edges 0 bottom (v = 0), 1 the diagonal (u + v = 1) and 2 left
+ * (u = 0); inner diagonal rows are shorter, so their reads clamp to the left column. */
+int2 ptex_edge_texel(
+    const int edge, const int i, const int w, const int h, const int depth, const bool triangle)
 {
-  switch (edge) {
+  if (triangle && edge == 1) {
+    return make_int2(std::max(w - 1 - i - depth, 0), i);
+  }
+  switch ((triangle && edge == 2) ? 3 : edge) {
     case 0:
       return make_int2(i, depth);
     case 1:
@@ -155,6 +157,7 @@ void ptex_fill_borders(Ptex::PtexTexture *texture,
                        StorageType *pixels)
 {
   const int num_faces = int(layout.rects.size());
+  const bool triangle = texture->meshType() == Ptex::mt_triangle;
   auto texel = [&](const PtexAtlasRect &rect, const int2 xy) {
     const int b = rect.constant ? 0 : border;
     return pixels + (int64_t(rect.y) + b + xy.y) * row_stride +
@@ -170,7 +173,7 @@ void ptex_fill_borders(Ptex::PtexTexture *texture,
     const int w = rect.w - 2 * border;
     const int h = rect.h - 2 * border;
 
-    for (int edge = 0; edge < 4; edge++) {
+    for (int edge = 0; edge < (triangle ? 3 : 4); edge++) {
       const int nf = info.adjface(edge);
       if (nf < 0 || nf >= num_faces) {
         continue;
@@ -190,24 +193,39 @@ void ptex_fill_borders(Ptex::PtexTexture *texture,
       const int rows = (edge % 2 == 0) ? h : w;
       const int nrows = (nedge % 2 == 0) ? nh : nw;
       auto neighbor = [&](const int i, const int d, const int c) {
-        return util_image_cast_to_float(texel(nrect, ptex_edge_texel(nedge, i, nw, nh, d))[c]);
+        return util_image_cast_to_float(
+            texel(nrect, ptex_edge_texel(nedge, i, nw, nh, d, triangle))[c]);
       };
+
+      /* Triangle diagonals (edge 1): row `depth` is centered depth / res from the edge (row 0
+       * on it) and shifts half a texel along the edge per row. */
+      const bool diag = triangle && edge == 1;
+      const bool ndiag = triangle && nedge == 1;
 
       for (int d = 0; d < border; d++) {
         /* Border row d lies as deep in the neighbor as it is from the edge, in face units. */
-        const float dpos = std::clamp(
-            (float(d) + 0.5f) / float(rows) * float(nrows) - 0.5f, 0.0f, float(nrows - 1));
+        float dpos = (float(d) + 0.5f) / float(rows) * float(nrows) - 0.5f;
+        if (triangle) {
+          dpos = (diag ? float(d + 1) : float(d) + 0.5f) / float(rows) * float(nrows) -
+                 (ndiag ? 0.0f : 0.5f);
+        }
+        dpos = std::clamp(dpos, 0.0f, float(nrows - 1));
         const int d0 = int(dpos);
         const int d1 = std::min(d0 + 1, nrows - 1);
         const float s = dpos - float(d0);
         for (int i = 0; i < len; i++) {
           /* The shared edge runs the other way in the neighbor; resample to its resolution. */
-          const float pos = std::clamp(
-              (1.0f - (float(i) + 0.5f) / float(len)) * float(nlen) - 0.5f, 0.0f, float(nlen - 1));
+          float pos = (1.0f - (float(i) + 0.5f) / float(len)) * float(nlen) - 0.5f;
+          if (triangle) {
+            const float along = diag ? (float(i) - 0.5f * float(d)) / float(len) :
+                                       (float(i) + 0.5f) / float(len);
+            pos = (1.0f - along) * float(nlen) - (ndiag ? 0.5f * (1.0f + dpos) : 0.5f);
+          }
+          pos = std::clamp(pos, 0.0f, float(nlen - 1));
           const int i0 = int(pos);
           const int i1 = std::min(i0 + 1, nlen - 1);
           const float t = pos - float(i0);
-          StorageType *dst = texel(rect, ptex_edge_texel(edge, i, w, h, -1 - d));
+          StorageType *dst = texel(rect, ptex_edge_texel(edge, i, w, h, -1 - d, triangle));
           for (int c = 0; c < channels; c++) {
             const float v0 = (1.0f - t) * neighbor(i0, d0, c) + t * neighbor(i1, d0, c);
             const float v1 = (1.0f - t) * neighbor(i0, d1, c) + t * neighbor(i1, d1, c);
@@ -229,6 +247,32 @@ void ptex_fill_borders(Ptex::PtexTexture *texture,
           dst[c] = util_image_cast_from_float<StorageType>(
               0.5f * (util_image_cast_to_float(a[c]) + util_image_cast_to_float(b[c])));
         }
+      }
+    }
+  }
+}
+
+/* A Ptex triangle face of resolution r stores r * r sub-triangles packed in a square: the upright
+ * sub-triangle of grid cell (i, j) at texel (i, j) (i + j < r), the inverted one at texel
+ * (r - 1 - j, r - 1 - i) (PtexTriangleKernelIter: odd kernels flip u = 1 - v, v = 1 - u). Resample
+ * to the (u, v) square the kernel looks up like a quad: a cell inside the triangle averages its
+ * two sub-triangles, a cell on the diagonal takes its upright one, a cell outside mirrors the
+ * inside across u + v = 1 so filters near the diagonal stay smooth.
+ * shortcut: one texel per cell pair halves the file's detail; upgrade to a 2r grid if triangle
+ * files look soft. */
+void ptex_triangle_to_square(vector<float> &texels, const int r, const int channels)
+{
+  const vector<float> packed = texels;
+  for (int j = 0; j < r; j++) {
+    for (int i = 0; i < r; i++) {
+      const bool inside = i + j < r;
+      const int ci = inside ? i : r - 1 - j;
+      const int cj = inside ? j : r - 1 - i;
+      const float *up = &packed[(size_t(cj) * r + ci) * channels];
+      const float *down = &packed[(size_t(r - 1 - ci) * r + (r - 1 - cj)) * channels];
+      float *dst = &texels[(size_t(j) * r + i) * channels];
+      for (int c = 0; c < channels; c++) {
+        dst[c] = (ci + cj < r - 1) ? 0.5f * (up[c] + down[c]) : up[c];
       }
     }
   }
@@ -263,6 +307,10 @@ void ptex_fill_atlas(Ptex::PtexTexture *texture,
     texels.resize(num_values);
     texture->getData(f, data.data(), 0, res);
     Ptex::ConvertToFloat(texels.data(), data.data(), data_type, int(num_values));
+    if (texture->meshType() == Ptex::mt_triangle) {
+      /* Triangle faces are square (the writer rejects other resolutions). */
+      ptex_triangle_to_square(texels, w, file_channels);
+    }
 
     /* Ptex texel (0, 0) is at the first face vertex, rows go along v: the same as image row 0
      * at v = 0. The border repeats the face's own edge texels. */
@@ -312,6 +360,7 @@ bool PtexImageLoader::load_metadata(ImageMetaData &metadata,
     metadata.type = IMAGE_DATA_TYPE_FLOAT4;
     metadata.colorspace = u_colorspace_data;
     metadata.ignore_resolution_limit = true;
+    metadata.ptex_triangle = texture->meshType() == Ptex::mt_triangle;
     return true;
   }
 

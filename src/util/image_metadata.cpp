@@ -132,6 +132,15 @@ void ImageMetaData::finalize(const ImageAlphaType alpha_type, const bool decode_
   {
     colorspace_file_hint.clear();
   }
+  /* 16-bit files keep a linear tag. OpenImageIO 2.5 tags PNG gAMA 1.0 "linear", a name Houdini's
+   * configurations do not have (read as the byte default, sRGB): use its newer name. */
+  else if ((colorspace == u_colorspace_auto || colorspace == u_colorspace_srgb_float) &&
+           (type == IMAGE_DATA_TYPE_USHORT || type == IMAGE_DATA_TYPE_USHORT4) &&
+           string_iequals(colorspace_file_hint, "linear") &&
+           !ColorSpaceManager::colorspace_exists(colorspace_file_hint.c_str()))
+  {
+    colorspace_file_hint = "lin_srgb";
+  }
   /* Convert used specified color spaces to one we know how to handle. */
   colorspace = ColorSpaceManager::detect_known_colorspace(
       colorspace, colorspace_file_hint.c_str(), colorspace_file_format, is_float());

@@ -135,16 +135,25 @@ bool PathTraceWork::get_render_tile_pixels(const PassAccessor &pass_accessor,
                                            const PassAccessor::Destination &destination,
                                            const bool use_effective_params)
 {
-  const int offset_y = (effective_buffer_params_.full_y + effective_buffer_params_.window_y) -
-                       (effective_big_tile_params_.full_y + effective_big_tile_params_.window_y);
-  const int width = effective_buffer_params_.width;
+  /* hdCycles: the denoised passes are in the layout of the denoised resolution, like the display
+   * reads them (copy_to_display). The volume guiding passes are denoised in place, at the noisy
+   * one. */
+  const PassAccessor::PassAccessInfo &info = pass_accessor.get_pass_access_info();
+  const bool denoised = use_effective_params && info.mode == PassMode::DENOISED &&
+                        !is_volume_guiding_pass(info.type);
+  const BufferParams &buffer_params = denoised ? effective_denoised_buffer_params_ :
+                                                 effective_buffer_params_;
+  const BufferParams &big_tile_params = denoised ? effective_denoised_big_tile_params_ :
+                                                   effective_big_tile_params_;
+  const int offset_y = (buffer_params.full_y + buffer_params.window_y) -
+                       (big_tile_params.full_y + big_tile_params.window_y);
+  const int width = buffer_params.width;
 
   PassAccessor::Destination slice_destination = destination;
   slice_destination.offset += offset_y * width;
 
   if (use_effective_params) {
-    return pass_accessor.get_render_tile_pixels(
-        buffers_.get(), effective_buffer_params_, slice_destination);
+    return pass_accessor.get_render_tile_pixels(buffers_.get(), buffer_params, slice_destination);
   }
   return pass_accessor.get_render_tile_pixels(buffers_.get(), slice_destination);
 }

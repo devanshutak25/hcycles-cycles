@@ -120,7 +120,7 @@ class PathTraceWork {
    * to update host-side data.
    *
    * hdCycles: `use_effective_params` reads at the effective (rendered) resolution, the layout of
-   * the noisy passes with a resolution divider. */
+   * the noisy passes with a resolution divider, or the denoised resolution for denoised passes. */
   bool get_render_tile_pixels(const PassAccessor &pass_accessor,
                               const PassAccessor::Destination &destination,
                               bool use_effective_params = false);

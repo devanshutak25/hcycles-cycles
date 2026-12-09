@@ -2356,7 +2356,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
                  " is written noisy: light groups and light passes are not denoised with DLSS "
                  "or the denoiser upscale");
     }
-    if (type == PASS_RENDER_TIME && session->device->info.type != DEVICE_CPU) {
+    /* Developers only: the pass is documented as CPU only, a console warning confuses users. */
+    static const bool debugWarnings = TfGetenvBool("HD_CYCLES_DEBUG_WARNINGS", false);
+    if (debugWarnings && type == PASS_RENDER_TIME && session->device->info.type != DEVICE_CPU) {
       aovWarning(string("AOV ") + aovBinding.aovName.GetText() +
                  " is 0 where the GPU renders: Cycles times CPU rendering only");
     }

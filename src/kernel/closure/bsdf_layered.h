@@ -4,9 +4,9 @@
 
 #pragma once
 
-/* Exact layered BSDF: a rough dielectric coat over a Lambert or rough conductor base, with an
- * absorbing and scattering medium in between. The BSDF value is estimated without bias by a
- * position-free random walk through the layers:
+/* Exact layered BSDF: a rough dielectric coat over a diffuse (Lambert or Oren-Nayar) or rough
+ * conductor base, with an absorbing and scattering medium in between. The BSDF value is estimated
+ * without bias by a position-free random walk through the layers:
  *
  * "Position-Free Monte Carlo Simulation for Arbitrary Layered BSDFs"
  * Yu Guo, Milos Hasan, Ling-Qi Yan, Shuang Zhao. ACM Trans. Graph. 37(6), 2018.
@@ -17,6 +17,7 @@
 
 #include "kernel/closure/alloc.h"
 #include "kernel/closure/bsdf_microfacet.h"
+#include "kernel/closure/bsdf_oren_nayar.h"
 #include "kernel/closure/bsdf_util.h"
 #include "kernel/sample/lcg.h"
 #include "kernel/sample/mapping.h"
@@ -37,7 +38,7 @@ CCL_NAMESPACE_BEGIN
 struct LayeredBsdf {
   SHADER_CLOSURE_BASE;
 
-  /* Lambert albedo, or the normal incidence reflectance of the (Schlick) conductor. */
+  /* Diffuse albedo, or the normal incidence reflectance of the (Schlick) conductor. */
   Spectrum base_color;
   /* Absorption of the layer medium, as optical depth at normal incidence (-log of the tint). */
   Spectrum sigma_a;
@@ -45,7 +46,8 @@ struct LayeredBsdf {
    * scattering energy compensation of the coat and of the conductor base. */
   float coat_alpha;
   float coat_ior;
-  /* GGX alpha of the conductor base. A negative value selects the Lambert base. */
+  /* GGX alpha of the conductor base. A negative value selects the diffuse base, with Oren-Nayar
+   * roughness -1 - base_alpha (-1: Lambert). */
   float base_alpha;
   /* Grey isotropic scattering of the layer medium, as optical depth at normal incidence. */
   float sigma_s;
@@ -282,7 +284,16 @@ ccl_device Spectrum layered_base_eval(KernelGlobals kg,
   }
   if (bsdf->base_alpha < 0.0f) {
     *pdf = wi.z * M_1_PI_F;
-    return bsdf->base_color * M_1_PI_F;
+    const float roughness = -1.0f - bsdf->base_alpha;
+    if (diffuse_roughness_is_almost_zero(roughness)) {
+      return bsdf->base_color * M_1_PI_F;
+    }
+    /* Oren-Nayar of the Diffuse BSDF, with its multiple scattering term when the energy
+     * compensation is on, else MaterialX's uncompensated model. Reciprocal, cosine sampled. */
+    const float3 n = make_float3(0.0f, 0.0f, 1.0f);
+    const OrenNayarParam param = bsdf_oren_nayar_param(
+        bsdf->base_color, wo.z, roughness, bsdf->coat_ior < 0.0f);
+    return bsdf->base_color * bsdf_oren_nayar_intensity(param, n, wo, wi) / wi.z;
   }
   const float alpha2 = sqr(bsdf->base_alpha);
   const float3 wm = normalize(wo + wi);
@@ -315,7 +326,7 @@ ccl_device bool layered_base_sample(KernelGlobals kg,
   if (wo.z <= 0.0f) {
     return false;
   }
-  /* Cosine sampling with probability m (Lambert, or the compensation lobe of the conductor),
+  /* Cosine sampling with probability m (diffuse, or the compensation lobe of the conductor),
    * reusing rand.x. */
   float m = 1.0f;
   if (bsdf->base_alpha >= 0.0f) {
@@ -675,6 +686,7 @@ ccl_device int bsdf_layered_setup(ccl_private LayeredBsdf *bsdf,
                                   const Spectrum base_color,
                                   const bool base_metal,
                                   const float base_roughness,
+                                  const float diffuse_roughness,
                                   const float coat_roughness,
                                   const float coat_ior,
                                   const Spectrum coat_tint,
@@ -686,7 +698,8 @@ ccl_device int bsdf_layered_setup(ccl_private LayeredBsdf *bsdf,
   /* shortcut: no delta lobes, roughness below ~0.03 (alpha 1e-3) renders as 0.03; upgrade with a
    * singular coat branch if exact mirror coats are needed. */
   bsdf->coat_alpha = fmaxf(sqr(saturatef(coat_roughness)), 1e-3f);
-  bsdf->base_alpha = base_metal ? fmaxf(sqr(saturatef(base_roughness)), 1e-3f) : -1.0f;
+  bsdf->base_alpha = base_metal ? fmaxf(sqr(saturatef(base_roughness)), 1e-3f) :
+                                  -1.0f - saturatef(diffuse_roughness);
   /* An IOR close to 1 makes the refraction half vector degenerate. */
   bsdf->coat_ior = clamp(coat_ior, 1.05f, 4.0f);
   bsdf->sigma_a = -log(clamp(coat_tint, make_spectrum(1e-4f), one_spectrum()));

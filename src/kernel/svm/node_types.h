@@ -1177,6 +1177,7 @@ static_assert(sizeof(SVMNodeHairBsdfData) % sizeof(uint) == 0);
 struct SVMNodeLayeredBsdfData {
   SVMInputFloat3 base_color;
   SVMInputFloat base_roughness;
+  SVMInputFloat diffuse_roughness;
   SVMInputFloat coat_roughness;
   SVMInputFloat coat_ior;
   SVMInputFloat3 coat_tint;

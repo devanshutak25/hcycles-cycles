@@ -1253,6 +1253,9 @@ struct SVMNodePrincipledBsdfData {
   SVMInputFloat thin_film_ior;
   /* Thin wall. */
   SVMInputInt thin_wall;
+  /* Metal as a physical conductor of MaterialX's artistic_ior. */
+  uint8_t metallic_artistic_ior;
+  uint8_t _pad[3];
 };
 static_assert(alignof(SVMNodePrincipledBsdfData) <= alignof(uint));
 static_assert(sizeof(SVMNodePrincipledBsdfData) % sizeof(uint) == 0);

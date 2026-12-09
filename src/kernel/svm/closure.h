@@ -452,10 +452,13 @@ ccl_device
         if (reflective_caustics) {
           ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
               sd, sizeof(MicrofacetBsdf), metallic * weight);
-          ccl_private FresnelF82Tint *fresnel =
-              (bsdf != nullptr) ?
-                  (ccl_private FresnelF82Tint *)closure_alloc_extra(sd, sizeof(FresnelF82Tint)) :
-                  nullptr;
+          const bool artistic_ior = data.metallic_artistic_ior;
+          ccl_private void *fresnel = (bsdf != nullptr) ?
+                                          closure_alloc_extra(sd,
+                                                              artistic_ior ?
+                                                                  sizeof(FresnelConductor) :
+                                                                  sizeof(FresnelF82Tint)) :
+                                          nullptr;
 
           if (bsdf && fresnel) {
             bsdf->N = valid_reflection_N;
@@ -465,14 +468,27 @@ ccl_device
             bsdf->alpha_y = alpha_y;
             bsdf->retroreflectivity = retroreflectivity;
 
-            fresnel->f0 = clamped_base_color;
-            const Spectrum f82 = min(specular_tint, white);
-            fresnel->thin_film = thinfilm;
-
             /* setup bsdf */
             sd->runtime_flag |= bsdf_microfacet_ggx_setup(bsdf, sd);
             const bool is_multiggx = (distribution == CLOSURE_BSDF_MICROFACET_MULTI_GGX_GLASS_ID);
-            bsdf_microfacet_setup_fresnel_f82_tint(kg, bsdf, sd->wi, fresnel, f82, is_multiggx);
+            if (artistic_ior) {
+              /* MaterialX standard_surface: edge color = specular_color x specular, which arrive
+               * as the specular tint and 2 x the specular IOR level. */
+              ccl_private FresnelConductor *conductor = (ccl_private FresnelConductor *)fresnel;
+              const float level = fmaxf(stack_load(stack, data.specular_ior_level), 0.0f);
+              conductor->ior = fresnel_artistic_ior(clamped_base_color,
+                                                    min(specular_tint * (2.0f * level), white));
+              conductor->thin_film = thinfilm;
+              bsdf_microfacet_setup_fresnel_conductor(kg, bsdf, sd->wi, conductor, is_multiggx);
+            }
+            else {
+              ccl_private FresnelF82Tint *f82_tint = (ccl_private FresnelF82Tint *)fresnel;
+              f82_tint->f0 = clamped_base_color;
+              const Spectrum f82 = min(specular_tint, white);
+              f82_tint->thin_film = thinfilm;
+              bsdf_microfacet_setup_fresnel_f82_tint(
+                  kg, bsdf, sd->wi, f82_tint, f82, is_multiggx);
+            }
           }
         }
         /* Attenuate other components */

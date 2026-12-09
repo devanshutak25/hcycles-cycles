@@ -3401,6 +3401,10 @@ NODE_DEFINE(PrincipledBsdfNode)
    * diffuse). Not a UI socket: SVM reads it directly, OSL gets it as a parameter. */
   SOCKET_BOOLEAN(
       diffuse_energy_compensation, "Diffuse Energy Compensation", true, SocketType::SVM_INTERNAL);
+  /* On: the metal is a physical conductor whose complex IOR comes from the base color
+   * (reflectivity) and the specular tint x 2 x specular IOR level (edge color) as MaterialX's
+   * artistic_ior (standard_surface's metal), instead of the F82 tint model. Not a UI socket. */
+  SOCKET_BOOLEAN(metallic_artistic_ior, "Metallic Artistic IOR", false, SocketType::SVM_INTERNAL);
 
   SOCKET_IN_FLOAT(subsurface_weight, "Subsurface Weight", 0.0f);
   SOCKET_IN_FLOAT(subsurface_scale, "Subsurface Scale", 0.005f);
@@ -3638,6 +3642,7 @@ void PrincipledBsdfNode::compile(SVMCompiler &compiler)
           .thin_film_ior = compiler.input_float("Thin Film IOR"),
           /* Thin wall. */
           .thin_wall = compiler.input_int("Thin Wall"),
+          .metallic_artistic_ior = metallic_artistic_ior,
       });
 }
 
@@ -3646,6 +3651,7 @@ void PrincipledBsdfNode::compile(OSLCompiler &compiler)
   compiler.parameter(this, "distribution");
   compiler.parameter(this, "subsurface_method");
   compiler.parameter("diffuse_energy_compensation", diffuse_energy_compensation);
+  compiler.parameter("metallic_artistic_ior", metallic_artistic_ior);
   compiler.add(this, "node_principled_bsdf");
 }
 

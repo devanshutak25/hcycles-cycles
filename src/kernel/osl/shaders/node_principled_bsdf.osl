@@ -44,6 +44,7 @@ shader node_principled_bsdf(string distribution = "ggx",
                             normal CoatNormal = N,
                             normal Tangent = normalize(dPdu),
                             int diffuse_energy_compensation = 1,
+                            int metallic_artistic_ior = 0,
                             output closure color BSDF = 0)
 {
   float CLOSURE_WEIGHT_CUTOFF = 1e-5;
@@ -241,7 +242,32 @@ shader node_principled_bsdf(string distribution = "ggx",
   }
 
   closure color MetallicBSDF = 0;
-  if (metallic > CLOSURE_WEIGHT_CUTOFF) {
+  if (metallic > CLOSURE_WEIGHT_CUTOFF && metallic_artistic_ior) {
+    /* MaterialX's artistic_ior (Gulbrandsen 2014), as fresnel_artistic_ior in the kernel. Edge
+     * color = standard_surface's specular_color x specular = specular tint x 2 x level. */
+    color r = clamp(clamped_base_color, color(0.0), color(0.99));
+    color edge = min(specular_tint * (2.0 * max(SpecularIORLevel, 0.0)), color(1.0));
+    color r_sqrt = sqrt(r);
+    color n_min = (1.0 - r) / (1.0 + r);
+    color n_max = (1.0 + r_sqrt) / (1.0 - r_sqrt);
+    color n = mix(n_max, n_min, edge);
+    color k2 = ((n + 1.0) * (n + 1.0) * r - (n - 1.0) * (n - 1.0)) / (1.0 - r);
+    MetallicBSDF = conductor_bsdf(Normal,
+                                  T,
+                                  alpha_x,
+                                  alpha_y,
+                                  n,
+                                  sqrt(max(k2, color(0.0))),
+                                  distribution,
+                                  "thinfilm_thickness",
+                                  ThinFilmThickness,
+                                  "thinfilm_ior",
+                                  ThinFilmIOR,
+                                  "retroreflectivity",
+                                  Retroreflectivity);
+    BSDF = mix(MetallicBSDF, BSDF, 1.0 - metallic);
+  }
+  else if (metallic > CLOSURE_WEIGHT_CUTOFF) {
     color F0 = clamped_base_color;
     color F82 = min(specular_tint, color(1.0));
     MetallicBSDF = microfacet_f82_tint(distribution,

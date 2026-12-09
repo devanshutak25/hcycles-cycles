@@ -198,7 +198,7 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
         break;
       }
     }
-    if (!GetTypedValue<bool>(lightDs, _tokens->karmaContributesCaustics, true)) {
+    if (!GetKarmaLightValue<bool>(lightDs, _tokens->karmaContributesCaustics, true)) {
       MaterialWarning("Light " + GetId().GetString() +
                           ": Karma Contributes to Caustics off is not supported: the light "
                           "lights caustic paths",
@@ -231,7 +231,7 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
               GetTypedValue<bool>(
                   lightDs,
                   _tokens->visibleInPrimaryRay,
-                  GetTypedValue<bool>(lightDs, _tokens->karmaRenderLightGeo, false))))
+                  GetKarmaLightValue<bool>(lightDs, _tokens->karmaRenderLightGeo, false))))
       {
         visibility |= PATH_RAY_VISIBILITY_CAMERA;
       }
@@ -244,7 +244,7 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     /* Without a light group, Karma's LPE tag: light path expressions name tags as light groups. */
     std::string lightgroup = GetTypedValue<std::string>(lightDs, _tokens->lightgroup, "");
     if (lightgroup.empty()) {
-      lightgroup = GetTypedValue<std::string>(lightDs, _tokens->karmaLpeTag, "");
+      lightgroup = GetKarmaLightValue<std::string>(lightDs, _tokens->karmaLpeTag, "");
     }
     _object->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     /* The tube has no Cast Shadow: Shadow Enable off is a white shadow color. */

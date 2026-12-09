@@ -86,6 +86,18 @@ T GetTypedValue(const PXR_NS::HdContainerDataSourceHandle &container,
   return fallback;
 }
 
+/* Karma light setting `name` = "inputs:karma:light:<x>", or the older "karma:light:<x>" outside
+ * the inputs namespace (Houdini's shipped USD scenes), which Karma reads too. The old name goes
+ * first: with KarmaLightAPI applied, the inputs: name always has a value (the schema fallback). */
+template<typename T>
+T GetKarmaLightValue(const PXR_NS::HdContainerDataSourceHandle &light,
+                     const PXR_NS::TfToken &name,
+                     const T &fallback = T())
+{
+  const PXR_NS::TfToken old(name.GetString().substr(sizeof("inputs:") - 1));
+  return GetTypedValue<T>(light, old, GetTypedValue<T>(light, name, fallback));
+}
+
 /* Sample a typed data source over the shutter into `out`. */
 template<typename T, unsigned int Capacity>
 void SampleTyped(const typename PXR_NS::HdTypedSampledDataSource<T>::Handle &ds,

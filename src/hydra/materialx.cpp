@@ -4326,11 +4326,11 @@ class Translator {
     return v.isConstant() && v.c.x == 1.0f && v.c.y == 1.0f && v.c.z == 1.0f;
   }
 
-  /* HD_CYCLES_MTLX_LAYER_EXACT=1 (ROADMAP 36 L2): layer(dielectric_bsdf R, a diffuse or conductor
-   * base) as Cycles' exact layered BSDF, which simulates the light bouncing between coat and base
-   * instead of weighting the base by the coat's throughput. Other stacks, and coats with a tint
-   * (a reflection tint in MaterialX), thin film, retroreflection or a normal of their own, keep
-   * the approximate layering. A rough diffuse base (Oren-Nayar, Burley) is Oren-Nayar, as the
+  /* ROADMAP 36 L2, on unless HD_CYCLES_MTLX_LAYER_EXACT=0: layer(dielectric_bsdf R, a diffuse or
+   * conductor base) as Cycles' exact layered BSDF, which simulates the light bouncing between coat
+   * and base instead of weighting the base by the coat's throughput. Other stacks, and coats with
+   * a tint (a reflection tint in MaterialX), thin film, retroreflection or a normal of their own,
+   * keep the approximate layering. A rough diffuse base (Oren-Nayar, Burley) is Oren-Nayar, as the
    * Diffuse BSDF it maps to without layering.
    * shortcut: the base's own `energy_compensation` is not read (the node's switch, on, covers coat
    * and base); read it if an uncompensated base under a coat must match Karma closely. */
@@ -4340,7 +4340,7 @@ class Translator {
                                 const Scope *scope,
                                 const InputFn &input)
   {
-    static const bool exact = TfGetenvBool("HD_CYCLES_MTLX_LAYER_EXACT", false);
+    static const bool exact = TfGetenvBool("HD_CYCLES_MTLX_LAYER_EXACT", true);
     if (!exact || !top || !base || top->getCategory() != "dielectric_bsdf") {
       return std::nullopt;
     }

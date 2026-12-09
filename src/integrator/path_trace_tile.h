@@ -41,13 +41,16 @@ class PathTraceTile : public OutputDriver::Tile {
   };
   void get_passes_pixels(vector<PassPixels> &passes) const;
 
+  /* hdCycles: copy the render buffers from the device now (once per tile; the pass reads do it on
+   * demand), so the output driver does it before it locks the Hydra render buffers. */
+  void copy_from_device() const;
+
  private:
   /* The access to a pass of the tile, false if there is none. `low_resolution`: read at the lower
    * resolution of the denoiser upscale and scale up. */
   bool get_pass_access_info(const string_view pass_name,
                             PassAccessor::PassAccessInfo &pass_access_info,
                             bool &low_resolution) const;
-  void copy_from_device() const;
 
   PathTrace &path_trace_;
   mutable bool copied_from_device_;

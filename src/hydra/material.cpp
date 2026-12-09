@@ -1524,9 +1524,8 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
                bsdf->input("Emission Strength"));
     }
 
-    if (transparency > 0.0f) {
+    if (transparency > 0.0f && !transmissionTextures(graph, bsdf, params, transparency, uv)) {
       absorption(graph, color("transcolor", 1.0f), value("transdist", 0.1f));
-      transmissionTextures(graph, bsdf, params, transparency, uv);
     }
   }
 
@@ -1581,12 +1580,16 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     graph->connect(volume->output("Volume"), graph->output()->input("Volume"));
   }
 
-  /* Textures of the Transmission Color and At Distance. Karma absorbs with the textured values at
-   * the surface the ray enters; Cycles' absorption volume has no UVs, so the glass surface takes
-   * what the textures change at a depth of At Distance: (color x texture) ^ (1 / distance
-   * texture) / color, mixed in by Transparency (a tint of the Base Color).
-   * shortcut: right at a depth of At Distance only; upgrade when volumes can read UVs. */
-  static void transmissionTextures(ShaderGraph *graph,
+  /* Textures of the Transmission Color and At Distance. Karma absorbs inside the object with
+   * -log(color x texture) / (distance x distance texture). Cycles' absorption volume has no UVs, so
+   * the surface absorbs instead where the ray enters the object, with the textures read there as
+   * Karma does: front faces transmit (color x texture) ^ (L / (distance x distance texture)), L the
+   * object's depth along the refracted view direction (a local Raycast), i.e. Base Color times its
+   * square (Cycles' glass tints by the square root of the Base Color), mixed in by Transparency.
+   * Returns false without textures (the absorption volume does it).
+   * shortcut: the depth of the straight refracted ray (no rough or internally reflected paths);
+   * upgrade when volumes can read UVs. */
+  static bool transmissionTextures(ShaderGraph *graph,
                                    PrincipledBsdfNode *bsdf,
                                    const HdMaterialNodeParameterContainerSchema &params,
                                    const float transparency,
@@ -1606,40 +1609,68 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     ShaderOutput *colorMap = texture("transcolor", "auto");
     ShaderOutput *distanceMap = texture("transdist", "linear");
     if (!colorMap && !distanceMap) {
-      return;
+      return false;
     }
     const GfVec3f c = GetParameter(params, TfToken("transcolor"), GfVec3f(1.0f));
-    const float3 transColor = max(make_float3(c[0], c[1], c[2]), make_float3(1e-4f));
-    VectorMathNode *power = graph->create_node<VectorMathNode>();
-    power->set_math_type(NODE_VECTOR_MATH_POWER);
-    power->set_vector1(transColor);
-    power->set_vector2(one_float3());
+    VectorMathNode *transColor = graph->create_node<VectorMathNode>();
+    transColor->set_math_type(NODE_VECTOR_MATH_MAXIMUM);
+    transColor->set_vector1(make_float3(c[0], c[1], c[2]));
+    transColor->set_vector2(make_float3(1e-4f));
     if (colorMap) {
       multiply(graph,
                intensity(graph,
                          colorMap,
                          GetParameter(params, TfToken("transcolor_textureIntensity"), 1.0f)),
-               power->input("Vector1"));
+               transColor->input("Vector1"));
     }
+    /* Exponent 2 x L / (distance x distance texture), the 2 for the square. */
+    MathNode *distance = graph->create_node<MathNode>();
+    distance->set_math_type(NODE_MATH_MAXIMUM);
+    distance->set_value1(GetParameter(params, TfToken("transdist"), 0.1f));
+    distance->set_value2(1e-4f);
     if (distanceMap) {
-      MathNode *distance = graph->create_node<MathNode>();
-      distance->set_math_type(NODE_MATH_MAXIMUM);
-      distance->set_value2(1e-4f);
-      graph->connect(
-          channel(graph, distanceMap, GetParameter(params, TfToken("transdist_monoChannel"), 0)),
-          distance->input("Value1"));
-      MathNode *inverse = graph->create_node<MathNode>();
-      inverse->set_math_type(NODE_MATH_DIVIDE);
-      inverse->set_value1(1.0f);
-      graph->connect(distance->output("Value"), inverse->input("Value2"));
-      graph->connect(inverse->output("Value"), power->input("Vector2"));
+      multiply(graph,
+               channel(graph, distanceMap, GetParameter(params, TfToken("transdist_monoChannel"), 0)),
+               distance->input("Value1"));
     }
-    VectorMathNode *tint = graph->create_node<VectorMathNode>();
-    tint->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
-    tint->set_vector2(transparency / transColor);
-    tint->set_vector3(make_float3(1.0f - transparency));
-    graph->connect(power->output("Vector"), tint->input("Vector1"));
-    multiply(graph, tint->output("Vector"), bsdf->input("Base Color"));
+    MathNode *exponent = graph->create_node<MathNode>();
+    exponent->set_math_type(NODE_MATH_DIVIDE);
+    GeometryNode *geometry = graph->create_node<GeometryNode>();
+    VectorMathNode *view = graph->create_node<VectorMathNode>();
+    view->set_math_type(NODE_VECTOR_MATH_SCALE);
+    view->set_scale(-1.0f);
+    graph->connect(geometry->output("Incoming"), view->input("Vector1"));
+    VectorMathNode *refracted = graph->create_node<VectorMathNode>();
+    refracted->set_math_type(NODE_VECTOR_MATH_REFRACT);
+    refracted->set_scale(1.0f / std::max(bsdf->get_ior(), 1e-4f));
+    graph->connect(view->output("Vector"), refracted->input("Vector1"));
+    graph->connect(geometry->output("Normal"), refracted->input("Vector2"));
+    RaycastNode *depth = graph->create_node<RaycastNode>();
+    depth->set_only_local(true);
+    depth->set_length(1e6f);
+    graph->connect(refracted->output("Vector"), depth->input("Direction"));
+    graph->connect(depth->output("Hit Distance"), exponent->input("Value1"));
+    graph->connect(distance->output("Value"), exponent->input("Value2"));
+    VectorMathNode *power = graph->create_node<VectorMathNode>();
+    power->set_math_type(NODE_VECTOR_MATH_POWER);
+    graph->connect(transColor->output("Vector"), power->input("Vector1"));
+    MathNode *twice = graph->create_node<MathNode>();
+    twice->set_math_type(NODE_MATH_MULTIPLY);
+    twice->set_value2(2.0f);
+    graph->connect(exponent->output("Value"), twice->input("Value1"));
+    graph->connect(twice->output("Value"), power->input("Vector2"));
+    /* Only where the ray enters (front faces), mixed in by Transparency. */
+    MathNode *fac = graph->create_node<MathNode>();
+    fac->set_math_type(NODE_MATH_MULTIPLY_ADD);
+    fac->set_value2(-transparency);
+    fac->set_value3(transparency);
+    graph->connect(geometry->output("Backfacing"), fac->input("Value1"));
+    MixNode *mix = graph->create_node<MixNode>();
+    mix->set_color1(one_float3());
+    graph->connect(fac->output("Value"), mix->input("Fac"));
+    graph->connect(power->output("Vector"), mix->input("Color2"));
+    multiply(graph, mix->output("Color"), bsdf->input("Base Color"));
+    return true;
   }
 
   /* The image of a texture parameter, or nullptr without a file. `uv` is the texture

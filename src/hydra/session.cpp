@@ -192,6 +192,92 @@ std::vector<string> LpeErrors(const std::vector<string> &lpes)
   return errors;
 }
 
+// Expressions OSL compiles, but not as they read (its lpeparse.cpp parseCat): `|` joins only the
+// two elements next to it, so `C[LO]|C.[LO]` is C([LO]|C).[LO] (black), and an expression that
+// starts with a group ends with it, so `(C<RD>L)|(C<RG>L)` is C<RD>L. Empty when neither.
+string LpeOslPitfall(const string &lpe)
+{
+  string expr = lpe.substr(lpe.rfind(';') == string::npos ? 0 : lpe.rfind(';') + 1);
+  if (!expr.empty() && expr[0] == '!') {
+    expr.erase(0, 1);
+  }
+  const string joins =
+      "'|' joins only the two events next to it, not the sequences around it; write a choice "
+      "of single events in a group, C(<RD>|<RG>)L, or a repetition, C.{0,1}[LO] for "
+      "C[LO]|C.[LO]";
+  struct Group {
+    int elements = 0;
+    int ors = 0;
+  };
+  vector<Group> groups(1);
+  // End of the leading group when the expression starts with one
+  size_t leading_end = string::npos;
+  for (size_t i = 0; i < expr.size(); i++) {
+    const char c = expr[i];
+    if (c == '(') {
+      groups.emplace_back();
+      continue;
+    }
+    if (c == ')') {
+      if (groups.size() < 2) {
+        return string();  // unbalanced: the parser reports it
+      }
+      const Group group = groups.back();
+      groups.pop_back();
+      if (group.ors && group.elements > group.ors + 1) {
+        return joins;
+      }
+      groups.back().elements++;
+      if (groups.size() == 1 && expr[0] == '(' && leading_end == string::npos) {
+        leading_end = i;
+      }
+      continue;
+    }
+    if (c == '|') {
+      groups.back().ors++;
+      continue;
+    }
+    if (leading_end != string::npos) {
+      return "only the leading group " + expr.substr(0, leading_end + 1) +
+             " is read, the rest is ignored";
+    }
+    if (c == '*' || c == '+' || c == '?' || c == '{') {
+      if (c == '{') {
+        i = std::min(expr.find('}', i), expr.size());
+      }
+      continue;  // modifiers of the element before
+    }
+    // An element: an event <...>, a list [...] (holding events), a quoted label or a symbol
+    if (c == '<' || c == '[' || c == '\'') {
+      const char close = c == '<' ? '>' : c == '[' ? ']' : '\'';
+      bool quoted = false;
+      int events = 0;
+      for (i++; i < expr.size(); i++) {
+        if (expr[i] == '\'') {
+          if (close == '\'') {
+            break;
+          }
+          quoted = !quoted;
+        }
+        else if (quoted) {
+        }
+        else if (close == ']' && expr[i] == '<') {
+          events++;
+        }
+        else if (close == ']' && expr[i] == '>') {
+          events--;
+        }
+        else if (expr[i] == close && (close != ']' || events == 0)) {
+          break;
+        }
+      }
+    }
+    groups.back().elements++;
+  }
+  const Group &top = groups[0];
+  return groups.size() == 1 && top.ors && top.elements > top.ors + 1 ? joins : string();
+}
+
 string GetAovSetting(const HdRenderPassAovBinding &aovBinding, const TfToken &key)
 {
   const auto it = aovBinding.aovSettings.find(key);
@@ -2436,6 +2522,12 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
           _lpeShadowUnoccluded.erase(aovBinding.aovName);
           break;
         }
+        // Rendered as OSL reads it, which is not as written: warned, the pass stays
+        const string pitfall = LpeOslPitfall(lpe->second);
+        if (!pitfall.empty()) {
+          aovWarning(string("AOV ") + aovBinding.aovName.GetText() + " (light path expression " +
+                     GetLpe(aovBinding) + ") does not render as written: " + pitfall);
+        }
       }
     }
     set<Pass *> blackPasses;
@@ -3019,6 +3111,9 @@ extern "C" ARCH_EXPORT int HdCyclesCheckLpe(const char *authored, char *error, c
     std::streambuf *const cerr = std::cerr.rdbuf(parser.rdbuf());
     message = LpeErrors({checked})[0];
     std::cerr.rdbuf(cerr);
+    if (message.empty()) {
+      message = LpeOslPitfall(checked);
+    }
     const string said = parser.str();
     // "[pathexp] Parse error<why> at char <n>", once per compile of the expression
     const size_t at = said.find("Parse error");

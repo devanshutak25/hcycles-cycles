@@ -4396,6 +4396,8 @@ class Translator {
     bool diffuseEnergyCompensation = true;
     /* On: the metal is MaterialX's artistic_ior conductor (standard_surface), not F82 tint. */
     bool metallicArtisticIor = false;
+    /* On: the coat color tints the layers below at every angle (standard_surface). */
+    bool coatConstantTint = false;
   };
 
   Val CreatePrincipled(const Principled &p)
@@ -4412,6 +4414,7 @@ class Translator {
     set(p.diffuseRoughness, "Diffuse Roughness");
     SetBool(bsdf, "diffuse_energy_compensation", p.diffuseEnergyCompensation);
     SetBool(bsdf, "metallic_artistic_ior", p.metallicArtisticIor);
+    SetBool(bsdf, "coat_constant_tint", p.coatConstantTint);
     set(p.subsurfaceWeight, "Subsurface Weight");
     set(p.subsurfaceRadius, "Subsurface Radius");
     set(p.subsurfaceScale, "Subsurface Scale");
@@ -4632,6 +4635,8 @@ class Translator {
     p.sheenRoughness = input("sheen_roughness");
     p.coatWeight = input("coat");
     p.coatTint = input("coat_color");
+    /* The graph's coat_attenuation, mix(1, coat_color, coat), is the same at every angle. */
+    p.coatConstantTint = true;
     p.coatRoughness = input("coat_roughness");
     p.coatIor = input("coat_IOR");
     p.coatNormal = input("coat_normal");

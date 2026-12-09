@@ -161,6 +161,18 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
       sample.coverage = kDeepMinCoverage;
     }
   }
+  /* Tidy samples: Nuke's volumetric flatten (DeepToImage's default) splits and mixes samples
+   * whose [Z, ZBack] overlap (mean depths of a pixel's hits overlap), which is not the "over" in
+   * depth order the beauty is. Each sample ends where the next one starts; one at the depth of
+   * the one in front moves a float step back. Order, alpha and colour stay, so does the flattened
+   * sum. Splitting the overlaps instead would composite them differently from the beauty. */
+  for (size_t i = 1; i < out.size(); ++i) {
+    if (!(out[i].z > out[i - 1].z)) {
+      out[i].z = std::nextafter(out[i - 1].z, std::numeric_limits<float>::infinity());
+      out[i].zBack = std::max(out[i].zBack, out[i].z);
+    }
+    out[i - 1].zBack = std::min(out[i - 1].zBack, out[i].z);
+  }
 }
 
 #ifdef WITH_OCIO

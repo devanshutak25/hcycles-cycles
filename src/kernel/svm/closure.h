@@ -1424,6 +1424,7 @@ ccl_device
             rgb_to_spectrum(stack_load(stack, bsdf_data.base_color)),
             bsdf_data.base_metal != 0,
             stack_load(stack, bsdf_data.base_roughness),
+            stack_load(stack, bsdf_data.diffuse_roughness),
             stack_load(stack, bsdf_data.coat_roughness),
             stack_load(stack, bsdf_data.coat_ior),
             rgb_to_spectrum(stack_load(stack, bsdf_data.coat_tint)),

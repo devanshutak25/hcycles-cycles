@@ -4587,6 +4587,8 @@ NODE_DEFINE(LayeredBsdfNode)
   SOCKET_ENUM(base_type, "Base Type", base_type_enum, 0);
   SOCKET_IN_COLOR(base_color, "Base Color", make_float3(0.8f, 0.8f, 0.8f));
   SOCKET_IN_FLOAT(base_roughness, "Base Roughness", 0.5f);
+  /* Oren-Nayar roughness of the diffuse base (0: Lambert), like the Diffuse BSDF's. */
+  SOCKET_IN_FLOAT(diffuse_roughness, "Diffuse Roughness", 0.0f);
   SOCKET_IN_FLOAT(coat_roughness, "Coat Roughness", 0.1f);
   SOCKET_IN_FLOAT(coat_ior, "Coat IOR", 1.5f);
   SOCKET_IN_COLOR(coat_tint, "Coat Tint", one_float3());
@@ -4611,6 +4613,7 @@ void LayeredBsdfNode::compile(SVMCompiler &compiler)
                     SVMNodeLayeredBsdfData{
                         .base_color = compiler.input_float3("Base Color"),
                         .base_roughness = compiler.input_float("Base Roughness"),
+                        .diffuse_roughness = compiler.input_float("Diffuse Roughness"),
                         .coat_roughness = compiler.input_float("Coat Roughness"),
                         .coat_ior = compiler.input_float("Coat IOR"),
                         .coat_tint = compiler.input_float3("Coat Tint"),

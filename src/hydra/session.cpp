@@ -2059,8 +2059,7 @@ bool HdCyclesSession::UseDlssFinal() const
   {
     return false;
   }
-  const char *reason = integrator->get_motion_blur()  ? "motion blur (no motion vectors)" :
-                       temporalDenoiseFrame == INT_MIN ? "no houdini:frame render setting" :
+  const char *reason = temporalDenoiseFrame == INT_MIN ? "no houdini:frame render setting" :
                                                          nullptr;
   if (reason && !_dlssFinalWarned) {
     _dlssFinalWarned = true;
@@ -2081,7 +2080,6 @@ bool HdCyclesSession::UseTemporalDenoise() const
   const char *reason = !integrator->get_use_denoise() ? nullptr :
                        integrator->get_denoiser_type() != DENOISER_OPTIX ?
                                                         "needs the OptiX denoiser" :
-                       integrator->get_motion_blur()  ? "does not work with motion blur" :
                        temporalDenoiseFrame == INT_MIN ? "needs the houdini:frame render setting" :
                                                          "";
   if (reason && *reason && !_temporalDenoiseWarned) {
@@ -2332,10 +2330,6 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       if (channels != 4 && !(channels == 3 && sourceName == "ray:motionvector")) {
         TF_WARN("Motion pass %s needs a 4 channel format", aovBinding.aovName.GetText());
         continue;
-      }
-      if (scene->integrator->get_motion_blur()) {
-        TF_WARN("Motion pass %s is empty with motion blur, like in Blender",
-                aovBinding.aovName.GetText());
       }
       motionPassBound = true;
     }
@@ -2741,7 +2735,7 @@ std::vector<float> HdCyclesSession::GetMotionTimes(const float shutterOpen,
 {
   if (!session->scene->integrator->get_motion_blur()) {
     /* Motion pass: the previous and next frame, like Blender (Scene::motion_shutter_time() is 2
-     * frames). Cycles writes no motion pass with motion blur. */
+     * frames). With motion blur the motion pass comes from the shutter samples below. */
     const auto active = std::find_if(_motionPassSettings.begin(),
                                      _motionPassSettings.end(),
                                      [](const auto &settings) { return settings.second.first; });

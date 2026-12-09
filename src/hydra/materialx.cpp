@@ -4390,6 +4390,8 @@ class Translator {
     Val thinFilmThickness, thinFilmIor, thinWall;
     /* Off: MaterialX's uncompensated Oren-Nayar diffuse (standard_surface). */
     bool diffuseEnergyCompensation = true;
+    /* On: the metal is MaterialX's artistic_ior conductor (standard_surface), not F82 tint. */
+    bool metallicArtisticIor = false;
   };
 
   Val CreatePrincipled(const Principled &p)
@@ -4405,6 +4407,7 @@ class Translator {
     LinkGeom(p.normal, In(bsdf, "Normal"));
     set(p.diffuseRoughness, "Diffuse Roughness");
     SetBool(bsdf, "diffuse_energy_compensation", p.diffuseEnergyCompensation);
+    SetBool(bsdf, "metallic_artistic_ior", p.metallicArtisticIor);
     set(p.subsurfaceWeight, "Subsurface Weight");
     set(p.subsurfaceRadius, "Subsurface Radius");
     set(p.subsurfaceScale, "Subsurface Scale");
@@ -4595,6 +4598,11 @@ class Translator {
       return roughened ? Mix(Kind::Float, roughening, roughness, Const(1.0f)) : roughness;
     };
     p.metallic = metalness;
+    /* The graph's metal: conductor_bsdf of artistic_ior(base_color x base, specular_color x
+     * specular), brighter towards grazing angles than the F82 tint model (KI #144).
+     * HD_CYCLES_MTLX_METAL_F82=1 restores the F82 tint metal of earlier versions. */
+    static const bool metalF82 = TfGetenvBool("HD_CYCLES_MTLX_METAL_F82", false);
+    p.metallicArtisticIor = !metalF82;
     p.diffuseRoughness = input("diffuse_roughness");
     /* MaterialX's standard_surface graph: oren_nayar_diffuse_bsdf without energy compensation. */
     p.diffuseEnergyCompensation = false;

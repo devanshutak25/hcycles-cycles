@@ -111,14 +111,22 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, id);
   const HdContainerDataSourceHandle &primDs = prim.dataSource;
 
-  if (*dirtyBits & HdChangeTracker::DirtyMaterialId) {
+  /* A material that gains or loses a volume resyncs the primvars of the rprims
+   * (HdCyclesMaterial::Sync), not their binding. */
+  if ((*dirtyBits & HdChangeTracker::DirtyMaterialId) ||
+      (_geom->is_volume() && (*dirtyBits & HdChangeTracker::DirtyPrimvar)))
+  {
     Base::SetMaterialId(GetMaterialBindingPath(primDs));
 
     const HdCyclesMaterial *const material = FindMaterial(sceneDelegate->GetRenderIndex(),
                                                           Base::GetMaterialId());
 
     array<Node *> usedShaders(1);
-    if (material && material->GetCyclesShader()) {
+    /* Like Karma, a volume whose material has no volume output (a surface material inherited
+     * from a parent) shows its density instead of nothing. */
+    if (material && material->GetCyclesShader() &&
+        !(_geom->is_volume() && !material->GetCyclesShader()->has_volume_connected))
+    {
       usedShaders[0] = material->GetCyclesShader();
     }
     else {

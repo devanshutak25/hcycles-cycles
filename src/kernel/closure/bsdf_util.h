@@ -273,7 +273,10 @@ ccl_device Spectrum fresnel_conductor(const float cosi, const complex<Spectrum> 
       cosi, 1.0f, {ior.re.y, ior.im.y}, -1.0f, R_s_y, R_p_y, nullptr, nullptr);
   fresnel_conductor_polarized(
       cosi, 1.0f, {ior.re.z, ior.im.z}, -1.0f, R_s_z, R_p_z, nullptr, nullptr);
-  return (make_float3(R_s_x, R_s_y, R_s_z) + make_float3(R_p_x, R_p_y, R_p_z)) * 0.5f;
+  const Spectrum F = (make_float3(R_s_x, R_s_y, R_s_z) + make_float3(R_p_x, R_p_y, R_p_z)) * 0.5f;
+  /* n = 1, k = 0 (e.g. artistic_ior of a zero reflectivity) reflects nothing, but the equations
+   * above only reach 0 up to rounding (fast math on GPU), which the color passes divide by. */
+  return select((ior.re == 1.0f) & (ior.im == 0.0f), zero_spectrum(), F);
 }
 
 /* Approximates the average single-scattering Fresnel for a physical conductor. */

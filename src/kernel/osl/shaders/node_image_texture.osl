@@ -255,8 +255,19 @@ shader node_image_texture(int use_mapping = 0,
     if (getattribute("geom:ptex_face_id", face_attr) && getattribute("geom:ptex_uv", uv)) {
       face = (int)face_attr;
       if (ptex_triangle) {
-        /* Triangles of polygon meshes store -(face + 2), see svm_node_tex_ptex. */
-        face = -2 - face;
+        if (face >= 0) {
+          /* Diced sub-face 3 f + corner of a subdivided triangle, see ptex_triangle_subface_uv. */
+          int corner = face % 3;
+          vector p = vector(float(corner == 1), float(corner == 2), 0.0);
+          vector a = vector(float(corner == 0), float(corner == 1), 0.0) - p;
+          vector b = vector(float(corner == 2), float(corner == 0), 0.0) - p;
+          uv = p + 0.5 * (uv[0] * a + uv[1] * b) - uv[0] * uv[1] * (a + b) / 6.0;
+          face /= 3;
+        }
+        else {
+          /* Triangles of polygon meshes store -(face + 2), see svm_node_tex_ptex. */
+          face = -2 - face;
+        }
       }
     }
     if (face >= 0 && face < ptex_num_faces) {

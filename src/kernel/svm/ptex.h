@@ -12,6 +12,24 @@
 
 CCL_NAMESPACE_BEGIN
 
+/* Sub-face `corner` of a subdivided triangle (the quad from that corner, u towards the next corner's
+ * edge midpoint, v towards the previous one's, (1, 1) at the centre) mapped bilinearly to the Ptex
+ * triangle (u, v): the weights of corners 1 and 2, corners at (0, 0) (1, 0) (0, 1). */
+ccl_device_inline dual2 ptex_triangle_subface_uv(const int corner, const dual2 st)
+{
+  const float2 p = make_float2(float(corner == 1), float(corner == 2));
+  const float2 a = make_float2(float(corner == 0), float(corner == 1)) - p;
+  const float2 b = make_float2(float(corner == 2), float(corner == 0)) - p;
+  const float2 c = (a + b) * (1.0f / 6.0f);
+  const float s = st.val.x;
+  const float t = st.val.y;
+  const float2 ds = 0.5f * a - t * c;
+  const float2 dt = 0.5f * b - s * c;
+  return dual2(p + 0.5f * (s * a + t * b) - s * t * c,
+               ds * st.dx.x + dt * st.dx.y,
+               ds * st.dy.x + dt * st.dy.y);
+}
+
 /* Ptex texture lookup. The Ptex file is loaded as two images (scene/image_ptex.cpp): a face table
  * with each face's rectangle in the atlas, and the atlas itself. The face id and the face (u, v)
  * come from the ptex_face_id and ptex_uv attributes. */
@@ -26,9 +44,16 @@ ccl_device_noinline void svm_node_tex_ptex(KernelGlobals kg,
   int face = -1;
   const bool found = primitive_ptex(kg, sd, &uv, &face);
   if (node.triangle) {
-    /* Triangles of polygon meshes store -(face + 2); quad faces and diced patches turn negative,
-     * so they read the Missing color. */
-    face = -2 - face;
+    if (face >= 0) {
+      /* Diced sub-face 3 f + corner of a subdivided mesh, all triangles (Ptex offset 3 f). */
+      uv = ptex_triangle_subface_uv(face % 3, uv);
+      face /= 3;
+    }
+    else {
+      /* Triangles of polygon meshes store -(face + 2); their quad and n-gon faces (-1) read the
+       * Missing color. */
+      face = -2 - face;
+    }
   }
   if (found && face >= 0 && face < node.num_faces) {
     /* Bump: same offset as the attribute node. */

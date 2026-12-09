@@ -49,6 +49,8 @@ class ImageMetaData {
 
   /* Lookup table that must keep its resolution (texture limit, simplify). */
   bool ignore_resolution_limit = false;
+  /* Ptex face table of a triangle mesh type file. */
+  bool ptex_triangle = false;
 
   /* Auto determined by finalize. */
   ustring colorspace = u_colorspace_scene_linear;

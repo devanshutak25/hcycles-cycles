@@ -517,6 +517,8 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
     bool holdsIds;
     bool direct;
     float *data;
+    /* Houdini maps it on every redraw: the shown AOV, depth and the picking IDs. */
+    bool drawn;
   };
   std::vector<AovRead> reads;
   reads.reserve(aovBindings.size());
@@ -532,6 +534,11 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       const string passName = _renderParam->GetPassName(aovBinding.aovName);
       if (passName.empty()) {
         continue;
+      }
+      /* The device to host copy (OptiX: the whole render buffer) before the first buffer lock:
+       * Houdini's Map() of the drawn AOVs waits for these locks. */
+      if (pathTraceTile) {
+        pathTraceTile->copy_from_device();
       }
       /* Hydra must not resize the buffer between the size check and the write. LockData() is a
        * recursive mutex: Map() locks it again on this thread. */
@@ -580,17 +587,32 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                        isId,
                        holdsIds,
                        direct,
-                       direct ? static_cast<float *>(renderBuffer->Map()) : nullptr});
+                       direct ? static_cast<float *>(renderBuffer->Map()) : nullptr,
+                       &aovBinding == &aovBindings.front() || aovBinding == displayAovBinding ||
+                           aovBinding.aovName == HdAovTokens->depth ||
+                           aovBinding.aovName == HdAovTokens->primId ||
+                           aovBinding.aovName == HdAovTokens->instanceId ||
+                           aovBinding.aovName == HdAovTokens->elementId});
     }
   }
+  /* The drawn AOVs are read, written and unlocked first, in a sweep of their own: with every AOV
+   * bound, the sweep over all of them held their locks for 100-450 ms (2K, 76 AOVs), and
+   * Houdini's Map() of them on each redraw waited for it. */
+  const size_t numDrawn = std::stable_partition(reads.begin(),
+                                                reads.end(),
+                                                [](const AovRead &read) { return read.drawn; }) -
+                          reads.begin();
 
   /* The AOVs written into their buffers directly are read in one sweep over the render buffers,
    * not one per AOV (100 LPE AOVs at 640x480: ~60 -> ~15 ms per update). */
   std::vector<bool> readDirect(reads.size(), false);
-  if (pathTraceTile) {
+  const auto readSweep = [&](const size_t begin, const size_t end) {
+    if (!pathTraceTile) {
+      return;
+    }
     CCL_NS::vector<PathTraceTile::PassPixels> passes;
     std::vector<size_t> passReads;
-    for (size_t i = 0; i < reads.size(); ++i) {
+    for (size_t i = begin; i < end; ++i) {
       if (reads[i].direct) {
         passes.push_back({reads[i].passName, int(reads[i].readChannels), reads[i].data});
         passReads.push_back(i);
@@ -602,11 +624,19 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         readDirect[passReads[p]] = passes[p].read;
       }
     }
-  }
+  };
 
   for (size_t readIndex = 0; readIndex < reads.size(); ++readIndex) {
+    if (readIndex == 0) {
+      readSweep(0, numDrawn);
+    }
+    if (readIndex == numDrawn) {
+      readSweep(numDrawn, reads.size());
+    }
     AovRead &read = reads[readIndex];
     {
+      /* Each buffer is unlocked once it is written, not after the last AOV's conversion. */
+      const std::unique_lock<std::recursive_mutex> lock = std::move(read.lock);
       const HdRenderPassAovBinding &aovBinding = *read.aovBinding;
       HdCyclesRenderBuffer *const renderBuffer = read.renderBuffer;
       const string &passName = read.passName;

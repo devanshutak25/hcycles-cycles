@@ -827,9 +827,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
             GetTypedValue<bool>(
                 lightDs,
                 _tokens->visibleInPrimaryRay,
-                GetTypedValue<bool>(lightDs,
-                                    _tokens->karmaRenderLightGeo,
-                                    _lightType == HdPrimTypeTokens->domeLight))))
+                GetKarmaLightValue<bool>(lightDs,
+                                         _tokens->karmaRenderLightGeo,
+                                         _lightType == HdPrimTypeTokens->domeLight))))
     {
       visibility |= PATH_RAY_VISIBILITY_CAMERA;
     }
@@ -861,7 +861,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                       id.GetString() + "\nmultiplier");
     }
     /* Karma light settings without a Cycles counterpart, when not at Karma's default. */
-    if (!dome && GetTypedValue<bool>(lightDs, _tokens->karmaGeoCastsShadow, false)) {
+    if (!dome && GetKarmaLightValue<bool>(lightDs, _tokens->karmaGeoCastsShadow, false)) {
       MaterialWarning("Light " + id.GetString() +
                           ": Karma Light Geometry Casts Shadow is not supported: Cycles lights "
                           "cast no shadows",
@@ -869,14 +869,14 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     }
     if ((_lightType == HdPrimTypeTokens->rectLight ||
          _lightType == HdPrimTypeTokens->diskLight) &&
-        !GetTypedValue<bool>(lightDs, _tokens->karmaSingleSided, true))
+        !GetKarmaLightValue<bool>(lightDs, _tokens->karmaSingleSided, true))
     {
       MaterialWarning("Light " + id.GetString() +
                           ": Karma Single Sided off is not supported: Cycles area lights emit "
                           "from their front only",
                       id.GetString() + "\nsinglesided");
     }
-    if (!GetTypedValue<bool>(lightDs, _tokens->karmaContributesCaustics, true)) {
+    if (!GetKarmaLightValue<bool>(lightDs, _tokens->karmaContributesCaustics, true)) {
       MaterialWarning("Light " + id.GetString() +
                           ": Karma Contributes to Caustics off is not supported: the light "
                           "lights caustic paths",
@@ -911,7 +911,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     /* Without a light group, Karma's LPE tag: light path expressions name tags as light groups. */
     std::string lightgroup = GetTypedValue<std::string>(lightDs, _tokens->lightgroup, "");
     if (lightgroup.empty()) {
-      lightgroup = GetTypedValue<std::string>(lightDs, _tokens->karmaLpeTag, "");
+      lightgroup = GetKarmaLightValue<std::string>(lightDs, _tokens->karmaLpeTag, "");
     }
     _object->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     /* UpdateScene() gives the world the light group of the first dome light. */
@@ -961,9 +961,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       /* Without a Cycles spread, Karma's 0 (parallel beams) to 1 (diffuse) as 0 to 180 degrees.
        * shortcut: linear, Karma's own curve between the ends is not documented. */
       area_light->set_spread(GfDegreesToRadians(clamp(
-          GetTypedValue<float>(lightDs,
-                               _tokens->spread,
-                               180.0f * GetTypedValue<float>(lightDs, _tokens->karmaSpread, 1.0f)),
+          GetTypedValue<float>(
+              lightDs,
+              _tokens->spread,
+              180.0f * GetKarmaLightValue<float>(lightDs, _tokens->karmaSpread, 1.0f)),
           0.0f,
           180.0f)));
       area_light->set_is_portal(GetTypedValue<bool>(lightDs, _tokens->isPortal, false));

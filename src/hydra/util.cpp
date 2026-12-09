@@ -715,7 +715,7 @@ unsigned int KarmaTraceSetBits(const VtValue &names)
 unsigned int KarmaLightContributions(const HdContainerDataSourceHandle &light)
 {
   static const TfToken contribs("inputs:karma:light:contribs");
-  const std::string pattern = GetTypedValue<std::string>(light, contribs, "*");
+  const std::string pattern = GetKarmaLightValue<std::string>(light, contribs, "*");
   /* Coat is a Cycles glossy closure; SSS has no light ray type in Cycles. */
   static const std::pair<const char *, unsigned int> components[] = {
       {"diffuse", PATH_RAY_VISIBILITY_DIFFUSE},

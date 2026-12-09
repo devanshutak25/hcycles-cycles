@@ -822,17 +822,13 @@ void PathTrace::update_display(const RenderWork &render_work)
 
   const double start_time = time_dt();
 
-  /* Output drivers read full resolution tiles: skip the reduced resolution start of viewport
-   * renders, they keep the previous full resolution result until then. hdCycles: not the
-   * denoiser upscale (DLSS), the denoised passes have the full resolution and PathTraceTile
-   * scales up the noisy ones. hdCycles: not when this work wrote the tile through the output
-   * driver right before, with the same pixels (100 LPE AOVs took 0.1-0.3 s to read once more). */
-  if (output_driver_ && !(render_work.tile.write && !tile_manager_.has_multiple_tiles()) &&
-      render_state_.effective_denoised_big_tile_params.window_width ==
-          big_tile_params_.window_width &&
-      render_state_.effective_denoised_big_tile_params.window_height ==
-          big_tile_params_.window_height)
-  {
+  /* hdCycles: also the reduced resolutions (the start of viewport renders, Pixel Size, denoiser
+   * upscale): PathTraceTile scales the passes up to the tile. Upstream skips them (output
+   * drivers read full resolution tiles there), which never updated a viewport with a Pixel Size
+   * and hid the low resolution start of the viewport's output driver AOVs. Not when this work
+   * wrote the tile through the output driver right before, with the same pixels (100 LPE AOVs
+   * took 0.1-0.3 s to read once more). */
+  if (output_driver_ && !(render_work.tile.write && !tile_manager_.has_multiple_tiles())) {
     LOG_DEBUG << "Invoke buffer update callback.";
 
     const PathTraceTile tile(*this);

@@ -415,8 +415,10 @@ ccl_device_forceinline void film_write_denoising_features_background(KernelGloba
   if (kernel_data.film.pass_denoising_backward_motion != PASS_UNUSED &&
       !(path_flag & PATH_RAY_SINGLE_PASS_DONE))
   {
-    const float4 speed = camera_motion_vector_direction(
-        kg, INTEGRATOR_STATE(state, ray, P), INTEGRATOR_STATE(state, ray, D));
+    const float4 speed = camera_motion_vector_shutter(
+        kg,
+        camera_motion_vector_direction(
+            kg, INTEGRATOR_STATE(state, ray, P), INTEGRATOR_STATE(state, ray, D)));
     const float3 backward_motion = make_float3(speed.x, speed.y, 0.0f);
     film_write_pass_float3(buffer + kernel_data.film.pass_denoising_backward_motion,
                            backward_motion);

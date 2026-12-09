@@ -882,6 +882,22 @@ ccl_device_forceinline float4 camera_motion_vector(KernelGlobals kg,
   return make_float4(motion_pre.x, motion_pre.y, motion_post.x, motion_post.y);
 }
 
+/* With motion blur, pre and post are at the shutter ends (camera motion_pass_pre/post and the
+ * object and vertex motion at shutter times 0 and 1) and the hit is at any time between them.
+ * The centre cancels in the sum of both halves, which is the motion over the shutter: scaled to
+ * one frame (shuttertime is in frames), both halves are that motion at constant speed. Without
+ * motion blur shuttertime is -1 and the frame vectors stay as they are. */
+ccl_device_forceinline float4 camera_motion_vector_shutter(KernelGlobals kg, const float4 motion)
+{
+  const float shuttertime = kernel_data.cam.shuttertime;
+  if (!(shuttertime > 0.0f)) {
+    return motion;
+  }
+  const float x = (motion.x + motion.z) / shuttertime;
+  const float y = (motion.y + motion.w) / shuttertime;
+  return make_float4(x, y, x, y);
+}
+
 ccl_device_forceinline float4 camera_motion_vector_direction(KernelGlobals kg,
                                                              const float3 P,
                                                              const float3 D)

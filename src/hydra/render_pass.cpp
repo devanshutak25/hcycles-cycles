@@ -574,6 +574,12 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       }
       integrator->set_use_pixel_jitter(jitter);
       integrator->set_use_custom_pixel_jitter_sample(jitter);
+      /* Final Upscale Filter: a point at the offset (default), or the pixel filter around it. */
+      const VtValue filter = renderDelegate->GetRenderSetting(
+          HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscaleFilter);
+      integrator->custom_pixel_jitter_filter =
+          (filter.IsHolding<TfToken>() ? filter.UncheckedGet<TfToken>().GetString() :
+                                         filter.GetWithDefault<std::string>("")) == "pixel_filter";
     }
     /* The interactive motion pass moves the camera from motion[0]: after a cut that is the other
      * camera, after motion blur a shutter sample. Start without camera motion then. */

@@ -2747,6 +2747,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   {
     /* Read by UpdateDenoiser() below. */
   }
+  else if (key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscaleFilter) {
+    /* Read by HdCyclesRenderPass with the jitter of each frame. */
+  }
   else if (key == HdCyclesRenderSettingsTokens->materialOverride) {
     _renderParam->SetMaterialOverride(GetStringSetting(value, ""));
   }

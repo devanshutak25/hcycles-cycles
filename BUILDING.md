@@ -99,6 +99,12 @@ To add the DLSS viewport denoiser (DLSS Ray Reconstruction), get the headers of 
 
 The DLSS implementation comes with the NVIDIA driver: it needs an RTX GPU and driver 620 or newer at runtime.
 
+The hdCycles release zips are built without DLSS (`WITH_CYCLES_DLSS=OFF`, the default). A build with DLSS
+is your own: getting the DLSS SDK, accepting NVIDIA's licence and following it when you share such a build
+(attribution, trademarks, shipping `nvngx_dlssd.dll`, any notice NVIDIA asks for) is the responsibility of
+whoever makes it. This repository and the release zips contain no DLSS SDK file and no NGX DLL. See also
+"Building with DLSS" in the hcycles `doc/developers.md`.
+
 On Windows, the precompiled Embree library depends on the SYCL runtime, which conflicts with other Houdini
 plugins that ship their own SYCL runtime (for example Arnold), making the Cycles plugin fail to load. To avoid
 this, build Embree as a static library without SYCL (`EMBREE_STATIC_LIB=ON`, `EMBREE_SYCL_SUPPORT=OFF`) and

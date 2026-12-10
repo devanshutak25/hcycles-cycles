@@ -292,11 +292,17 @@ ccl_device int bssrdf_setup(ccl_private ShaderData *sd,
   int bssrdf_channels = SPECTRUM_CHANNELS;
   Spectrum diffuse_weight = zero_spectrum();
 
-  if (type == CLOSURE_BSSRDF_BURLEY_ID && (path_flag & PATH_RAY_DIFFUSE_ANCESTOR)) {
+  if ((type == CLOSURE_BSSRDF_BURLEY_ID && (path_flag & PATH_RAY_DIFFUSE_ANCESTOR)) ||
+      !(sd->type & PRIMITIVE_TRIANGLE))
+  {
     /* Fall back to diffuse after a diffuse ancestor for Christensen-Burley. Can't see it that
      * well and it adds considerable noise due to probabilities of continuing the path getting
      * lower and lower. The disk sampling must probe in directions where most of the time
-     * nothing will be hit. */
+     * nothing will be hit.
+     *
+     * Also fall back to diffuse on curves and points: local intersections only find triangles
+     * on GPU devices (and curves on every device), so the subsurface walk never exits and
+     * the energy is lost, while the CPU hits Embree points. */
     bssrdf_channels = 0;
     diffuse_weight = bssrdf->weight;
   }

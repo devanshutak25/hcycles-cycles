@@ -271,8 +271,9 @@ KERNEL_STRUCT_MEMBER(integrator, int, use_guiding_mis_weights)
 KERNEL_STRUCT_MEMBER(integrator, int, dielectric_default_priority)
 /* Thin wall at the transmission limit. */
 KERNEL_STRUCT_MEMBER(integrator, int, thin_wall_at_transmission_limit)
-/* Padding, keeps pixel_jitter 8 byte aligned. */
-KERNEL_STRUCT_MEMBER(integrator, int, pad1)
+/* hdCycles: sample the pixel filter around pixel_jitter, not a point at it (DLSS upscale of a
+ * final render). Also keeps pixel_jitter 8 byte aligned. */
+KERNEL_STRUCT_MEMBER(integrator, int, pixel_jitter_filter)
 
 KERNEL_STRUCT_MEMBER(integrator, float2, pixel_jitter)
 KERNEL_STRUCT_END(KernelIntegrator)

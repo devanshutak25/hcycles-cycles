@@ -416,8 +416,8 @@ color openpbr_coat_darkening(
     float cos_i = dot(coat.N, wi);
     float K_s = fresnel_dielectric_cos(cos_i, eta_c);
 
-    /* Specular roughness. */
-    float r = specular.roughness;
+    /* Specular roughness, OpenPBR 1.2 haze included. */
+    float r = mix(specular.roughness, specular.haze_roughness, specular.haze);
     /* Metal roughness. */
     float r_m = r;
     /* Base dielectric roughness. */

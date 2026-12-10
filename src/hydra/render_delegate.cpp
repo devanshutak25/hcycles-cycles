@@ -3640,6 +3640,9 @@ bool HdCyclesDelegate::InvokeCommand(const TfToken &command, const HdCommandArgs
     shader->tag_update(lock.scene);
     RequestDisplacementResync(_renderParam.get(), shader);
   }
+  /* Translate the materials again: the wrap mode stored in a file (useMetadata, GetFileWrap) is
+   * read there. Reaches the render index's materials and the scene index observer's. */
+  _renderParam->RequestResync(true, false);
   /* Restart the render, see Update(). */
   ++_settingsVersion;
   return true;

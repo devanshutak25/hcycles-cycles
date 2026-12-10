@@ -371,13 +371,16 @@ void HdCyclesSceneIndexObserver::Dirty(const DirtiedPrimEntries &entries)
   }
 }
 
-void HdCyclesSceneIndexObserver::Process()
+bool HdCyclesSceneIndexObserver::Process()
 {
   std::vector<Event> events;
   {
     const std::lock_guard<std::mutex> lock(_mutex);
     events.swap(_events);
   }
+  const bool primsChanged = std::any_of(events.begin(), events.end(), [](const Event &event) {
+    return event.kind != Event::DIRTIED;
+  });
 
   const auto finalize = [this](Prim &prim) {
     if (prim.sprim) {
@@ -580,7 +583,7 @@ void HdCyclesSceneIndexObserver::Process()
    * found the scene locked clears its dirty bits and asks for a sync again
    * (HdCyclesSession::DeferSync, HdCyclesDelegate::SendResync -> Dirty()). */
   if (!_sceneIndex) {
-    return;
+    return true;
   }
   _materialsPending = !_dirty[MATERIALS].empty();
   const ScopedSceneIndex scope(get_pointer(_sceneIndex));
@@ -617,6 +620,7 @@ void HdCyclesSceneIndexObserver::Process()
   for (int phase = 0; phase < MATERIALS; ++phase) {
     ForgetClean(phase);
   }
+  return primsChanged;
 }
 
 void HdCyclesSceneIndexObserver::ForgetClean(const int phase)

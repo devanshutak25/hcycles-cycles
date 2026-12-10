@@ -284,8 +284,12 @@ ccl_device_inline float3 openpbr_coat_darkening(const ccl_global SVMNodeOpenPBRB
     const float cos_i = dot(coat_normal, wi);
     const float K_s = fresnel_dielectric(cos_i, eta_c, nullptr);
 
-    /* Specular roughness. */
-    const float r = specular.roughness;
+    /* Specular roughness, OpenPBR 1.2 haze included: the base reflects (1 - haze) times the
+     * core lobe and haze times the haze lobe. */
+    const float haze = closure_weight_cutoff(saturatef(stack_load(stack, data.specular_haze)));
+    const float haze_roughness = mix(
+        specular.roughness, 1.0f, saturatef(stack_load(stack, data.specular_haze_spread)));
+    const float r = mix(specular.roughness, haze_roughness, haze);
     /* Metal roughness. */
     const float r_m = r;
     /* Base dielectric roughness. */

@@ -124,21 +124,23 @@ class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
   ~HdCyclesSceneIndexObserver() override;
 
   /* Creates, syncs and removes the prims as recorded since the last call; geometry is created
-   * and removed here, synced by SyncGeometry(), materials are synced by SyncMaterials(). */
-  void Process();
+   * and removed here, synced by SyncGeometry(), materials are synced by SyncMaterials().
+   * Returns whether prims were added or removed. */
+  bool Process();
 
   /* Syncs the materials Process() left dirty, once per sync: after the render index synced its
    * bprims and sprims, before any geometry binds them, like the render index syncs materials
    * after render settings and lights (a world material knows its dome light, the material
-   * override skips it, primvar AOVs are known). Called by the first geometry sync
+   * override skips it, primvar AOVs are known). Called by HdCyclesDelegate::Update() when the
+   * render index has none of these to sync, else by the first geometry sync
    * (HdCyclesGeometry::Sync, on any rprim sync thread; the others wait), else by
    * HdCyclesDelegate::CommitResources. */
   void SyncMaterials();
 
   /* Syncs the geometry in parallel, after the render index synced its prims
-   * (HdCyclesDelegate::CommitResources), like the render index syncs rprims after sprims. Only
-   * geometry whose handle rprim synced once: the render index syncs only rprims of the drawn
-   * render tags. */
+   * (HdCyclesDelegate::CommitResources, or Update() when it has none to sync), like the render
+   * index syncs rprims after sprims. Only geometry whose handle rprim synced once: the render
+   * index syncs only rprims of the drawn render tags. */
   void SyncGeometry();
 
   /* From HdCyclesHandleRprim::Sync, on any thread: the handle of `id` synced, with its scene

@@ -170,6 +170,9 @@ class Integrator : public Node {
    * denoising of frame sequences. Not sockets, like denoise_history_id. */
   bool denoise_temporal = false;
   int denoise_frame = INT_MIN;
+  /* hdCycles: sample the pixel filter around the custom pixel jitter instead of a point at it
+   * (DLSS upscale of a final render). Set by the host, not a socket, like denoise_frame. */
+  bool custom_pixel_jitter_filter = false;
 
   bool is_modified() const;
   void clear_modified();

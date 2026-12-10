@@ -614,6 +614,13 @@ ccl_device_inline Spectrum camera_sample(KernelGlobals kg,
   }
   else {
     raster += -kernel_data.integrator.pixel_jitter;
+    /* hdCycles: the pixel filter around the jittered point (Pixel Filter jitter of a DLSS final
+     * upscale). The table is centred on 0.5. */
+    if (kernel_data.integrator.pixel_jitter_filter) {
+      const int table_offset = kernel_data.tables.filter_table_offset;
+      raster.x += lookup_table_read(kg, filter_uv.x, table_offset, FILTER_TABLE_SIZE) - 0.5f;
+      raster.y += lookup_table_read(kg, filter_uv.y, table_offset, FILTER_TABLE_SIZE) - 0.5f;
+    }
   }
 
   /* motion blur */

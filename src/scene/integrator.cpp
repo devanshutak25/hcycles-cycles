@@ -418,6 +418,8 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
     kintegrator->pixel_jitter = make_float2(FLT_MAX);
     pixel_jitter_state.reset();
   }
+  kintegrator->pixel_jitter_filter = use_pixel_jitter && use_custom_pixel_jitter_sample &&
+                                     custom_pixel_jitter_filter;
 
   dscene->sample_pattern_lut.clear_modified();
   clear_modified();

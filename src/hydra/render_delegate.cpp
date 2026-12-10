@@ -1737,6 +1737,28 @@ void HdCyclesDelegate::SetTerminalSceneIndex(const HdSceneIndexBaseRefPtr &termi
   }
 }
 
+/* Whether the render index has no dirty sprim or bprim to sync: render settings, cameras, and
+ * the lights and materials the scene index observer does not own. */
+static bool SprimsAndBprimsClean(HdRenderIndex &renderIndex, const HdRenderDelegate &delegate)
+{
+  HdChangeTracker &tracker = renderIndex.GetChangeTracker();
+  for (const TfToken &type : delegate.GetSupportedSprimTypes()) {
+    for (const SdfPath &id : renderIndex.GetSprimSubtree(type, SdfPath::AbsoluteRootPath())) {
+      if (tracker.GetSprimDirtyBits(id) != HdChangeTracker::Clean) {
+        return false;
+      }
+    }
+  }
+  for (const TfToken &type : delegate.GetSupportedBprimTypes()) {
+    for (const SdfPath &id : renderIndex.GetBprimSubtree(type, SdfPath::AbsoluteRootPath())) {
+      if (tracker.GetBprimDirtyBits(id) != HdChangeTracker::Clean) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 /* Called at the start of HdRenderIndex::SyncAll, which syncs the prims SendResync() dirtied. */
 void HdCyclesDelegate::Update()
 {
@@ -1751,7 +1773,16 @@ void HdCyclesDelegate::Update()
    * observer's materials sync after the render index's lights and render settings
    * (SyncMaterials). */
   if (_observer) {
-    _observer->Process();
+    const bool primsChanged = _observer->Process();
+    /* Houdini's viewport runs SyncAll on a background thread but CommitResources on the UI
+     * thread, which then waits for the scene lock while the session thread updates the scene
+     * (light tree, BVH). So when no prim was added or removed and none of the render index's own
+     * prims is dirty, sync the observer's materials and geometry here, on the sync thread like
+     * Hydra 1.0 prims: nothing they sync after changes in this sync. */
+    if (!primsChanged && _renderIndex && SprimsAndBprimsClean(*_renderIndex, *this)) {
+      _observer->SyncMaterials();
+      _observer->SyncGeometry();
+    }
   }
 }
 

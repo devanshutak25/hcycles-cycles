@@ -43,6 +43,8 @@ class HdCyclesRenderPass final : public PXR_NS::HdRenderPass {
   bool _lastInteractiveMotion = false;
   // Data window of the last reset: a new Render Region restarts the render
   PXR_NS::GfRect2i _lastDataWindow;
+  // Restarts for the update tags alone while the session thread loads kernels (0 while it does not)
+  int _kernelLoadResets = 0;
   // Click-to-focus: the last click's version, and the size of the box rendered first (0 for none)
   unsigned int _lastFocusVersion = 0;
   PXR_NS::GfVec2i _focusBox{0};

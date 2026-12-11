@@ -649,9 +649,14 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     /* The session thread loads kernels with the scene unlocked, the update tags it applies still
      * set: no new change. Resetting for them restarted the render at every redraw until the
      * kernels loaded (minutes for the first OptiX shader raytrace kernel, e.g. outlines). The
-     * update applies the changes of this execute again after loading. */
+     * update applies the changes of this execute again after loading. The first three restarts of
+     * a load still happen: without them at the viewport start (a short load of cached kernels)
+     * Houdini did not report edits of the COPs of op: images (houdini:cop_texture_changed). */
     bool needReset = scene->need_reset();
-    if (needReset && scene->loading_kernels) {
+    if (!scene->loading_kernels) {
+      _kernelLoadResets = 0;
+    }
+    else if (needReset && ++_kernelLoadResets > 3) {
       scene->scene_updated_while_loading_kernels = true;
       needReset = false;
     }

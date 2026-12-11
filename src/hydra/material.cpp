@@ -3929,6 +3929,8 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       }
       /* Other lights take the shader in their sync. */
       session->DeferSyncLightsOf(id.GetString());
+      /* Geometry that lost a material at this path (an undo of its removal). */
+      session->RequestRebind(id.GetString());
     }
 
     const AttributeRequestSet attributes = _shader->attributes;

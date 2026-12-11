@@ -929,7 +929,7 @@ void HdCyclesSession::DeleteNode(Geometry *node)
 
 void HdCyclesSession::DeleteNode(Shader *node)
 {
-  _deletedShaders.insert(node);
+  _deletedShaders.emplace(node, node->name.string());
 }
 
 void HdCyclesSession::FlushDeletedNodes()
@@ -947,7 +947,39 @@ void HdCyclesSession::FlushDeletedNodes()
     _deletedGeometry.clear();
   }
   if (!_deletedShaders.empty()) {
-    scene->delete_nodes(_deletedShaders);
+    /* Cycles keeps deleted shaders, but no longer compiles them: geometry still using one would
+     * render black. Hydra does not sync the binding of all geometry when its material goes
+     * (geometry subsets, point instancer prototypes): the default shader instead, like a missing
+     * material in HdCyclesGeometry::Sync. */
+    set<Shader *> shaders;
+    for (const auto &[shader, path] : _deletedShaders) {
+      shaders.insert(shader);
+    }
+    for (Geometry *geom : scene->geometry) {
+      const array<Node *> &used = geom->get_used_shaders();
+      if (std::none_of(used.begin(), used.end(), [&](Node *node) {
+            return _deletedShaders.count(static_cast<Shader *>(node)) != 0;
+          }))
+      {
+        continue;
+      }
+      Shader *const fallback = geom->is_light()  ? scene->default_light :
+                               geom->is_volume() ? scene->default_volume :
+                                                   scene->default_surface;
+      array<Node *> usedShaders = used;
+      for (Node *&node : usedShaders) {
+        const auto it = _deletedShaders.find(static_cast<Shader *>(node));
+        if (it != _deletedShaders.end()) {
+          node = fallback;
+          const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
+          _unboundGeometry[it->second].insert(geom->name.string());
+        }
+      }
+      fallback->tag_used(scene);
+      geom->set_used_shaders(usedShaders);
+      geom->tag_update(scene, false);
+    }
+    scene->delete_nodes(shaders);
     _deletedShaders.clear();
   }
 }
@@ -3029,6 +3061,26 @@ std::set<std::string> HdCyclesSession::TakeMaterialResyncs()
 {
   const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
   return std::exchange(_resyncMaterialIds, {});
+}
+
+void HdCyclesSession::RequestRebind(const std::string &material)
+{
+  {
+    const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
+    const auto it = _unboundGeometry.find(material);
+    if (it == _unboundGeometry.end()) {
+      return;
+    }
+    _rebinds.merge(it->second);
+    _unboundGeometry.erase(it);
+  }
+  ResetConverged();
+}
+
+std::set<std::string> HdCyclesSession::TakeRebinds()
+{
+  const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
+  return std::exchange(_rebinds, {});
 }
 
 bool HdCyclesSession::CanDeferSync(const double deferredSince) const

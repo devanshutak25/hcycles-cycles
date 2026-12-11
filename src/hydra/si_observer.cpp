@@ -734,6 +734,9 @@ void HdCyclesSceneIndexObserver::SyncGeometry()
   WorkParallelForN(dirty.size(), [&](const size_t begin, const size_t end) {
     for (size_t i = begin; i < end; ++i) {
       Prim &prim = *dirty[i];
+      /* Like the render index: a new topology clears the geometry, which then needs its points,
+       * normals and primvars again (HdCyclesMesh::_PropagateDirtyBits). */
+      prim.dirtyBits = prim.rprim->PropagateRprimDirtyBits(prim.dirtyBits);
       prim.rprim->Sync(prim.sceneDelegate, _session, &prim.dirtyBits, TfToken());
     }
   });

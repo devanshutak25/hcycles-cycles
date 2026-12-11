@@ -646,9 +646,18 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     // Reset session if the session, scene, camera or AOV bindings changed. The session thread may
     // have updated the scene since the sync changed it (sceneChanged).
     const bool sceneChanged = _renderParam->sceneChanged.exchange(false);
+    /* The session thread loads kernels with the scene unlocked, the update tags it applies still
+     * set: no new change. Resetting for them restarted the render at every redraw until the
+     * kernels loaded (minutes for the first OptiX shader raytrace kernel, e.g. outlines). The
+     * update applies the changes of this execute again after loading. */
+    bool needReset = scene->need_reset();
+    if (needReset && scene->loading_kernels) {
+      scene->scene_updated_while_loading_kernels = true;
+      needReset = false;
+    }
     /* The light mix on or off also from the Cycles Light Mixer panel, which bumps no settings
      * version. */
-    const bool reset = scene->need_reset() || sceneChanged ||
+    const bool reset = needReset || sceneChanged ||
                        settingsVersion != _lastSettingsVersion || displayChanged ||
                        framing.dataWindow != _lastDataWindow || lightMixChanged;
     if (reset) {

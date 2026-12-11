@@ -747,9 +747,12 @@ void Mesh::add_vertex_normals()
     /* get attributes */
     Attribute *attr_vN = subd_attributes.add(ATTR_STD_VERTEX_NORMAL);
     packed_normal *vN = attr_vN->data_for_write<packed_normal>();
+    /* The attribute holds the base vertices only: after tessellation the mesh also holds the
+     * diced vertices. */
+    const size_t base_verts_size = get_num_subd_base_verts();
 
     /* compute vertex normals */
-    vector<float3> vN_float(verts_size, zero_float3());
+    vector<float3> vN_float(base_verts_size, zero_float3());
 
     for (size_t i = 0; i < get_num_subd_faces(); i++) {
       const SubdFace face = get_subd_face(i);
@@ -762,12 +765,12 @@ void Mesh::add_vertex_normals()
     }
 
     if (flip) {
-      for (size_t i = 0; i < verts_size; i++) {
+      for (size_t i = 0; i < base_verts_size; i++) {
         vN[i] = packed_normal(-normalize(vN_float[i]));
       }
     }
     else {
-      for (size_t i = 0; i < verts_size; i++) {
+      for (size_t i = 0; i < base_verts_size; i++) {
         vN[i] = packed_normal(normalize(vN_float[i]));
       }
     }

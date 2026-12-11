@@ -72,8 +72,10 @@ void GeometryManager::device_update_mesh(Device * /*unused*/,
       if (geom->is_mesh() || geom->is_volume()) {
         Mesh *mesh = static_cast<Mesh *>(geom);
 
-        if (mesh->shader_is_modified() || mesh->smooth_is_modified() ||
-            mesh->triangles_is_modified() || copy_all_data)
+        /* Also a change of the used shaders alone (another material), which the shader indices
+         * of the triangles point into. */
+        if (mesh->shader_is_modified() || mesh->used_shaders_is_modified() ||
+            mesh->smooth_is_modified() || mesh->triangles_is_modified() || copy_all_data)
         {
           mesh->pack_shaders(scene, &tri_shader[mesh->prim_offset]);
         }
@@ -112,6 +114,7 @@ void GeometryManager::device_update_mesh(Device * /*unused*/,
         Hair *hair = static_cast<Hair *>(geom);
 
         const bool curve_data_modified = hair->curve_shader_is_modified() ||
+                                         hair->used_shaders_is_modified() ||
                                          hair->curve_first_key_is_modified();
 
         if (!curve_data_modified && !copy_all_data) {

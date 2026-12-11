@@ -193,6 +193,9 @@ NODE_DEFINE(Integrator)
   SOCKET_BOOLEAN(denoise_use_gpu, "Denoise on GPU", true);
   SOCKET_ENUM(denoiser_quality, "Denoiser Quality", denoiser_quality_enum, DENOISER_QUALITY_HIGH);
   SOCKET_FLOAT(denoiser_upscale_factor, "Denoiser Upscale Factor", 1.0f);
+#ifdef WITH_DLSS
+  SOCKET_BOOLEAN(denoiser_super_resolution, "Denoiser Super Resolution", false);
+#endif
 
   return type;
 }
@@ -562,6 +565,7 @@ DenoiseParams Integrator::get_denoise_params() const
   denoise_params.prefilter = denoiser_prefilter;
   denoise_params.quality = denoiser_quality;
   denoise_params.upscale_factor = denoiser_upscale_factor;
+  denoise_params.super_resolution = denoiser_super_resolution;
   denoise_params.history_id = denoise_history_id;
   denoise_params.temporally_stable = denoise_temporal;
   denoise_params.frame = denoise_frame;

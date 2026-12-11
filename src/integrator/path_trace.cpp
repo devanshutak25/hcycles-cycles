@@ -82,6 +82,9 @@ void PathTrace::load_kernels()
     }
 
     denoiser_->load_kernels(progress_);
+    if (upscaler_) {
+      upscaler_->load_kernels(progress_);
+    }
 
     if (display_ && path_trace_works_.size() > 1) {
       display_->graphics_interop_deactivate();
@@ -387,7 +390,11 @@ static BufferParams scale_buffer_params(const BufferParams &params, const float 
 
 void PathTrace::update_effective_work_buffer_params(const RenderWork &render_work)
 {
-  const float denoised_resolution_divider = render_work.denoised_resolution_divider;
+  /* hdCycles: without the DLSS Super Resolution upscaler (PathTrace::denoise) the denoised image
+   * has the render resolution. */
+  const float denoised_resolution_divider = upscale_failed_ ?
+                                                render_work.resolution_divider :
+                                                render_work.denoised_resolution_divider;
   const float resolution_divider = render_work.resolution_divider / denoised_resolution_divider;
 
   const BufferParams denoised_big_tile_params = scale_buffer_params(big_tile_params_,
@@ -588,12 +595,24 @@ void PathTrace::adaptive_sample(RenderWork &render_work)
   }
 }
 
-void PathTrace::set_denoiser_params(const DenoiseParams &params)
+void PathTrace::set_denoiser_params(const DenoiseParams &requested_params)
 {
-  if (!params.use) {
+  set_upscaler_params(requested_params);
+
+  if (!requested_params.use) {
     denoiser_.reset();
-    render_scheduler_.set_denoiser_params(params);
+    render_scheduler_.set_denoiser_params(requested_params);
     return;
+  }
+
+  /* hdCycles: with DLSS Super Resolution the denoiser runs at the render resolution, with only
+   * its own passes (the depth and motion ones are the upscaler's). */
+  DenoiseParams params = requested_params;
+  const bool use_super_resolution = upscaler_ || upscale_failed_;
+  if (use_super_resolution) {
+    params.upscale_factor = 1.0f;
+    params.super_resolution = false;
+    params.passes &= DENOISER_PASS_ALBEDO | DENOISER_PASS_NORMAL;
   }
 
   GraphicsInteropDevice interop_device;
@@ -658,12 +677,64 @@ void PathTrace::set_denoiser_params(const DenoiseParams &params)
   }
 
   /* Use actual parameters, if available */
-  if (denoise_device_ && denoiser_) {
-    render_scheduler_.set_denoiser_params(denoiser_->get_params());
+  DenoiseParams scheduler_params = (denoise_device_ && denoiser_) ? denoiser_->get_params() :
+                                                                    effective_denoise_params;
+  if (use_super_resolution) {
+    /* Path trace at the lower resolution the upscaler takes. */
+    scheduler_params.upscale_factor = requested_params.upscale_factor;
   }
-  else {
-    render_scheduler_.set_denoiser_params(effective_denoise_params);
+  render_scheduler_.set_denoiser_params(scheduler_params);
+}
+
+void PathTrace::set_upscaler_params(const DenoiseParams &params)
+{
+#ifndef WITH_DLSS
+  /* hdCycles: DLSS Super Resolution only exists in builds with DLSS. */
+  (void)params;
+#else
+  if (!(params.use && params.super_resolution && params.type != DENOISER_DLSS &&
+        params.upscale_factor != 1.0f))
+  {
+    upscaler_.reset();
+    upscale_failed_ = false;
+    return;
   }
+  if (upscale_failed_) {
+    return;
+  }
+
+  DenoiseParams upscaler_params = params;
+  upscaler_params.type = DENOISER_DLSS;
+  upscaler_params.use_gpu = true;
+  upscaler_params.passes = DENOISER_PASS_DEPTH | DENOISER_PASS_BACKWARD_MOTION;
+  /* Like DLSS Ray Reconstruction: a final render frame sequence keeps only the history of the
+   * frame before (DLSSDenoiser::denoise_run), the viewport its own until a cut. */
+  upscaler_params.temporally_stable = render_scheduler_.is_background();
+  if (upscaler_) {
+    upscaler_->set_params(upscaler_params);
+    return;
+  }
+
+  GraphicsInteropDevice interop_device;
+  if (display_) {
+    interop_device = display_->graphics_interop_get_device();
+  }
+  /* Picks a CUDA / OptiX device with Super Resolution, or falls back to another denoiser. */
+  upscaler_ = denoise_device_ ? Denoiser::create(denoise_device_,
+                                                 cpu_device_.get(),
+                                                 upscaler_params,
+                                                 interop_device) :
+                                nullptr;
+  if (!upscaler_ || upscaler_->get_params().type != DENOISER_DLSS) {
+    LOG_WARNING << "DLSS Super Resolution is not available, the denoised image stays at 1 / "
+                << params.upscale_factor << " of the resolution";
+    upscaler_.reset();
+    upscale_failed_ = true;
+    return;
+  }
+  upscaler_->is_cancelled_cb = [this]() { return render_cancel_.is_requested; };
+  LOG_INFO << "DLSS Super Resolution upscales the denoised image by " << params.upscale_factor;
+#endif
 }
 
 void PathTrace::set_adaptive_sampling(const AdaptiveSampling &adaptive_sampling)
@@ -726,14 +797,47 @@ void PathTrace::denoise(const RenderWork &render_work)
     buffer_to_denoise = path_trace_works_.front()->get_render_buffers();
   }
 
-  if (denoiser_->denoise_buffer(render_state_.effective_big_tile_params,
-                                render_state_.effective_denoised_big_tile_params,
-                                buffer_to_denoise,
-                                get_num_samples_in_buffer(),
-                                allow_inplace_modification,
-                                device_scene_->data.integrator.pixel_jitter))
-  {
+  /* hdCycles: with DLSS Super Resolution the denoiser keeps the render resolution and the
+   * upscaler takes its image to the denoised resolution. */
+  const bool upscale = upscaler_ || upscale_failed_;
+  const bool denoised = denoiser_->denoise_buffer(
+      render_state_.effective_big_tile_params,
+      upscale ? render_state_.effective_big_tile_params :
+                render_state_.effective_denoised_big_tile_params,
+      buffer_to_denoise,
+      get_num_samples_in_buffer(),
+      allow_inplace_modification,
+      device_scene_->data.integrator.pixel_jitter);
+  if (denoised) {
     render_state_.has_denoised_result = true;
+  }
+#ifdef WITH_DLSS
+  if (denoised && upscaler_ &&
+      !upscaler_->denoise_buffer(render_state_.effective_big_tile_params,
+                                 render_state_.effective_denoised_big_tile_params,
+                                 buffer_to_denoise,
+                                 get_num_samples_in_buffer(),
+                                 allow_inplace_modification,
+                                 device_scene_->data.integrator.pixel_jitter))
+  {
+    LOG_WARNING << "DLSS Super Resolution failed, the denoised image stays at the render "
+                   "resolution";
+    upscaler_.reset();
+    upscale_failed_ = true;
+  }
+#endif
+  if (upscale_failed_ && render_state_.effective_denoised_big_tile_params.width !=
+                             render_state_.effective_big_tile_params.width)
+  {
+    /* Show the denoised image where the denoiser left it, scaled up like the other passes. */
+    update_effective_work_buffer_params(render_work);
+    if (big_tile_denoise_work_) {
+      big_tile_denoise_work_->set_effective_buffer_params(
+          render_state_.effective_big_tile_params,
+          render_state_.effective_big_tile_params,
+          render_state_.effective_denoised_big_tile_params,
+          render_state_.effective_denoised_big_tile_params);
+    }
   }
 
   render_scheduler_.report_denoise_time(render_work, time_dt() - start_time);

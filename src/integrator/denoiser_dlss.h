@@ -19,7 +19,8 @@ class DLSSDenoiser : public DenoiserGPU {
   DLSSDenoiser(Device *denoiser_device, const DenoiseParams &params);
   ~DLSSDenoiser();
 
-  static bool is_device_supported(const DeviceInfo &device);
+  /* hdCycles: Ray Reconstruction, or Super Resolution (DenoiseParams::super_resolution). */
+  static bool is_device_supported(const DeviceInfo &device, bool super_resolution = false);
   /* hdCycles: NGX can be initialized for this CUDA/OptiX device (see is_device_supported). */
   static bool is_ngx_available(Device *device);
 
@@ -39,6 +40,8 @@ class DLSSDenoiser : public DenoiserGPU {
                                         const DenoisePass &pass) override;
 
   bool denoise_filter_guiding_preprocess(DenoiseContext &context) override;
+
+  void denoise_color_read(const DenoiseContext &context, const DenoisePass &pass) override;
 
   bool denoise_run(const DenoiseContext &context, const DenoisePass &pass) override;
 
@@ -63,6 +66,8 @@ class DLSSDenoiser : public DenoiserGPU {
   CUDATexture tex_specular_motion_;
   CUDATexture tex_specular_hit_distance_;
   CUDATexture tex_output_;
+  /* hdCycles: the denoised image Super Resolution upscales (denoise_color_read). */
+  device_only_memory<float> sr_input_;
 
   int last_width_ = 0;
   int last_height_ = 0;

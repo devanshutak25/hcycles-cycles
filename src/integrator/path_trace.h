@@ -240,6 +240,8 @@ class PathTrace {
   void path_trace(RenderWork &render_work);
   void adaptive_sample(RenderWork &render_work);
   void denoise(const RenderWork &render_work);
+  /* hdCycles: the DLSS Super Resolution upscaler of the denoised image. */
+  void set_upscaler_params(const DenoiseParams &params);
   void denoise_volume_guiding_buffers(const RenderWork &render_work, const bool has_volume);
   void cryptomatte_postprocess(const RenderWork &render_work);
   void update_display(const RenderWork &render_work);
@@ -319,6 +321,12 @@ class PathTrace {
 
   /* Denoiser which takes care of denoising the big tile. */
   unique_ptr<Denoiser> denoiser_;
+
+  /* hdCycles: DLSS Super Resolution, which upscales the image of denoiser_ (that then runs at the
+   * render resolution). Unavailable or failed: the denoised image stays at the render resolution
+   * for the session and is shown scaled up (upscale_failed_). */
+  unique_ptr<Denoiser> upscaler_;
+  bool upscale_failed_ = false;
 
   /* Denoiser device descriptor which holds the denoised big tile for multi-device workloads. */
   unique_ptr<PathTraceWork> big_tile_denoise_work_;

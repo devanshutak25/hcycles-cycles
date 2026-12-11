@@ -135,6 +135,9 @@ class Integrator : public Node {
   NODE_SOCKET_API(bool, denoise_use_gpu);
   NODE_SOCKET_API(DenoiserQuality, denoiser_quality);
   NODE_SOCKET_API(float, denoiser_upscale_factor);
+  /* hdCycles: DLSS Super Resolution upscales the denoised image (DenoiseParams). A socket only
+   * in builds with DLSS: without, it stays false and its get_ / set_ must not be called. */
+  NODE_SOCKET_API(bool, denoiser_super_resolution);
 
   enum : uint32_t {
     AO_PASS_MODIFIED = (1 << 0),

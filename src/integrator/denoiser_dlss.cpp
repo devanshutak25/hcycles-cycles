@@ -8,6 +8,8 @@
 #  include "integrator/denoiser_dlss.h"
 #  include "integrator/pass_accessor_gpu.h"
 
+#  include "session/buffers.h"
+
 #  include "device/cuda/device_impl.h"
 
 #  include "util/path.h"
@@ -86,7 +88,8 @@ void DLSSDenoiser::CUDATexture::destroy()
 }
 
 DLSSDenoiser::DLSSDenoiser(Device *denoiser_device, const DenoiseParams &params)
-    : DenoiserGPU(denoiser_device, params)
+    : DenoiserGPU(denoiser_device, params),
+      sr_input_(denoiser_device, "DLSS Super Resolution input")
 {
   CUDADevice *const cuda_device = static_cast<CUDADevice *>(denoiser_device_);
   const CUDAContextScope scope(cuda_device);
@@ -192,7 +195,7 @@ DLSSDenoiser::~DLSSDenoiser()
   }
 }
 
-bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
+bool DLSSDenoiser::is_device_supported(const DeviceInfo &device, const bool super_resolution)
 {
   if (device.type != DEVICE_CUDA && device.type != DEVICE_OPTIX) {
     return false;
@@ -204,9 +207,12 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
    * locked, the query is not (a concurrent first query of the same GPU only repeats it). */
   static thread_mutex supported_mutex;
   static ccl::map<int, NVSDK_NGX_Feature_Support_Result> supported_cache;
+  /* hdCycles: one entry per GPU and feature. */
+  const int cache_key = device.num * 2 + (super_resolution ? 1 : 0);
+  const char *const name = super_resolution ? "DLSS Super Resolution" : "DLSS";
   {
     const thread_scoped_lock lock(supported_mutex);
-    if (const auto it = supported_cache.find(device.num); it != supported_cache.end()) {
+    if (const auto it = supported_cache.find(cache_key); it != supported_cache.end()) {
       return it->second == NVSDK_NGX_FeatureSupportResult_Supported;
     }
   }
@@ -225,10 +231,11 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
   CUdevice cuDevice = 0;
   cuDeviceGet(&cuDevice, device.num);
 
-  /* Query driver whether the DLSS-RR feature is supported on this particular device. */
+  /* Query driver whether the DLSS-RR (or SR) feature is supported on this particular device. */
   NVSDK_NGX_FeatureDiscoveryInfo discovery_info = {};
   discovery_info.SDKVersion = NVSDK_NGX_Version_API;
-  discovery_info.FeatureID = NVSDK_NGX_Feature_RayReconstruction;
+  discovery_info.FeatureID = super_resolution ? NVSDK_NGX_Feature_SuperSampling :
+                                                NVSDK_NGX_Feature_RayReconstruction;
   discovery_info.Identifier.IdentifierType = NVSDK_NGX_Application_Identifier_Type_Project_Id;
   discovery_info.Identifier.v.ProjectDesc = {
       NGX_PROJECT_ID, NVSDK_NGX_ENGINE_TYPE_CUSTOM, NGX_ENGINE_VERSION};
@@ -243,7 +250,7 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
   if (NVSDK_NGX_SUCCEED(result)) {
     const int support = requirement.FeatureSupported;
     if (support != NVSDK_NGX_FeatureSupportResult_Supported) {
-      LOG_WARNING << "DLSS is not available on " << device.description << ": "
+      LOG_WARNING << name << " is not available on " << device.description << ": "
                   << ((support & NVSDK_NGX_FeatureSupportResult_DriverVersionUnsupported) ?
                           "driver too old" :
                       (support & NVSDK_NGX_FeatureSupportResult_AdapterUnsupported) ?
@@ -254,17 +261,17 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device)
                   << " (NGX support result " << support << ")";
     }
     const thread_scoped_lock lock(supported_mutex);
-    supported_cache.emplace(device.num, requirement.FeatureSupported);
+    supported_cache.emplace(cache_key, requirement.FeatureSupported);
     return requirement.FeatureSupported == NVSDK_NGX_FeatureSupportResult_Supported;
   }
   else {
-    LOG_WARNING << "DLSS is not available on " << device.description
+    LOG_WARNING << name << " is not available on " << device.description
                 << ": NGX feature query failed (result 0x" << std::hex << unsigned(result) << ")";
     /* Cache the failure too: warn once and skip the slow query on later calls. Not
      * FAIL_NotImplemented: the loader returns it after the last NGX shutdown, until the next init. */
     if (result != NVSDK_NGX_Result_FAIL_NotImplemented) {
       const thread_scoped_lock lock(supported_mutex);
-      supported_cache.emplace(device.num, NVSDK_NGX_FeatureSupportResult_AdapterUnsupported);
+      supported_cache.emplace(cache_key, NVSDK_NGX_FeatureSupportResult_AdapterUnsupported);
     }
     return false;
   }
@@ -337,8 +344,19 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
    * upscale factor to go along with it. In Cycles the upscale factor is already determined before
    * the denoiser is initialized though, so we do it backwards and instead try to find a
    * reasonable quality mode to match the denoiser settings here. */
+  const bool super_resolution = context.denoise_params.super_resolution;
+  const float upscale_factor = context.denoise_params.upscale_factor;
   NVSDK_NGX_PerfQuality_Value perf_quality_value = NVSDK_NGX_PerfQuality_Value_DLAA;
-  if (context.denoise_params.upscale_factor > 1) {
+  if (super_resolution) {
+    /* hdCycles: the quality is the denoiser's here, the mode follows from the Upscale Mode's
+     * factor (HdCyclesDelegate::SetDenoiserSockets). */
+    perf_quality_value = upscale_factor <= 1.0f        ? NVSDK_NGX_PerfQuality_Value_DLAA :
+                         upscale_factor <= 1.5f        ? NVSDK_NGX_PerfQuality_Value_MaxQuality :
+                         upscale_factor <= 1.0f / 0.58f ? NVSDK_NGX_PerfQuality_Value_Balanced :
+                         upscale_factor <= 2.0f        ? NVSDK_NGX_PerfQuality_Value_MaxPerf :
+                                                         NVSDK_NGX_PerfQuality_Value_UltraPerformance;
+  }
+  else if (upscale_factor > 1) {
     switch (context.denoise_params.quality) {
       default:
       case DENOISER_QUALITY_HIGH:
@@ -357,14 +375,19 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
   }
   params->Set(NVSDK_NGX_Parameter_PerfQualityValue, perf_quality_value);
 
-  params->Set(NVSDK_NGX_Parameter_DLSS_Denoise_Mode, NVSDK_NGX_DLSS_Denoise_Mode_DLUnified);
+  /* hdCycles: Super Resolution has no exposure of the render (scene linear, the film exposure is
+   * applied later), so DLSS computes one (Programming Guide 3.9). */
   params->Set(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags,
               NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
-                  NVSDK_NGX_DLSS_Feature_Flags_AlphaUpscaling);
+                  NVSDK_NGX_DLSS_Feature_Flags_AlphaUpscaling |
+                  (super_resolution ? NVSDK_NGX_DLSS_Feature_Flags_AutoExposure : 0));
   params->Set(NVSDK_NGX_Parameter_DLSS_Enable_Output_Subrects, 0);
-  params->Set(NVSDK_NGX_Parameter_Use_HW_Depth, NVSDK_NGX_DLSS_Depth_Type_Linear);
-  /* Normals and roughness are packed into one texture in 'denoise_filter_guiding_preprocess'. */
-  params->Set(NVSDK_NGX_Parameter_DLSS_Roughness_Mode, NVSDK_NGX_DLSS_Roughness_Mode_Packed);
+  if (!super_resolution) {
+    params->Set(NVSDK_NGX_Parameter_DLSS_Denoise_Mode, NVSDK_NGX_DLSS_Denoise_Mode_DLUnified);
+    params->Set(NVSDK_NGX_Parameter_Use_HW_Depth, NVSDK_NGX_DLSS_Depth_Type_Linear);
+    /* Normals and roughness are packed into one texture in 'denoise_filter_guiding_preprocess'. */
+    params->Set(NVSDK_NGX_Parameter_DLSS_Roughness_Mode, NVSDK_NGX_DLSS_Roughness_Mode_Packed);
+  }
 
   /* Free internal resources immediately on release instead of doing delayed destruction. This is
    * safe to do since the denoiser queue is synchronized before release above. */
@@ -373,15 +396,32 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
   NVSDK_NGX_Result result;
   {
     const thread_scoped_lock lock(ngx_mutex);
-    result = NVSDK_NGX_CUDA_CreateFeature(NVSDK_NGX_Feature_RayReconstruction, params, &handle_);
+    /* hdCycles: Super Resolution through CUDA: no SDK helper for it, so the parameters of
+     * NGX_D3D11_CREATE_DLSS_EXT (nvsdk_ngx_helpers_d3d.h) by name. */
+    result = NVSDK_NGX_CUDA_CreateFeature(super_resolution ? NVSDK_NGX_Feature_SuperSampling :
+                                                             NVSDK_NGX_Feature_RayReconstruction,
+                                          params,
+                                          &handle_);
   }
 
   NVSDK_NGX_CUDA_DestroyParameters(params);
 
   if (NVSDK_NGX_FAILED(result)) {
+    handle_ = nullptr;
+    if (super_resolution) {
+      /* hdCycles: no device error, PathTrace keeps the image of the denoiser instead. */
+      LOG_WARNING << "Failed to create the DLSS Super Resolution feature (result 0x" << std::hex
+                  << unsigned(result) << ")";
+      return false;
+    }
     set_error("Failed to create DLSS instance");
     return false;
   }
+  LOG_INFO << (super_resolution ? "DLSS Super Resolution" : "DLSS Ray Reconstruction")
+           << " feature created: " << context.buffer_params.width << "x"
+           << context.buffer_params.height << " to " << context.denoised_buffer_params.width
+           << "x" << context.denoised_buffer_params.height << ", quality mode "
+           << int(perf_quality_value);
 
   /* DLSS requires inputs and outputs in separate CUDA textures/surfaces, while Cycles stores them
    * in an interleaved buffer, so need to create these temporary textures and convert between the
@@ -449,12 +489,21 @@ bool DLSSDenoiser::denoise_filter_color_preprocess(const DenoiseContext &context
   }
 
   /* Input params (with resolution divider applied). */
-  const BufferParams &buffer_params = context.buffer_params;
+  BufferParams buffer_params = context.buffer_params;
+  device_ptr buffer = context.render_buffers->buffer.device_pointer;
+  int pass_offset = pass.denoised_offset;
+  if (context.denoise_params.super_resolution) {
+    /* hdCycles: the RGBA pixels of denoise_color_read. */
+    buffer = sr_input_.device_pointer;
+    buffer_params.full_x = buffer_params.full_y = buffer_params.offset = pass_offset = 0;
+    buffer_params.stride = buffer_params.width;
+    buffer_params.pass_stride = 4;
+  }
 
   const int work_size = buffer_params.width * buffer_params.height;
 
   const DeviceKernelArguments args(&tex_color_.surface_handle,
-                                   &context.render_buffers->buffer.device_pointer,
+                                   &buffer,
                                    &buffer_params.full_x,
                                    &buffer_params.full_y,
                                    &buffer_params.width,
@@ -462,12 +511,49 @@ bool DLSSDenoiser::denoise_filter_color_preprocess(const DenoiseContext &context
                                    &buffer_params.offset,
                                    &buffer_params.stride,
                                    &buffer_params.pass_stride,
-                                   &pass.denoised_offset,
+                                   &pass_offset,
                                    &pass.num_components);
 
   return denoiser_queue_->enqueue(
       DEVICE_KERNEL_FILTER_COLOR_PREPROCESS_TO_SURFACE, work_size, args);
 }
+
+void DLSSDenoiser::denoise_color_read(const DenoiseContext &context, const DenoisePass &pass)
+{
+  if (!context.denoise_params.super_resolution ||
+      pass.type != get_actual_display_pass_type(context.buffer_params))
+  {
+    DenoiserGPU::denoise_color_read(context, pass);
+    return;
+  }
+
+  /* hdCycles: Super Resolution upscales the image of the denoiser that ran before it
+   * (PathTrace::denoise): its denoised pass, normalized like the noisy one, into a buffer of its
+   * own (the pass accessor must not write the pass it reads). */
+  const BufferParams &buffer_params = context.buffer_params;
+  sr_input_.alloc_to_device(size_t(buffer_params.width) * buffer_params.height * 4);
+
+  PassAccessor::PassAccessInfo pass_access_info;
+  pass_access_info.type = pass.type;
+  pass_access_info.mode = PassMode::DENOISED;
+  pass_access_info.offset = pass.denoised_offset;
+
+  const PassAccessorGPU pass_accessor(
+      denoiser_queue_.get(), pass_access_info, 1.0f, context.num_samples);
+
+  PassAccessor::Destination destination(pass_access_info.type, pass_access_info.mode);
+  destination.d_pixels = sr_input_.device_pointer;
+  destination.num_components = 4;
+
+  BufferParams read_params = buffer_params;
+  read_params.window_x = 0;
+  read_params.window_y = 0;
+  read_params.window_width = buffer_params.width;
+  read_params.window_height = buffer_params.height;
+
+  pass_accessor.get_render_tile_pixels(context.render_buffers, read_params, destination);
+}
+
 bool DLSSDenoiser::denoise_filter_color_postprocess(const DenoiseContext &context,
                                                     const DenoisePass &pass)
 {
@@ -596,13 +682,22 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
 
   params->Set(NVSDK_NGX_Parameter_Color, &tex_color_.texture_handle);
   params->Set(NVSDK_NGX_Parameter_Depth, &tex_depth_.texture_handle);
-  params->Set(NVSDK_NGX_Parameter_DiffuseAlbedo, &tex_diffuse_albedo_.texture_handle);
-  params->Set(NVSDK_NGX_Parameter_SpecularAlbedo, &tex_specular_albedo_.texture_handle);
-  params->Set(NVSDK_NGX_Parameter_GBuffer_Normals, &tex_normal_roughness_.texture_handle);
-  params->Set(NVSDK_NGX_Parameter_GBuffer_Roughness, &tex_normal_roughness_.texture_handle);
   params->Set(NVSDK_NGX_Parameter_MotionVectors, &tex_motion_.texture_handle);
-  params->Set(NVSDK_NGX_Parameter_GBuffer_SpecularMvec, &tex_specular_motion_.texture_handle);
   params->Set(NVSDK_NGX_Parameter_Output, &tex_output_.surface_handle);
+  if (denoise_params.super_resolution) {
+    /* hdCycles: NGX_D3D11_EVALUATE_DLSS_EXT's parameters (nvsdk_ngx_helpers_d3d.h): motion
+     * vectors in render pixels like RR's, no sharpening. No guides. */
+    params->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.0f);
+    params->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.0f);
+    params->Set(NVSDK_NGX_Parameter_Sharpness, 0.0f);
+  }
+  else {
+    params->Set(NVSDK_NGX_Parameter_DiffuseAlbedo, &tex_diffuse_albedo_.texture_handle);
+    params->Set(NVSDK_NGX_Parameter_SpecularAlbedo, &tex_specular_albedo_.texture_handle);
+    params->Set(NVSDK_NGX_Parameter_GBuffer_Normals, &tex_normal_roughness_.texture_handle);
+    params->Set(NVSDK_NGX_Parameter_GBuffer_Roughness, &tex_normal_roughness_.texture_handle);
+    params->Set(NVSDK_NGX_Parameter_GBuffer_SpecularMvec, &tex_specular_motion_.texture_handle);
+  }
 
   /* Specular hit distance with the two matrices RR needs to use it (RR guide 3.4.9). NGX matrices
    * are row major with the vector on the left (v * M), so the transpose of the Cycles ones. They

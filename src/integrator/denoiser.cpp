@@ -45,9 +45,10 @@ static bool is_single_device(const Device *device)
 /* Find best suitable device to perform denoiser on. Will iterate over possible sub-devices of
  * multi-device. */
 static Device *find_best_device(Device *device,
-                                const DenoiserType type,
+                                const DenoiseParams &params,
                                 const GraphicsInteropDevice &interop_device)
 {
+  const DenoiserType type = params.type;
   Device *best_device = nullptr;
 
   device->foreach_device([&](Device *sub_device) {
@@ -56,8 +57,9 @@ static Device *find_best_device(Device *device,
     }
 #ifdef WITH_DLSS
     /* hdCycles: the DLSS bit is only a candidate (device/cuda/device.cpp), check it (cached). */
-    if (type == DENOISER_DLSS && (!DLSSDenoiser::is_device_supported(sub_device->info) ||
-                                  !DLSSDenoiser::is_ngx_available(sub_device)))
+    if (type == DENOISER_DLSS &&
+        (!DLSSDenoiser::is_device_supported(sub_device->info, params.super_resolution) ||
+         !DLSSDenoiser::is_ngx_available(sub_device)))
     {
       return;
     }
@@ -115,7 +117,7 @@ bool use_dlss_denoiser(Device *denoiser_device, const DenoiseParams &params)
 {
 #ifdef WITH_DLSS
   return (params.type == DENOISER_DLSS &&
-          DLSSDenoiser::is_device_supported(denoiser_device->info) &&
+          DLSSDenoiser::is_device_supported(denoiser_device->info, params.super_resolution) &&
           DLSSDenoiser::is_ngx_available(denoiser_device));
 #else
   (void)denoiser_device;
@@ -143,7 +145,7 @@ DenoiseParams get_effective_denoise_params(Device *denoiser_device,
     /* Find best device from the ones which are proposed for denoising.
      * The choice is expected to be between a few GPUs, or between a GPU and a CPU
      * or between a few GPUs and a CPU. */
-    single_denoiser_device = find_best_device(denoiser_device, params.type, interop_device);
+    single_denoiser_device = find_best_device(denoiser_device, params, interop_device);
   }
   /* Ensure that we have a device to be used later in the code below. */
   if (single_denoiser_device == nullptr) {

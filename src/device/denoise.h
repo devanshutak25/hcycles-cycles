@@ -108,6 +108,11 @@ class DenoiseParams : public Node {
   ProjectionTransform worldtocamera = projection_identity();
   ProjectionTransform cameratondc = projection_identity();
 
+  /* hdCycles: DLSS Super Resolution upscales the image of the denoiser (OpenImageDenoise or OptiX,
+   * run at the render resolution) by upscale_factor; with type DLSS, the Super Resolution
+   * upscaler itself (PathTrace). Not a socket, from Integrator::denoiser_super_resolution. */
+  bool super_resolution = false;
+
   static const NodeEnum *get_type_enum();
   static const NodeEnum *get_prefilter_enum();
   static const NodeEnum *get_quality_enum();

@@ -28,6 +28,7 @@
 #include "hydra/util.h"
 #include "hydra/volume.h"
 #include "integrator/denoiser.h"
+#include "integrator/denoiser_dlss.h"
 #include "scene/background.h"
 #include "scene/camera.h"
 #include "scene/film.h"
@@ -553,7 +554,11 @@ const char *const kDenoiserSockets[] = {"denoiser_type",
                                         "denoise_start_sample",
                                         "denoiser_prefilter",
                                         "denoiser_quality",
-                                        "denoiser_upscale_factor"};
+                                        "denoiser_upscale_factor",
+#ifdef WITH_DLSS
+                                        "denoiser_super_resolution",
+#endif
+};
 
 /* Copy the sockets of `from` (a scratch node of the same type) that differ into `node`, with the
  * scene locked only when one does: the session thread reads the scene nodes locked, and a lock
@@ -1389,6 +1394,28 @@ void SetViewportCpuThreads(const HdCyclesSession &renderParam, const HdRenderSet
   const int threads = authored > 0 ? std::min(authored, all) : std::max(1, all - 2);
   /* A running render sized its thread globals by the count at its start: only lower it then. */
   info.cpu_threads = renderParam.IsSessionUnused() ? threads : std::min(threads, info.cpu_threads);
+}
+
+// Render resolution divider of a DLSS Upscale Mode (Blender's sync.cpp) and its DLSS quality
+float DlssUpscaleFactor(const std::string &mode, DenoiserQuality &quality)
+{
+  quality = DENOISER_QUALITY_HIGH;
+  if (mode == "quality") {
+    return 1.5f;
+  }
+  if (mode == "balanced") {
+    quality = DENOISER_QUALITY_BALANCED;
+    return 1.0f / 0.58f;
+  }
+  if (mode == "performance") {
+    quality = DENOISER_QUALITY_FAST;
+    return 2.0f;
+  }
+  if (mode == "ultra_performance") {
+    quality = DENOISER_QUALITY_FAST;
+    return 3.0f;
+  }
+  return 1.0f;
 }
 
 }  // namespace
@@ -2870,7 +2897,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     /* Set with the frame below. */
   }
   else if (key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
-           key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale)
+           key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale ||
+           key == HdCyclesRenderSettingsTokens->denoisingDlssUpscaler)
   {
     /* Read by UpdateDenoiser() below. */
   }
@@ -3233,6 +3261,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality ||
       key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
       key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale ||
+      key == HdCyclesRenderSettingsTokens->denoisingDlssUpscaler ||
       key == HdCyclesRenderSettingsTokens->houdiniViewport)
   {
     /* The menus have no socket of their own: restart the render when they change the passes, so
@@ -3243,7 +3272,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
                              key == HdCyclesRenderSettingsTokens->previewDenoisingQuality ||
                              key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality ||
                              key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
-                             key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale))
+                             key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale ||
+                             key == HdCyclesRenderSettingsTokens->denoisingDlssUpscaler))
     {
       ++_settingsVersion;
     }
@@ -3435,32 +3465,80 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
                                                          DENOISER_PASS_ALBEDO |
                                                              DENOISER_PASS_NORMAL);
   }
-  if (integrator->get_denoiser_type() != DENOISER_DLSS) {
-    return;
-  }
-
   /* Like Blender, DLSS denoises interactive renders, and husk renders with DLSS in Final Renders
    * on. It needs an NVIDIA RTX GPU and a driver with the DLSS Ray Reconstruction runtime (620 or
    * newer, or its nvngx_dlssd.dll in the install root). */
   const DeviceInfo &device = _renderParam->session->params.denoise_device;
   /* The device list's DLSS bit is only a candidate (device/cuda/device.cpp): ask the driver,
    * once per GPU (cached), when DLSS is picked. Not under the scene lock (a scratch integrator,
-   * UpdateDenoiser). With several GPUs every one must pass, since any of them may denoise. */
-  const auto dlssSupported = [](const DeviceInfo &info) {
+   * UpdateDenoiser). With several GPUs every one must pass, since any of them may denoise.
+   * Ray Reconstruction, or Super Resolution (nvngx_dlss.dll). */
+  const auto dlssSupported = [](const DeviceInfo &info, const bool superResolution = false) {
+    const auto supported = [superResolution](const DeviceInfo &sub) {
+      if (!(sub.denoisers & DENOISER_DLSS)) {
+        return false;
+      }
+#ifdef WITH_DLSS
+      if (superResolution) {
+        return DLSSDenoiser::is_device_supported(sub, true);
+      }
+#else
+      (void)superResolution;
+#endif
+      return Denoiser::is_device_supported(DENOISER_DLSS, sub);
+    };
     if (!(info.denoisers & DENOISER_DLSS)) {
       return false;
     }
     if (info.multi_devices.empty()) {
-      return Denoiser::is_device_supported(DENOISER_DLSS, info);
+      return supported(info);
     }
-    return std::all_of(
-        info.multi_devices.begin(), info.multi_devices.end(), [](const DeviceInfo &sub) {
-          return (sub.denoisers & DENOISER_DLSS) &&
-                 Denoiser::is_device_supported(DENOISER_DLSS, sub);
-        });
+    return std::all_of(info.multi_devices.begin(), info.multi_devices.end(), supported);
   };
-  const auto finalSetting = _settingsMap.find(HdCyclesRenderSettingsTokens->denoisingDlssFinal);
   const bool finalRender = !viewport;
+  const auto upscale = _settingsMap.find(
+      finalRender ? HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale :
+                    HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality);
+  const std::string mode = upscale != _settingsMap.end() ? GetStringSetting(upscale->second, "") :
+                                                           "none";
+  DenoiserQuality quality;
+  const float factor = DlssUpscaleFactor(mode, quality);
+
+  if (integrator->get_denoiser_type() != DENOISER_DLSS) {
+#ifdef WITH_DLSS
+    /* DLSS Super Resolution (private test builds): the Upscale Modes for the OpenImageDenoise and
+     * OptiX denoisers. Path trace at 1 / factor of the resolution, the denoiser keeps that
+     * resolution and DLSS upscales its image (PathTrace), following the depth and motion passes.
+     * Final renders jitter each frame as with Ray Reconstruction (HdCyclesRenderPass). */
+    const auto upscaler = _settingsMap.find(HdCyclesRenderSettingsTokens->denoisingDlssUpscaler);
+    if (factor == 1.0f || upscaler == _settingsMap.end() ||
+        GetStringSetting(upscaler->second, "") != "super_resolution")
+    {
+      return;
+    }
+    const char *reason = finalRender && !_renderParam->session->params.background ?
+                             "only upscales batch (husk) final renders" :
+                         !dlssSupported(device, true) ? "is not supported by this GPU or driver" :
+                                                        nullptr;
+    if (reason) {
+      if (!_dlssWarned) {
+        const std::string message = TfStringPrintf(
+            "Cycles: DLSS Super Resolution %s, rendering at full resolution", reason);
+        TF_WARN("%s", message.c_str());
+        LOG_WARNING << message;
+        _dlssWarned = true;
+      }
+      return;
+    }
+    integrator->set_denoiser_super_resolution(true);
+    integrator->set_denoiser_upscale_factor(factor);
+    integrator->set_denoiser_passes(integrator->get_denoiser_passes() | DENOISER_PASS_DEPTH |
+                                    DENOISER_PASS_BACKWARD_MOTION);
+#endif
+    return;
+  }
+
+  const auto finalSetting = _settingsMap.find(HdCyclesRenderSettingsTokens->denoisingDlssFinal);
   const char *reason =
       finalRender && (finalSetting == _settingsMap.end() ||
                       !VtValue::Cast<bool>(finalSetting->second).GetWithDefault(false)) ?
@@ -3502,28 +3580,6 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
   /* Blender's viewport Upscale Mode (sync.cpp), None by default: path trace at 1 / factor of the
    * resolution, DLSS upscales the color, the output driver upsamples the other AOVs (nearest).
    * Final renders have their own menu; they jitter each frame (HdCyclesRenderPass). */
-  const auto upscale = _settingsMap.find(
-      finalRender ? HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale :
-                    HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality);
-  const std::string mode = upscale != _settingsMap.end() ? GetStringSetting(upscale->second, "") :
-                                                           "none";
-  float factor = 1.0f;
-  DenoiserQuality quality = DENOISER_QUALITY_HIGH;
-  if (mode == "quality") {
-    factor = 1.5f;
-  }
-  else if (mode == "balanced") {
-    factor = 1.0f / 0.58f;
-    quality = DENOISER_QUALITY_BALANCED;
-  }
-  else if (mode == "performance") {
-    factor = 2.0f;
-    quality = DENOISER_QUALITY_FAST;
-  }
-  else if (mode == "ultra_performance") {
-    factor = 3.0f;
-    quality = DENOISER_QUALITY_FAST;
-  }
   integrator->set_denoiser_quality(quality);
   integrator->set_denoiser_upscale_factor(factor);
 }

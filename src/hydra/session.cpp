@@ -2141,8 +2141,14 @@ bool HdCyclesSession::AovDenoiseChanged() const
 bool HdCyclesSession::UseDlssFinal() const
 {
   const Integrator *const integrator = session->scene->integrator;
+  /* Also DLSS Super Resolution upscaling the image of another denoiser (a socket only with DLSS). */
+#ifdef WITH_DLSS
+  const bool superResolution = integrator->get_denoiser_super_resolution();
+#else
+  const bool superResolution = false;
+#endif
   if (_viewport || !integrator->get_use_denoise() ||
-      integrator->get_denoiser_type() != DENOISER_DLSS)
+      (integrator->get_denoiser_type() != DENOISER_DLSS && !superResolution))
   {
     return false;
   }

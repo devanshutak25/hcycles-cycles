@@ -554,7 +554,10 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     /* OptiX temporal denoising and DLSS in final renders: the frame whose result the denoiser
      * keeps for the next one. With motion blur the motion vectors come from the shutter. */
     const bool dlssFinal = _renderParam->UseDlssFinal();
-    scene->integrator->denoise_temporal = _renderParam->UseTemporalDenoise() || dlssFinal;
+    /* Not with DLSS Super Resolution: it upscales the image of OptiX, temporal only when asked. */
+    scene->integrator->denoise_temporal = _renderParam->UseTemporalDenoise() ||
+                                          (dlssFinal && scene->integrator->get_denoiser_type() ==
+                                                            DENOISER_DLSS);
     scene->integrator->denoise_frame = _renderParam->temporalDenoiseBetweenFrames ?
                                            INT_MIN :
                                            int(_renderParam->temporalDenoiseFrame);

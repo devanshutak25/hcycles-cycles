@@ -83,6 +83,7 @@
 #include <pxr/base/js/json.h>
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
+#include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
@@ -1826,7 +1827,8 @@ void HdCyclesDelegate::SendResync()
   const bool rprims = _renderParam->resyncRprims.exchange(false);
   const std::set<std::string> materialIds = _renderParam->TakeMaterialResyncs();
   const std::vector<std::pair<SdfPath, TfToken>> deferred = _renderParam->TakeDeferredSyncs();
-  if (!(materials || rprims || !materialIds.empty() || !deferred.empty())) {
+  const std::set<std::string> rebinds = _renderParam->TakeRebinds();
+  if (!(materials || rprims || !materialIds.empty() || !deferred.empty() || !rebinds.empty())) {
     return;
   }
 
@@ -1907,6 +1909,22 @@ void HdCyclesDelegate::SendResync()
       }
     }
   }
+  /* Geometry bound again to a material back at the path it lost (RequestRebind). The scene index
+   * observer's geometry through it, and also through the render index: the notice for its handle
+   * rprim makes Houdini sync again. */
+  const HdDataSourceLocatorSet bindingLocators = {HdMaterialBindingsSchema::GetDefaultLocator()};
+  for (const std::string &path : rebinds) {
+    if (!SdfPath::IsValidPathString(path)) {
+      continue;
+    }
+    const SdfPath id(path);
+    if (_observer && _observer->Owns(id)) {
+      observerEntries.emplace_back(id, bindingLocators);
+    }
+    if (_renderIndex->GetRprim(id)) {
+      entries.emplace_back(id, bindingLocators);
+    }
+  }
   if (timeLock && !(deferred.empty() && materialIds.empty())) {
     for (const std::string &material : materialIds) {
       listId(material);
@@ -1925,7 +1943,7 @@ void HdCyclesDelegate::SendResync()
     _observer->Dirty(observerEntries);
   }
   /* One restart per round for the resync requests, none for deferred prims only. */
-  if (materials || rprims || !materialIds.empty()) {
+  if (materials || rprims || !materialIds.empty() || !rebinds.empty()) {
     _renderParam->resyncPending = true;
   }
   if (!deferred.empty()) {

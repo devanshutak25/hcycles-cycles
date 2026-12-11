@@ -1096,6 +1096,12 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void RequestMaterialResync(const std::string &material);
   // The materials RequestMaterialResync() asked for since the last call, for SendResync()
   std::set<std::string> TakeMaterialResyncs();
+  /* Geometry that got the default shader when its material was deleted (FlushDeletedNodes):
+   * Hydra may not sync its binding again when a material is back at that path (an undo) either,
+   * so the material's first sync asks SendResync() to. */
+  void RequestRebind(const std::string &material);
+  // The geometry RequestRebind() asked for since the last call, for SendResync()
+  std::set<std::string> TakeRebinds();
 
   /* Whether a viewport sync of an existing prim may skip it while the session thread holds the
    * scene lock, and sync it again later (DeferSync), like Blender's viewport sync: not in batch
@@ -1209,7 +1215,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   {
     const std::lock_guard<CCL_NS::thread_mutex> lock(_resyncMaterialIdsMutex);
     return resyncMaterials || resyncRprims || resyncPending || deferredPending ||
-           !_resyncMaterialIds.empty() || !_deferredSyncs.empty();
+           !_resyncMaterialIds.empty() || !_deferredSyncs.empty() || !_rebinds.empty();
   }
 
  private:
@@ -1281,7 +1287,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::set<std::string> _resyncMaterialIds;
   // DeferSync(): prim and sprim type (empty for rprims). Rprims sync in parallel on TBB workers.
   std::vector<std::pair<PXR_NS::SdfPath, PXR_NS::TfToken>> _deferredSyncs;
-  // Guards _resyncMaterialIds and _deferredSyncs
+  // The geometry FlushDeletedNodes() unbound, by material path, and RequestRebind()
+  std::map<std::string, std::set<std::string>> _unboundGeometry;
+  std::set<std::string> _rebinds;
+  // Guards _resyncMaterialIds, _deferredSyncs, _unboundGeometry and _rebinds
   mutable CCL_NS::thread_mutex _resyncMaterialIdsMutex;
   const bool _ownCyclesSession;
   double _stageMetersPerUnit = 0.01;
@@ -1424,7 +1433,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   int _instanceArrayMin = 1024;
   CCL_NS::set<CCL_NS::Object *> _deletedObjects;
   CCL_NS::set<CCL_NS::Geometry *> _deletedGeometry;
-  CCL_NS::set<CCL_NS::Shader *> _deletedShaders;
+  // With their name when deleted: the path of their material
+  std::map<CCL_NS::Shader *, std::string> _deletedShaders;
 
   /* Scene node counts at the end of the last UpdateScene(), to see additions. */
   size_t _lastObjectCount = 0;

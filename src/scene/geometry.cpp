@@ -981,6 +981,9 @@ void GeometryManager::device_update(Device *device,
 
         try {
           mesh->tessellate(subd_params);
+          /* A refit keeps the triangles of the previous build: another dicing (the dicing camera
+           * moved, a displacement edit dices again) can change them. */
+          mesh->need_update_rebuild = true;
         }
         catch (const std::overflow_error &e) {
           /* The split stops before the mesh is resized, so the mesh keeps its previous state. */

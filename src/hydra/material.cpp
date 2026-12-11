@@ -46,6 +46,7 @@
 #include <pxr/imaging/hd/materialNodeParameterSchema.h>
 #include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
+#include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/usd/ar/asset.h>
 #include <pxr/usd/ar/resolvedPath.h>
@@ -3740,6 +3741,15 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     /* Prefer cycles network if it exists, then MaterialX, otherwise use universal network. */
     const auto getNetwork = [](const HdMaterialSchema &matSchema) {
       HdMaterialNetworkSchema network = matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles);
+      /* The USD Cycles Material Builder authors its displacement on the universal terminal
+       * (outputs:displacement), which UsdImaging lists in the universal network only: the Cycles
+       * network's own terminals and nodes over the universal ones. */
+      if (network) {
+        if (const HdMaterialNetworkSchema universal = matSchema.GetMaterialNetwork()) {
+          network = HdMaterialNetworkSchema(
+              HdOverlayContainerDataSource::New(network.GetContainer(), universal.GetContainer()));
+        }
+      }
 #ifdef WITH_HYDRA_MATERIALX
       for (const TfToken &context : MaterialXRenderContexts()) {
         if (!network) {

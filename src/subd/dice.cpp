@@ -26,7 +26,9 @@ EdgeDice::EdgeDice(const SubdParams &params_,
   mesh->num_subd_added_verts = num_verts - mesh->get_num_subd_base_verts();
   mesh->resize_mesh(num_verts, num_triangles);
 
-  mesh->attributes.add(ATTR_STD_VERTEX_NORMAL);
+  /* Motion normals of an earlier dicing do not match the new vertices: drop them, they are
+   * computed again with the positions (smooth) or after dicing (linear). */
+  mesh->attributes.add(ATTR_STD_VERTEX_NORMAL)->remove_motion();
 
   interpolation.setup();
 

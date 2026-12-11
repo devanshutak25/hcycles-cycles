@@ -984,6 +984,9 @@ void GeometryManager::device_update(Device *device,
           /* A refit keeps the triangles of the previous build: another dicing (the dicing camera
            * moved, a displacement edit dices again) can change them. */
           mesh->need_update_rebuild = true;
+          /* Linear dicing writes the center step normals only: the kernel reads motion step
+           * normals for every motion triangle, compute them from the diced positions. */
+          mesh->add_vertex_normals();
         }
         catch (const std::overflow_error &e) {
           /* The split stops before the mesh is resized, so the mesh keeps its previous state. */

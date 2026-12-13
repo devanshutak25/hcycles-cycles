@@ -29,6 +29,9 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
                 PXR_NS::HdDirtyBits dirtyBits,
                 bool &rebuild) override;
 
+  void PopulateSubsets(PXR_NS::HdSceneDelegate *sceneDelegate,
+                       PXR_NS::HdDirtyBits dirtyBits) override;
+
   void PopulatePoints(PXR_NS::HdSceneDelegate *sceneDelegate);
   void PopulateNormals(PXR_NS::HdSceneDelegate *sceneDelegate);
 
@@ -44,6 +47,9 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   bool _simplified = false;
   bool _flatShading = false;
   PXR_NS::HdMeshTopology _topology;
+  /* Face subsets of the mesh, and the index of the used shader of each. */
+  PXR_NS::HdGeomSubsets _geomSubsets;
+  std::vector<int> _subsetShaders;
   PXR_NS::VtIntArray _primitiveParams;
 };
 

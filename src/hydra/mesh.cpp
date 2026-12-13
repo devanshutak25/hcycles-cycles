@@ -876,6 +876,73 @@ bool HdCyclesMesh::IsAdaptiveSubdivision(HdSceneDelegate *sceneDelegate) const
       .GetWithDefault(false);
 }
 
+void HdCyclesMesh::PopulateSubsets(HdSceneDelegate *sceneDelegate, const HdDirtyBits dirtyBits)
+{
+  if (!HdChangeTracker::IsTopologyDirty(dirtyBits, GetId())) {
+    return;
+  }
+
+  /* Geom subsets are published as child prims of the mesh in the scene index. */
+  _geomSubsets.clear();
+  _subsetShaders.clear();
+  if (HdSceneIndexBaseRefPtr si = sceneDelegate->GetRenderIndex().GetTerminalSceneIndex()) {
+    for (const SdfPath &childPath : si->GetChildPrimPaths(GetId())) {
+      const HdSceneIndexPrim childPrim = si->GetPrim(childPath);
+      if (childPrim.primType != HdPrimTypeTokens->geomSubset) {
+        continue;
+      }
+      const HdGeomSubsetSchema subsetSchema = HdGeomSubsetSchema::GetFromParent(
+          childPrim.dataSource);
+      /* Only face subsets supported here, not point or curve subsets. */
+      if (auto typeDs = subsetSchema.GetType()) {
+        if (typeDs->GetTypedValue(0.0f) != HdGeomSubsetSchemaTokens->typeFaceSet) {
+          continue;
+        }
+      }
+      HdGeomSubset subset;
+      subset.type = HdGeomSubset::TypeFaceSet;
+      subset.id = childPath;
+      if (auto ds = subsetSchema.GetIndices()) {
+        subset.indices = ds->GetTypedValue(0.0f);
+      }
+      subset.materialId = GetMaterialBindingPath(childPrim.dataSource);
+      _geomSubsets.push_back(subset);
+    }
+  }
+  if (_geomSubsets.empty()) {
+    return;
+  }
+
+  array<Node *> usedShaders = _geom->get_used_shaders();
+  // Remove any previous materials except for the material assigned to the prim
+  usedShaders.resize(1);
+
+  std::unordered_map<SdfPath, int, SdfPath::Hash> materials;
+
+  for (const HdGeomSubset &geomSubset : _geomSubsets) {
+    int shader = 0;
+    const auto it = materials.find(geomSubset.materialId);
+    if (it != materials.end()) {
+      shader = it->second;
+    }
+    else {
+      const HdCyclesMaterial *const material = FindMaterial(sceneDelegate->GetRenderIndex(),
+                                                            geomSubset.materialId);
+
+      if (material && material->GetCyclesShader()) {
+        material->GetCyclesShader()->tag_used((Scene *)_geom->get_owner());
+        shader = static_cast<int>(usedShaders.size());
+        usedShaders.push_back_slow(material->GetCyclesShader());
+
+        materials.emplace(geomSubset.materialId, shader);
+      }
+    }
+    _subsetShaders.push_back(shader);
+  }
+
+  _geom->set_used_shaders(usedShaders);
+}
+
 void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
 {
   // Clear geometry before populating it again with updated topology
@@ -977,33 +1044,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
                              holeIndices,
                              useSubdivision ? refineLevel : 0);
 
-  /* Geom subsets are published as child prims of the mesh in the scene index. */
-  HdGeomSubsets geomSubsetsList;
-  if (HdSceneIndexBaseRefPtr si = sceneDelegate->GetRenderIndex().GetTerminalSceneIndex()) {
-    for (const SdfPath &childPath : si->GetChildPrimPaths(GetId())) {
-      const HdSceneIndexPrim childPrim = si->GetPrim(childPath);
-      if (childPrim.primType != HdPrimTypeTokens->geomSubset) {
-        continue;
-      }
-      const HdGeomSubsetSchema subsetSchema = HdGeomSubsetSchema::GetFromParent(
-          childPrim.dataSource);
-      /* Only face subsets supported here, not point or curve subsets. */
-      if (auto typeDs = subsetSchema.GetType()) {
-        if (typeDs->GetTypedValue(0.0f) != HdGeomSubsetSchemaTokens->typeFaceSet) {
-          continue;
-        }
-      }
-      HdGeomSubset subset;
-      subset.type = HdGeomSubset::TypeFaceSet;
-      subset.id = childPath;
-      if (auto ds = subsetSchema.GetIndices()) {
-        subset.indices = ds->GetTypedValue(0.0f);
-      }
-      subset.materialId = GetMaterialBindingPath(childPrim.dataSource);
-      geomSubsetsList.push_back(subset);
-    }
-  }
-  _topology.SetGeomSubsets(geomSubsetsList);
+  _topology.SetGeomSubsets(_geomSubsets);
 
   const TfToken subdivScheme = _topology.GetScheme();
   if (subdivScheme == PxOsdOpenSubdivTokens->bilinear && _topology.GetRefineLevel() > 0) {
@@ -1022,49 +1063,18 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
   // Initialize lookup table from polygon face to material shader index
   VtIntArray faceShaders(_topology.GetNumFaces(), 0);
 
-  const HdGeomSubsets &geomSubsets = _topology.GetGeomSubsets();
-  if (!geomSubsets.empty()) {
-    array<Node *> usedShaders = _geom->get_used_shaders();
-    // Remove any previous materials except for the material assigned to the prim
-    usedShaders.resize(1);
-
-    std::unordered_map<SdfPath, int, SdfPath::Hash> materials;
-
-    for (const HdGeomSubset &geomSubset : geomSubsets) {
-      TF_VERIFY(geomSubset.type == HdGeomSubset::TypeFaceSet);
-
-      int shader = 0;
-      const auto it = materials.find(geomSubset.materialId);
-      if (it != materials.end()) {
-        shader = it->second;
+  for (size_t i = 0; i < _geomSubsets.size(); ++i) {
+    size_t outOfRange = 0;
+    for (const int face : _geomSubsets[i].indices) {
+      if (face < 0 || face >= int(faceShaders.size())) {
+        outOfRange++;
+        continue;
       }
-      else {
-        const HdCyclesMaterial *const material = FindMaterial(sceneDelegate->GetRenderIndex(),
-                                                              geomSubset.materialId);
-
-        if (material && material->GetCyclesShader()) {
-          material->GetCyclesShader()->tag_used((Scene *)_geom->get_owner());
-          shader = static_cast<int>(usedShaders.size());
-          usedShaders.push_back_slow(material->GetCyclesShader());
-
-          materials.emplace(geomSubset.materialId, shader);
-        }
-      }
-
-      size_t outOfRange = 0;
-      for (const int face : geomSubset.indices) {
-        if (face < 0 || face >= int(faceShaders.size())) {
-          outOfRange++;
-          continue;
-        }
-        faceShaders[face] = shader;
-      }
-      if (outOfRange) {
-        TF_WARN("%zu faces of %s out of range", outOfRange, geomSubset.id.GetText());
-      }
+      faceShaders[face] = _subsetShaders[i];
     }
-
-    _geom->set_used_shaders(usedShaders);
+    if (outOfRange) {
+      TF_WARN("%zu faces of %s out of range", outOfRange, _geomSubsets[i].id.GetText());
+    }
   }
 
   const VtIntArray vertIndx = _topology.GetFaceVertexIndices();

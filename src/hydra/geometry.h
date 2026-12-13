@@ -55,6 +55,13 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
                         PXR_NS::HdDirtyBits dirtyBits,
                         bool &rebuild) = 0;
 
+  /* Adds the shaders of geometry subsets to the used shaders, before the instance primvars those
+   * read are synced. */
+  virtual void PopulateSubsets(PXR_NS::HdSceneDelegate * /*sceneDelegate*/,
+                               PXR_NS::HdDirtyBits /*dirtyBits*/)
+  {
+  }
+
   /* Object color of every instance, from a constant displayColor value. */
   void SetInstanceColor(const PXR_NS::VtValue &value);
   /* Object alpha of every instance, from a constant displayOpacity value. */

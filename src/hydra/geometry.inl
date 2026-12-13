@@ -139,6 +139,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
 
     _geom->set_used_shaders(usedShaders);
   }
+  PopulateSubsets(sceneDelegate, *dirtyBits);
 
   /* Light linking categories the prim belongs to (HdsiLightLinkingSceneIndex). */
   if (*dirtyBits & HdChangeTracker::DirtyCategories) {

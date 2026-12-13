@@ -39,6 +39,29 @@ HdDirtyBits HdCyclesVolume::GetInitialDirtyBitsMask() const
   return bits;
 }
 
+void HdCyclesVolume::MergeVelocity(Scene *scene)
+{
+  const Attribute *const x = _geom->attributes.find(ATTR_STD_VOLUME_VELOCITY_X);
+  const Attribute *const y = _geom->attributes.find(ATTR_STD_VOLUME_VELOCITY_Y);
+  const Attribute *const z = _geom->attributes.find(ATTR_STD_VOLUME_VELOCITY_Z);
+  if (!(x && y && z) || _geom->attributes.find(ATTR_STD_VOLUME_VELOCITY)) {
+    return;
+  }
+
+  const std::array<ImageHandle, 3> components = {
+      x->data_voxel(), y->data_voxel(), z->data_voxel()};
+  if (!_mergedVelocity.empty() && components == _velocityComponents) {
+    _geom->attributes.add(ATTR_STD_VOLUME_VELOCITY)->data_voxel_for_write() = _mergedVelocity;
+    return;
+  }
+
+  _geom->merge_grids(scene);
+
+  const Attribute *const merged = _geom->attributes.find(ATTR_STD_VOLUME_VELOCITY);
+  _mergedVelocity = merged ? merged->data_voxel() : ImageHandle();
+  _velocityComponents = components;
+}
+
 void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits, bool &rebuild)
 {
   Scene *const scene = (Scene *)_geom->get_owner();
@@ -110,6 +133,12 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
       }
     }
 
+    if (gridsChanged) {
+      /* The fields only drop images of other settings that no volume holds (GetImageHandle). */
+      _velocityComponents = {};
+      _mergedVelocity.clear();
+    }
+
     /* A field kept for the bounds when the shaders need none (density first). */
     bool anyLoaded = false;
     HdCyclesField *boundsField = nullptr;
@@ -174,7 +203,7 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
           scene, clipping, precision, resolution);
     }
 
-    _geom->merge_grids(scene);
+    MergeVelocity(scene);
 
     rebuild = true;
   }

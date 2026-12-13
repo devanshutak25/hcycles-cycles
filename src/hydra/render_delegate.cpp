@@ -2609,9 +2609,14 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       VtValue::Cast<TfToken>(value).GetWithDefault(_renderParam->GetStageUpAxis()));
   }
   else if (key == HdCyclesRenderSettingsTokens->timeLimit) {
-    session->set_time_limit(value.IsEmpty() ? SessionParams().time_limit :
-                                              VtValue::Cast<double>(value).GetWithDefault(
-                                                  session->params.time_limit));
+    const double timeLimit = value.IsEmpty() ? SessionParams().time_limit :
+                                               VtValue::Cast<double>(value).GetWithDefault(
+                                                   session->params.time_limit);
+    /* Only a reset continues a render that stopped at the old limit. */
+    if (timeLimit != session->params.time_limit) {
+      session->set_time_limit(timeLimit);
+      ++_settingsVersion;
+    }
   }
   else if (key == HdCyclesRenderSettingsTokens->samples) {
     static const int max_samples = Integrator::MAX_SAMPLES;
@@ -2619,7 +2624,12 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
                       SessionParams().samples :
                       VtValue::Cast<int>(value).GetWithDefault(session->params.samples);
     samples = std::min(std::max(1, samples), max_samples);
-    session->set_samples(samples);
+    /* Only a reset continues a render that adaptive sampling finished, or shows the new samples
+     * of one that rendered all the old ones. */
+    if (samples != session->params.samples) {
+      session->set_samples(samples);
+      ++_settingsVersion;
+    }
   }
   else if (key == HdCyclesRenderSettingsTokens->sampleOffset) {
     session->params.sample_subset_offset = value.IsEmpty() ?

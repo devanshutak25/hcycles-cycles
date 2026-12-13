@@ -7,6 +7,7 @@
 #include "hydra/field.h"
 #include "hydra/geometry.inl"
 #include "hydra/util.h"
+#include "scene/integrator.h"
 #include "scene/volume.h"
 
 #include <pxr/imaging/hd/sceneGlobalsSchema.h>
@@ -77,7 +78,10 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
    * the deformation samples. */
   const std::vector<float> motionTimes = GetObjectMotionTimes(nullptr, true);
   float velocityScale = 0.0f;
-  if (motionTimes.size() > 1) {
+  /* Not for a motion pass without motion blur: the kernel would move the density to the center of
+   * the shutter. */
+  const bool motionBlur = scene->integrator->get_motion_blur();
+  if (motionBlur && motionTimes.size() > 1) {
     velocityScale = VtValue::Cast<float>(GetObjectSetting(primvars, "volume_velocity_scale"))
                         .GetWithDefault(1.0f);
     if (GetMenuSetting(GetObjectSetting(primvars, "volume_velocity_unit")) != "frame") {
@@ -169,9 +173,11 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
         const AttributeStandard std = Attribute::name_volume_standard(name);
 
         // Skip attributes that are not needed
-        if ((std != ATTR_STD_NONE && _geom->need_attribute(scene, std)) ||
-            _geom->need_attribute(scene, name))
-        {
+        /* Without motion blur a motion pass would still ask for the velocity
+         * (Scene::need_global_attribute): only what the shaders read then. */
+        const bool needStd = motionBlur ? _geom->need_attribute(scene, std) :
+                                          _geom->needed_attributes().find(std);
+        if ((std != ATTR_STD_NONE && needStd) || _geom->need_attribute(scene, name)) {
           Attribute *const attr = (std != ATTR_STD_NONE) ?
                                       _geom->attributes.add(std) :
                                       _geom->attributes.add(name, TypeFloat, ATTR_ELEMENT_VOXEL);

@@ -1024,7 +1024,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
 
   const HdGeomSubsets &geomSubsets = _topology.GetGeomSubsets();
   if (!geomSubsets.empty()) {
-    array<Node *> usedShaders = std::move(_geom->get_used_shaders());
+    array<Node *> usedShaders = _geom->get_used_shaders();
     // Remove any previous materials except for the material assigned to the prim
     usedShaders.resize(1);
 
@@ -1043,6 +1043,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
                                                               geomSubset.materialId);
 
         if (material && material->GetCyclesShader()) {
+          material->GetCyclesShader()->tag_used((Scene *)_geom->get_owner());
           shader = static_cast<int>(usedShaders.size());
           usedShaders.push_back_slow(material->GetCyclesShader());
 

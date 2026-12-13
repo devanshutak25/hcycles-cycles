@@ -32,6 +32,16 @@ void ParallaxOcclusionNode::compile(OSLCompiler & /*compiler*/) {}
 
 namespace {
 
+/* The output linked to an input, in front of the type conversion node that each link from a
+ * vector or color output has. */
+ShaderOutput *find_source(const ShaderInput *input)
+{
+  ShaderOutput *out = input->link;
+  return out && out->parent->special_type == SHADER_SPECIAL_TYPE_AUTOCONVERT ?
+             out->parent->inputs[0]->link :
+             out;
+}
+
 void find_dependencies(ShaderNodeSet &dependencies, ShaderInput *input)
 {
   ShaderNode *node = input->link ? input->link->parent : nullptr;
@@ -104,14 +114,15 @@ void expand(ShaderGraph *graph, ParallaxOcclusionNode *pom)
    * input, to the UV output of a Texture Coordinate or UV Map node, or unlinked UV inputs. */
   ShaderNodeSet dependencies;
   find_dependencies(dependencies, heightIn);
+  const ShaderOutput *source = find_source(vectorIn);
   const auto readsUV = [&](const ShaderInput *in) -> bool {
     if (!in->link) {
       return in->flags() & SocketType::LINK_TEXTURE_UV;
     }
-    const NodeType *source = in->link->parent->type;
-    return in->link == vectorIn->link || ((source == TextureCoordinateNode::get_node_type() ||
-                                           source == UVMapNode::get_node_type()) &&
-                                          in->link->name() == "UV");
+    const NodeType *type = in->link->parent->type;
+    return in->link == source || ((type == TextureCoordinateNode::get_node_type() ||
+                                   type == UVMapNode::get_node_type()) &&
+                                  in->link->name() == "UV");
   };
   const auto height = [&](ShaderOutput *uv) -> Value {
     if (!heightIn->link) {

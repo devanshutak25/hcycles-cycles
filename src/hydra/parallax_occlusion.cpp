@@ -42,12 +42,29 @@ ShaderOutput *find_source(const ShaderInput *input)
              out;
 }
 
-void find_dependencies(ShaderNodeSet &dependencies, ShaderInput *input)
+/* The inputs that read other texture coordinates in the copies of the height nodes: inputs linked
+ * to source, where the node's Vector input comes from, or to the UV output of a Texture Coordinate
+ * or UV Map node, or unlinked UV inputs. */
+bool reads_uv(const ShaderInput *in, const ShaderOutput *source)
+{
+  if (!in->link) {
+    return in->flags() & SocketType::LINK_TEXTURE_UV;
+  }
+  const NodeType *type = in->link->parent->type;
+  return in->link == source ||
+         ((type == TextureCoordinateNode::get_node_type() || type == UVMapNode::get_node_type()) &&
+          in->link->name() == "UV");
+}
+
+/* The nodes linked to an input, up to the inputs that read other texture coordinates. */
+void find_dependencies(ShaderNodeSet &dependencies, ShaderInput *input, const ShaderOutput *source)
 {
   ShaderNode *node = input->link ? input->link->parent : nullptr;
   if (node && !dependencies.contains(node)) {
     for (ShaderInput *in : node->inputs) {
-      find_dependencies(dependencies, in);
+      if (!reads_uv(in, source)) {
+        find_dependencies(dependencies, in, source);
+      }
     }
     dependencies.insert(node);
   }
@@ -62,6 +79,14 @@ void expand(ShaderGraph *graph, ParallaxOcclusionNode *pom)
   ShaderInput *heightIn = pom->input("Height");
   ShaderInput *vectorIn = pom->input("Vector");
   ShaderInput *depthIn = pom->input("Depth");
+  /* Parallax Occlusion nodes among the height nodes first: their copies would never expand. */
+  ShaderNodeSet upstream;
+  find_dependencies(upstream, heightIn, find_source(vectorIn));
+  for (ShaderNode *node : upstream) {
+    if (node->type == ParallaxOcclusionNode::get_node_type()) {
+      expand(graph, static_cast<ParallaxOcclusionNode *>(node));
+    }
+  }
   /* Each step copies the nodes linked to Height. */
   const int steps = clamp(pom->get_steps(), 1, 64);
   const float layer = 1.0f / float(steps);
@@ -110,20 +135,10 @@ void expand(ShaderGraph *graph, ParallaxOcclusionNode *pom)
                                     depthIn->link ? Value(depthIn->link) :
                                                     Value(pom->get_depth()));
 
-  /* Copies of the height nodes reading other texture coordinates: inputs linked like the Vector
-   * input, to the UV output of a Texture Coordinate or UV Map node, or unlinked UV inputs. */
-  ShaderNodeSet dependencies;
-  find_dependencies(dependencies, heightIn);
+  /* Copies of the height nodes reading other texture coordinates. */
   const ShaderOutput *source = find_source(vectorIn);
-  const auto readsUV = [&](const ShaderInput *in) -> bool {
-    if (!in->link) {
-      return in->flags() & SocketType::LINK_TEXTURE_UV;
-    }
-    const NodeType *type = in->link->parent->type;
-    return in->link == source || ((type == TextureCoordinateNode::get_node_type() ||
-                                   type == UVMapNode::get_node_type()) &&
-                                  in->link->name() == "UV");
-  };
+  ShaderNodeSet dependencies;
+  find_dependencies(dependencies, heightIn, source);
   const auto height = [&](ShaderOutput *uv) -> Value {
     if (!heightIn->link) {
       return pom->get_height();
@@ -135,7 +150,7 @@ void expand(ShaderGraph *graph, ParallaxOcclusionNode *pom)
     for (ShaderNode *node : dependencies) {
       for (ShaderInput *in : node->inputs) {
         ShaderInput *copy = copies[node]->input(in->name());
-        if (readsUV(in)) {
+        if (reads_uv(in, source)) {
           graph->connect(uv, copy);
         }
         else if (in->link) {

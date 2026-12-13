@@ -544,7 +544,7 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
                                   VtValue::Cast<std::string>(objectGroup).GetWithDefault(
                                       std::string());
     if (group.empty()) {
-      lightgroup = GetTypedValue<std::string>(lightDs, _tokens->karmaLpeTag, std::string());
+      lightgroup = GetKarmaLightValue<std::string>(lightDs, _tokens->karmaLpeTag, std::string());
     }
   }
   const bool restoreObjectSettings = lightgroup.empty() && _lightGroup;

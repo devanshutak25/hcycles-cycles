@@ -963,7 +963,9 @@ ccl_device int integrate_surface(KernelGlobals kg,
       return LABEL_CACHE_MISS;
     }
 
-    if (path_flag & PATH_RAY_THIN_WALL) {
+    /* Not at a subsurface exit: the shader is usually not evaluated there, so the closures are
+     * uninitialized, and they are replaced below anyway. */
+    if ((path_flag & PATH_RAY_THIN_WALL) && !(path_flag & PATH_RAY_SUBSURFACE)) {
       surface_shader_thin_wall(&sd);
     }
 

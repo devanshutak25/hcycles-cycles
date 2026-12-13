@@ -398,8 +398,10 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
           kg, &offset);
 
       const float absolute_ior = fmaxf(stack_load(stack, data.ior), 1e-5f);
-      if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, absolute_ior))
-      {
+      /* A thin-walled sheet has no inside, see dielectric_stack_enter_exit(). */
+      const bool thin_wall = stack_load(stack, data.thin_wall);
+      sd->medium_ior = thin_wall ? 0.0f : absolute_ior;
+      if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, 0.0f)) {
         break;
       }
       const float ior = absolute_ior / sd->opposite_ior;
@@ -499,8 +501,6 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
         /* Attenuate other components */
         weight *= (1.0f - metallic);
       }
-
-      const bool thin_wall = stack_load(stack, data.thin_wall);
 
       /* Transmission component */
       const float transmission_weight = saturatef(stack_load(stack, data.transmission_weight));
@@ -724,8 +724,8 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
 
       /* Nested dielectrics, as for the Principled BSDF: the specular IOR is the medium's. */
       const float absolute_ior = fmaxf(stack_load(stack, data.specular_ior), CLOSURE_EPS);
-      if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, absolute_ior))
-      {
+      sd->medium_ior = stack_load(stack, data.geometry_thin_walled) ? 0.0f : absolute_ior;
+      if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, 0.0f)) {
         break;
       }
 

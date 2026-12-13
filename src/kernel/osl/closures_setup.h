@@ -48,14 +48,17 @@ ccl_device_forceinline void osl_zero_albedo(float3 *layer_albedo)
 }
 
 /* Nested dielectrics, see bsdf_dielectric_priority_masked(). A masked closure also covers the
- * layers below it, so that the skipped surface is fully transparent. */
+ * layers below it, so that the skipped surface is fully transparent. The specular layer over thin
+ * glass records no IOR either, in any order of the closures: the sheet has no inside. */
 ccl_device_forceinline bool osl_closure_priority_masked(ccl_private ShaderData *sd,
                                                         const uint32_t path_flag,
                                                         const float3 weight,
                                                         const float ior,
                                                         float3 *layer_albedo)
 {
-  if (!bsdf_dielectric_priority_masked(sd, rgb_to_spectrum(weight), path_flag, ior)) {
+  if (!bsdf_dielectric_priority_masked(
+          sd, rgb_to_spectrum(weight), path_flag, (sd->medium_ior == 0.0f) ? 0.0f : ior))
+  {
     return false;
   }
   if (layer_albedo != nullptr) {
@@ -615,6 +618,9 @@ ccl_device void osl_closure_thin_glass_setup(KernelGlobals kg,
 {
   osl_zero_albedo(layer_albedo);
 
+  /* No inside, see dielectric_stack_enter_exit(). */
+  sd->medium_ior = 0.0f;
+
   const bool has_reflection = !is_zero(closure->reflection_tint);
   const bool has_transmission = !is_zero(closure->transmission_tint);
 
@@ -673,6 +679,9 @@ ccl_device void osl_closure_thin_subsurface_setup(KernelGlobals kg,
                                                   float3 *layer_albedo)
 {
   osl_zero_albedo(layer_albedo);
+
+  /* No inside, see dielectric_stack_enter_exit(). */
+  sd->medium_ior = 0.0f;
 
   if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
     return;

@@ -411,7 +411,9 @@ ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
       INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, last, shader) = SHADER_NONE;
     }
   }
-  else if (found == -1 && size < MAX_DIELECTRIC_STACK_SIZE - 1) {
+  /* Thin-walled surfaces set a medium IOR of 0: a sheet has no inside to enter, whatever its
+   * priority. */
+  else if (found == -1 && size < MAX_DIELECTRIC_STACK_SIZE - 1 && sd->medium_ior != 0.0f) {
     INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size, object) = sd->object;
     INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size, shader) = sd->shader;
     INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size, ior) = sd->medium_ior;

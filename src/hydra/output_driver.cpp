@@ -493,8 +493,10 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
   const std::vector<BakeShift> bakeShifts = _renderParam->GetBakeShifts();
   const auto bakeMargin = [&](const HdRenderPassAovBinding &aovBinding,
                               float *data,
-                              const size_t channels) {
-    if (!bakeCoverage.empty()) {
+                              const size_t channels,
+                              const bool isCryptomatte) {
+    /* The average of hashes is the hash of nothing. */
+    if (!bakeCoverage.empty() && !isCryptomatte) {
       ExtendBakeMargin(
           data, tile.size.x, tile.size.y, int(channels), bakeCoverage, _renderParam->bakeMargin);
     }
@@ -505,11 +507,6 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                                   VtValue::Cast<std::string>(name->second)
                                       .GetWithDefault(aovBinding.aovName.GetString()) :
                                   aovBinding.aovName.GetString();
-      const string passName = _renderParam->GetPassName(aovBinding.aovName);
-      const auto &passes = _renderParam->session->scene->passes;
-      const bool isCryptomatte = std::any_of(passes.begin(), passes.end(), [&](const Pass *pass) {
-        return pass->get_type() == PASS_CRYPTOMATTE && pass->get_name() == passName;
-      });
       ApplyBakeShifts(bakeShifts,
                       aov,
                       isCryptomatte,
@@ -531,6 +528,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
     bool motionVector;
     bool isId;
     bool holdsIds;
+    bool isCryptomatte;
     bool direct;
     float *data;
     /* Houdini maps it on every redraw: the shown AOV, depth and the picking IDs. */
@@ -574,6 +572,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
 
       const size_t bufferChannels = HdGetComponentCount(format);
       const Pass *const pass = Pass::find(_renderParam->session->scene->passes, passName);
+      const PassType passType = pass ? pass->get_type() : PASS_NONE;
       const size_t channels = pass_read_channels(pass, bufferChannels);
       const TfToken source = HdCyclesSession::GetAovSourceName(aovBinding);
       const bool motionVector = source == kMotionVector;
@@ -585,7 +584,8 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       const bool holdsIds = isId || source == kKarmaElement || source == kKarmaPrimId ||
                             source == kKarmaObjectId || source == HdAovTokens->primId ||
                             source == HdAovTokens->instanceId ||
-                            source == HdAovTokens->elementId;
+                            source == HdAovTokens->elementId || passType == PASS_OBJECT_ID ||
+                            passType == PASS_MATERIAL_ID;
       // Avoid extra copy by mapping render buffer directly when dimensions/format match the tile
       const bool direct = channels == bufferChannels && !motionVector && offset.x == 0 &&
                           offset.y == 0 && tile.size.x == renderBuffer->GetWidth() &&
@@ -600,6 +600,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                        motionVector,
                        isId,
                        holdsIds,
+                       passType == PASS_CRYPTOMATTE,
                        direct,
                        direct ? static_cast<float *>(renderBuffer->Map()) : nullptr,
                        &aovBinding == &aovBindings.front() || aovBinding == displayAovBinding ||
@@ -712,7 +713,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       convert_units(aovBinding, tile, data, tile.size.x * tile.size.y, channels);
       if (!holdsIds) {
         bakeNormals(aovBinding, data, channels);
-        bakeMargin(aovBinding, data, channels);
+        bakeMargin(aovBinding, data, channels, read.isCryptomatte);
       }
       if (lightMix && &aovBinding == &aovBindings.front() && channels >= 3) {
         update_light_mix(tile, offset, final, data, channels);

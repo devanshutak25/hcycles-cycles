@@ -6,6 +6,7 @@
 #include "hydra/render_buffer.h"
 #include "hydra/session.h"
 #include "util/half.h"
+#include "util/math_base.h"
 #include "util/time.h"
 
 #include <pxr/base/gf/vec3i.h>
@@ -176,13 +177,14 @@ struct IdConversion {
 struct UInt8Conversion {
   static uint8_t convert(const float value)
   {
-    return static_cast<uint8_t>(value * 255.f);
+    return isnan_safe(value) ? 0 : float_to_byte(value);
   }
 };
 struct SInt8Conversion {
   static int8_t convert(const float value)
   {
-    return static_cast<int8_t>(value * 127.f);
+    return isnan_safe(value) ? 0 :
+                               static_cast<int8_t>(std::lround(clamp(value, -1.0f, 1.0f) * 127.f));
   }
 };
 struct HalfConversion {

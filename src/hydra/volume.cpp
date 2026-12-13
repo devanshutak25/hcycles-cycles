@@ -121,7 +121,10 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
   _precision = precision;
   _resolution = resolution;
 
-  if ((dirtyBits & HdChangeTracker::DirtyVolumeField) || motionChanged || gridsChanged) {
+  /* Another material can read other fields. */
+  if ((dirtyBits & (HdChangeTracker::DirtyVolumeField | HdChangeTracker::DirtyMaterialId)) ||
+      motionChanged || gridsChanged)
+  {
     HdVolumeFieldBindingSchema bindings = HdVolumeFieldBindingSchema::GetFromParent(
         prim.dataSource);
 

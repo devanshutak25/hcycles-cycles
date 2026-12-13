@@ -7,6 +7,7 @@
 #include "hydra/material.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
+#include "kernel/svm/math_util.h"
 #include "kernel/types.h"
 #include "scene/mesh.h"
 #include "scene/object.h"
@@ -146,6 +147,14 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     float3 strength = make_float3(color[0], color[1], color[2]) *
                       exp2f(GetTypedValue<float>(lightDs, HdLightTokens->exposure, 0.0f)) *
                       GetTypedValue<float>(lightDs, HdLightTokens->intensity, 1.0f);
+    if (GetTypedValue<bool>(lightDs, HdLightTokens->enableColorTemperature, false)) {
+      const float temperature = GetTypedValue<float>(
+          lightDs, HdLightTokens->colorTemperature, 6500.0f);
+      /* As BlackbodyNode::constant_fold. */
+      strength *= max(lock.scene->shader_manager->rec709_to_scene_linear(
+                          svm_math_blackbody_color_rec709(temperature)),
+                      zero_float3());
+    }
     std::vector<HdCyclesLightFilter> filters = ReadLightFilters(
         sceneDelegate, lightDs, GetId(), HdPrimTypeTokens->cylinderLight);
     LinkLightFilters(session, _object->name.string(), filters);

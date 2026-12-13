@@ -2825,8 +2825,6 @@ void HdCyclesLightInstances::Update(Scene *scene,
         _lights[i] = scene->create_node<AreaLight>();
       }
       _lights[i]->name = light->name;
-      array<Node *> usedShaders = light->get_used_shaders();
-      _lights[i]->set_used_shaders(usedShaders);
     }
     else if (!ownLight && _lights[i]) {
       session->DeleteNode(_lights[i]);
@@ -2834,6 +2832,8 @@ void HdCyclesLightInstances::Update(Scene *scene,
     }
     if (Light *own = _lights[i]) {
       CopySockets(own, *light, {"strength", "radius"});
+      /* An array socket, which CopySockets() skips. It changes when the light gets its material. */
+      session->SetLightShader(own, light->get_shader());
       own->set_strength(light->get_strength() * strengthScale);
       if (light->is_point_light()) {
         static_cast<PointLight *>(own)->set_radius(static_cast<PointLight *>(light)->get_radius() *

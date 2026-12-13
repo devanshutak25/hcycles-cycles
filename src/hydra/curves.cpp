@@ -340,6 +340,9 @@ void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
 
   if (!setRadius(value, _geom->get_radius_for_write())) {
     TF_WARN("Invalid widths data for %s", GetId().GetText());
+    attr_R->remove_motion();
+    std::fill_n(_geom->get_radius_for_write(), _geom->num_keys(), halfScale);
+    return;
   }
 
   /* Motion blur: radii at the motion steps of the points, when the widths are animated. Cycles

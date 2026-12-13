@@ -513,7 +513,10 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
   const TfToken basis = (curveBasis == HdTokens->bspline || curveBasis == HdTokens->catmullRom) ?
                             curveBasis :
                             HdTokens->bezier;
-  const bool identity = !cubic && !periodic;
+  /* A curve without control points gets one zero key from the key map: Cycles counts a segment
+   * less than keys per curve. */
+  const bool identity = !cubic && !periodic &&
+                        std::ranges::all_of(vertCounts, [](const int count) { return count > 0; });
   _numControlPoints = 0;
   for (const int count : vertCounts) {
     _numControlPoints += size_t(std::max(count, 0));

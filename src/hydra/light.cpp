@@ -1041,6 +1041,11 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
        * light strength into sampled world light, so keep it at one (zero: hidden). */
       _domeStrength = strength;
       _light->set_strength(strength != zero_float3() ? one_float3() : zero_float3());
+      if (_light->strength_is_modified() || _object->lightgroup_is_modified()) {
+        /* UpdateScene() picks the visible domes and takes the light group of the first one. The
+         * session thread may clear the light manager's tags before it runs. */
+        static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
+      }
     }
     else {
       _light->set_strength(strength);

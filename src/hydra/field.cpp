@@ -9,6 +9,7 @@
 #include "util/log.h"
 
 #include <exception>
+#include <string_view>
 
 #ifdef WITH_OPENVDB
 #  ifdef WITH_HOUDINI_VOLUMES
@@ -150,8 +151,9 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
       }
     }
     catch (const std::exception &e) {
+      /* For a damaged file the message can hold gigabytes of padding. */
       LOG_ERROR << "Error loading OpenVDB file '" << filePath << "', grid '" << gridName
-                << "': " << e.what();
+                << "': " << std::string_view(e.what()).substr(0, 1000);
     }
     catch (...) {
       LOG_ERROR << "Error loading OpenVDB file '" << filePath << "', grid '" << gridName

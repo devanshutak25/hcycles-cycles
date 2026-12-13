@@ -1378,10 +1378,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
     bsdf->set_emission_strength(value("emitint", 0.0f));
     const float3 opacity = color("opaccolor", 1.0f) * value("opac", 1.0f);
     const std::string alphaMode = GetParameter(params, TfToken("alphablendmode"), string("blend"));
-    const float alpha = average(opacity);
-    bsdf->set_alpha(alphaMode == "opaque" ? 1.0f :
-                    alphaMode == "mask"   ? (alpha < value("alphacutoff", 0.5f) ? 0.0f : 1.0f) :
-                                            alpha);
+    bsdf->set_alpha(alphaMode == "opaque" ? 1.0f : average(opacity));
 
     /* The point color Cd (displayColor) tints a color when its Use Point Color is on, 1 without
      * it. */
@@ -1454,6 +1451,25 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
         map = channel(graph, map, GetParameter(params, TfToken(parm + "_monoChannel"), 0));
       }
       multiply(graph, map, input);
+    }
+
+    /* Mask cuts the finished opacity out below the cutoff and keeps it above. */
+    if (alphaMode == "mask") {
+      const float cutoff = value("alphacutoff", 0.5f);
+      if (ShaderOutput *link = bsdf->input("Alpha")->link) {
+        MathNode *below = graph->create_node<MathNode>();
+        below->set_math_type(NODE_MATH_LESS_THAN);
+        below->set_value2(cutoff);
+        MathNode *keep = graph->create_node<MathNode>();
+        keep->set_math_type(NODE_MATH_SUBTRACT);
+        keep->set_value1(1.0f);
+        graph->connect(link, below->input("Value1"));
+        graph->connect(below->output("Value"), keep->input("Value2"));
+        multiply(graph, keep->output("Value"), bsdf->input("Alpha"));
+      }
+      else if (bsdf->get_alpha() < cutoff) {
+        bsdf->set_alpha(0.0f);
+      }
     }
 
     /* A negative anisotropy turns the direction (after its texture) by 90 degrees. */

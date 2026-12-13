@@ -648,7 +648,7 @@ static void WarnMaterialReplacesShading(const HdContainerDataSourceHandle &light
   for (const HdCyclesLightFilter &filter : filters) {
     if (filter.id == _tokens->gobo || filter.id == _tokens->barndoor ||
         filter.id == _tokens->blocker || filter.id == _tokens->attenuation ||
-        !filter.links.empty())
+        !filter.links.empty() || filter.linkBit >= 0)
     {
       ignored.push_back("light filter " + filter.path.GetString());
     }

@@ -649,6 +649,11 @@ ccl_device_inline IntegratorState integrator_state_shadow_catcher_split(KernelGl
 #  ifdef __VOLUME__
   integrator_state_copy_volume_stack(kg, to_state, state);
 #  endif
+  if (kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY) {
+    for (int i = 0; i < MAX_DIELECTRIC_STACK_SIZE; i++) {
+      to_state->dielectric_stack[i] = state->dielectric_stack[i];
+    }
+  }
 #endif
 
   return to_state;

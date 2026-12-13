@@ -31,6 +31,7 @@ set(SRC
   integrator_render_scheduler_test.cpp
   integrator_tile_test.cpp
   kernel_camera_projection_test.cpp
+  kernel_shadow_catcher_split_test.cpp
   render_graph_finalize_test.cpp
   util_aligned_malloc_test.cpp
   util_boundbox_test.cpp

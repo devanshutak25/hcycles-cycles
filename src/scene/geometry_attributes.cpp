@@ -187,7 +187,7 @@ void GeometryManager::update_svm_attributes(Device * /*unused*/,
     attr_map_size += (attr_count + 1) * ATTR_PRIM_TYPES;
   }
 
-  bool have_instance_arrays = false;
+  const size_t geom_attr_map_size = attr_map_size;
   for (size_t i = 0; i < scene->objects.size(); i++) {
     Object *object = scene->objects[i];
 
@@ -196,7 +196,6 @@ void GeometryManager::update_svm_attributes(Device * /*unused*/,
       /* Instance arrays always have one, it starts with an entry holding the first row. */
       object->attr_map_offset = attr_map_size;
       attr_map_size += (object_attributes[i].size() + 2) * ATTR_PRIM_TYPES;
-      have_instance_arrays = true;
     }
     else if (object_attributes[i].size() == 0) {
       object->attr_map_offset = 0;
@@ -211,9 +210,10 @@ void GeometryManager::update_svm_attributes(Device * /*unused*/,
     return;
   }
 
-  /* The first row of an instance array can change without changing the size. */
+  /* Object maps can change without changing the size: the name, type and offset of the attributes,
+   * which no realloc flag covers, and the first row of an instance array. */
   if ((attr_map_size == dscene->attributes_map.size()) && !dscene->attributes_map.need_realloc() &&
-      !have_instance_arrays)
+      attr_map_size == geom_attr_map_size)
   {
     return;
   }

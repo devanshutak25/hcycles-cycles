@@ -659,6 +659,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     else if (needReset && ++_kernelLoadResets > 3) {
       scene->scene_updated_while_loading_kernels = true;
       needReset = false;
+      /* As below: the camera may have moved, and the update after loading applies it. */
+      _renderParam->CullObjects(scene);
+      _renderParam->UpdateHeadlight(scene);
     }
     /* The light mix on or off also from the Cycles Light Mixer panel, which bumps no settings
      * version. */

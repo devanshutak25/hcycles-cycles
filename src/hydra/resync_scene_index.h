@@ -31,7 +31,9 @@ TF_DECLARE_WEAK_AND_REF_PTRS(HdCyclesResyncSceneIndex);
  * nothing else does for Cycles.
  *
  * Nothing forwards an edit of a light filter to the lights that use it ("light:filters"): this
- * dirties their light, which HdCyclesLight::Sync reads the filters with. */
+ * dirties their light, which HdCyclesLight::Sync reads the filters with. The same for the fields
+ * of volumes: this dirties their field bindings, so HdCyclesVolume::Populate loads the grids
+ * again. */
 class HdCyclesResyncSceneIndex final : public HdSingleInputFilteringSceneIndexBase {
  public:
   static HdCyclesResyncSceneIndexRefPtr New(const HdSceneIndexBaseRefPtr &inputSceneIndex);
@@ -56,16 +58,24 @@ class HdCyclesResyncSceneIndex final : public HdSingleInputFilteringSceneIndexBa
                      const HdSceneIndexObserver::DirtiedPrimEntries &entries) override;
 
  private:
-  /* Reads the light filters of a light again. */
+  using PathMap = std::unordered_map<SdfPath, SdfPathVector, SdfPath::Hash>;
+  using EntriesMap =
+      std::unordered_map<SdfPath, HdSceneIndexObserver::DirtiedPrimEntries, SdfPath::Hash>;
+
+  /* Reads the light filters of a light, or the fields of a volume, again. */
   void UpdateLightFilters(const SdfPath &light);
-  /* The lights of each light filter. */
-  const std::unordered_map<SdfPath, SdfPathVector, SdfPath::Hash> &FilterLights();
+  void UpdateVolumeFields(const SdfPath &volume);
+  void SetDependencies(PathMap &dependencies, const SdfPath &user, SdfPathVector paths);
+  /* What to dirty for a change of each light filter and field: the lights and volumes using it. */
+  const EntriesMap &Users();
 
   std::shared_ptr<std::atomic<double>> _timeCodesPerSecond;
-  /* Light filters of the lights that have any, and their inverse, rebuilt when invalid. */
-  std::unordered_map<SdfPath, SdfPathVector, SdfPath::Hash> _lightFilters;
-  std::unordered_map<SdfPath, SdfPathVector, SdfPath::Hash> _filterLights;
-  bool _filterLightsValid = true;
+  /* Light filters of the lights and fields of the volumes that have any, and their inverse,
+   * rebuilt when invalid. */
+  PathMap _lightFilters;
+  PathMap _volumeFields;
+  EntriesMap _users;
+  bool _usersValid = true;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

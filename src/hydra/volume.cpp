@@ -215,6 +215,7 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     MergeVelocity(scene);
 
     rebuild = true;
+    _geom->tag_modified();
   }
 
   /* Also when the instance primvars replaced the object attributes (HdCyclesGeometry::Sync). */

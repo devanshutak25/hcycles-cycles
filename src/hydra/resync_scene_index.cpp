@@ -19,6 +19,8 @@
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/sceneGlobalsSchema.h>
 #include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hd/volumeFieldBindingSchema.h>
+#include <pxr/imaging/hd/volumeFieldSchema.h>
 #include <pxr/imaging/hdsi/renderSettingsFilteringSceneIndex.h>
 #include <pxr/imaging/hdsi/velocityMotionResolvingSceneIndex.h>
 
@@ -195,61 +197,91 @@ void HdCyclesResyncSceneIndex::Resync(const HdSceneIndexObserver::DirtiedPrimEnt
 
 void HdCyclesResyncSceneIndex::UpdateLightFilters(const SdfPath &light)
 {
-  SdfPathVector filters = LightFilterPaths(
-      HdLightSchema::GetFromParent(_GetInputSceneIndex()->GetPrim(light).dataSource)
-          .GetContainer());
-  const auto it = _lightFilters.find(light);
-  if (filters.empty()) {
-    if (it != _lightFilters.end()) {
-      _lightFilters.erase(it);
-      _filterLightsValid = false;
+  SetDependencies(_lightFilters,
+                  light,
+                  LightFilterPaths(HdLightSchema::GetFromParent(
+                                       _GetInputSceneIndex()->GetPrim(light).dataSource)
+                                       .GetContainer()));
+}
+
+void HdCyclesResyncSceneIndex::UpdateVolumeFields(const SdfPath &volume)
+{
+  const HdVolumeFieldBindingSchema bindings = HdVolumeFieldBindingSchema::GetFromParent(
+      _GetInputSceneIndex()->GetPrim(volume).dataSource);
+  SdfPathVector fields;
+  for (const TfToken &name : bindings.GetVolumeFieldBindingNames()) {
+    if (const HdPathDataSourceHandle path = bindings.GetVolumeFieldBinding(name)) {
+      fields.push_back(path->GetTypedValue(0.0f));
     }
   }
-  else if (it == _lightFilters.end() || it->second != filters) {
-    _lightFilters[light] = std::move(filters);
-    _filterLightsValid = false;
+  SetDependencies(_volumeFields, volume, std::move(fields));
+}
+
+void HdCyclesResyncSceneIndex::SetDependencies(PathMap &dependencies,
+                                               const SdfPath &user,
+                                               SdfPathVector paths)
+{
+  const auto it = dependencies.find(user);
+  if (paths.empty()) {
+    if (it != dependencies.end()) {
+      dependencies.erase(it);
+      _usersValid = false;
+    }
+  }
+  else if (it == dependencies.end() || it->second != paths) {
+    dependencies[user] = std::move(paths);
+    _usersValid = false;
   }
 }
 
-const std::unordered_map<SdfPath, SdfPathVector, SdfPath::Hash> &HdCyclesResyncSceneIndex::
-    FilterLights()
+const HdCyclesResyncSceneIndex::EntriesMap &HdCyclesResyncSceneIndex::Users()
 {
-  if (!_filterLightsValid) {
-    _filterLights.clear();
+  if (!_usersValid) {
+    _users.clear();
     for (const auto &[light, filters] : _lightFilters) {
       for (const SdfPath &filter : filters) {
-        _filterLights[filter].push_back(light);
+        _users[filter].emplace_back(light, HdLightSchema::GetDefaultLocator());
       }
     }
-    _filterLightsValid = true;
+    for (const auto &[volume, fields] : _volumeFields) {
+      for (const SdfPath &field : fields) {
+        _users[field].emplace_back(volume, HdVolumeFieldBindingSchema::GetDefaultLocator());
+      }
+    }
+    _usersValid = true;
   }
-  return _filterLights;
+  return _users;
 }
 
 void HdCyclesResyncSceneIndex::_PrimsAdded(const HdSceneIndexBase & /*sender*/,
                                            const HdSceneIndexObserver::AddedPrimEntries &entries)
 {
-  /* The lights first, so a batch of interleaved lights and filters rebuilds the lights of the
-   * filters once. */
+  /* The lights and volumes first, so a batch of interleaved lights and filters rebuilds the users
+   * of the filters once. */
   for (const HdSceneIndexObserver::AddedPrimEntry &entry : entries) {
     if (HdPrimTypeIsLight(entry.primType)) {
       UpdateLightFilters(entry.primPath);
     }
     else if (_lightFilters.erase(entry.primPath)) {
-      _filterLightsValid = false;
+      _usersValid = false;
+    }
+    if (entry.primType == HdPrimTypeTokens->volume) {
+      UpdateVolumeFields(entry.primPath);
+    }
+    else if (_volumeFields.erase(entry.primPath)) {
+      _usersValid = false;
     }
   }
   /* The lights of a filter added at a path sync again, whatever its type now: it may replace a
-   * removed filter, or a prim retyped to or from a light filter. */
+   * removed filter, or a prim retyped to or from a light filter. The same for the volumes of a
+   * field. */
   HdSceneIndexObserver::DirtiedPrimEntries dirtied;
-  if (!_lightFilters.empty()) {
-    const auto &filterLights = FilterLights();
+  const EntriesMap &users = Users();
+  if (!users.empty()) {
     for (const HdSceneIndexObserver::AddedPrimEntry &entry : entries) {
-      const auto it = filterLights.find(entry.primPath);
-      if (it != filterLights.end()) {
-        for (const SdfPath &light : it->second) {
-          dirtied.emplace_back(light, HdLightSchema::GetDefaultLocator());
-        }
+      const auto it = users.find(entry.primPath);
+      if (it != users.end()) {
+        dirtied.insert(dirtied.end(), it->second.begin(), it->second.end());
       }
     }
   }
@@ -262,28 +294,27 @@ void HdCyclesResyncSceneIndex::_PrimsAdded(const HdSceneIndexBase & /*sender*/,
 void HdCyclesResyncSceneIndex::_PrimsRemoved(
     const HdSceneIndexBase & /*sender*/, const HdSceneIndexObserver::RemovedPrimEntries &entries)
 {
-  /* Removed lights are forgotten, the remaining lights of removed light filters sync again. */
-  HdSceneIndexObserver::DirtiedPrimEntries dirtied;
-  if (!_lightFilters.empty()) {
+  /* Removed lights and volumes are forgotten, the remaining users of removed light filters and
+   * fields sync again. */
+  for (PathMap *dependencies : {&_lightFilters, &_volumeFields}) {
     for (const HdSceneIndexObserver::RemovedPrimEntry &entry : entries) {
-      for (auto it = _lightFilters.begin(); it != _lightFilters.end();) {
+      for (auto it = dependencies->begin(); it != dependencies->end();) {
         if (it->first.HasPrefix(entry.primPath)) {
-          it = _lightFilters.erase(it);
-          _filterLightsValid = false;
+          it = dependencies->erase(it);
+          _usersValid = false;
         }
         else {
           ++it;
         }
       }
     }
-    for (const auto &[filter, lights] : FilterLights()) {
-      for (const HdSceneIndexObserver::RemovedPrimEntry &entry : entries) {
-        if (filter.HasPrefix(entry.primPath)) {
-          for (const SdfPath &light : lights) {
-            dirtied.emplace_back(light, HdLightSchema::GetDefaultLocator());
-          }
-          break;
-        }
+  }
+  HdSceneIndexObserver::DirtiedPrimEntries dirtied;
+  for (const auto &[dependency, users] : Users()) {
+    for (const HdSceneIndexObserver::RemovedPrimEntry &entry : entries) {
+      if (dependency.HasPrefix(entry.primPath)) {
+        dirtied.insert(dirtied.end(), users.begin(), users.end());
+        break;
       }
     }
   }
@@ -314,14 +345,20 @@ void HdCyclesResyncSceneIndex::_PrimsDirtied(
     if (locators.Intersects(HdLightSchema::GetDefaultLocator())) {
       UpdateLightFilters(entries[i].primPath);
     }
-    if (!_lightFilters.empty()) {
-      const auto it = FilterLights().find(entries[i].primPath);
-      if (it != FilterLights().end()) {
-        if (!mapped) {
-          mapped = entries;
-        }
-        for (const SdfPath &light : it->second) {
-          mapped->emplace_back(light, HdLightSchema::GetDefaultLocator());
+    /* Nor fields to their volumes: only a change of the grid they name. A field also moves with
+     * its volume, which needs no other grid then. */
+    if (locators.Intersects(HdVolumeFieldBindingSchema::GetDefaultLocator())) {
+      UpdateVolumeFields(entries[i].primPath);
+    }
+    const EntriesMap &users = Users();
+    if (const auto it = users.find(entries[i].primPath); it != users.end()) {
+      const bool gridChanged = locators.Intersects(HdVolumeFieldSchema::GetDefaultLocator());
+      for (const HdSceneIndexObserver::DirtiedPrimEntry &user : it->second) {
+        if (gridChanged || user.dirtyLocators.Contains(HdLightSchema::GetDefaultLocator())) {
+          if (!mapped) {
+            mapped = entries;
+          }
+          mapped->push_back(user);
         }
       }
     }

@@ -215,6 +215,22 @@ void convert_lpe_negate(float *data, const size_t num_pixels, const size_t chann
   }
 }
 
+/* Channels to read a pass with for a buffer of `channels`: the pass accessor writes 3 or 4 floats
+ * of a color or vector pass, also where a pixel has fewer (kernel/film/read.h), and always 4 of
+ * the passes below. Karma's 3 channel motion vectors need all 4 for their conversion. */
+size_t pass_read_channels(const Pass *pass, const size_t channels)
+{
+  if (!pass) {
+    return channels;
+  }
+  const PassType type = pass->get_type();
+  if (type == PASS_MOTION || type == PASS_CRYPTOMATTE || type == PASS_DEEP) {
+    return 4;
+  }
+  const bool scalar = pass->get_info().num_components == 1 && !is_volume_guiding_pass(type);
+  return scalar ? channels : std::max<size_t>(channels, 3);
+}
+
 }  // namespace
 
 HdCyclesOutputDriver::HdCyclesOutputDriver(HdCyclesSession *renderParam)
@@ -509,8 +525,8 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
     HdCyclesRenderBuffer *renderBuffer;
     std::unique_lock<std::recursive_mutex> lock;
     string passName;
+    /* Read from the pass, the buffer may have fewer. */
     size_t channels;
-    size_t readChannels;
     TfToken source;
     bool motionVector;
     bool isId;
@@ -556,12 +572,11 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         continue;
       }
 
-      const size_t channels = HdGetComponentCount(format);
-      /* Karma's motion vectors read all 4 floats of the motion pass: with 3, the pass accessor
-       * writes x, y and the next frame's x, not the vector the conversion needs. */
+      const size_t bufferChannels = HdGetComponentCount(format);
+      const Pass *const pass = Pass::find(_renderParam->session->scene->passes, passName);
+      const size_t channels = pass_read_channels(pass, bufferChannels);
       const TfToken source = HdCyclesSession::GetAovSourceName(aovBinding);
       const bool motionVector = source == kMotionVector;
-      const size_t readChannels = motionVector ? 4 : channels;
       // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)
       const bool isId = format == HdFormatInt32 && source != kPixelSamples &&
                         source != kKarmaElement;
@@ -572,8 +587,8 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                             source == HdAovTokens->instanceId ||
                             source == HdAovTokens->elementId;
       // Avoid extra copy by mapping render buffer directly when dimensions/format match the tile
-      const bool direct = !motionVector && offset.x == 0 && offset.y == 0 &&
-                          tile.size.x == renderBuffer->GetWidth() &&
+      const bool direct = channels == bufferChannels && !motionVector && offset.x == 0 &&
+                          offset.y == 0 && tile.size.x == renderBuffer->GetWidth() &&
                           tile.size.y == renderBuffer->GetHeight() &&
                           (format >= HdFormatFloat32 && format <= HdFormatFloat32Vec4);
       reads.push_back({&aovBinding,
@@ -581,7 +596,6 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                        std::move(lock),
                        passName,
                        channels,
-                       readChannels,
                        source,
                        motionVector,
                        isId,
@@ -614,7 +628,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
     std::vector<size_t> passReads;
     for (size_t i = begin; i < end; ++i) {
       if (reads[i].direct) {
-        passes.push_back({reads[i].passName, int(reads[i].readChannels), reads[i].data});
+        passes.push_back({reads[i].passName, int(reads[i].channels), reads[i].data});
         passReads.push_back(i);
       }
     }
@@ -641,7 +655,6 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       HdCyclesRenderBuffer *const renderBuffer = read.renderBuffer;
       const string &passName = read.passName;
       const size_t channels = read.channels;
-      const size_t readChannels = read.readChannels;
       const TfToken &source = read.source;
       const bool motionVector = read.motionVector;
       const bool isId = read.isId;
@@ -649,11 +662,11 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       const bool direct = read.direct;
       float *data = read.data;
       if (!direct) {
-        pixels.resize(readChannels * tile.size.x * tile.size.y);
+        pixels.resize(channels * tile.size.x * tile.size.y);
         data = pixels.data();
       }
       if (!(pathTraceTile && direct ? readDirect[readIndex] :
-                                       tile.get_pass_pixels(passName, readChannels, data)))
+                                      tile.get_pass_pixels(passName, channels, data)))
       {
         if (direct) {
           renderBuffer->Unmap();
@@ -669,12 +682,12 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                            _renderParam->GetPerSampleCountPass(),
                            data,
                            size_t(tile.size.x) * tile.size.y,
-                           readChannels);
+                           channels);
       }
       const string unoccludedPass = _renderParam->GetLpeShadowUnoccludedPass(aovBinding.aovName);
       if (!unoccludedPass.empty()) {
-        std::vector<float> unoccluded(readChannels * tile.size.x * tile.size.y);
-        if (tile.get_pass_pixels(unoccludedPass, readChannels, unoccluded.data())) {
+        std::vector<float> unoccluded(channels * tile.size.x * tile.size.y);
+        if (tile.get_pass_pixels(unoccludedPass, channels, unoccluded.data())) {
           convert_lpe_shadow(data, unoccluded.data(), tile.size.x * tile.size.y, channels);
         }
       }
@@ -701,7 +714,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
         bakeNormals(aovBinding, data, channels);
         bakeMargin(aovBinding, data, channels);
       }
-      if (lightMix && &aovBinding == &aovBindings.front()) {
+      if (lightMix && &aovBinding == &aovBindings.front() && channels >= 3) {
         update_light_mix(tile, offset, final, data, channels);
       }
       if (!direct) {
@@ -773,7 +786,7 @@ void WriteLightMix(HdCyclesSession *session)
   if (renderBuffer && cache.resets == session->GetConvergedResets() && !cache.combined.empty()) {
     const auto lock = renderBuffer->LockData();
     if (renderBuffer->GetFormat() != HdFormatInvalid &&
-        HdGetComponentCount(renderBuffer->GetFormat()) == cache.channels &&
+        HdGetComponentCount(renderBuffer->GetFormat()) <= cache.channels &&
         cache.offset.x + cache.size.x <= int(renderBuffer->GetWidth()) &&
         cache.offset.y + cache.size.y <= int(renderBuffer->GetHeight()))
     {

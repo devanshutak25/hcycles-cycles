@@ -981,6 +981,11 @@ void HdCyclesSession::FlushDeletedNodes()
     }
     scene->delete_nodes(shaders);
     _deletedShaders.clear();
+    /* A material back at its path before this flush (an undo while the commit was deferred) found
+     * no geometry to bind again in its first sync. */
+    for (const Shader *shader : scene->shaders) {
+      RequestRebind(shader->name.string());
+    }
   }
 }
 

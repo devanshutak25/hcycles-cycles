@@ -161,11 +161,15 @@ void expand(ShaderGraph *graph, ParallaxOcclusionNode *pom)
     return copies[heightIn->link->parent]->output(heightIn->link->name());
   };
 
-  /* Depth below the surface minus the depth of the height field at layer i: positive above it. */
+  /* Depth below the surface minus the depth of the height field at layer i: positive above it.
+   * Heights below 0 are the deepest point. */
   const auto above = [&](const int i) {
     ShaderOutput *uv = vector_math(
         graph, NODE_VECTOR_MATH_MULTIPLY_ADD, shift, make_float3(-i * layer), uv0);
-    return math(graph, NODE_MATH_SUBTRACT, 1.0f - i * layer, height(uv));
+    return math(graph,
+                NODE_MATH_SUBTRACT,
+                1.0f - i * layer,
+                math(graph, NODE_MATH_MAXIMUM, height(uv), 0.0f));
   };
   constexpr float epsilon = 1e-5f; /* A height of exactly 0 is hit at the last layer. */
   ShaderOutput *previous = above(0);

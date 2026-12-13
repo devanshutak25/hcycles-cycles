@@ -15,8 +15,12 @@ namespace HdCycles {
 bool IsHoudiniVolumePath(const std::string &path);
 
 /* Grid of a VDB volume primitive in a Houdini SOP network, or null when it is not found or not
- * running inside Houdini. The grid is shared with Houdini, which copies it before changing it. */
-openvdb::GridBase::ConstPtr LoadHoudiniVdbGrid(const std::string &path, const std::string &name);
+ * running inside Houdini. The grid is shared with Houdini, which copies it before changing it.
+ * The index counts the primitives with this name, -1 (or an index there is none for) is the first
+ * one. */
+openvdb::GridBase::ConstPtr LoadHoudiniVdbGrid(const std::string &path,
+                                               const std::string &name,
+                                               int index);
 
 /* Native Houdini volume primitive (houdiniFieldAsset, from a SOP network or a .bgeo file),
  * converted to an OpenVDB grid. Null when it is not found or not running inside Houdini. */

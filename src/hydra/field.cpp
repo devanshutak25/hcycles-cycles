@@ -124,7 +124,7 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
       return;
     }
     if (IsHoudiniVolumePath(filePath)) {
-      grid = LoadHoudiniVdbGrid(filePath, gridName);
+      grid = LoadHoudiniVdbGrid(filePath, gridName, fieldIndex);
       if (!grid) {
         LOG_ERROR << "Error loading Houdini volume: grid '" << gridName << "' not found in "
                   << filePath;
@@ -144,7 +144,9 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
       const bool file_opened = file.open(false);
 #  endif
       if (file_opened) {
-        grid = file.readGrid(gridName);
+        /* OpenVDB finds one of several grids with the same name by "name[index]". */
+        const std::string indexedName = gridName + "[" + std::to_string(fieldIndex) + "]";
+        grid = file.readGrid(fieldIndex > 0 && file.hasGrid(indexedName) ? indexedName : gridName);
       }
     }
     catch (const std::exception &e) {

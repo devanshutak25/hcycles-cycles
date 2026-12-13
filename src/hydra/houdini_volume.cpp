@@ -29,6 +29,9 @@ namespace {
 
 /* Returns a GT_PrimVDB owned by Houdini. */
 using GetVdbVolumePrimitiveFn = void *(*)(const char *filepath, const char *name);
+using GetVdbVolumePrimitiveWithIndexFn = void *(*)(const char *filepath,
+                                                   const char *name,
+                                                   int index);
 /* Returns a GT_PrimVolume owned by Houdini. */
 using GetHoudiniVolumePrimitiveFn = void *(*)(const char *filepath, const char *name, int index);
 
@@ -71,14 +74,21 @@ bool IsHoudiniVolumePath(const std::string &path)
   return path.rfind("op:", 0) == 0;
 }
 
-openvdb::GridBase::ConstPtr LoadHoudiniVdbGrid(const std::string &path, const std::string &name)
+openvdb::GridBase::ConstPtr LoadHoudiniVdbGrid(const std::string &path,
+                                               const std::string &name,
+                                               const int index)
 {
+  static const auto fnWithIndex = reinterpret_cast<GetVdbVolumePrimitiveWithIndexFn>(
+      find_sop_volume_function("SOPgetVDBVolumePrimitiveWithIndex"));
   static const auto fn = reinterpret_cast<GetVdbVolumePrimitiveFn>(
       find_sop_volume_function("SOPgetVDBVolumePrimitive"));
-  if (!fn) {
-    return nullptr;
+  const GT_PrimVDB *prim = nullptr;
+  if (fnWithIndex && index > 0) {
+    prim = static_cast<const GT_PrimVDB *>(fnWithIndex(path.c_str(), name.c_str(), index));
   }
-  const GT_PrimVDB *prim = static_cast<const GT_PrimVDB *>(fn(path.c_str(), name.c_str()));
+  if (!prim && fn) {
+    prim = static_cast<const GT_PrimVDB *>(fn(path.c_str(), name.c_str()));
+  }
   if (!prim || !prim->getGeoPrimitive()) {
     return nullptr;
   }

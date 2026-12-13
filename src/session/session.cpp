@@ -713,6 +713,12 @@ void Session::reset(const SessionParams &session_params, const BufferParams &buf
 
 void Session::set_samples(const int samples)
 {
+  {
+    /* A pending reset replaces `params`, it must not bring back the old value. */
+    const thread_scoped_lock reset_lock(delayed_reset_.mutex);
+    delayed_reset_.session_params.samples = samples;
+  }
+
   if (samples == params.samples) {
     return;
   }
@@ -729,6 +735,12 @@ void Session::set_samples(const int samples)
 
 void Session::set_time_limit(const double time_limit)
 {
+  {
+    /* A pending reset replaces `params`, it must not bring back the old value. */
+    const thread_scoped_lock reset_lock(delayed_reset_.mutex);
+    delayed_reset_.session_params.time_limit = time_limit;
+  }
+
   if (time_limit == params.time_limit) {
     return;
   }

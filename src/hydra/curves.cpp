@@ -155,12 +155,12 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     PopulateTopology(sceneDelegate);
   }
 
-  const bool wasCollapsed = _pointsCollapsed;
   if (dirtyBits & HdChangeTracker::DirtyPoints) {
     PopulatePoints(sceneDelegate);
   }
 
-  if ((dirtyBits & HdChangeTracker::DirtyWidths) || _pointsCollapsed != wasCollapsed) {
+  /* Also with new points: the radii have the motion steps of the points. */
+  if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)) {
     PopulateWidths(sceneDelegate);
   }
 

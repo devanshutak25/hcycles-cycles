@@ -223,12 +223,7 @@ size_t pass_read_channels(const Pass *pass, const size_t channels)
   if (!pass) {
     return channels;
   }
-  const PassType type = pass->get_type();
-  if (type == PASS_MOTION || type == PASS_CRYPTOMATTE || type == PASS_DEEP) {
-    return 4;
-  }
-  const bool scalar = pass->get_info().num_components == 1 && !is_volume_guiding_pass(type);
-  return scalar ? channels : std::max<size_t>(channels, 3);
+  return std::max<size_t>(channels, PathTraceTile::get_min_channels(pass->get_type()));
 }
 
 }  // namespace

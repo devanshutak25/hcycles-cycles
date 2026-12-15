@@ -28,6 +28,10 @@ class PathTraceTile : public OutputDriver::Tile {
                        const int num_channels,
                        const float *pixels) const override;
 
+  /* hdCycles: the fewest channels a pass can be read with, the accessor writes that many floats.
+   * get_pass_pixels() fails below it. */
+  static int get_min_channels(const PassType type);
+
   /* Number of samples the passes of the tile are divided by (get_pass_pixels). */
   int get_num_samples() const;
 
@@ -50,6 +54,7 @@ class PathTraceTile : public OutputDriver::Tile {
    * resolution the pass has (denoiser upscale, Pixel Size, start resolution divider) and scale
    * up. */
   bool get_pass_access_info(const string_view pass_name,
+                            const int num_channels,
                             PassAccessor::PassAccessInfo &pass_access_info,
                             bool &low_resolution) const;
 

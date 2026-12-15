@@ -38,7 +38,17 @@ void PathTraceTile::copy_from_device() const
   }
 }
 
+int PathTraceTile::get_min_channels(const PassType type)
+{
+  if (type == PASS_MOTION || type == PASS_CRYPTOMATTE || type == PASS_DEEP) {
+    return 4;
+  }
+  const bool scalar = Pass::get_info(type).num_components == 1 && !is_volume_guiding_pass(type);
+  return scalar ? 1 : 3;
+}
+
 bool PathTraceTile::get_pass_access_info(const string_view pass_name,
+                                         const int num_channels,
                                          PassAccessor::PassAccessInfo &pass_access_info,
                                          bool &low_resolution) const
 {
@@ -46,6 +56,11 @@ bool PathTraceTile::get_pass_access_info(const string_view pass_name,
 
   const BufferPass *pass = buffer_params.find_pass(pass_name);
   if (pass == nullptr) {
+    return false;
+  }
+  /* hdCycles: the host may already ask for the passes of its next render, in which the name
+   * belongs to another kind of pass. */
+  if (num_channels < get_min_channels(pass->type)) {
     return false;
   }
   /* hdCycles: the noisy fallback below is read with the albedo setting of the requested pass. */
@@ -110,7 +125,7 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
 
   PassAccessor::PassAccessInfo pass_access_info;
   bool low_resolution = false;
-  if (!get_pass_access_info(pass_name, pass_access_info, low_resolution)) {
+  if (!get_pass_access_info(pass_name, num_channels, pass_access_info, low_resolution)) {
     return false;
   }
 
@@ -180,7 +195,8 @@ void PathTraceTile::get_passes_pixels(vector<PassPixels> &passes) const
     PassAccessor::PassAccessInfo pass_access_info;
     bool low_resolution = false;
     pass.read = false;
-    if (!get_pass_access_info(pass.pass_name, pass_access_info, low_resolution)) {
+    if (!get_pass_access_info(pass.pass_name, pass.num_channels, pass_access_info, low_resolution))
+    {
       continue;
     }
     if (low_resolution) {

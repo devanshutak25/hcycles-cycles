@@ -852,7 +852,12 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   void SetStageUpAxis(const PXR_NS::TfToken stageUpAxis)
   {
-    _stageUpAxis = stageUpAxis;
+    if (stageUpAxis != _stageUpAxis) {
+      const SceneLock lock(this);
+      _stageUpAxis = stageUpAxis;
+      _studioBuilt = StudioLight(); /* Never equal to a light in use, which has a file. */
+      lightsChanged = true;
+    }
   }
 
   PXR_NS::HdRenderPassAovBinding GetDisplayAovBinding() const

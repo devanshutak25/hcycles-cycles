@@ -127,6 +127,18 @@ bool ValidPolygons(const VtIntArray &counts, const VtIntArray &indices, const in
          std::ranges::all_of(indices, [numVerts](const int v) { return v >= 0 && v < numVerts; });
 }
 
+/* Creases from the scene, for the same reason. The sharpnesses are one per crease or one per
+ * edge. */
+bool ValidCreases(const PxOsdSubdivTags &tags, const int numVerts)
+{
+  const VtIntArray lengths = tags.GetCreaseLengths();
+  const VtIntArray indices = tags.GetCreaseIndices();
+  const size_t numWeights = tags.GetCreaseWeights().size();
+  return ValidPolygons(lengths, indices, numVerts) &&
+         std::ranges::all_of(lengths, [](const int length) { return length > 0; }) &&
+         (numWeights == lengths.size() || numWeights == indices.size() - lengths.size());
+}
+
 /* Reverse the winding of every face in an array of per-corner values, keeping the first
  * corner of each face in place. */
 void ReverseFaceCorners(const VtIntArray &vertCounts,
@@ -1198,7 +1210,10 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
     _geom->tag_subd_ptex_offset_modified();
 
     const VtIntArray creaseLengths = subdivTags.GetCreaseLengths();
-    if (!creaseLengths.empty()) {
+    if (!creaseLengths.empty() && !ValidCreases(subdivTags, _topology.GetNumPoints())) {
+      TF_WARN("Invalid creases for %s", GetId().GetText());
+    }
+    else if (!creaseLengths.empty()) {
       size_t numCreases = 0;
       for (const int creaseLength : creaseLengths) {
         numCreases += creaseLength - 1;

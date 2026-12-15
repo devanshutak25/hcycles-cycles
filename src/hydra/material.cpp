@@ -47,6 +47,7 @@
 #include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/usd/ar/asset.h>
 #include <pxr/usd/ar/resolvedPath.h>
@@ -4022,9 +4023,6 @@ void HdCyclesMaterial::UpdateParameters(NodeDesc &nodeDesc,
     if (!valueDs) {
       continue;
     }
-    if (paramName == kScriptFilepath && nodeDesc.node->special_type == SHADER_SPECIAL_TYPE_OSL) {
-      continue; /* Used to create the node. */
-    }
     if (paramName.GetString().starts_with("karma:")) {
       continue; /* Karma Material Properties, see GetKarmaMaterialSettings(). */
     }
@@ -4301,6 +4299,7 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
     nodeNames[nodePath] = nodeName;
 
     NodeDesc nodeDesc = {};
+    HdMaterialNodeParameterContainerSchema params = nodeSchema.GetParameters();
 
     const auto nodeIt = _nodes.find(nodePath);
     /* Create new node only if it does not exist yet. */
@@ -4346,16 +4345,20 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
       }
 
       if (isNativeNode && cyclesType == "script") {
-        nodeDesc.node = CreateScriptNode(graph.get(), scene, nodeSchema.GetParameters(), nodePath);
+        nodeDesc.node = CreateScriptNode(graph.get(), scene, params, nodePath);
         if (!nodeDesc.node) {
           continue;
         }
+        /* The file is not a value of the shader, which may have a parameter of that name. */
+        params = HdMaterialNodeParameterContainerSchema(HdOverlayContainerDataSource::New(
+            HdRetainedContainerDataSource::New(kScriptFilepath, HdBlockDataSource::New()),
+            params.GetContainer()));
         _nodes.emplace(nodePath, nodeDesc);
       }
       /* If it's a native Cycles' node-type, just do the lookup now. */
       else if (const NodeType *nodeType = NodeType::find(cyclesType)) {
         nodeDesc.node = graph->create_node(nodeType);
-        AddRaycastAttributeOutputs(nodeDesc.node, nodeSchema.GetParameters());
+        AddRaycastAttributeOutputs(nodeDesc.node, params);
         if (nodeDesc.mapping) {
           nodeDesc.mapping->initialize(nodeDesc.node);
         }
@@ -4389,7 +4392,7 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
       }
     }
 
-    UpdateParameters(nodeDesc, nodeSchema.GetParameters(), nodePath);
+    UpdateParameters(nodeDesc, params, nodePath);
   }
 
 #ifdef WITH_HYDRA_MATERIALX

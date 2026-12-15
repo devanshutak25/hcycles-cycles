@@ -335,12 +335,11 @@ void HdCyclesPoints::PopulatePoints(HdSceneDelegate *sceneDelegate)
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   const VtValue value = ReadPrimvar(primvars, HdTokens->points);
 
+  /* Missing points are no points. */
   if (!value.IsHolding<VtVec3fArray>()) {
     TF_WARN("Invalid points data for %s", GetId().GetText());
-    return;
   }
-
-  const auto &points = value.UncheckedGet<VtVec3fArray>();
+  const VtVec3fArray points = value.GetWithDefault<VtVec3fArray>();
 
   _geom->resize(int(points.size()));
 

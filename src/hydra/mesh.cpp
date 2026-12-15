@@ -23,12 +23,32 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
 
-void RemoveUVTangents(AttributeSet &attributes, const ustring &name)
+/* Remove the tangents of all UV maps: they follow the UVs, positions and normals, and Cycles
+ * computes only missing ones. */
+void RemoveTangents(AttributeSet &attributes)
 {
-  for (const char *suffix :
-       {".tangent", ".tangent_sign", ".undisplaced_tangent", ".undisplaced_tangent_sign"})
+  std::vector<ustring> uvNames;
+  for (const Attribute &attr : attributes.attributes) {
+    if (attr.type == TypeFloat2) {
+      uvNames.push_back(attr.name);
+    }
+  }
+  for (const ustring &name : uvNames) {
+    for (const char *suffix :
+         {".tangent", ".tangent_sign", ".undisplaced_tangent", ".undisplaced_tangent_sign"})
+    {
+      attributes.remove(ustring(name.string() + suffix));
+    }
+  }
+  /* Tangents without a UV map. */
+  for (const AttributeStandard std : {ATTR_STD_UV_TANGENT,
+                                      ATTR_STD_UV_TANGENT_SIGN,
+                                      ATTR_STD_UV_TANGENT_UNDISPLACED,
+                                      ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED})
   {
-    attributes.remove(ustring(name.string() + suffix));
+    while (attributes.find(std)) {
+      attributes.remove(std);
+    }
   }
 }
 
@@ -413,6 +433,10 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
     dirtyBits |= HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPoints |
                  HdChangeTracker::DirtyNormals;
   }
+  /* New normals displace the authored points again. */
+  if ((dirtyBits & HdChangeTracker::DirtyNormals) && _geom->has_true_displacement()) {
+    dirtyBits |= HdChangeTracker::DirtyPoints;
+  }
 
   /* The cusp angle is a constant primvar, whose edits only dirty the primvars. */
   if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
@@ -444,15 +468,33 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
   }
 
   /* Moved points change the pointiness, and shader changes resync the primvars. Before the
-   * primvars, which tag an attribute-only update. */
+   * attribute-only update is tagged. */
   if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyPrimvar)) {
     PopulateIslandAttributes(
         _geom, (Scene *)_geom->get_owner(), _topology, _primitiveParams, _util);
   }
 
+  const bool attributesDirty = dirtyBits &
+                               (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyNormals |
+                                HdChangeTracker::DirtyPrimvar);
+  if (attributesDirty) {
+    RemoveTangents(_geom->attributes);
+  }
+
   // Must happen after topology update, so that appropriate attribute set can be selected
   if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
     PopulatePrimvars(sceneDelegate);
+  }
+
+  if (attributesDirty && _geom->get_subdivision_type() == Mesh::SUBDIVISION_NONE &&
+      !_geom->is_modified())
+  {
+    /* An attribute-only edit does not need a BVH update. */
+    Scene *const scene = (Scene *)_geom->get_owner();
+    _geom->add_vertex_normals();
+    _geom->update_tangents(scene, true);
+    _geom->update_tangents(scene, false);
+    _geom->tag_update(scene, false);
   }
 
   rebuild = (_geom->triangles_is_modified()) || (_geom->subd_start_corner_is_modified()) ||
@@ -741,7 +783,6 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
 
   /* Remove UVs before reading them again. */
   while (const Attribute *previous = attributes.find(ATTR_STD_UV)) {
-    RemoveUVTangents(_geom->attributes, previous->name);
     attributes.remove(previous->name);
   }
 
@@ -851,7 +892,6 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
           if (previous->std == ATTR_STD_NONE || previous->std == ATTR_STD_UV ||
               previous->std == ATTR_STD_VERTEX_COLOR)
           {
-            RemoveUVTangents(_geom->attributes, name);
             attributes.remove(name);
           }
         }
@@ -875,25 +915,6 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         }
       }
     }
-  }
-
-  /* Tangents are derived from UVs and may include named or fallback maps. */
-  for (const AttributeStandard std : {ATTR_STD_UV_TANGENT,
-                                      ATTR_STD_UV_TANGENT_SIGN,
-                                      ATTR_STD_UV_TANGENT_UNDISPLACED,
-                                      ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED})
-  {
-    while (_geom->attributes.find(std)) {
-      _geom->attributes.remove(std);
-    }
-  }
-
-  if (!subdivision && !_geom->is_modified()) {
-    /* An attribute-only edit does not need a BVH update. */
-    _geom->add_vertex_normals();
-    _geom->update_tangents(scene, true);
-    _geom->update_tangents(scene, false);
-    _geom->tag_update(scene, false);
   }
 }
 

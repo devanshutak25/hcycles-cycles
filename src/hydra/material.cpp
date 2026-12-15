@@ -3881,7 +3881,11 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       /* Prims without a material too (in the resync after an override change, which reset the
        * default surface). Its own graph: a graph belongs to one shader. */
       if (hash != _overrideHash || session->materialsResyncing) {
-        session->UpdateDefaultSurface(buildGraph(id, network, prim.dataSource));
+        unique_ptr<ShaderGraph> defaultGraph = buildGraph(id, network, prim.dataSource);
+        if (defaultGraph) {
+          SetUdimTiles(defaultGraph.get());
+        }
+        session->UpdateDefaultSurface(std::move(defaultGraph));
       }
       _overrideHash = hash;
     }

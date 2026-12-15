@@ -223,7 +223,10 @@ size_t pass_read_channels(const Pass *pass, const size_t channels)
   if (!pass) {
     return channels;
   }
-  return std::max<size_t>(channels, PathTraceTile::get_min_channels(pass->get_type()));
+  const size_t minChannels = PathTraceTile::get_min_channels(pass->get_type());
+  /* The accessor fills up the channels of a scalar pass from 3 on. In 2 the second one is 0, as in
+   * Karma: WritePixels() adds it. */
+  return minChannels == 1 && channels == 2 ? 1 : std::max(channels, minChannels);
 }
 
 }  // namespace

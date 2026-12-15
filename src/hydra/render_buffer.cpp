@@ -211,6 +211,9 @@ void writePixels(const SrcT *srcPtr,
       for (int c = 0; c < writeChannelCount; ++c) {
         dstPtr[x * dstChannelCount + c] = convertor.convert(srcPtr[x * srcChannelCount + c]);
       }
+      for (int c = writeChannelCount; c < dstChannelCount; ++c) {
+        dstPtr[x * dstChannelCount + c] = DstT(0);
+      }
     }
     srcPtr += srcSize[0] * srcChannelCount;
     dstPtr += dstSize[0] * dstChannelCount;

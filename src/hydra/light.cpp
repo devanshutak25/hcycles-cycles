@@ -583,9 +583,10 @@ static std::string LightTextureColorSpace(const HdContainerDataSourceHandle &pri
 
 /* A material bound to the light (Assign Material) with a Cycles network, empty for none. Others
  * are skipped, so a material assigned to the whole stage does not become the world or replace the
- * shader of every light. */
+ * shader of every light, and returned in `ignored`. */
 static std::string BoundCyclesMaterial(HdSceneDelegate *sceneDelegate,
-                                       const HdContainerDataSourceHandle &primDs)
+                                       const HdContainerDataSourceHandle &primDs,
+                                       std::string &ignored)
 {
   const HdMaterialBindingsSchema bindings = HdMaterialBindingsSchema::GetFromParent(primDs);
   HdMaterialBindingSchema binding = bindings.GetMaterialBinding(HdTokens->full);
@@ -606,6 +607,7 @@ static std::string BoundCyclesMaterial(HdSceneDelegate *sceneDelegate,
   if (material.dataSource &&
       !HdMaterialSchema::GetFromParent(material.dataSource).GetMaterialNetwork(_tokens->cycles))
   {
+    ignored = path.GetString();
     return "";
   }
   return path.GetString();
@@ -759,9 +761,12 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       ReadSky(lightDs, renderParam);
       material = GetTypedValue<std::string>(lightDs, _tokens->worldMaterial, "");
     }
+    std::string ignoredMaterial;
     if (material.empty()) {
-      material = BoundCyclesMaterial(sceneDelegate, primDs);
+      material = BoundCyclesMaterial(sceneDelegate, primDs, ignoredMaterial);
     }
+    static_cast<HdCyclesSession *>(renderParam)
+        ->SetIgnoredMaterial(_light, ignoredMaterial, _lightType);
     if (!SdfPath::IsValidPathString(material)) {
       material.clear();
     }
@@ -2420,6 +2425,7 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
   static_cast<HdCyclesSession *>(renderParam)->RemoveLinking(_object->name.string());
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldMaterial(_light);
+  static_cast<HdCyclesSession *>(renderParam)->SetIgnoredMaterial(_light, "", _lightType);
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldSource(_shader);
   static_cast<HdCyclesSession *>(renderParam)->atmospheres.erase(this);
   static_cast<HdCyclesSession *>(renderParam)->RemoveSun(GetId());

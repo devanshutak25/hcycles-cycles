@@ -3863,6 +3863,11 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       graph->connect(bsdf->output("BSDF"), graph->output()->input("Surface"));
     }
 
+    /* Lights bound to the material before it had a Cycles network take it in their next sync. */
+    if (matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles)) {
+      session->DeferSyncLightsIgnoring(id.GetString());
+    }
+
     const HdCyclesSession::WorldMaterial *const world = session->GetWorldOf(id.GetString());
     const Transform *const worldRotation = world ? &world->rotation : nullptr;
 

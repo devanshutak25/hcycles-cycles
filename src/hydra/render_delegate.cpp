@@ -789,6 +789,9 @@ SceneParams GetSceneParams(const HdRenderSettingsMap &settings, const SessionPar
   if (it != settings.end() && GetStringSetting(it->second, "ribbon") == "thick") {
     params.hair_shape = CURVE_THICK;
   }
+  else if (it != settings.end() && GetStringSetting(it->second, "ribbon") == "thick_linear") {
+    params.hair_shape = CURVE_THICK_LINEAR;
+  }
   else if (it == settings.end() &&
            (it = settings.find(TfToken("karma:object:curve_style"))) != settings.end() &&
            KarmaCurveShape(it->second) == CURVE_THICK)
@@ -3637,7 +3640,9 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
     return VtValue(session->params.use_resolution_divider);
   }
   if (key == HdCyclesRenderSettingsTokens->curveShape) {
-    return VtValue(TfToken(scene->params.hair_shape == CURVE_THICK ? "thick" : "ribbon"));
+    return VtValue(TfToken(scene->params.hair_shape == CURVE_THICK        ? "thick" :
+                           scene->params.hair_shape == CURVE_THICK_LINEAR ? "thick_linear" :
+                                                                            "ribbon"));
   }
   if (key == HdCyclesRenderSettingsTokens->tileSize) {
     return VtValue(session->params.tile_size);

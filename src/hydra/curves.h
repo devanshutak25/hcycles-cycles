@@ -64,6 +64,8 @@ class HdCyclesCurves final : public HdCyclesGeometry<PXR_NS::HdBasisCurves, CCL_
   HdCyclesCurveKeyMap _vertexMap;
   HdCyclesCurveKeyMap _varyingMap;
   size_t _numControlPoints = 0;
+  /* The result of GetCurveShape that the curves were built with. */
+  int _curveShape = 0;
   bool _pointsCollapsed = false;
   /* Karma's Width Scale of the radii. */
   float _widthScale = 1.0f;

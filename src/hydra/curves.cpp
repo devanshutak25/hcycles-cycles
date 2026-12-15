@@ -448,16 +448,22 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       }
 
       for (const ustring &name : names) {
-        ApplyPrimvars(_geom->attributes, name, value, elem, name == ownName ? std : ATTR_STD_NONE);
+        SetPrimvarAttribute(
+            _geom->attributes, name, value, elem, name == ownName ? std : ATTR_STD_NONE);
       }
     }
   }
 
+  RemoveStalePrimvarAttributes(_geom->attributes);
+
   /* Oriented ribbons without normals face the object's +Z axis, like Karma's. */
   if (_geom->curve_oriented && !_geom->attributes.find(ATTR_STD_VERTEX_NORMAL)) {
-    std::fill_n(_geom->attributes.add(ATTR_STD_VERTEX_NORMAL)->data_for_write<packed_normal>(),
+    Attribute *const attr_N = _geom->attributes.add(ATTR_STD_VERTEX_NORMAL);
+    std::fill_n(attr_N->data_for_write<packed_normal>(),
                 _geom->num_keys(),
                 packed_normal(make_float3(0.0f, 0.0f, 1.0f)));
+    /* Until a later sync has authored normals. */
+    _primvarAttributes.emplace_back(attr_N->name, attr_N->std);
   }
 }
 

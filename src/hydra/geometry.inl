@@ -1045,6 +1045,37 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstanceAlpha(const VtValue &value)
 }
 
 template<typename Base, typename CyclesBase>
+void HdCyclesGeometry<Base, CyclesBase>::SetPrimvarAttribute(AttributeSet &attributes,
+                                                             const ustring &name,
+                                                             const VtValue &value,
+                                                             const AttributeElement elem,
+                                                             const AttributeStandard std,
+                                                             const bool dropExtraValues)
+{
+  /* ApplyPrimvars writes nothing for other sizes. */
+  const size_t size = Attribute::element_size(_geom, elem, attributes.prim);
+  if (value.GetArraySize() == size || (dropExtraValues && value.GetArraySize() > size)) {
+    _newPrimvarAttributes.emplace_back(name, std);
+  }
+  ApplyPrimvars(attributes, name, value, elem, std, dropExtraValues);
+}
+
+template<typename Base, typename CyclesBase>
+void HdCyclesGeometry<Base, CyclesBase>::RemoveStalePrimvarAttributes(AttributeSet &attributes)
+{
+  for (const auto &[name, standard] : _primvarAttributes) {
+    const Attribute *const attr = attributes.find(name);
+    if (attr && attr->std == standard &&
+        std::ranges::none_of(_newPrimvarAttributes,
+                             [&](const auto &written) { return written.first == attr->name; }))
+    {
+      attributes.remove(attr->name);
+    }
+  }
+  _primvarAttributes = std::exchange(_newPrimvarAttributes, {});
+}
+
+template<typename Base, typename CyclesBase>
 Shader *HdCyclesGeometry<Base, CyclesBase>::GetDefaultShader(Scene *scene) const
 {
   /* Like Karma and Storm, show volumes without a material by their density. */

@@ -786,11 +786,6 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
   const bool subdivision = _geom->get_subdivision_type() != Mesh::SUBDIVISION_NONE;
   AttributeSet &attributes = subdivision ? _geom->subd_attributes : _geom->attributes;
 
-  /* Remove UVs before reading them again. */
-  while (const Attribute *previous = attributes.find(ATTR_STD_UV)) {
-    attributes.remove(previous->name);
-  }
-
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   const TfToken uvName = FindUVPrimvar(primvars);
@@ -900,7 +895,7 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
             attributes.remove(name);
           }
         }
-        ApplyPrimvars(
+        SetPrimvarAttribute(
             attributes, name, value, elem, name == ownName ? std : ATTR_STD_NONE, unusedPoints);
         if (subdivision && elem == ATTR_ELEMENT_CORNER &&
             _topology.GetOrientation() == HdTokens->leftHanded)
@@ -921,6 +916,8 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       }
     }
   }
+
+  RemoveStalePrimvarAttributes(attributes);
 }
 
 bool HdCyclesMesh::IsAdaptiveSubdivision(HdSceneDelegate *sceneDelegate) const

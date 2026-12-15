@@ -216,9 +216,9 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
   /* A new shape is a new Embree geometry type, and Embree copies the normals of oriented discs:
    * rebuild, with the geometry tagged modified (an attribute edit alone builds no BVH).
    * shortcut: rebuild on every primvar edit of oriented discs; refit if that is slow. */
-  rebuild |= _geom->traced_point_shape() != shape;
-  if (shape == POINT_DISC_ORIENTED &&
-      (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals)))
+  if (_geom->traced_point_shape() != shape ||
+      (shape == POINT_DISC_ORIENTED &&
+       (dirtyBits & (HdChangeTracker::DirtyPrimvar | HdChangeTracker::DirtyNormals))))
   {
     rebuild = true;
     _geom->tag_modified();
@@ -454,14 +454,16 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       }
 
       for (const ustring &name : names) {
-        ApplyPrimvars(_geom->attributes,
-                      name,
-                      value,
-                      interpolation.second,
-                      name == ownName ? std : ATTR_STD_NONE);
+        SetPrimvarAttribute(_geom->attributes,
+                            name,
+                            value,
+                            interpolation.second,
+                            name == ownName ? std : ATTR_STD_NONE);
       }
     }
   }
+
+  RemoveStalePrimvarAttributes(_geom->attributes);
 }
 
 Shader *HdCyclesPoints::GetDefaultShader(Scene *scene) const
@@ -558,6 +560,7 @@ void HdCyclesPoints::PopulateGaussianSplats(HdSceneDelegate *sceneDelegate)
   const size_t n = positions.size();
 
   _geom->clear(true);
+  _primvarAttributes.clear(); /* The albedo below can have the name of a former primvar. */
   _geom->set_render_as(PointCloud::RENDER_AS_GSPLATS);
   _geom->resize(int(n));
   Attribute *attr_P = _geom->attributes.add(ATTR_STD_POSITION);

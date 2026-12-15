@@ -2655,7 +2655,13 @@ class Translator {
              "\" has no Cycles equivalent: its default is used");
         return input("in");
       }
-      return camera ? Transform(v, base == "hitP" ? "point" : "normal", "world", "camera") : v;
+      if (!camera) {
+        return v;
+      }
+      /* Cycles' camera looks down +Z, USD's (and Karma's camera space) down -Z. */
+      return VMath("multiply",
+                   Transform(v, base == "hitP" ? "point" : "normal", "world", "camera"),
+                   Const(1.0f, 1.0f, -1.0f));
     }
     if (category == "kma_ramp") {
       /* Karma's ramps (Houdini's Ramp Parameter VOPs) as a Color Ramp table of t. Their arrays

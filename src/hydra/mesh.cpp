@@ -433,6 +433,11 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
     dirtyBits |= HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPoints |
                  HdChangeTracker::DirtyNormals;
   }
+  /* Subdivided meshes ignore authored normals. Removing their computed ones without new points or
+   * a new topology, which populate the normals too, would leave the diced mesh without any. */
+  if (_geom->get_subdivision_type() != Mesh::SUBDIVISION_NONE) {
+    dirtyBits &= ~HdChangeTracker::DirtyNormals;
+  }
   /* New normals displace the authored points again. */
   if ((dirtyBits & HdChangeTracker::DirtyNormals) && _geom->has_true_displacement()) {
     dirtyBits |= HdChangeTracker::DirtyPoints;

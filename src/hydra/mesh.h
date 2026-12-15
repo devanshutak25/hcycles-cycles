@@ -46,6 +46,8 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   // Simplify lowered the refine level: Simplify changes need a new topology
   bool _simplified = false;
   bool _flatShading = false;
+  /* The faces did not fit the points: the mesh is empty until new points or a new topology. */
+  bool _invalidTopology = false;
   /* Karma's Cusp Angle, for meshes without normals. */
   float _cuspAngle = 60.0f;
   PXR_NS::HdMeshTopology _topology;

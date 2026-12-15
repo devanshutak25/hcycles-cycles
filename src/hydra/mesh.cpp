@@ -380,6 +380,10 @@ HdDirtyBits HdCyclesMesh::_PropagateDirtyBits(HdDirtyBits bits) const
     // Update used shaders from geometry subsets if any exist in the topology
     bits |= HdChangeTracker::DirtyTopology;
   }
+  if (_invalidTopology && (bits & HdChangeTracker::DirtyPoints)) {
+    /* The faces can be valid with the new points. */
+    bits |= HdChangeTracker::DirtyTopology;
+  }
 
   if (bits & (HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyDisplayStyle |
               HdChangeTracker::DirtySubdivTags))
@@ -1022,10 +1026,10 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   /* Hydra's triangulation checks the indices against their count only, and the mesh allocates
    * as many vertices as the largest index asks for. An empty mesh instead. */
-  if (!ValidPolygons(faceVertexCounts,
-                     faceVertexIndices,
-                     int(ReadPrimvar(primvars, HdTokens->points).GetArraySize())))
-  {
+  _invalidTopology = !ValidPolygons(faceVertexCounts,
+                                    faceVertexIndices,
+                                    int(ReadPrimvar(primvars, HdTokens->points).GetArraySize()));
+  if (_invalidTopology) {
     TF_WARN("Invalid topology for %s", GetId().GetText());
     faceVertexCounts = VtIntArray();
     faceVertexIndices = VtIntArray();

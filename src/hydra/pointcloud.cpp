@@ -126,8 +126,8 @@ HdDirtyBits HdCyclesPoints::_PropagateDirtyBits(HdDirtyBits bits) const
   if (bits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)) {
     bits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths;
   }
-  /* Splats export the primvars (gsplat_albedo) the material reads only in the primvar update. */
-  if (_gaussianSplats && (bits & HdChangeTracker::DirtyMaterialId)) {
+  /* Only the primvars that the material reads are exported, for splats also gsplat_albedo. */
+  if (bits & HdChangeTracker::DirtyMaterialId) {
     bits |= HdChangeTracker::DirtyPrimvar;
   }
 

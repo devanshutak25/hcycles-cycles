@@ -120,6 +120,10 @@ HdDirtyBits HdCyclesCurves::_PropagateDirtyBits(HdDirtyBits bits) const
     bits |= HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths |
             HdChangeTracker::DirtyPrimvar;
   }
+  /* Only the primvars that the material reads are exported. */
+  if (bits & HdChangeTracker::DirtyMaterialId) {
+    bits |= HdChangeTracker::DirtyPrimvar;
+  }
 
   return bits;
 }

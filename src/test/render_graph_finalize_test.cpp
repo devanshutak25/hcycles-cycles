@@ -1555,6 +1555,47 @@ TEST_F(RenderGraph, stochastic_sample_math_multiply)
 
 /*
  * Tests:
+ *  - Number of closures the Principled BSDF reserves, with and without a Transmission Roughness
+ *    of its own: the split glass takes two more.
+ */
+TEST_F(RenderGraph, num_closures_principled)
+{
+  builder.add_node(ShaderNodeBuilder<PrincipledBsdfNode>(graph, "Principled"))
+      .output_closure("Principled::BSDF");
+
+  graph.finalize(scene.get());
+
+  EXPECT_EQ(graph.get_num_closures(), 12);
+}
+
+TEST_F(RenderGraph, num_closures_principled_transmission_roughness)
+{
+  builder
+      .add_node(ShaderNodeBuilder<PrincipledBsdfNode>(graph, "Principled")
+                    .set_param("transmission_weight", 0.3f)
+                    .set_param("transmission_roughness", 0.5f))
+      .output_closure("Principled::BSDF");
+
+  graph.finalize(scene.get());
+
+  EXPECT_EQ(graph.get_num_closures(), 14);
+}
+
+TEST_F(RenderGraph, num_closures_principled_transmission_roughness_linked)
+{
+  builder.add_attribute("Attribute")
+      .add_node(ShaderNodeBuilder<PrincipledBsdfNode>(graph, "Principled")
+                    .set_param("transmission_weight", 0.3f))
+      .add_connection("Attribute::Fac", "Principled::Transmission Roughness")
+      .output_closure("Principled::BSDF");
+
+  graph.finalize(scene.get());
+
+  EXPECT_EQ(graph.get_num_closures(), 14);
+}
+
+/*
+ * Tests:
  *  - No stochastic sampling with math power node.
  */
 TEST_F(RenderGraph, not_stochastic_sample_math_power)

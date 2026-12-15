@@ -1280,7 +1280,12 @@ int ShaderGraph::get_num_closures()
       num_closures += 2;
     }
     else if (closure_type == CLOSURE_BSDF_PRINCIPLED_ID) {
-      num_closures += 12;
+      /* hdCycles: glass with its own Transmission Roughness (a negative one takes the Roughness)
+       * has a second closure with its extra data. */
+      const bool split_glass =
+          node->input("Transmission Roughness")->link ||
+          static_cast<PrincipledBsdfNode *>(node)->get_transmission_roughness() >= 0.0f;
+      num_closures += split_glass ? 14 : 12;
     }
     else if (closure_type == CLOSURE_BSDF_OPEN_PBR_ID) {
       /* Transparent: 1 (for Opacity)

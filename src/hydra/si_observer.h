@@ -182,7 +182,7 @@ class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
     enum Kind { ADDED, REMOVED, DIRTIED } kind;
     PXR_NS::SdfPath path;
     PXR_NS::HdDataSourceLocatorSet locators;
-    /* ADDED: the Hydra prim type. */
+    /* ADDED: the Hydra prim type, empty if the observer no longer owns the prim. */
     PXR_NS::TfToken primType;
     /* DIRTIED: bits to add to those of the locators (geometry subsets: DirtyTopology). */
     PXR_NS::HdDirtyBits bits = 0;

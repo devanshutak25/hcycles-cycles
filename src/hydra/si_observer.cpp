@@ -294,9 +294,10 @@ void HdCyclesSceneIndexObserver::PrimsAdded(const HdSceneIndexBase & /*sender*/,
       _owned.insert(entry.primPath);
       Record(Event::ADDED, entry.primPath, {}, type->primType);
     }
-    /* Its type changed to one the render index syncs. */
+    /* Its type changed to one the observer does not own: only this prim goes, its descendants
+     * stay in the scene without new notices. */
     else if (_owned.erase(entry.primPath)) {
-      Record(Event::REMOVED, entry.primPath);
+      Record(Event::ADDED, entry.primPath);
     }
     /* Like HdSceneIndexAdapterSceneDelegate: a geometry subset added (again) or retyped changes
      * the topology of its geometry. */

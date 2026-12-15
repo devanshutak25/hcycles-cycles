@@ -282,34 +282,43 @@ std::string ResolveSource(const std::string &filename)
     return filename;
   }
 
-  const size_t udim = filename.find("<UDIM>");
-  if (udim == std::string::npos) {
+  const bool uvtile = filename.find("<UVTILE>") != std::string::npos;
+  const std::string token = uvtile ? "<UVTILE>" : "<UDIM>";
+  if (filename.find(token) == std::string::npos) {
     const fs::path destination = CacheDirectory() /
                                  (Hex(std::hash<std::string>()(FileStamp(filename))) + ".tif");
     return Convert(filename, destination) ? destination.string() : filename;
   }
 
-  /* UDIM tiles: prefix<UDIM>suffix in the pattern's directory. */
+  /* Tiles: prefix<UDIM>suffix (1001, 1002, ...) or prefix<UVTILE>suffix (u1_v1, u2_v1, ...) in the
+   * pattern's directory. */
   const fs::path pattern(filename);
   const std::string name = pattern.filename().string();
-  const size_t token = name.find("<UDIM>");
-  if (token == std::string::npos) {
+  const size_t start = name.find(token);
+  if (start == std::string::npos) {
     return filename;
   }
-  const std::string prefix = Lower(name.substr(0, token));
-  const std::string suffix = Lower(name.substr(token + 6));
+  const std::string prefix = Lower(name.substr(0, start));
+  const std::string suffix = Lower(name.substr(start + token.size()));
   std::vector<std::pair<std::string, fs::path>> tiles;
   std::error_code ec;
   for (const fs::directory_entry &entry : fs::directory_iterator(pattern.parent_path(), ec)) {
     const std::string file = Lower(entry.path().filename().string());
-    if (file.size() != prefix.size() + 4 + suffix.size() || file.rfind(prefix, 0) != 0 ||
+    if (file.size() <= prefix.size() + suffix.size() || file.rfind(prefix, 0) != 0 ||
         file.compare(file.size() - suffix.size(), suffix.size(), suffix) != 0)
     {
       continue;
     }
-    const std::string number = file.substr(prefix.size(), 4);
-    if (std::all_of(number.begin(), number.end(), ::isdigit) && number >= "1001") {
-      tiles.emplace_back(number, entry.path());
+    const std::string tile = file.substr(prefix.size(),
+                                         file.size() - prefix.size() - suffix.size());
+    int u = 0;
+    int v = 0;
+    char end = 0;
+    if (uvtile ?
+            std::sscanf(tile.c_str(), "u%d_v%d%c", &u, &v, &end) == 2 :
+            tile.size() == 4 && std::all_of(tile.begin(), tile.end(), ::isdigit) && tile >= "1001")
+    {
+      tiles.emplace_back(tile, entry.path());
     }
   }
   if (tiles.empty()) {
@@ -317,16 +326,16 @@ std::string ResolveSource(const std::string &filename)
   }
   std::sort(tiles.begin(), tiles.end());
   std::string stamp = filename;
-  for (const auto &[number, path] : tiles) {
+  for (const auto &[tile, path] : tiles) {
     stamp += "|" + FileStamp(path);
   }
   const std::string key = Hex(std::hash<std::string>()(stamp));
-  for (const auto &[number, path] : tiles) {
-    if (!Convert(path, CacheDirectory() / (key + "." + number + ".tif"))) {
+  for (const auto &[tile, path] : tiles) {
+    if (!Convert(path, CacheDirectory() / (key + "." + tile + ".tif"))) {
       return filename;
     }
   }
-  return (CacheDirectory() / (key + ".<UDIM>.tif")).string();
+  return (CacheDirectory() / (key + "." + token + ".tif")).string();
 }
 
 }  // namespace

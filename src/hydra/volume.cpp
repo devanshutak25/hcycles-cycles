@@ -182,8 +182,15 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
 
         const AttributeStandard std = Attribute::name_volume_standard(name);
 
+        /* Shaders that read `velocity` need the three fields it is merged from. */
+        const bool isComponent = std == ATTR_STD_VOLUME_VELOCITY_X ||
+                                 std == ATTR_STD_VOLUME_VELOCITY_Y ||
+                                 std == ATTR_STD_VOLUME_VELOCITY_Z;
+
         // Skip attributes that are not needed
-        if ((std != ATTR_STD_NONE && needStandard(std)) || _geom->need_attribute(scene, name)) {
+        if ((std != ATTR_STD_NONE && needStandard(std)) || _geom->need_attribute(scene, name) ||
+            (isComponent && needStandard(ATTR_STD_VOLUME_VELOCITY)))
+        {
           Attribute *const attr = (std != ATTR_STD_NONE) ?
                                       _geom->attributes.add(std) :
                                       _geom->attributes.add(name, TypeFloat, ATTR_ELEMENT_VOXEL);

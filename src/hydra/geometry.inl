@@ -929,11 +929,15 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
   }
 
   /* The Object Info color from a per-instance displayColor (or Cd), unless the prototype has its
-   * own constant color (SetInstanceColor). */
+   * own constant color (SetInstanceColor), with a value: a blocked one is none. */
   const HdPrimvarsSchema ownPrimvars = HdPrimvarsSchema::GetFromParent(primDs);
+  const auto ownConstant = [&](const TfToken &name) {
+    return ReadPrimvarInterpolation(ownPrimvars, name) == HdInterpolationConstant &&
+           PrimvarAsFloats(ReadPrimvar(ownPrimvars, name)).GetArraySize() == 1;
+  };
   bool ownColor = false;
   for (const TfToken &name : {HdTokens->displayColor, Cd}) {
-    ownColor |= ReadPrimvarInterpolation(ownPrimvars, name) == HdInterpolationConstant &&
+    ownColor |= ownConstant(name) &&
                 PrimvarStandard(ownPrimvars, name, TfToken()) == ATTR_STD_VERTEX_COLOR;
   }
   const HdCyclesInstancer::Primvar *color = find(HdTokens->displayColor);
@@ -941,8 +945,7 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
     color = find(Cd);
   }
   /* The Object Info alpha from a per-instance displayOpacity, like the color. */
-  const bool ownAlpha = ReadPrimvarInterpolation(ownPrimvars, HdTokens->displayOpacity) ==
-                        HdInterpolationConstant;
+  const bool ownAlpha = ownConstant(HdTokens->displayOpacity);
   const HdCyclesInstancer::Primvar *alpha = find(HdTokens->displayOpacity);
 
   if (_instanceArray) {

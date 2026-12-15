@@ -5,6 +5,7 @@
 #include "hydra/file_reader.h"
 #include "hydra/camera.h"
 #include "hydra/render_delegate.h"
+#include "hydra/session.h"
 
 #include "util/log.h"
 #include "util/path.h"
@@ -147,6 +148,22 @@ bool HdCyclesFileReader::read(Session *session, const char *filepath, const bool
 
   render_index->SyncAll(&tasks, &task_context);
   render_delegate.CommitResources(&render_index->GetChangeTracker());
+
+  /* Lights sync before the materials bound to them, whose first sync asks for the lights again.
+   * Without a render pass the delegate does not send these requests. Adding an existing prim again
+   * makes the render index sync it: an input without its data, as merging only passes on notices
+   * of the prims an input has. */
+  HdRetainedSceneIndex::AddedPrimEntries lights;
+  for (const auto &[id, type] :
+       static_cast<HdCyclesSession *>(render_delegate.GetRenderParam())->TakeDeferredSyncs())
+  {
+    lights.push_back({id, type, nullptr});
+  }
+  if (!lights.empty()) {
+    task_si->AddPrims(lights);
+    render_index->SyncAll(&tasks, &task_context);
+    render_delegate.CommitResources(&render_index->GetChangeTracker());
+  }
 
   /* The render settings camera like husk (the first product's, else the settings'), else the
    * first camera in the stage. */

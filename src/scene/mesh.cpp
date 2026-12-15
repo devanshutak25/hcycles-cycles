@@ -421,6 +421,8 @@ void Mesh::clear(bool preserve_shaders, bool preserve_voxel_data)
   subd_ptex_offset.clear();
   subd_face_corners.clear();
 
+  subd_vert_creases.clear();
+  subd_vert_creases_weight.clear();
   subd_creases_edge.clear();
   subd_creases_weight.clear();
 

@@ -33,6 +33,7 @@ set(SRC
   kernel_camera_projection_test.cpp
   kernel_shadow_catcher_split_test.cpp
   render_graph_finalize_test.cpp
+  scene_mesh_test.cpp
   session_buffers_test.cpp
   util_aligned_malloc_test.cpp
   util_boundbox_test.cpp

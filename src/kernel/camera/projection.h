@@ -197,7 +197,9 @@ ccl_device float2 direction_to_fisheye_lens_polynomial(
   float hi = max(0.5f * len(make_float2(width, height)), 1e-6f);
   const float flo = coeff0 - theta;
   float fhi = coeff0 + hi * (coeffs.x + hi * (coeffs.y + hi * (coeffs.z + hi * coeffs.w))) - theta;
-  for (int i = 0; i < 8 && (flo < 0.0f) == (fhi < 0.0f); i++) {
+  /* Directions closer to the axis than the bias have no root when the radial function decreases.
+   * Keep the range, expanding it could find another branch far outside the sensor. */
+  for (int i = 0; i < 8 && (flo < 0.0f) == (fhi < 0.0f) && (flo >= 0.0f || fhi > flo); i++) {
     hi *= 2.0f;
     fhi = coeff0 + hi * (coeffs.x + hi * (coeffs.y + hi * (coeffs.z + hi * coeffs.w))) - theta;
   }

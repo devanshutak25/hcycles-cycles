@@ -213,6 +213,31 @@ TEST(KernelCamera, FisheyeLensPolynomialToDirection)
 }
 
 /**
+ * @brief Test #direction_to_fisheye_lens_polynomial on and near the lens axis. With k0 < 0 the
+ * image center sees the angle -k0, so that no pixel sees the directions inside this angle and the
+ * center is the nearest point of the image.
+ */
+TEST(KernelCamera, DirectionToFisheyeLensPolynomialCenter)
+{
+  const float width = 36.0f;
+  const float height = 41.142857142857144f;
+
+  for (const float k0 : {-5e-2f, -2e-2f, 0.0f, 2e-2f, 5e-2f}) {
+    for (const float k2 : {-2e-4f, 0.0f, 1e-4f, 2e-4f}) {
+      const float4 k = make_float4(-5.79e-02f, k2, 0.0f, 0.0f);
+      for (const float angle : {0.0f, 0.25f, 0.5f, 0.9f, 1.0f}) {
+        const float theta = angle * max(-k0, 0.0f);
+        const float2 center = direction_to_fisheye_lens_polynomial(
+            make_float3(cosf(theta), 0.0f, sinf(theta)), k0, k, width, height);
+
+        EXPECT_NEAR(center.x, 0.5f, 1e-6) << "k0: " << k0 << " k2: " << k2 << " theta: " << theta;
+        EXPECT_NEAR(center.y, 0.5f, 3e-6) << "k0: " << k0 << " k2: " << k2 << " theta: " << theta;
+      }
+    }
+  }
+}
+
+/**
  * @brief The CommonValues struct contains information about the tests
  * which is common across the different tests.
  * Derived classes may override functions to make tests less strict

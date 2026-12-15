@@ -14,6 +14,7 @@
 #  include "util/image_metadata.h"
 #  include "util/log.h"
 #  include "util/math_base.h"
+#  include "util/path.h"
 #  include "util/unique_ptr.h"
 #  include "util/vector.h"
 
@@ -335,7 +336,11 @@ void ptex_fill_atlas(Ptex::PtexTexture *texture,
 }  // namespace
 
 PtexImageLoader::PtexImageLoader(const string &filepath, const Mode mode, const int border)
-    : filepath(filepath), mode(mode), border(border)
+    : filepath(filepath),
+      mode(mode),
+      border(border),
+      file_mtime(path_modified_time(filepath)),
+      file_size(path_file_size(filepath))
 {
 }
 
@@ -466,7 +471,8 @@ bool PtexImageLoader::equals(const ImageLoader &other) const
 {
   const PtexImageLoader &other_loader = (const PtexImageLoader &)other;
   return filepath == other_loader.filepath && mode == other_loader.mode &&
-         border == other_loader.border;
+         border == other_loader.border && file_mtime == other_loader.file_mtime &&
+         file_size == other_loader.file_size;
 }
 
 CCL_NAMESPACE_END

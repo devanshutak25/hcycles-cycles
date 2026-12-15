@@ -34,6 +34,10 @@ class PtexImageLoader : public ImageLoader {
   string filepath;
   Mode mode;
   int border;
+  /* The file as it was on disk when the image was added, like OIIOImageLoader: the atlas and the
+   * table are loaded again together when the file changed. */
+  uint64_t file_mtime = 0;
+  size_t file_size = 0;
 };
 
 CCL_NAMESPACE_END

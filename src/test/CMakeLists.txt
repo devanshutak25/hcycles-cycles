@@ -65,6 +65,13 @@ if(WITH_CYCLES_OSL)
   )
 endif()
 
+# hdCycles: the loader of Ptex files.
+if(WITH_CYCLES_PTEX)
+  list(APPEND SRC
+    scene_image_ptex_test.cpp
+  )
+endif()
+
 # Disable AVX tests on macOS. Rosetta has problems running them, and other
 # platforms should be enough to verify AVX operations are implemented correctly.
 if(NOT APPLE)

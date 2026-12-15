@@ -620,9 +620,11 @@ class AttributeTableBuilder {
     const size_t base_size = attr_P->size;
     const int steps = attr_P->has_motion() ? geom->get_motion_steps() : 1;
     const size_t total_size = base_size * steps;
+    const bool modified = attr_P->modified || attr_R->modified || force_copy;
 
-    vector<float4> combined(total_size);
-    for (int step = 0; step < steps; step++) {
+    /* The table reads the values only when they are modified. */
+    vector<float4> combined(modified ? total_size : 0);
+    for (int step = 0; modified && step < steps; step++) {
       const packed_float3 *P = attr_P->data<packed_float3>(step);
       const float *R = attr_R->data<float>(step);
       const size_t dst_offset = size_t(step) * base_size;
@@ -635,7 +637,6 @@ class AttributeTableBuilder {
     type = TypeFloat4;
 
     int &offset = desc.offset;
-    const bool modified = attr_P->modified || attr_R->modified || force_copy;
     AttributeTableEntry<float4> &table = geom->is_hair() ? curve_keys : points;
     offset = table.add(combined.data(), total_size, modified);
 

@@ -1144,6 +1144,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
                        const CCL_NS::SceneParams &scene_params);
 
   CCL_NS::Session *session;
+  /* The scene outlives its prims (HdCyclesFileReader): finalizing them must not change it. */
   bool keep_nodes;
 
   std::atomic<bool> resyncMaterials = false;

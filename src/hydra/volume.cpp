@@ -56,7 +56,20 @@ void HdCyclesVolume::MergeVelocity(Scene *scene)
     return;
   }
 
+  /* An edit of one field, or another volume with the same fields, gives images that have freed
+   * their grids already. */
+  std::array<bool, 3> reloaded;
+  for (size_t i = 0; i < components.size(); i++) {
+    reloaded[i] = HdCyclesField::ReloadGrid(components[i]);
+  }
+
   _geom->merge_grids(scene);
+
+  for (size_t i = 0; i < components.size(); i++) {
+    if (reloaded[i]) {
+      HdCyclesField::FreeGrid(components[i]);
+    }
+  }
 
   const Attribute *const merged = _geom->attributes.find(ATTR_STD_VOLUME_VELOCITY);
   _mergedVelocity = merged ? merged->data_voxel() : ImageHandle();

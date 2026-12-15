@@ -35,8 +35,8 @@ class HdCyclesVolume final : public HdCyclesGeometry<PXR_NS::HdVolume, CCL_NS::V
   int _precision = 16;
   float _resolution = 1.0f;
 
-  /* The last merged velocity and the x, y and z images it is from. These free their grids once
-   * they are on the device, so they cannot be merged a second time. */
+  /* The last merged velocity and the x, y and z images it is from: while these are the same, it is
+   * not merged again, for which their grids would have to be loaded again. */
   std::array<CCL_NS::ImageHandle, 3> _velocityComponents;
   CCL_NS::ImageHandle _mergedVelocity;
 };

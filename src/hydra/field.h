@@ -36,6 +36,12 @@ class HdCyclesField final : public PXR_NS::HdField {
                                      int precision,
                                      float resolution);
 
+  /* An image frees its grid once it is converted for the device. ReloadGrid loads the grid of an
+   * image from GetImageHandle again and returns true if it did, then FreeGrid frees it. Called
+   * with the scene locked. */
+  static bool ReloadGrid(const CCL_NS::ImageHandle &handle);
+  static void FreeGrid(const CCL_NS::ImageHandle &handle);
+
  private:
   std::string _filename;
   std::string _gridName;

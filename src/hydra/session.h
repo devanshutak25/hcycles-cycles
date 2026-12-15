@@ -1107,9 +1107,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void RequestMaterialResync(const std::string &material);
   // The materials RequestMaterialResync() asked for since the last call, for SendResync()
   std::set<std::string> TakeMaterialResyncs();
-  /* Geometry that got the default shader when its material was deleted (FlushDeletedNodes):
-   * Hydra may not sync its binding again when a material is back at that path (an undo) either,
-   * so the material's first sync asks SendResync() to. */
+  /* Geometry without its material, which was deleted (FlushDeletedNodes) or missing when the
+   * geometry synced: Hydra may not sync its binding again when a material is back at that path
+   * (an undo) either, so the material's first sync asks SendResync() to. */
+  void AddUnboundGeometry(const std::string &material, const std::string &geometry);
   void RequestRebind(const std::string &material);
   // The geometry RequestRebind() asked for since the last call, for SendResync()
   std::set<std::string> TakeRebinds();
@@ -1301,7 +1302,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::set<std::string> _resyncMaterialIds;
   // DeferSync(): prim and sprim type (empty for rprims). Rprims sync in parallel on TBB workers.
   std::vector<std::pair<PXR_NS::SdfPath, PXR_NS::TfToken>> _deferredSyncs;
-  // The geometry FlushDeletedNodes() unbound, by material path, and RequestRebind()
+  // The geometry of AddUnboundGeometry(), by material path, and RequestRebind()
   std::map<std::string, std::set<std::string>> _unboundGeometry;
   std::set<std::string> _rebinds;
   // Guards _resyncMaterialIds, _deferredSyncs, _unboundGeometry and _rebinds

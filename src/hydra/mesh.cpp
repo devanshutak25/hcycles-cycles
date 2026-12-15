@@ -988,6 +988,9 @@ void HdCyclesMesh::PopulateSubsets(HdSceneDelegate *sceneDelegate, const HdDirty
 
         materials.emplace(geomSubset.materialId, shader);
       }
+      else if (!material && !geomSubset.materialId.IsEmpty()) {
+        _session->AddUnboundGeometry(geomSubset.materialId.GetString(), GetId().GetString());
+      }
     }
     _subsetShaders.push_back(shader);
   }

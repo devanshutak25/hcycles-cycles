@@ -971,8 +971,7 @@ void HdCyclesSession::FlushDeletedNodes()
         const auto it = _deletedShaders.find(static_cast<Shader *>(node));
         if (it != _deletedShaders.end()) {
           node = fallback;
-          const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
-          _unboundGeometry[it->second].insert(geom->name.string());
+          AddUnboundGeometry(it->second, geom->name.string());
         }
       }
       fallback->tag_used(scene);
@@ -3092,6 +3091,12 @@ std::set<std::string> HdCyclesSession::TakeMaterialResyncs()
 {
   const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
   return std::exchange(_resyncMaterialIds, {});
+}
+
+void HdCyclesSession::AddUnboundGeometry(const std::string &material, const std::string &geometry)
+{
+  const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
+  _unboundGeometry[material].insert(geometry);
 }
 
 void HdCyclesSession::RequestRebind(const std::string &material)

@@ -131,6 +131,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
     else {
       usedShaders[0] = GetDefaultShader(lock.scene);
+      if (!material && !Base::GetMaterialId().IsEmpty()) {
+        session->AddUnboundGeometry(Base::GetMaterialId().GetString(), id.GetString());
+      }
     }
 
     for (Node *shader : usedShaders) {

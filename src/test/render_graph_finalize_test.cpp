@@ -172,19 +172,19 @@ class ScopedMockLog {
   void correct_info_message(const char *pattern)
   {
     for (const string &msg : messages) {
-      if (msg.find(pattern) == string::npos) {
+      if (msg.find(pattern) != string::npos) {
         return;
       }
     }
-    LOG_FATAL << "Message \"" << pattern << "\" not found";
+    ADD_FAILURE() << "Message \"" << pattern << "\" not found";
   }
 
   /* Check messages do not contain this pattern. */
   void invalid_info_message(const char *pattern)
   {
     for (const string &msg : messages) {
-      if (msg.find(pattern) == string::npos) {
-        LOG_FATAL << "Invalid message \"" << pattern << "\" found";
+      if (msg.find(pattern) != string::npos) {
+        ADD_FAILURE() << "Invalid message \"" << pattern << "\" found";
         return;
       }
     }
@@ -267,7 +267,7 @@ TEST_F(RenderGraph, deduplicate_deep)
 
   EXPECT_EQ(graph.nodes.size(), 5);
 
-  log.correct_info_message("XFolding Value1::Value to constant (0.8).");
+  log.correct_info_message("Folding Value1::Value to constant (0.8).");
   log.correct_info_message("Folding Value2::Value to constant (0.8).");
   log.correct_info_message("Deduplicated 2 nodes.");
 }
@@ -824,10 +824,10 @@ TEST_F(RenderGraph, constant_fold_separate_combine_rgb)
 
   graph.finalize(scene.get());
 
-  log.correct_info_message("Folding SeparateRGB::R to constant (0.3).");
-  log.correct_info_message("Folding SeparateRGB::G to constant (0.5).");
-  log.correct_info_message("Folding SeparateRGB::B to constant (0.7).");
-  log.correct_info_message("Folding CombineRGB::Image to constant (0.3, 0.5, 0.7).");
+  log.correct_info_message("Folding SeparateRGB::Red to constant (0.3).");
+  log.correct_info_message("Folding SeparateRGB::Green to constant (0.5).");
+  log.correct_info_message("Folding SeparateRGB::Blue to constant (0.7).");
+  log.correct_info_message("Folding CombineRGB::Color to constant (0.3, 0.5, 0.7).");
 }
 
 /*
@@ -872,9 +872,9 @@ TEST_F(RenderGraph, constant_fold_separate_combine_hsv)
 
   graph.finalize(scene.get());
 
-  log.correct_info_message("Folding SeparateHSV::H to constant (0.583333).");
-  log.correct_info_message("Folding SeparateHSV::S to constant (0.571429).");
-  log.correct_info_message("Folding SeparateHSV::V to constant (0.7).");
+  log.correct_info_message("Folding SeparateHSV::Red to constant (0.583333).");
+  log.correct_info_message("Folding SeparateHSV::Green to constant (0.571429).");
+  log.correct_info_message("Folding SeparateHSV::Blue to constant (0.7).");
   log.correct_info_message("Folding CombineHSV::Color to constant (0.3, 0.5, 0.7).");
 }
 

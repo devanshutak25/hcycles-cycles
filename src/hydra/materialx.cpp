@@ -2418,12 +2418,15 @@ class Translator {
                                                   const InputFn &input,
                                                   bool &supported)
   {
+    /* The SVM nodes keep 8 bits of the sample count: 256 would wrap around to no samples. */
+    const auto raySamples = [&]() { return std::clamp(int(input("samples").c.x), 0, 255); };
+
     /* Karma (node definitions in kKarmaDefinitions). */
     if (category == "kma_ao" || category == "ambientocclusion") {
       const bool karma = category == "kma_ao";
       ShaderNode *ao = Create("ambient_occlusion");
       if (karma) {
-        SetInt(ao, "samples", int(input("samples").c.x));
+        SetInt(ao, "samples", raySamples());
         LinkGeom(input("nN"), In(ao, "Normal"));
         /* Karma's trace set: only its members occlude ("*" = all objects). CPU and OptiX only;
          * other devices let all objects occlude. */
@@ -2443,7 +2446,7 @@ class Translator {
     }
     if (category == "kma_roundededge") {
       ShaderNode *bevel = Create("bevel");
-      SetInt(bevel, "samples", int(input("samples").c.x));
+      SetInt(bevel, "samples", raySamples());
       Link(input("radius"), In(bevel, "Radius"));
       const Val normal = input("nN");
       LinkGeom(normal, In(bevel, "Normal"));
@@ -2730,7 +2733,7 @@ class Translator {
       }
       const auto amount = [&](const bool convex, const char *scale, const char *bias) {
         const Val normal = input("nN"), s = input(scale), b = input(bias);
-        const int samples = int(input("samples").c.x);
+        const int samples = raySamples();
         /* One AO node per side for all outputs of the node (curvature, convex, concave): the
          * inputs' outputs and constants identify it. */
         const float4 normalValue = normal.geomDefault || normal.out ? zero_float4() : normal.c;

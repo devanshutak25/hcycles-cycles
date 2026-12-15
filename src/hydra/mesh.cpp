@@ -139,6 +139,13 @@ bool ValidCreases(const PxOsdSubdivTags &tags, const int numVerts)
          (numWeights == lengths.size() || numWeights == indices.size() - lengths.size());
 }
 
+/* Karma in husk ignores a primvars:vm_cuspangle, so does this. */
+float KarmaCuspAngle(const HdPrimvarsSchema &primvars)
+{
+  const VtValue angle = ReadPrimvar(primvars, TfToken("karma:object:cuspangle"));
+  return VtValue::Cast<float>(angle).GetWithDefault(60.0f);
+}
+
 /* Reverse the winding of every face in an array of per-corner values, keeping the first
  * corner of each face in place. */
 void ReverseFaceCorners(const VtIntArray &vertCounts,
@@ -403,6 +410,16 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
                  HdChangeTracker::DirtyNormals;
   }
 
+  /* The cusp angle is a constant primvar, whose edits only dirty the primvars. */
+  if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
+    const float cuspAngle = KarmaCuspAngle(
+        HdPrimvarsSchema::GetFromParent(GetPrim(sceneDelegate, GetId()).dataSource));
+    if (cuspAngle != _cuspAngle) {
+      _cuspAngle = cuspAngle;
+      dirtyBits |= HdChangeTracker::DirtyNormals;
+    }
+  }
+
   const bool topologyDirty = HdChangeTracker::IsTopologyDirty(dirtyBits, GetId());
   if (topologyDirty) {
     PopulateTopology(sceneDelegate);
@@ -626,15 +643,11 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
   /* Also for subdivision schemes: Karma uses the authored normals at refine level 0. */
   const HdInterpolation interpolation = ReadPrimvarInterpolation(primvars, HdTokens->normals);
   /* A polygon mesh (scheme "none") without normals is cusped like Karma: faceted where the faces
-   * turn more than Karma's Cusp Angle (60 degrees by default; Karma in husk ignores a
-   * primvars:vm_cuspangle, so does this). Cusp angle 0 is faceted, as USD specifies. */
+   * turn more than Karma's Cusp Angle (60 degrees by default). Cusp angle 0 is faceted, as USD
+   * specifies. */
   const bool cusp = interpolation == HdInterpolationCount &&
                     _topology.GetScheme() == PxOsdOpenSubdivTokens->none;
-  float cuspAngle = 180.0f;
-  if (cusp) {
-    const VtValue angle = ReadPrimvar(primvars, TfToken("karma:object:cuspangle"));
-    cuspAngle = VtValue::Cast<float>(angle).GetWithDefault(60.0f);
-  }
+  const float cuspAngle = cusp ? _cuspAngle : 180.0f;
   /* Uniform normals are the faces' own (Cycles computes them in the kernel): flat faces. */
   const bool faceted = interpolation == HdInterpolationUniform || cuspAngle <= 0.0f;
   const bool smooth = !_flatShading && !faceted;

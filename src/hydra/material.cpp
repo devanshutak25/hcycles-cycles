@@ -3884,6 +3884,9 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         unique_ptr<ShaderGraph> defaultGraph = buildGraph(id, network, prim.dataSource);
         if (defaultGraph) {
           SetUdimTiles(defaultGraph.get());
+          KarmaFakeCaustics fakeCaustics;
+          GetKarmaMaterialSettings(id, network, fakeCaustics);
+          AddFakeCaustics(defaultGraph.get(), session->GetFakeCaustics(), fakeCaustics);
         }
         session->UpdateDefaultSurface(std::move(defaultGraph));
       }

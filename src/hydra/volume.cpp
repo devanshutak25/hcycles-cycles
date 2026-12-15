@@ -96,7 +96,7 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
       velocityScale *= float((motionTimes.back() - motionTimes.front()) / fps);
     }
   }
-  /* The velocity field is only loaded with motion blur. */
+  /* Without motion blur or with a scale of 0, the velocity field is only loaded for shaders. */
   const bool motionChanged = (velocityScale != 0.0f) != (_geom->get_velocity_scale() != 0.0f);
   _geom->set_velocity_scale(velocityScale);
   /* Cycles only compiles the kernel with object motion for objects or geometry with motion. */
@@ -146,6 +146,13 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
       _mergedVelocity.clear();
     }
 
+    /* Without velocity blur a motion pass would still ask for the velocity
+     * (Scene::need_global_attribute): only what the shaders read then. */
+    const auto needStandard = [&](const AttributeStandard std) {
+      return velocityScale != 0.0f ? _geom->need_attribute(scene, std) :
+                                     _geom->needed_attributes().find(std);
+    };
+
     /* A field kept for the bounds when the shaders need none (density first). */
     bool anyLoaded = false;
     HdCyclesField *boundsField = nullptr;
@@ -176,11 +183,7 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
         const AttributeStandard std = Attribute::name_volume_standard(name);
 
         // Skip attributes that are not needed
-        /* Without motion blur a motion pass would still ask for the velocity
-         * (Scene::need_global_attribute): only what the shaders read then. */
-        const bool needStd = motionBlur ? _geom->need_attribute(scene, std) :
-                                          _geom->needed_attributes().find(std);
-        if ((std != ATTR_STD_NONE && needStd) || _geom->need_attribute(scene, name)) {
+        if ((std != ATTR_STD_NONE && needStandard(std)) || _geom->need_attribute(scene, name)) {
           Attribute *const attr = (std != ATTR_STD_NONE) ?
                                       _geom->attributes.add(std) :
                                       _geom->attributes.add(name, TypeFloat, ATTR_ELEMENT_VOXEL);

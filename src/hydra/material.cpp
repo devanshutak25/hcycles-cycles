@@ -423,7 +423,6 @@ TF_DEFINE_PRIVATE_TOKENS(CyclesMaterialTokens,
     (wrapS)
     (wrapT)
     (periodic)
-    (black)
     (specularColor)
     (useSpecularWorkflow)
     (ior)
@@ -657,10 +656,6 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
         if (valueString == "repeat") {
           *value = VtValue(CyclesMaterialTokens->periodic);
         }
-        /* Black until finalize() reads the file's wrap metadata. */
-        else if (valueString == "useMetadata") {
-          *value = VtValue(CyclesMaterialTokens->black);
-        }
 
         return "extension";
       }
@@ -701,8 +696,12 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
   }
 
   bool isInputUsed(const TfToken &name,
-                   const HdMaterialNodeParameterContainerSchema & /*params*/) const override
+                   const HdMaterialNodeParameterContainerSchema &params) const override
   {
+    /* Both set the one extension: useMetadata must not replace the mode of the other direction. */
+    if (name == CyclesMaterialTokens->wrapS || name == CyclesMaterialTokens->wrapT) {
+      return GetParameter(params, name, std::string()) != "useMetadata";
+    }
     /* Applied to the outputs in finalize(), they are not the texture mapping "Scale". */
     return name != CyclesMaterialTokens->scale && name != CyclesMaterialTokens->bias &&
            name != CyclesMaterialTokens->fallback;

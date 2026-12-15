@@ -195,6 +195,10 @@ void HdCyclesPoints::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     PopulateWidths(sceneDelegate);
 
     rebuild = _geom->num_points() != numPoints;
+    if (rebuild) {
+      /* The resized attributes have no values for new points. */
+      dirtyBits |= HdChangeTracker::DirtyPrimvar;
+    }
 
     array<int> shaders;
     shaders.reserve(_geom->num_points());

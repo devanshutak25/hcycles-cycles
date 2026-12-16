@@ -1706,6 +1706,10 @@ Shader *HdCyclesSession::GetWorldShader(Light *light) const
   if (world == _worldMaterials.end()) {
     return light->get_shader();
   }
+  /* A hidden dome light is off. Its own shader is black and has no volume, unlike its material. */
+  if (light->get_strength() == zero_float3()) {
+    return world->second.lightShader;
+  }
   Shader *const material = world->second.material.empty() ?
                                nullptr :
                                FindMaterialShader(world->second.material);

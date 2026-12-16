@@ -2676,12 +2676,10 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     }
   }
   else if (key == HdCyclesRenderSettingsTokens->sampleOffset) {
-    session->params.sample_subset_offset = value.IsEmpty() ?
-                                               0 :
-                                               VtValue::Cast<int>(value).GetWithDefault(
-                                                   session->params.sample_subset_offset);
-    session->params.sample_subset_length = Integrator::MAX_SAMPLES;
-    session->params.use_sample_subset = session->params.sample_subset_offset > 0;
+    const int offset = value.IsEmpty() ? 0 :
+                                         VtValue::Cast<int>(value).GetWithDefault(
+                                             session->params.sample_subset_offset);
+    session->set_sample_subset(offset > 0, offset, Integrator::MAX_SAMPLES);
     ++_settingsVersion;
   }
   else if (key == HdCyclesRenderSettingsTokens->dataWindowNDC) {
@@ -3124,9 +3122,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
             (socketName == "use_sample_subset" || socketName == "sample_subset_offset" ||
              socketName == "sample_subset_length"))
         {
-          session->params.use_sample_subset = scene->integrator->get_use_sample_subset();
-          session->params.sample_subset_offset = scene->integrator->get_sample_subset_offset();
-          session->params.sample_subset_length = scene->integrator->get_sample_subset_length();
+          session->set_sample_subset(scene->integrator->get_use_sample_subset(),
+                                     scene->integrator->get_sample_subset_offset(),
+                                     scene->integrator->get_sample_subset_length());
         }
       }
     }

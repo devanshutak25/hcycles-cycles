@@ -167,6 +167,8 @@ class Session {
 
   void set_samples(const int samples);
   void set_time_limit(const double time_limit);
+  /* Used from the next reset on. */
+  void set_sample_subset(const bool use, const int offset, const int length);
 
   void set_output_driver(unique_ptr<OutputDriver> driver);
   void set_display_driver(unique_ptr<DisplayDriver> driver);

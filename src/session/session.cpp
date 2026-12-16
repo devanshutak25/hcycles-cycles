@@ -755,6 +755,17 @@ void Session::set_time_limit(const double time_limit)
   pause_cond_.notify_all();
 }
 
+void Session::set_sample_subset(const bool use, const int offset, const int length)
+{
+  /* A pending reset replaces `params`, it must not bring back the old values. */
+  const thread_scoped_lock reset_lock(delayed_reset_.mutex);
+  for (SessionParams *session_params : {&delayed_reset_.session_params, &params}) {
+    session_params->use_sample_subset = use;
+    session_params->sample_subset_offset = offset;
+    session_params->sample_subset_length = length;
+  }
+}
+
 void Session::set_pause(bool pause)
 {
   bool notify = false;

@@ -1038,6 +1038,12 @@ void PathTrace::tile_buffer_write()
     return;
   }
 
+  /* hdCycles: the session does not check the device of the denoiser's CPU fallback. The viewport
+   * goes on with the noisy image. */
+  if (progress_ && render_scheduler_.is_background() && cpu_device_->have_error()) {
+    progress_->set_error(cpu_device_->error_message());
+  }
+
   const PathTraceTile tile(*this);
   output_driver_->write_render_tile(tile);
 }

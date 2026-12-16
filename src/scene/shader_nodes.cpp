@@ -362,7 +362,8 @@ ImageParams ImageTextureNode::image_params() const
   ImageParams params;
   params.animated = animated;
   params.interpolation = interpolation;
-  params.extension = extension;
+  params.extension_s = extension;
+  params.extension_t = extension;
   params.alpha_type = alpha_type;
   params.colorspace = colorspace;
   return params;
@@ -475,7 +476,8 @@ static void ptex_add_images(ImageTextureNode &node, ImageManager *image_manager)
   /* No UDIM tiles, no texture cache. Cubic (and smart, cubic in the kernel) reads two texels
    * past the sample, so its atlas has a two texel border. */
   ImageParams params = node.image_params();
-  params.extension = EXTENSION_EXTEND;
+  params.extension_s = EXTENSION_EXTEND;
+  params.extension_t = EXTENSION_EXTEND;
   const int border = (params.interpolation == INTERPOLATION_CUBIC ||
                       params.interpolation == INTERPOLATION_SMART) ?
                          2 :
@@ -487,7 +489,8 @@ static void ptex_add_images(ImageTextureNode &node, ImageManager *image_manager)
 
   ImageParams table_params;
   table_params.interpolation = INTERPOLATION_CLOSEST;
-  table_params.extension = EXTENSION_EXTEND;
+  table_params.extension_s = EXTENSION_EXTEND;
+  table_params.extension_t = EXTENSION_EXTEND;
   table_params.colorspace = u_colorspace_data;
   node.ptex_table_handle = image_manager->add_image(
       make_unique<PtexImageLoader>(node.get_filename().string(), PtexImageLoader::TABLE, border),
@@ -752,7 +755,8 @@ ImageParams EnvironmentTextureNode::image_params() const
   ImageParams params;
   params.animated = animated;
   params.interpolation = interpolation;
-  params.extension = EXTENSION_REPEAT;
+  params.extension_s = EXTENSION_REPEAT;
+  params.extension_t = EXTENSION_REPEAT;
   params.alpha_type = alpha_type;
   params.colorspace = colorspace;
   return params;
@@ -1166,7 +1170,8 @@ void SkyTextureNode::compile(SVMCompiler &compiler)
     ImageManager *image_manager = compiler.scene->image_manager.get();
     ImageParams impar;
     impar.interpolation = INTERPOLATION_LINEAR;
-    impar.extension = EXTENSION_EXTEND;
+    impar.extension_s = EXTENSION_EXTEND;
+    impar.extension_t = EXTENSION_EXTEND;
 
     /* Precompute sky texture */
     if (handle.empty()) {
@@ -1249,7 +1254,8 @@ void SkyTextureNode::compile(OSLCompiler &compiler)
     ImageManager *image_manager = compiler.scene->image_manager.get();
     ImageParams impar;
     impar.interpolation = INTERPOLATION_LINEAR;
-    impar.extension = EXTENSION_EXTEND;
+    impar.extension_s = EXTENSION_EXTEND;
+    impar.extension_t = EXTENSION_EXTEND;
 
     /* Precompute sky texture */
     {

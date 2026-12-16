@@ -740,6 +740,11 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
        * for the scene lock this one holds. */
       isolate_task(
           [&] { add_cusped_normals(_geom, cuspAngle, _vertexCornersStart, _vertexCorners); });
+      /* Only points edits use the corners again: final renders free them. */
+      if (!_session->IsViewport()) {
+        _vertexCornersStart = std::vector<int>();
+        _vertexCorners = std::vector<int>();
+      }
     }
     return;  // Without cusps Cycles computes smooth vertex normals
   }

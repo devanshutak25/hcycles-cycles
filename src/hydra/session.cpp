@@ -570,6 +570,20 @@ HdCyclesSession::~HdCyclesSession()
   }
 }
 
+/* The default world. Every color needs a new graph: compiling a black one removes its Background
+ * node, and a graph compiles only once. */
+static unique_ptr<ShaderGraph> ConstantWorldGraph(const float3 color)
+{
+  unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+
+  BackgroundNode *bgNode = graph->create_node<BackgroundNode>();
+  bgNode->set_color(color);
+
+  graph->connect(bgNode->output("Background"), graph->output()->input("Surface"));
+
+  return graph;
+}
+
 void HdCyclesSession::CreateSession(const SessionParams &params, const SceneParams &scene_params)
 {
   session = new Session(params, scene_params);
@@ -609,17 +623,8 @@ void HdCyclesSession::CreateSession(const SessionParams &params, const ScenePara
   }
 
   // Create background with ambient light
-  {
-    unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
-
-    BackgroundNode *bgNode = graph->create_node<BackgroundNode>();
-    bgNode->set_color(one_float3());
-
-    graph->connect(bgNode->output("Background"), graph->output()->input("Surface"));
-
-    scene->default_background->set_graph(std::move(graph));
-    scene->default_background->tag_update(scene);
-  }
+  scene->default_background->set_graph(ConstantWorldGraph(one_float3()));
+  scene->default_background->tag_update(scene);
 
   /* Karma's defaults where Cycles' differ: volumes without a material scatter white (Cycles' 0.5
    * grey), and Volume Limit 0 (Blender's Volume Bounces too, Cycles' 7) while the Cycles setting
@@ -1163,12 +1168,7 @@ void HdCyclesSession::UpdateScene()
                            (have_lights || _emissiveObjects || overrideLighting) ?
                                           zero_float3() :
                                           make_float3(0.5f);
-      for (ShaderNode *node : scene->default_background->graph->nodes) {
-        if (node->is_a(BackgroundNode::get_node_type())) {
-          BackgroundNode *bgNode = static_cast<BackgroundNode *>(node);
-          bgNode->set_color(color);
-        }
-      }
+      scene->default_background->set_graph(ConstantWorldGraph(color));
       /* Recompile: the shader kept its color from before (white world light after removing a
        * dome light while other lights stay). */
       scene->default_background->tag_update(scene);

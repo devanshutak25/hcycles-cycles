@@ -242,6 +242,13 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
   const unsigned int resets = _renderParam->GetConvergedResets();
   update_render_buffers(tile, true);
 
+  /* An error of the last work, like a failed denoiser. The session reports it only after this
+   * write: too late for the checkpoint, and for husk, which may save the frame before that. */
+  Session *const session = _renderParam->session;
+  if (session->device->have_error()) {
+    session->progress.set_error(session->device->error_message());
+  }
+
   // A finished final render writes its deep product, a canceled one does not
   const HdCyclesSession::DeepOutput deep = _renderParam->GetDeepOutput();
   const int deepSlots = _renderParam->GetDeepSlots();

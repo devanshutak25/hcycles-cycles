@@ -2538,6 +2538,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   Scene *const scene = _renderParam->session->scene.get();
   Session *const session = _renderParam->session;
   const std::vector<float> motionTimes = _renderParam->GetMotionTimes();
+  const bool motionBlur = scene->integrator->get_motion_blur();
   static const TfToken instanceArraysSetting("cycles:instance_arrays");
   static const TfToken instanceArrayMinSetting("cycles:instance_array_min");
 
@@ -3158,8 +3159,14 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     }
   }
 
-  /* Motion blur on or off, or a new shutter: geometry and cameras need their motion steps. */
-  if (_renderParam->GetMotionTimes() != motionTimes) {
+  /* Motion blur on or off, or a new shutter: geometry and cameras need their motion steps. A
+   * motion pass without motion blur has the times of a shutter of -1 to 1, but geometry synced
+   * for one does not fit the other. */
+  const std::vector<float> newMotionTimes = _renderParam->GetMotionTimes();
+  if (newMotionTimes != motionTimes ||
+      (!newMotionTimes.empty() &&
+       _renderParam->session->scene->integrator->get_motion_blur() != motionBlur))
+  {
     _renderParam->RequestResync(false, true);
   }
 

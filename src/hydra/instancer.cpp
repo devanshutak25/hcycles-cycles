@@ -201,8 +201,9 @@ void HdCyclesInstancer::SyncPrimvars()
   HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
 
   /* Per-instance primvars for the prototypes' shaders. Constant ones need nothing here: UsdImaging
-   * already passes them on to the prototypes, and turns the constant primvars of native instances
-   * into instance primvars of their instancer. */
+   * already passes them on to prototypes below a point instancer (not to others, for which
+   * ComputeInstanceTransforms adds the object settings), and turns the constant primvars of native
+   * instances into instance primvars of their instancer. */
   _primvars.clear();
   for (const TfToken &name : PrimvarNamesAtInterpolation(primvars, HdInterpolationInstance)) {
     if (TfStringStartsWith(name.GetString(), "hydra:")) {
@@ -400,6 +401,16 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
       }
       if (width > 0 || !pv.elements.empty()) {
         localPrimvars.push_back({pv.name, width, std::move(values), std::move(elements)});
+      }
+    }
+    /* Constant object settings of a point instancer apply to all its instances, as in Karma, also
+     * when the prototypes are elsewhere in the stage and do not inherit them. */
+    for (const TfToken &name :
+         PrimvarNamesAtInterpolation(primvarsSchema, HdInterpolationConstant))
+    {
+      if (IsObjectSetting(name)) {
+        std::vector<VtValue> elements(instanceIndices.size(), ReadPrimvar(primvarsSchema, name));
+        localPrimvars.push_back({name, 0, {}, std::move(elements)});
       }
     }
     if (!_categories.empty()) {

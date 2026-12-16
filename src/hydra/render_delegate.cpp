@@ -2412,6 +2412,10 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
                                                               progress.get_error_message()) +
                   ")";
   }
+  /* Whatever the options say: husk would save unfinished buffers, or those of the last frame. */
+  if (abortReason.empty() && session->params.background && progress.get_error()) {
+    abortReason = "render failed: " + progress.get_error_message();
+  }
   if (abortReason.empty() && enabled(HdCyclesRenderSettingsTokens->abortMissingTexture)) {
     /* Don't wait for a scene update in progress, the next stats call checks again. */
     std::vector<std::string> files;

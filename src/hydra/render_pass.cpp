@@ -246,13 +246,14 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
   Scene *const scene = _renderParam->session->scene.get();
   Session *const session = _renderParam->session;
 
-  if (session->progress.get_cancel()) {
-    return;  // Something went wrong and cannot continue without recreating the session
-  }
-
+  /* Before the return below: an error also cancels the session. */
   if (session->progress.get_error() && !_errorReported) {
     _errorReported = true;
     TF_RUNTIME_ERROR("Cycles render failed: %s", session->progress.get_error_message().c_str());
+  }
+
+  if (session->progress.get_cancel()) {
+    return;  // Something went wrong and cannot continue without recreating the session
   }
 
   if (scene->mutex.try_lock()) {

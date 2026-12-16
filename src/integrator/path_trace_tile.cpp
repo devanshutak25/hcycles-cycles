@@ -149,7 +149,7 @@ bool PathTraceTile::get_pass_pixels(const string_view pass_name,
   const int64_t width = buffer_params.window_width;
   const int64_t height = buffer_params.window_height;
 
-  /* Rows of the buffer width, which the works offset their slices by. */
+  /* Rows of the window width. The buffer can be larger than its window. */
   low_pixels_.resize(size_t(std::max<int64_t>(low_params.width, low_width)) *
                      std::max<int64_t>(low_params.height, low_height) * num_channels);
   if (!path_trace_.get_render_tile_pixels(

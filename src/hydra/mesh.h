@@ -55,6 +55,9 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   PXR_NS::HdGeomSubsets _geomSubsets;
   std::vector<int> _subsetShaders;
   PXR_NS::VtIntArray _primitiveParams;
+  /* The triangle corners of each vertex, for cusped normals. Empty until a topology needs them. */
+  std::vector<int> _vertexCornersStart;
+  std::vector<int> _vertexCorners;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

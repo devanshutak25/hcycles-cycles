@@ -147,7 +147,8 @@ bool PathTraceWork::get_render_tile_pixels(const PassAccessor &pass_accessor,
                                                    effective_big_tile_params_;
   const int offset_y = (buffer_params.full_y + buffer_params.window_y) -
                        (big_tile_params.full_y + big_tile_params.window_y);
-  const int width = buffer_params.width;
+  /* The destination has no overscan. */
+  const int width = buffer_params.window_width;
 
   PassAccessor::Destination slice_destination = destination;
   slice_destination.offset += offset_y * width;
@@ -163,7 +164,8 @@ bool PathTraceWork::get_render_tile_pixels(const vector<const PassAccessor *> &a
 {
   const int offset_y = (effective_buffer_params_.full_y + effective_buffer_params_.window_y) -
                        (effective_big_tile_params_.full_y + effective_big_tile_params_.window_y);
-  const int width = effective_buffer_params_.width;
+  /* The destination has no overscan. */
+  const int width = effective_buffer_params_.window_width;
 
   vector<PassAccessor::Destination> slice_destinations = destinations;
   for (PassAccessor::Destination &slice_destination : slice_destinations) {

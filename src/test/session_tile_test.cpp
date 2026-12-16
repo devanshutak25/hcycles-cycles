@@ -27,7 +27,7 @@ CCL_NAMESPACE_BEGIN
 /* The first tile of a render in tiles, with the overscan of adaptive sampling: an AOV has the size
  * of the tile without the overscan, and nothing may be written behind it. Each channel holds its
  * pixel's place in the frame. */
-TEST(SessionTile, tile_with_overscan)
+static void test_tile_with_overscan(const int num_devices)
 {
   ColorSpaceManager::init_fallback_config();
 
@@ -37,6 +37,9 @@ TEST(SessionTile, tile_with_overscan)
   Stats stats;
   Profiler profiler;
   DeviceInfo device_info;
+  if (num_devices > 1) {
+    device_info.multi_devices.resize(num_devices);
+  }
   const unique_ptr<Device> device = Device::create(device_info, stats, profiler, true);
   Scene scene(SceneParams(), device.get());
   TileManager tile_manager;
@@ -123,6 +126,16 @@ TEST(SessionTile, tile_with_overscan)
     }
     EXPECT_EQ(num_behind, 0) << "values behind the AOV, batch: " << batch;
   }
+}
+
+TEST(SessionTile, tile_with_overscan)
+{
+  test_tile_with_overscan(1);
+}
+
+TEST(SessionTile, tile_with_overscan_on_two_devices)
+{
+  test_tile_with_overscan(2);
 }
 
 CCL_NAMESPACE_END

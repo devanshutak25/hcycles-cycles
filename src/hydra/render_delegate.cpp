@@ -1499,6 +1499,7 @@ bool HdCyclesDelegate::Resume()
 HdRenderPassSharedPtr HdCyclesDelegate::CreateRenderPass(HdRenderIndex *index,
                                                          const HdRprimCollection &collection)
 {
+  UpdateSession();
   _renderIndex = index;
   /* Frame rate of velocities, set before the render index was known (houdini:fps). */
   if (HdCyclesResyncSceneIndexPtr resyncSceneIndex = GetResyncSceneIndex()) {
@@ -1510,6 +1511,7 @@ HdRenderPassSharedPtr HdCyclesDelegate::CreateRenderPass(HdRenderIndex *index,
 HdInstancer *HdCyclesDelegate::CreateInstancer(HdSceneDelegate *delegate,
                                                const SdfPath &instancerId)
 {
+  UpdateSession();
   return new HdCyclesInstancer(delegate, instancerId);
 }
 
@@ -1520,6 +1522,7 @@ void HdCyclesDelegate::DestroyInstancer(HdInstancer *instancer)
 
 HdRprim *HdCyclesDelegate::CreateRprim(const TfToken &typeId, const SdfPath &rprimId)
 {
+  UpdateSession();
   if (GetSceneIndexObserverFlags() & OBSERVE_GEOMETRY) {
     return new HdCyclesHandleRprim(rprimId, this);
   }
@@ -1557,6 +1560,7 @@ void HdCyclesDelegate::DestroyRprim(HdRprim *rPrim)
 
 HdSprim *HdCyclesDelegate::CreateSprim(const TfToken &typeId, const SdfPath &sprimId)
 {
+  UpdateSession();
   if (typeId == HdPrimTypeTokens->camera) {
     return new HdCyclesCamera(sprimId);
   }
@@ -1589,6 +1593,7 @@ void HdCyclesDelegate::DestroySprim(HdSprim *sPrim)
 
 HdBprim *HdCyclesDelegate::CreateBprim(const TfToken &typeId, const SdfPath &bprimId)
 {
+  UpdateSession();
   if (typeId == HdPrimTypeTokens->renderBuffer) {
     return new HdCyclesRenderBuffer(bprimId);
   }
@@ -1805,6 +1810,7 @@ static bool SprimsAndBprimsClean(HdRenderIndex &renderIndex, const HdRenderDeleg
 /* Called at the start of HdRenderIndex::SyncAll, which syncs the prims SendResync() dirtied. */
 void HdCyclesDelegate::Update()
 {
+  UpdateSession();
   /* Restart the render with the synced prims. The session thread takes scene changes into the
    * running render without restarting it, which the render pass could miss. */
   if (_renderParam->resyncPending.exchange(false)) {
@@ -2536,6 +2542,40 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   return descriptors;
 }
 
+HdRenderSettingsMap HdCyclesDelegate::GetSessionSettings() const
+{
+  /* A thread count limits TBB in the whole process, which hangs Houdini with one thread: keep
+   * the count the session was created with (all threads, unless husk set it). */
+  HdRenderSettingsMap settings = _settingsMap;
+  settings[HdCyclesRenderSettingsTokens->threads] = VtValue(_renderParam->session->params.threads);
+  return settings;
+}
+
+void HdCyclesDelegate::UpdateSession()
+{
+  if (!_sessionOutdated.exchange(false)) {
+    return;
+  }
+  /* A setting that arrived during the first sync, which put prims into the session. */
+  if (!_renderParam->IsSessionUnused()) {
+    TF_WARN("Cycles render settings of the session only apply to a new render");
+    return;
+  }
+
+  const HdRenderSettingsMap sessionSettings = GetSessionSettings();
+  const SessionParams params = GetSessionParams(sessionSettings);
+  _renderParam->RecreateSession(params, GetSceneParams(sessionSettings, params));
+
+  const HdRenderSettingsMap settings = _settingsMap;
+  for (const auto &[key, value] : settings) {
+    /* Settings from Karma are set again by their Karma settings. */
+    if (!IsSessionSetting(key) && !_karmaFallbacks.count(key)) {
+      SetRenderSetting(key, value);
+    }
+  }
+  UpdateSampling();
+}
+
 void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
 {
   Scene *const scene = _renderParam->session->scene.get();
@@ -2566,8 +2606,8 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
 #endif
 
   /* Houdini's viewport creates the render delegate without settings and sets them afterwards,
-   * also the ones it restarts the delegate for. Recreate the session for those while nothing
-   * uses it, then set the other settings again on it. */
+   * also the ones it restarts the delegate for, one at a time. While nothing uses the session,
+   * UpdateSession() makes it again for all of them at once. */
   /* Houdini sets the settings of a render settings prim that went away (display flag moved above
    * it) to empty values: they go back to their defaults, not to zero (zero film exposure renders
    * black). */
@@ -2622,10 +2662,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     if (key == HdCyclesRenderSettingsTokens->threads) {
       SetViewportCpuThreads(*_renderParam, _settingsMap);
     }
-    /* A thread count limits TBB in the whole process, which hangs Houdini with one thread: keep
-     * the count the session was created with (all threads, unless husk set it). */
-    HdRenderSettingsMap settings = _settingsMap;
-    settings[HdCyclesRenderSettingsTokens->threads] = VtValue(session->params.threads);
+    const HdRenderSettingsMap settings = GetSessionSettings();
     const SessionParams params = GetSessionParams(settings);
     const SceneParams sceneParams = GetSceneParams(settings, params);
     if (!session->params.modified(params) && !scene->params.modified(sceneParams)) {
@@ -2635,15 +2672,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       TF_WARN("Cycles render setting %s only applies to a new render", key.GetText());
       return;
     }
-    _renderParam->RecreateSession(params, sceneParams);
-    settings = _settingsMap;
-    for (const auto &[otherKey, otherValue] : settings) {
-      /* Settings from Karma are set again by their Karma settings. */
-      if (!IsSessionSetting(otherKey) && !_karmaFallbacks.count(otherKey)) {
-        SetRenderSetting(otherKey, otherValue);
-      }
-    }
-    UpdateSampling();
+    _sessionOutdated = true;
     return;
   }
 
@@ -2725,8 +2754,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     /* Runs again for each new session, which is created before this setting arrives. */
     SetViewportCpuThreads(*_renderParam, _settingsMap);
     /* Pixel Size and Simplify's Texture Resolution differ in the viewport: set one again when
-     * it came before this setting, which sets all session settings (may recreate the session,
-     * so nothing after this uses it). */
+     * it came before this setting, which compares all session settings. */
     for (const TfToken &setting :
          {HdCyclesRenderSettingsTokens->pixelSize, HdCyclesRenderSettingsTokens->useSimplify})
     {
@@ -3420,7 +3448,8 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
                                              DENOISER_OPENIMAGEDENOISE;
     integrator->set_denoiser_type(fallback != DENOISER_NONE ? fallback :
                                                               DENOISER_OPENIMAGEDENOISE);
-    if (!_dlssWarned) {
+    /* An outdated session may have another device: UpdateSession() comes here again. */
+    if (!_dlssWarned && !_sessionOutdated) {
       const std::string message = TfStringPrintf(
           "Cycles: DLSS %s, denoising with %s instead",
           reason,

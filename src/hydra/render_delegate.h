@@ -240,6 +240,15 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   int _aoBounces = 1;
   float _aoFactor = 1.0f;
 
+  /* The settings a session of this delegate is created from. */
+  PXR_NS::HdRenderSettingsMap GetSessionSettings() const;
+  /* Make the session again when session settings changed since it was created. A new session
+   * creates its device again, so this is not done for each setting, but once when the host goes
+   * on: it creates prims, the render pass or syncs. Houdini creates its render buffers first, on
+   * the thread that also reads the render stats. */
+  void UpdateSession();
+  std::atomic<bool> _sessionOutdated = false;
+
   /* Set the integrator's denoising sockets from the settings, with what DLSS needs when it
    * denoises, or another denoiser when it cannot. Returns whether they changed. */
   bool UpdateDenoiser();

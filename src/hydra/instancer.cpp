@@ -185,6 +185,13 @@ const std::vector<HdCyclesInstancer::Sample> &HdCyclesInstancer::GetSamples(
   return _samples;
 }
 
+/* Whether the primvar is an object setting that instances can have (UpdateObjectSettings). */
+static bool IsObjectSetting(const TfToken &name)
+{
+  static const TfToken karmaLpeTag("karma:object:lpetag");
+  return TfStringStartsWith(name.GetString(), "cycles:object:") || name == karmaLpeTag;
+}
+
 void HdCyclesInstancer::SyncPrimvars()
 {
   HdSceneDelegate *const sceneDelegate = GetDelegate();
@@ -205,7 +212,7 @@ void HdCyclesInstancer::SyncPrimvars()
     Primvar &pv = _primvars.emplace_back(Primvar{name, 0, {}, {}});
     /* Object settings of native instances, like the light group: UsdImaging moves the constant
      * primvars of instanceable prims here. Kept with their own type, strings too. */
-    if (TfStringStartsWith(name.GetString(), "cycles:object:")) {
+    if (IsObjectSetting(name)) {
       VtVisitValue(ReadPrimvar(primvars, name), [&](const auto &array) {
         if constexpr (VtIsArray<std::decay_t<decltype(array)>>::value) {
           pv.elements.assign(array.begin(), array.end());

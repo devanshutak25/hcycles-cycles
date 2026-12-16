@@ -278,8 +278,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const size_t numInstances = stepTransforms[stepTransforms.size() / 2].size();
 
     /* All instances of a point instancer as one instance array object (rm64 M2d) when they
-     * differ only in transform, random number, color, alpha and primvars: no motion blur, no
-     * per-instance object settings, the same light link categories, no volume, no geometry
+     * differ only in transform, random number, color, alpha and primvars: no motion blur, the
+     * same object settings, the same light link categories, no volume, no geometry
      * light, no texture bake. Else one object per instance.
      * A material that gains or loses a volume resyncs the rprims (HdCyclesMaterial::Sync); the
      * core ignores the volume of an array until then.
@@ -295,10 +295,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
             if (pv.elements.empty()) {
               return true;
             }
-            if (pv.name != HdCyclesInstancer::CategoriesPrimvar()) {
-              return false; /* Per-instance object settings. */
-            }
-            /* The instances of a point instancer share one list (no comparison of tokens). */
+            /* Object settings and categories: one value for all instances. The instances of a
+             * point instancer share one list of categories (no comparison of tokens). */
             return pv.elements.size() == numInstances &&
                    std::all_of(pv.elements.begin(),
                                pv.elements.end(),
@@ -699,7 +697,13 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   };
   std::vector<InstanceSetting> instanceSettings;
   bool instanceRays = false;
+  static const TfToken karmaLpeTag("karma:object:lpetag");
+  const std::vector<VtValue> *instanceLpeTags = nullptr;
   for (const HdCyclesInstancer::Primvar &pv : _instanceSettings) {
+    if (pv.name == karmaLpeTag) {
+      instanceLpeTags = &pv.elements;
+      continue;
+    }
     if (std::find(ownSettings.begin(), ownSettings.end(), pv.name) != ownSettings.end()) {
       continue;
     }
@@ -766,12 +770,17 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   _session->SetKarmaDielectricPriority(Base::GetId(), !priority.IsEmpty());
   /* Karma's LPE tag, as the light group: light path expressions name tags as light groups
    * (Film::update_lightgroups). */
-  static const TfToken karmaLpeTag("karma:object:lpetag");
   const VtValue lpeTag = ReadPrimvar(primvars, karmaLpeTag);
   if ((lpeTag.IsHolding<std::string>() || lpeTag.IsHolding<TfToken>()) &&
       !authored("lightgroup"))
   {
     values.emplace_back(Object::get_node_type()->find_input(ustring("lightgroup")), lpeTag);
+  }
+  /* First, so that the Cycles light group of a native instance wins over its tag. */
+  if (instanceLpeTags && !authored("lightgroup")) {
+    instanceSettings.insert(
+        instanceSettings.begin(),
+        {0, Object::get_node_type()->find_input(ustring("lightgroup")), instanceLpeTags});
   }
   /* Karma's trace sets: the object is a member of its custom sets and of its SSS set, which
    * random walk subsurface traces against. Set always, so a removed primvar clears them.

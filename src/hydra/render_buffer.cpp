@@ -187,6 +187,14 @@ struct SInt8Conversion {
                                static_cast<int8_t>(std::lround(clamp(value, -1.0f, 1.0f) * 127.f));
   }
 };
+struct UInt16Conversion {
+  static uint16_t convert(const float value)
+  {
+    return isnan_safe(value) ?
+               0 :
+               static_cast<uint16_t>(std::lround(clamp(value, 0.0f, 1.0f) * 65535.0f));
+  }
+};
 struct HalfConversion {
   static half convert(const float value)
   {
@@ -258,6 +266,24 @@ void HdCyclesRenderBuffer::WritePixels(const float *srcPixels,
                   GfVec2i(_width, _height),
                   1 + (_format - HdFormatSNorm8),
                   SInt8Conversion());
+      break;
+
+    /* husk reads both as unsigned, and Karma writes them alike: 0 to 65535 for 0 to 1. */
+    case HdFormatInt16:
+    case HdFormatInt16Vec2:
+    case HdFormatInt16Vec3:
+    case HdFormatInt16Vec4:
+    case HdFormatUInt16:
+    case HdFormatUInt16Vec2:
+    case HdFormatUInt16Vec3:
+    case HdFormatUInt16Vec4:
+      writePixels(srcPixels,
+                  srcDims,
+                  srcChannels,
+                  reinterpret_cast<uint16_t *>(dstPixels),
+                  GfVec2i(_width, _height),
+                  int(HdGetComponentCount(_format)),
+                  UInt16Conversion());
       break;
 
     case HdFormatFloat16:

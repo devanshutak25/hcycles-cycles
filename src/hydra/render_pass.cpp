@@ -282,6 +282,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
                   std::find(renderTags.begin(), renderTags.end(), tag) != renderTags.end());
         }
       }
+      /* The default world is grey or black by the visible emissive objects. No commit follows. */
+      _renderParam->UpdateScene();
     }
 
     // Update requested AOV bindings

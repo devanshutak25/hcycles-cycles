@@ -354,6 +354,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       _instances[i] = lock.scene->create_node<Object>();
       InitializeInstance(static_cast<int>(i));
     }
+    if (oldSize == 0 && newSize > 0) {
+      /* No instance kept the prototype's own color and alpha: Populate sets them again. */
+      *dirtyBits |= HdChangeTracker::DirtyPrimvar;
+    }
     if (newSize > oldSize) {
       static_cast<HdCyclesSession *>(renderParam)->TagLightLinking();
     }

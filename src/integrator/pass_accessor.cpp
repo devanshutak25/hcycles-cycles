@@ -82,7 +82,9 @@ static void pad_pixels(const BufferParams &buffer_params,
     return;
   }
 
-  const size_t size = static_cast<size_t>(buffer_params.width) * buffer_params.height;
+  /* Only the window is written to the destination, without the overscan around it. */
+  const size_t size = static_cast<size_t>(buffer_params.window_width) *
+                      buffer_params.window_height;
   if (destination.pixels) {
     const size_t pixel_stride = destination.pixel_stride ? destination.pixel_stride :
                                                            destination.num_components;
@@ -236,7 +238,7 @@ bool PassAccessor::get_render_tile_pixels(const vector<const PassAccessor *> &ac
     return false;
   }
   const BufferParams &params = render_buffers->params;
-  /* Rows cannot be split off a window: the padding covers width x height pixels. */
+  /* The blocks are rows of the whole buffer, not of a window in it. */
   if (accessors.size() < 2 || params.window_x != 0 || params.window_y != 0 ||
       params.window_width != params.width || params.window_height != params.height)
   {

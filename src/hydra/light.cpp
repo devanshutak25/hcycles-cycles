@@ -2437,6 +2437,7 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
     HdCyclesSession *const session = static_cast<HdCyclesSession *>(renderParam);
     session->DeleteNode(_object);
     session->DeleteNode(_light);
+    session->DeleteNode(_shader);
   }
 
   _light = nullptr;

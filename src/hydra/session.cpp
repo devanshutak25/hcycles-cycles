@@ -978,7 +978,18 @@ void HdCyclesSession::FlushDeletedNodes()
       geom->set_used_shaders(usedShaders);
       geom->tag_update(scene, false);
     }
+    /* The world of a deleted light: UpdateScene() sets the next one. Before the counts are
+     * cleared: a later change would take the count below zero, which Cycles takes for a used
+     * shader. */
+    if (shaders.count(scene->background->get_shader())) {
+      scene->background->set_shader(scene->default_background);
+    }
     scene->delete_nodes(shaders);
+    /* Cycles keeps deleted shaders: release the images of their graphs. */
+    for (Shader *shader : shaders) {
+      shader->set_graph(make_unique<ShaderGraph>());
+      shader->tag_update(scene);
+    }
     _deletedShaders.clear();
     /* A material back at its path before this flush (an undo while the commit was deferred) found
      * no geometry to bind again in its first sync. */
@@ -1252,9 +1263,10 @@ void HdCyclesSession::UpdateStudioLight(Scene *scene, const bool enable)
       Light *light = static_cast<Light *>(_studioObject->get_geometry());
       scene->delete_node(_studioObject);
       scene->delete_node(light);
-      scene->delete_node(_studioWorld);
       _studioObject = nullptr;
-      _studioWorld = nullptr;
+      /* Release its image, the shader is used again the next time. */
+      _studioWorld->set_graph(make_unique<ShaderGraph>());
+      _studioWorld->tag_update(scene);
     }
     return;
   }

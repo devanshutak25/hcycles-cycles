@@ -3929,7 +3929,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     SetUdimTiles(graph.get());
     if (worldRotation) {
       OrientWorldTextures(graph.get(), *worldRotation);
-      HdCyclesSession::AdjustWorld(graph.get(), exp2f(world->exposure), world->saturation);
+      HdCyclesSession::AdjustWorld(graph.get(), world->strength, world->saturation);
       session->ExpandDomeTextures(graph.get(), *world);
     }
     AddIdAOVs(graph.get());

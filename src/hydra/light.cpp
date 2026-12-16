@@ -932,11 +932,18 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
     }
 
+    /* The viewport light mix's settled weight of the light's group. */
+    const float mixWeight =
+        static_cast<HdCyclesSession *>(renderParam)->LightMixSceneWeight(lightgroup);
+
     if (_lightType == HdPrimTypeTokens->domeLight) {
       /* Blender's world Map Resolution, 0 is Auto (from the environment texture). */
       static_cast<BackgroundLight *>(_light)->set_map_resolution(
           max(GetTypedValue<int>(lightDs, _tokens->mapResolution, 0), 0));
-      _worldExposure = GetTypedValue<float>(lightDs, _tokens->worldExposure, 0.0f);
+      /* The mix weight is not in the light's strength: a world material does not use that, and at
+       * weight 0 the volume of the material stays. */
+      _worldStrength = exp2f(GetTypedValue<float>(lightDs, _tokens->worldExposure, 0.0f)) *
+                       mixWeight;
       _worldSaturation = max(GetTypedValue<float>(lightDs, _tokens->worldSaturation, 1.0f), 0.0f);
       _worldRotation = GfDegreesToRadians(
           GetTypedValue<float>(lightDs, _tokens->worldRotation, 0.0f));
@@ -1025,8 +1032,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
 
-    /* The viewport light mix's settled weight of the light's group (domes: the world's). */
-    strength *= static_cast<HdCyclesSession *>(renderParam)->LightMixSceneWeight(lightgroup);
+    if (_lightType != HdPrimTypeTokens->domeLight) {
+      strength *= mixWeight;
+    }
 
     bool visible = true;
     if (auto ds = HdVisibilitySchema::GetFromParent(primDs).GetVisibility()) {
@@ -1085,7 +1093,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                                 {material,
                                  DomeRotation(_object, _worldRotation),
                                  _shader,
-                                 _worldExposure,
+                                 _worldStrength,
                                  _worldSaturation});
     }
     else {
@@ -1096,7 +1104,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       }
       else {
         session->SetWorldMaterial(
-            _light, {material, transform_identity(), _shader, 0.0f, 1.0f, false, _lightType});
+            _light, {material, transform_identity(), _shader, 1.0f, 1.0f, false, _lightType});
       }
       session->SetLightShader(_light, materialShader ? materialShader : _shader);
     }
@@ -2406,7 +2414,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
 
   Shader *const shader = _shader;
   if (_lightType == HdPrimTypeTokens->domeLight) {
-    HdCyclesSession::AdjustWorld(graph.get(), exp2f(_worldExposure), _worldSaturation);
+    HdCyclesSession::AdjustWorld(graph.get(), _worldStrength, _worldSaturation);
     static_cast<HdCyclesSession *>(renderParam)->SetWorldSource(shader, *graph);
   }
   shader->set_graph(std::move(graph));

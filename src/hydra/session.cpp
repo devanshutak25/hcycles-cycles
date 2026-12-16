@@ -1347,7 +1347,7 @@ void HdCyclesSession::SetWorldMaterial(Light *light, const WorldMaterial &world)
   const auto it = _worldMaterials.find(light);
   if (it != _worldMaterials.end() && it->second.material == material &&
       (material.empty() ||
-       (it->second.rotation == world.rotation && it->second.exposure == world.exposure &&
+       (it->second.rotation == world.rotation && it->second.strength == world.strength &&
         it->second.saturation == world.saturation)))
   {
     return;
@@ -1372,6 +1372,15 @@ void HdCyclesSession::RemoveWorldMaterial(Light *light)
   _domeUseMis.erase(light);
   _worldMaterials.erase(it);
   lightsChanged = true;
+}
+
+void HdCyclesSession::ResyncWorldMaterials()
+{
+  for (const auto &[light, world] : _worldMaterials) {
+    if (world.world) {
+      RequestMaterialResync(world.material);
+    }
+  }
 }
 
 void HdCyclesSession::ReleaseWorldShader(Shader *shader)

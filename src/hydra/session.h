@@ -962,12 +962,13 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // and light shader, like a Blender world: Cycles builds the world volume from the shaders of
   // the background light. Called with the scene locked.
   // A dome light's world: its material ("" for the light's own shader), the light's rotation
-  // and the quick adjustments of its Cycles tab (exposure in stops, saturation factor)
+  // and the factors on its strength (exposure of its Cycles tab times the viewport light mix's
+  // weight) and saturation
   struct WorldMaterial {
     std::string material;
     CCL_NS::Transform rotation;
     CCL_NS::Shader *lightShader;
-    float exposure = 0.0f;
+    float strength = 1.0f;
     float saturation = 1.0f;
     // False for the material bound to another light: its shader, not a world
     bool world = true;
@@ -978,6 +979,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void RemoveWorldMaterial(CCL_NS::Light *light);
   // Stop using the shader of a material as world or light shader, before it is deleted
   void ReleaseWorldShader(CCL_NS::Shader *shader);
+  /* Sync the world materials again, in the same sync as the lights: one synced after them shows
+   * its old strength for a moment. */
+  void ResyncWorldMaterials();
   // The world of the dome light that uses the material as world, nullptr when no light does
   const WorldMaterial *GetWorldOf(const std::string &material) const;
   // Whether a non-dome light uses the material as its shader

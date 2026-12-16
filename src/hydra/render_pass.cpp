@@ -644,6 +644,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
                                       _renderParam->ClearLightMixScene())
     {
       renderDelegate->ResyncLights();
+      _renderParam->ResyncWorldMaterials();
     }
 
     // Reset session if the session, scene, camera or AOV bindings changed. The session thread may

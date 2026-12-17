@@ -717,13 +717,12 @@ void Session::set_samples(const int samples)
     /* A pending reset replaces `params`, it must not bring back the old value. */
     const thread_scoped_lock reset_lock(delayed_reset_.mutex);
     delayed_reset_.session_params.samples = samples;
+    /* Under the same lock: a host may reset from another thread with a copy of `params`. */
+    if (samples == params.samples) {
+      return;
+    }
+    params.samples = samples;
   }
-
-  if (samples == params.samples) {
-    return;
-  }
-
-  params.samples = samples;
 
   {
     const thread_scoped_lock pause_lock(pause_mutex_);
@@ -739,13 +738,12 @@ void Session::set_time_limit(const double time_limit)
     /* A pending reset replaces `params`, it must not bring back the old value. */
     const thread_scoped_lock reset_lock(delayed_reset_.mutex);
     delayed_reset_.session_params.time_limit = time_limit;
+    /* Under the same lock: a host may reset from another thread with a copy of `params`. */
+    if (time_limit == params.time_limit) {
+      return;
+    }
+    params.time_limit = time_limit;
   }
-
-  if (time_limit == params.time_limit) {
-    return;
-  }
-
-  params.time_limit = time_limit;
 
   {
     const thread_scoped_lock pause_lock(pause_mutex_);

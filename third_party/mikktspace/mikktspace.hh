@@ -91,13 +91,6 @@ template<typename Mesh> class Mikktspace {
       tangent = tangent.normalize();
     }
 
-    void accumulateTSpaceAtomic(float3 v_tangent)
-    {
-      float_add_atomic(&tangent.x, v_tangent.x);
-      float_add_atomic(&tangent.y, v_tangent.y);
-      float_add_atomic(&tangent.z, v_tangent.z);
-    }
-
     void accumulateTSpace(float3 v_tangent)
     {
       tangent += v_tangent;
@@ -761,12 +754,14 @@ template<typename Mesh> class Mikktspace {
   ///////////////////////////////////////////////////////////////////////////////////////////////////
   ///////////////////////////////////////////////////////////////////////////////////////////////////
 
-  template<bool atomic> void accumulateTSpaces(uint t)
+  /* Contribution of each vertex of triangle t to the tangent of its group. */
+  std::array<float3, 3> triangleTSpaces(uint t)
   {
+    std::array<float3, 3> tangents = {float3(0.0f), float3(0.0f), float3(0.0f)};
     const Triangle &triangle = triangles[t];
     // only valid triangles get to add their contribution
     if (triangle.groupWithAny) {
-      return;
+      return tangents;
     }
 
     /* TODO: Vectorize?
@@ -783,16 +778,24 @@ template<typename Mesh> class Mikktspace {
                                  dot(project(n[2], p[0] - p[2]), project(n[2], p[1] - p[2]))};
 
     for (uint i = 0; i < 3; i++) {
+      if (triangle.group[i] != UNSET_ENTRY) {
+        tangents[i] = project(n[i], triangle.tangent) *
+                      fast_acosf(std::clamp(fCos[i], -1.0f, 1.0f));
+      }
+    }
+    return tangents;
+  }
+
+  void accumulateTSpaces(uint t, const std::array<float3, 3> &tangents)
+  {
+    const Triangle &triangle = triangles[t];
+    if (triangle.groupWithAny) {
+      return;
+    }
+    for (uint i = 0; i < 3; i++) {
       uint groupId = triangle.group[i];
       if (groupId != UNSET_ENTRY) {
-        float3 tangent = project(n[i], triangle.tangent) *
-                         fast_acosf(std::clamp(fCos[i], -1.0f, 1.0f));
-        if constexpr (atomic) {
-          groups[groupId].accumulateTSpaceAtomic(tangent);
-        }
-        else {
-          groups[groupId].accumulateTSpace(tangent);
-        }
+        groups[groupId].accumulateTSpace(tangents[i]);
       }
     }
   }
@@ -800,11 +803,21 @@ template<typename Mesh> class Mikktspace {
   void generateTSpaces()
   {
     if (isParallel) {
-      runParallel(0u, nrTriangles, [&](uint t) { accumulateTSpaces<true>(t); });
+      /* Compute the contributions in parallel, but add them up in triangle order, so the
+       * result is the same on every run and matches the serial path. Blocks bound the memory. */
+      const uint blockSize = 65536;
+      std::vector<std::array<float3, 3>> tangents(std::min(nrTriangles, blockSize));
+      for (uint start = 0; start < nrTriangles; start += blockSize) {
+        const uint end = std::min(nrTriangles - start, blockSize) + start;
+        runParallel(start, end, [&](uint t) { tangents[t - start] = triangleTSpaces(t); });
+        for (uint t = start; t < end; t++) {
+          accumulateTSpaces(t, tangents[t - start]);
+        }
+      }
     }
     else {
       for (uint t = 0; t < nrTriangles; t++) {
-        accumulateTSpaces<false>(t);
+        accumulateTSpaces(t, triangleTSpaces(t));
       }
     }
 

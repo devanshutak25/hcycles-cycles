@@ -3283,6 +3283,9 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     _renderParam->temporalDenoiseFrame = frame.IsEmpty() ?
                                              INT_MIN :
                                              int(std::lround(frame.UncheckedGet<double>()));
+    _renderParam->temporalDenoiseBetweenFrames =
+        !frame.IsEmpty() && std::abs(frame.UncheckedGet<double>() -
+                                     std::round(frame.UncheckedGet<double>())) > 1e-4;
   }
 
   SendResync();

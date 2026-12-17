@@ -902,6 +902,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
    * for (houdini:frame rounded, INT_MIN when not set), from the render settings. */
   std::atomic<bool> temporalDenoise = false;
   std::atomic<int> temporalDenoiseFrame = INT_MIN;
+  /* houdini:frame is not a whole number (husk --frame-inc 0.5): the motion pass holds the motion
+   * of a whole frame, so the frame before is no history. */
+  std::atomic<bool> temporalDenoiseBetweenFrames = false;
   /* Whether the temporal denoiser runs: final renders with the OptiX denoiser, a frame and no
    * motion blur (no motion pass then). Warns once when it is on but cannot run. Called with the
    * scene locked. */

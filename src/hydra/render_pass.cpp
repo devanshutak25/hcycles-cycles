@@ -555,7 +555,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
      * keeps for the next one. With motion blur the motion vectors come from the shutter. */
     const bool dlssFinal = _renderParam->UseDlssFinal();
     scene->integrator->denoise_temporal = _renderParam->UseTemporalDenoise() || dlssFinal;
-    scene->integrator->denoise_frame = int(_renderParam->temporalDenoiseFrame);
+    scene->integrator->denoise_frame = _renderParam->temporalDenoiseBetweenFrames ?
+                                           INT_MIN :
+                                           int(_renderParam->temporalDenoiseFrame);
     /* DLSS upscaling a final render: every sample of a frame at one sub-pixel offset, which
      * moves from frame to frame (Halton, 8 x factor^2 phases as NVIDIA advises) so DLSS gathers
      * the detail of the full resolution over the sequence. From the frame number, so a frame
@@ -566,7 +568,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       const bool jitter = dlssFinal && factor != 1.0f;
       if (jitter) {
         const int64_t phases = int64_t(std::ceil(8.0f * factor * factor));
-        const int frame = integrator->denoise_frame == INT_MIN ? 0 : integrator->denoise_frame;
+        const int frame = _renderParam->temporalDenoiseFrame == INT_MIN ?
+                              0 :
+                              int(_renderParam->temporalDenoiseFrame);
         /* Same convention as the viewport's: the pixel centre is at +0.5. */
         const float2 offset = HaltonPoint(unsigned(1 + (frame % phases + phases) % phases)) -
                               make_float2(0.5f, 0.5f);

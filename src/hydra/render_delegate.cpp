@@ -1454,6 +1454,12 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
   }
 
   _settingsMap = settingsMap;
+  /* Before the settings, which come in no fixed order: the denoiser settings check it (DLSS only
+   * denoises final renders with its own setting on). */
+  const auto viewport = settingsMap.find(HdCyclesRenderSettingsTokens->houdiniViewport);
+  if (viewport != settingsMap.end()) {
+    _renderParam->SetViewport(VtValue::Cast<bool>(viewport->second).GetWithDefault(false));
+  }
   for (const auto &setting : settingsMap) {
     // Skip over the settings known to be used for initialization only
     if (IsSessionSetting(setting.first)) {

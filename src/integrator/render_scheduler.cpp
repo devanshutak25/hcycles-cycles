@@ -489,15 +489,16 @@ void RenderScheduler::set_full_frame_render_work(RenderWork *render_work)
 }
 
 /* Knowing time which it took to complete a task at the current resolution divider approximate how
- * long it would have taken to complete it at a final resolution. */
+ * long it would have taken to complete it at a final resolution.
+ * hdCycles: the final resolution of the denoiser upscale is the lower one it path traces at. */
 static double approximate_final_time(const RenderWork &render_work, const double time)
 {
-  if (render_work.resolution_divider == 1) {
+  if (render_work.denoised_resolution_divider == 1) {
     return time;
   }
 
-  const double resolution_divider_sq = render_work.resolution_divider *
-                                       render_work.resolution_divider;
+  const double resolution_divider_sq = render_work.denoised_resolution_divider *
+                                       render_work.denoised_resolution_divider;
   return time * resolution_divider_sq;
 }
 
@@ -507,8 +508,11 @@ void RenderScheduler::report_work_begin(const RenderWork &render_work)
    *
    * NOTE: The work might have the path trace part be all zero: this happens when a post-processing
    * work is scheduled after the path tracing. Check for whether path tracing is actually happening
-   * as it is expected to happen in the first work. */
-  if (render_work.resolution_divider == pixel_size_ && render_work.path_trace.num_samples != 0 &&
+   * as it is expected to happen in the first work.
+   * hdCycles: the final resolution is the denoised one: with the denoiser upscale the path tracing
+   * divider never reaches the pixel size, and the time limit never started. */
+  if (render_work.denoised_resolution_divider == pixel_size_ &&
+      render_work.path_trace.num_samples != 0 &&
       state_.start_render_time == 0.0)
   {
     state_.start_render_time = time_dt();
@@ -1286,7 +1290,7 @@ bool RenderScheduler::is_denoiser_interactive() const
 
 bool RenderScheduler::work_is_usable_for_first_render_estimation(const RenderWork &render_work)
 {
-  return render_work.resolution_divider == pixel_size_ &&
+  return render_work.denoised_resolution_divider == pixel_size_ &&
          render_work.path_trace.start_sample == sample_offset_;
 }
 
@@ -1297,7 +1301,7 @@ bool RenderScheduler::work_report_reset_average(const RenderWork &render_work)
    * incorrect result when trying to estimate time which would have spent on the final resolution.
    *
    * So we only accumulate average for the latest resolution divider which was rendered. */
-  return render_work.resolution_divider != pixel_size_;
+  return render_work.denoised_resolution_divider != pixel_size_;
 }
 
 void RenderScheduler::check_time_limit_reached()

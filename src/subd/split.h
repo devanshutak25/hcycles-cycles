@@ -38,6 +38,22 @@ class DiagSplit {
   int num_verts = 0;
   int num_triangles = 0;
 
+  /* Edge factor of one T() call, precomputed by a speculative split of the face. */
+  struct EdgeFactor {
+    const Patch *patch;
+    float2 uv_start;
+    float2 uv_end;
+    int depth;
+    bool recursive_resolve;
+    std::pair<int, float> result;
+  };
+  /* When set, only record the edge factors of the faces being split. */
+  vector<EdgeFactor> *record_edge_factors = nullptr;
+  /* Edge factors precomputed for the face being split. */
+  const EdgeFactor *precomputed_begin = nullptr;
+  const EdgeFactor *precomputed_end = nullptr;
+  const EdgeFactor *precomputed_next = nullptr;
+
   /* Allocate vertices, edges and subpatches. */
   int alloc_verts(const int num);
   SubEdge *alloc_edge(const int v0, const int v1, const int depth, bool &was_missing);
@@ -57,6 +73,11 @@ class DiagSplit {
                           const float2 uv_end,
                           const int depth,
                           const bool recursive_resolve = false);
+  std::pair<int, float> compute_T(const Patch *patch,
+                                  float2 uv_start,
+                                  float2 uv_end,
+                                  const int depth,
+                                  const bool recursive_resolve);
   int limit_edge_factor(const Patch *patch,
                         const float2 uv_start,
                         const float2 uv_end,
@@ -83,6 +104,7 @@ class DiagSplit {
                   const int face_index,
                   const Patch *patches,
                   const size_t patches_byte_stride);
+  void split_face(const Patch *patches, const size_t patches_byte_stride, const int face_index);
 
  public:
   explicit DiagSplit(const SubdParams &params);

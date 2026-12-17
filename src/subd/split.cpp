@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 
@@ -17,6 +18,7 @@
 
 #include "util/hash.h"
 #include "util/math.h"
+#include "util/tbb.h"
 #include "util/types.h"
 
 CCL_NAMESPACE_BEGIN
@@ -28,6 +30,10 @@ DiagSplit::DiagSplit(const SubdParams &params_) : params(params_) {}
 int DiagSplit::alloc_verts(int num)
 {
   if (num < 0 || num > std::numeric_limits<int>::max() - num_verts) {
+    if (record_edge_factors) {
+      /* A speculative split only records edge factors, it reports no errors. */
+      return 0;
+    }
     throw std::overflow_error("Subdivision vertex indexing limit exceeded");
   }
   const int index = num_verts;
@@ -126,6 +132,9 @@ void DiagSplit::alloc_edge(SubPatch::Edge *sub_edge,
 
 void DiagSplit::alloc_subpatch(SubPatch &&sub)
 {
+  if (record_edge_factors) {
+    return;
+  }
   const int64_t triangles = sub.calc_num_triangles();
   const int64_t inner_verts = sub.calc_num_inner_verts();
   if (triangles > std::numeric_limits<int>::max() - num_triangles ||
@@ -160,10 +169,44 @@ float3 DiagSplit::to_world(const Patch *patch, const float2 uv)
 }
 
 std::pair<int, float> DiagSplit::T(const Patch *patch,
-                                   float2 uv_start,
-                                   float2 uv_end,
+                                   const float2 uv_start,
+                                   const float2 uv_end,
                                    const int depth,
                                    const bool recursive_resolve)
+{
+  if (record_edge_factors) {
+    const std::pair<int, float> result = compute_T(
+        patch, uv_start, uv_end, depth, recursive_resolve);
+    record_edge_factors->push_back({patch, uv_start, uv_end, depth, recursive_resolve, result});
+    return result;
+  }
+
+  /* compute_T() depends only on its arguments, so a precomputed result with exactly the
+   * same arguments is the result it would compute. They are usually requested in the
+   * order they were recorded. */
+  for (int pass = 0; pass < 2; pass++) {
+    const EdgeFactor *begin = (pass == 0) ? precomputed_next : precomputed_begin;
+    const EdgeFactor *end = (pass == 0) ? precomputed_end : precomputed_next;
+    for (const EdgeFactor *factor = begin; factor < end; factor++) {
+      if (factor->patch == patch && factor->depth == depth &&
+          factor->recursive_resolve == recursive_resolve &&
+          memcmp(&factor->uv_start, &uv_start, sizeof(float2)) == 0 &&
+          memcmp(&factor->uv_end, &uv_end, sizeof(float2)) == 0)
+      {
+        precomputed_next = factor + 1;
+        return factor->result;
+      }
+    }
+  }
+
+  return compute_T(patch, uv_start, uv_end, depth, recursive_resolve);
+}
+
+std::pair<int, float> DiagSplit::compute_T(const Patch *patch,
+                                           float2 uv_start,
+                                           float2 uv_end,
+                                           const int depth,
+                                           const bool recursive_resolve)
 {
   /* May not be necessary, but better to be safe. */
   if (uv_end.x < uv_start.x || uv_end.y < uv_start.y) {
@@ -209,8 +252,8 @@ std::pair<int, float> DiagSplit::T(const Patch *patch,
     }
     else {
       const float2 uv_mid = (uv_start + uv_end) * 0.5f;
-      const auto result_a = T(patch, uv_start, uv_mid, depth, true);
-      const auto result_b = T(patch, uv_mid, uv_end, depth, true);
+      const auto result_a = compute_T(patch, uv_start, uv_mid, depth, true);
+      const auto result_b = compute_T(patch, uv_mid, uv_end, depth, true);
       res = result_a.first + result_b.first;
       Lsum_world = result_a.second + result_b.second;
     }
@@ -819,11 +862,30 @@ void DiagSplit::split_ngon(const Mesh::SubdFace &face,
   }
 }
 
+void DiagSplit::split_face(const Patch *patches,
+                           const size_t patches_byte_stride,
+                           const int face_index)
+{
+  /* shortcut: base vertices used only by hole faces get no position (bounds may reach the
+   * origin), write the cage position in EdgeDice if that matters. */
+  if (params.mesh->is_subd_face_hole(face_index)) {
+    return;
+  }
+  Mesh::SubdFace face = params.mesh->get_subd_face(face_index);
+  const Patch *patch = (const Patch *)(((char *)patches) +
+                                       (face.ptex_offset * patches_byte_stride));
+  if (face.is_quad()) {
+    split_quad(face, face_index, patch);
+  }
+  else {
+    split_ngon(face, face_index, patch, patches_byte_stride);
+  }
+}
+
 void DiagSplit::split_patches(const Patch *patches, const size_t patches_byte_stride)
 {
   /* TODO: reuse edge factor vertex position computations. */
   /* TODO: support not splitting n-gons if not needed. */
-  /* TODO: multi-threading. */
 
   /* Keep base mesh vertices, create new triangles. */
   num_verts = params.mesh->get_num_subd_base_verts();
@@ -831,23 +893,69 @@ void DiagSplit::split_patches(const Patch *patches, const size_t patches_byte_st
 
   owned_verts.resize(num_verts, false);
 
-  /* Split all faces in the mesh. */
-  for (int f = 0; f < params.mesh->get_num_subd_faces(); f++) {
-    /* shortcut: base vertices used only by hole faces get no position (bounds may reach the
-     * origin), write the cage position in EdgeDice if that matters. */
-    if (params.mesh->is_subd_face_hole(f)) {
-      continue;
+  /* Edge factors need patch evaluations and dominate the cost of splitting. Precompute
+   * them by splitting batches of faces speculatively in parallel, each range of faces
+   * with its own edges. Then split the faces in order exactly as before, taking an edge
+   * factor from the precomputed ones when its arguments match and computing it
+   * otherwise, so the result is identical to a serial split. The next batch is
+   * precomputed while the current one is split. */
+  const int num_faces = params.mesh->get_num_subd_faces();
+  const int num_base_verts = num_verts;
+  const int batch_size = 16384;
+  /* One batch has nothing to overlap with, and small meshes are usually split in parallel
+   * with other meshes already: split serially. */
+  if (num_faces <= batch_size) {
+    for (int f = 0; f < num_faces; f++) {
+      split_face(patches, patches_byte_stride, f);
     }
-    Mesh::SubdFace face = params.mesh->get_subd_face(f);
-    const Patch *patch = (const Patch *)(((char *)patches) +
-                                         (face.ptex_offset * patches_byte_stride));
-    if (face.is_quad()) {
-      split_quad(face, f, patch);
-    }
-    else {
-      split_ngon(face, f, patch, patches_byte_stride);
-    }
+    return;
   }
+
+  vector<vector<EdgeFactor>> batch_factors[2];
+
+  const auto precompute = [&](const int begin, vector<vector<EdgeFactor>> &factors) {
+    const int end = min(begin + batch_size, num_faces);
+    factors.clear();
+    factors.resize(end - begin);
+    parallel_for(blocked_range<int>(begin, end, 64), [&](const blocked_range<int> &r) {
+      DiagSplit speculative(params);
+      speculative.num_verts = num_base_verts;
+      for (int f = r.begin(); f != r.end(); f++) {
+        speculative.record_edge_factors = &factors[f - begin];
+        speculative.split_face(patches, patches_byte_stride, f);
+      }
+    });
+  };
+
+  precompute(0, batch_factors[0]);
+
+  /* Split all faces in the mesh. */
+  for (int begin = 0, batch = 0; begin < num_faces; begin += batch_size, batch ^= 1) {
+    const int next = begin + batch_size;
+    tbb::task_group group;
+    if (next < num_faces) {
+      group.run([&, next, batch] { precompute(next, batch_factors[batch ^ 1]); });
+    }
+
+    try {
+      const int end = min(next, num_faces);
+      for (int f = begin; f < end; f++) {
+        const vector<EdgeFactor> &factors = batch_factors[batch][f - begin];
+        precomputed_begin = factors.data();
+        precomputed_next = precomputed_begin;
+        precomputed_end = precomputed_begin + factors.size();
+        split_face(patches, patches_byte_stride, f);
+      }
+    }
+    catch (...) {
+      /* The next batch writes into locals of this function, wait for it before they go. */
+      group.wait();
+      throw;
+    }
+    group.wait();
+  }
+
+  precomputed_begin = precomputed_next = precomputed_end = nullptr;
 }
 
 CCL_NAMESPACE_END

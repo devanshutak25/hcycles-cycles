@@ -37,6 +37,30 @@ static CUcontext ngx_context = nullptr;
 /* hdCycles: NGX init with the project id failed (driver too old, ...): do not choose DLSS again. */
 static bool ngx_init_failed = false;
 
+/* hdCycles: NGX logs only through the Cycles log, so its lines show only when the Cycles log level
+ * is raised. Its other sinks print to the console and write nvngx.log to the application data
+ * path (the Cycles cache folder, which can be read-only). */
+static void ngx_logging_info_set(NVSDK_NGX_LoggingInfo &info)
+{
+  info.LoggingCallback =
+      [](const char *message, NVSDK_NGX_Logging_Level loggingLevel, NVSDK_NGX_Feature) {
+        switch (loggingLevel) {
+          case NVSDK_NGX_LOGGING_LEVEL_OFF:
+          case NVSDK_NGX_LOGGING_LEVEL_NUM:
+            assert(false);
+            break;
+          case NVSDK_NGX_LOGGING_LEVEL_ON:
+            LOG_INFO << message;
+            break;
+          case NVSDK_NGX_LOGGING_LEVEL_VERBOSE:
+            LOG_DEBUG << message;
+            break;
+        }
+      };
+  info.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
+  info.DisableOtherLoggingSinks = true;
+}
+
 static PassType get_actual_display_pass_type(const BufferParams &buffer_params)
 {
   return buffer_params.get_actual_display_pass(PASS_COMBINED, PassMode::DENOISED)->type;
@@ -96,7 +120,7 @@ DLSSDenoiser::DLSSDenoiser(Device *denoiser_device, const DenoiseParams &params)
 
   /* Path to optionally search for features, in addition to the executable directory and driver. */
   const wstring app_path = string_to_wstring(path_get());
-  /* Path to write NGX logs to. */
+  /* Application data path of NGX (its other log sinks are off, see ngx_logging_info_set). */
   const wstring app_data_path = string_to_wstring(path_cache_get());
 
   const wchar_t *const app_paths[] = {app_path.c_str()};
@@ -104,22 +128,7 @@ DLSSDenoiser::DLSSDenoiser(Device *denoiser_device, const DenoiseParams &params)
   NVSDK_NGX_FeatureCommonInfo feature_info = {};
   feature_info.PathListInfo.Path = app_paths;
   feature_info.PathListInfo.Length = 1;
-  feature_info.LoggingInfo.LoggingCallback =
-      [](const char *message, NVSDK_NGX_Logging_Level loggingLevel, NVSDK_NGX_Feature) {
-        switch (loggingLevel) {
-          case NVSDK_NGX_LOGGING_LEVEL_OFF:
-          case NVSDK_NGX_LOGGING_LEVEL_NUM:
-            assert(false);
-            break;
-          case NVSDK_NGX_LOGGING_LEVEL_ON:
-            LOG_INFO << message;
-            break;
-          case NVSDK_NGX_LOGGING_LEVEL_VERBOSE:
-            LOG_INFO << message;
-            break;
-        }
-      };
-  feature_info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
+  ngx_logging_info_set(feature_info.LoggingInfo);
 
   const thread_scoped_lock lock(ngx_mutex);
   if (ngx_users > 0) {
@@ -217,7 +226,7 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device, const bool supe
     }
   }
 
-  /* Path to write NGX logs to. */
+  /* Application data path of NGX (its other log sinks are off, see ngx_logging_info_set). */
   const wstring app_data_path = string_to_wstring(path_cache_get());
   /* hdCycles: the same feature search path as the NGX init, so an nvngx_dlssd.dll in the Cycles
    * root path is found. Without it, drivers that do not bundle the RR runtime (before 620) fail
@@ -227,6 +236,7 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device, const bool supe
   NVSDK_NGX_FeatureCommonInfo feature_info = {};
   feature_info.PathListInfo.Path = app_paths;
   feature_info.PathListInfo.Length = 1;
+  ngx_logging_info_set(feature_info.LoggingInfo);
 
   CUdevice cuDevice = 0;
   cuDeviceGet(&cuDevice, device.num);
@@ -414,7 +424,7 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
                   << unsigned(result) << ")";
       return false;
     }
-    set_error("Failed to create DLSS instance");
+    set_error(string_printf("Failed to create DLSS instance (result 0x%x)", unsigned(result)));
     return false;
   }
   LOG_INFO << (super_resolution ? "DLSS Super Resolution" : "DLSS Ray Reconstruction")

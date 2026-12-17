@@ -280,7 +280,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     /* All instances of a point instancer as one instance array object (rm64 M2d) when they
      * differ only in transform, random number, color, alpha and primvars: no motion blur, the
      * same object settings, the same light link categories, no volume, no geometry
-     * light, no texture bake. Else one object per instance.
+     * light, no texture bake, no Simplify culling. Else one object per instance.
      * A material that gains or loses a volume resyncs the rprims (HdCyclesMaterial::Sync); the
      * core ignores the volume of an array until then.
      * shortcut: a geometry light added without a sync of the prototype keeps the array. */
@@ -316,10 +316,22 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       }
       return false;
     };
+    /* Simplify culls objects, not the instances of an array (SetObjectVisibility), in final
+     * renders only. */
+    const auto usesCulling = [&] {
+      if (!session->session->params.background) {
+        return false;
+      }
+      const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(primDs);
+      return VtValue::Cast<bool>(GetObjectSetting(primvars, "use_camera_cull"))
+                 .GetWithDefault(false) ||
+             VtValue::Cast<bool>(GetObjectSetting(primvars, "use_distance_cull"))
+                 .GetWithDefault(false);
+    };
     const bool useArray = instancer && numInstances > 0 && _instancePrimvarsAllowArray &&
                           stepTransforms.size() == 1 && _geomTransformMotion.empty() &&
                           !HdLightSchema::GetFromParent(primDs).GetContainer() &&
-                          session->GetBakeObject().empty() && !hasVolume() &&
+                          session->GetBakeObject().empty() && !hasVolume() && !usesCulling() &&
                           session->UseInstanceArray(numInstances);
     if (useArray != _instanceArray) {
       for (Object *instance : _instances) {

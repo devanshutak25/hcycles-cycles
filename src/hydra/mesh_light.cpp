@@ -566,6 +566,9 @@ void HdCyclesGeometryLight::Finalize(HdCyclesSession *session, const bool keepNo
   }
   if (_shader && !keepNodes) {
     session->DeleteNode(_shader);
+    /* Cycles keeps deleted shaders: without its name, FindMaterialShader() does not find it for a
+     * material created later at this path (as in HdCyclesMaterial::Finalize). */
+    _shader->name = ustring();
   }
   _shader = nullptr;
   _materialShaders.clear();

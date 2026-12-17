@@ -128,6 +128,8 @@ template<typename Mesh> class Mikktspace {
   std::vector<Triangle> triangles;
   std::vector<TSpace> tSpaces;
   std::vector<Group> groups;
+  /* Index of the first TSpace of each face, UNSET_ENTRY for faces that are not used. */
+  std::vector<uint> faceTSpaceIdx;
 
   uint nrTSpaces, nrFaces, nrTriangles, totalTriangles;
 
@@ -191,19 +193,20 @@ template<typename Mesh> class Mikktspace {
       degenEpilogue();
     }
 
-    uint index = 0;
-    for (uint f = 0; f < nrFaces; f++) {
-      const uint verts = mesh.GetNumVerticesOfFace(f);
-      if (verts != 3 && verts != 4) {
-        continue;
+    /* SetTangentSpace() is called from several threads, for different face corners. */
+    runParallel(0u, nrFaces, [&](uint f) {
+      const uint index = faceTSpaceIdx[f];
+      if (index == UNSET_ENTRY) {
+        return;
       }
 
       // set data
+      const uint verts = mesh.GetNumVerticesOfFace(f);
       for (uint i = 0; i < verts; i++) {
-        const TSpace &tSpace = tSpaces[index++];
+        const TSpace &tSpace = tSpaces[index + i];
         mesh.SetTangentSpace(f, i, tSpace.tangent, tSpace.orientPreserving);
       }
-    }
+    });
   }
 
  protected:
@@ -265,11 +268,13 @@ template<typename Mesh> class Mikktspace {
     triangles.reserve(nrTriangles);
 
     nrTSpaces = 0;
+    faceTSpaceIdx.resize(nrFaces, UNSET_ENTRY);
     for (uint f = 0; f < nrFaces; f++) {
       const uint verts = mesh.GetNumVerticesOfFace(f);
       if (verts != 3 && verts != 4) {
         continue;
       }
+      faceTSpaceIdx[f] = nrTSpaces;
 
       uint tA = uint(triangles.size());
       triangles.emplace_back(f, nrTSpaces);
@@ -640,7 +645,6 @@ template<typename Mesh> class Mikktspace {
      * key go into the same shard.
      * This is done by hashing the key to get the shard index of each vertex.
      */
-    // TODO: Two-step filling that first counts and then fills? Could be parallel then.
     uint targetNrShards = isParallel ? uint(4 * nrThreads) : 1;
     uint nrShards = 1, hashShift = 32;
     while (nrShards < targetNrShards) {
@@ -648,12 +652,8 @@ template<typename Mesh> class Mikktspace {
       hashShift -= 1;
     }
 
-    /* Reserve 25% extra to account for variation due to hashing. */
-    size_t reserveSize = size_t(double(3 * nrTriangles) * 1.25 / nrShards);
-    std::vector<NeighborShard> shards(nrShards, {reserveSize});
-
-    for (uint t = 0; t < nrTriangles; t++) {
-      Triangle &triangle = triangles[t];
+    auto forEachEdge = [&](uint t, auto func) {
+      const Triangle &triangle = triangles[t];
       for (uint i = 0; i < 3; i++) {
         const uint i0 = triangle.vertices[i];
         const uint i1 = triangle.vertices[(i != 2) ? (i + 1) : 0];
@@ -662,9 +662,40 @@ template<typename Mesh> class Mikktspace {
         /* TODO: Reusing the hash here means less hash space inside each shard.
          * Computing a second hash with a different seed it probably not worth it? */
         const uint shard = isParallel ? (hash >> hashShift) : 0;
-        shards[shard].entries.emplace_back(hash, pack_index(t, i));
+        func(shard, hash, pack_index(t, i));
       }
-    }
+    };
+
+    /* Fill the shards in two passes over blocks of triangles: count the entries of each block
+     * per shard, then write each block at its offset. Every shard gets its entries in triangle
+     * order, as a serial fill would, so the neighbors do not depend on the threads. */
+    const uint nrBlocks = isParallel ? std::min(uint(4 * nrThreads), nrTriangles) : 1;
+    const uint blockSize = (nrTriangles + nrBlocks - 1) / nrBlocks;
+    std::vector<uint> offsets(size_t(nrBlocks) * nrShards, 0);
+    runParallel(0u, nrBlocks, [&](uint b) {
+      uint *count = &offsets[size_t(b) * nrShards];
+      for (uint t = b * blockSize; t < std::min(nrTriangles, (b + 1) * blockSize); t++) {
+        forEachEdge(t, [&](uint shard, uint, uint) { count[shard]++; });
+      }
+    });
+    std::vector<NeighborShard> shards(nrShards, {0});
+    runParallel(0u, nrShards, [&](uint s) {
+      uint total = 0;
+      for (uint b = 0; b < nrBlocks; b++) {
+        const uint count = offsets[size_t(b) * nrShards + s];
+        offsets[size_t(b) * nrShards + s] = total;
+        total += count;
+      }
+      shards[s].entries.resize(total, {0, 0});
+    });
+    runParallel(0u, nrBlocks, [&](uint b) {
+      uint *offset = &offsets[size_t(b) * nrShards];
+      for (uint t = b * blockSize; t < std::min(nrTriangles, (b + 1) * blockSize); t++) {
+        forEachEdge(t, [&](uint shard, uint hash, uint data) {
+          shards[shard].entries[offset[shard]++] = {hash, data};
+        });
+      }
+    });
 
     runParallel(0u, nrShards, [&](uint s) { shards[s].buildNeighbors(this); });
   }
@@ -821,29 +852,35 @@ template<typename Mesh> class Mikktspace {
       }
     }
 
-    /* TODO: Worth parallelizing? Probably not. */
-    for (Group &group : groups) {
-      group.normalizeTSpace();
-    }
+    runParallel(0u, uint(groups.size()), [&](uint g) { groups[g].normalizeTSpace(); });
 
     tSpaces.resize(nrTSpaces);
 
-    for (uint t = 0; t < nrTriangles; t++) {
-      Triangle &triangle = triangles[t];
-      for (uint i = 0; i < 3; i++) {
-        uint groupId = triangle.group[i];
-        if (groupId == UNSET_ENTRY) {
-          continue;
-        }
-        const Group group = groups[groupId];
-        assert(triangle.orientPreserving == group.orientPreserving);
-
-        // output tspace
-        const uint offset = triangle.tSpaceIdx;
-        const uint faceVertex = triangle.faceVertex[i];
-        tSpaces[offset + faceVertex].accumulateGroup(group);
+    /* The two triangles of a quad write the same tSpaces and lie next to each other (made so in
+     * generateInitialVerticesIndexList(), kept by the stable partition of degenPrologue()), so one
+     * task handles both, in the serial order. */
+    runParallel(0u, nrTriangles, [&](uint t) {
+      const uint faceIdx = triangles[t].faceIdx;
+      if (t > 0 && triangles[t - 1].faceIdx == faceIdx) {
+        return;
       }
-    }
+      for (uint u = t; u < nrTriangles && triangles[u].faceIdx == faceIdx; u++) {
+        const Triangle &triangle = triangles[u];
+        for (uint i = 0; i < 3; i++) {
+          uint groupId = triangle.group[i];
+          if (groupId == UNSET_ENTRY) {
+            continue;
+          }
+          const Group group = groups[groupId];
+          assert(triangle.orientPreserving == group.orientPreserving);
+
+          // output tspace
+          const uint offset = triangle.tSpaceIdx;
+          const uint faceVertex = triangle.faceVertex[i];
+          tSpaces[offset + faceVertex].accumulateGroup(group);
+        }
+      }
+    });
   }
 };
 

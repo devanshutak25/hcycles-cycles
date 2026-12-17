@@ -318,4 +318,11 @@ shader node_principled_bsdf(string distribution = "ggx",
   }
 
   BSDF = mix(transparent(), BSDF, clamp(Alpha, 0.0, 1.0));
+
+  if (ThinWall) {
+    /* A black sheet on top adds no light. It keeps the surface out of the nested dielectric stack,
+     * and a masked one hides all closures below. Outside the Alpha mix, so that it also holds for
+     * a fully transparent surface. */
+    BSDF = layer(thin_subsurface(Normal, vector(0.0), color(0.0), 0.0, 0.0), BSDF);
+  }
 }

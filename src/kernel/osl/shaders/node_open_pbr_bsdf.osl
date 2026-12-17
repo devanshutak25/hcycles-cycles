@@ -629,4 +629,9 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
   BSDF_T M_surface = layer(S_fuzz, M_coated_base, fuzz_weight);
 
   BSDF = mix(transparent(), M_surface, geometry_opacity);
+
+  if (thin_walled) {
+    /* Nested dielectrics, see the Principled BSDF. */
+    BSDF = layer(thin_subsurface(GeometryNormal, vector(0.0), color(0.0), 0.0, 0.0), BSDF);
+  }
 }

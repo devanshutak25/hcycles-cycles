@@ -620,6 +620,9 @@ ccl_device void osl_closure_thin_glass_setup(KernelGlobals kg,
 
   /* No inside, see dielectric_stack_enter_exit(). */
   sd->medium_ior = 0.0f;
+  if (osl_closure_priority_masked(sd, path_flag, weight, 0.0f, layer_albedo)) {
+    return;
+  }
 
   const bool has_reflection = !is_zero(closure->reflection_tint);
   const bool has_transmission = !is_zero(closure->transmission_tint);
@@ -673,7 +676,7 @@ ccl_device void osl_closure_thin_glass_setup(KernelGlobals kg,
 ccl_device void osl_closure_thin_subsurface_setup(KernelGlobals kg,
                                                   ccl_private ShaderData *sd,
                                                   const PathRayVisibility path_visibility,
-                                                  const uint32_t /*path_flag*/,
+                                                  const uint32_t path_flag,
                                                   const float3 weight,
                                                   const ccl_private ThinSubsurfaceClosure *closure,
                                                   float3 *layer_albedo)
@@ -682,8 +685,12 @@ ccl_device void osl_closure_thin_subsurface_setup(KernelGlobals kg,
 
   /* No inside, see dielectric_stack_enter_exit(). */
   sd->medium_ior = 0.0f;
+  if (osl_closure_priority_masked(sd, path_flag, weight, 0.0f, layer_albedo)) {
+    return;
+  }
 
-  if (osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
+  /* A black sheet only tells that the surface is thin-walled, see the Principled BSDF. */
+  if (is_zero(closure->color) || osl_closure_skip(kg, path_visibility, LABEL_DIFFUSE)) {
     return;
   }
 

@@ -161,12 +161,33 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   }
 
   /* Per-object motion blur: transforms and points again at the object's motion steps. */
-  if (*dirtyBits & HdChangeTracker::DirtyPrimvar) {
+  if ((*dirtyBits & HdChangeTracker::DirtyPrimvar) ||
+      HdChangeTracker::IsInstancerDirty(*dirtyBits, id))
+  {
     const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(primDs);
     /* Without the Cycles setting, Karma's Enable Motion Blur (Render Geometry Settings LOP). */
+    static const TfToken cyclesMotionBlur("cycles:object:use_motion_blur");
+    static const TfToken karmaMotionBlur("karma:object:mblur");
     VtValue useMotionBlurValue = GetObjectSetting(primvars, "use_motion_blur");
     if (useMotionBlurValue.IsEmpty()) {
-      useMotionBlurValue = ReadPrimvar(primvars, TfToken("karma:object:mblur"));
+      useMotionBlurValue = ReadPrimvar(primvars, karmaMotionBlur);
+    }
+    /* Else the instancer's, on a point instancer or one value per instance on native instances
+     * (UsdImaging moves those of instanceable prims to their instancer): off when off for all.
+     * shortcut: instances that differ all keep their blur; the instances share the deformation,
+     * so an instance without blur would need its own geometry. */
+    if (useMotionBlurValue.IsEmpty() && !Base::GetInstancerId().IsEmpty()) {
+      const HdPrimvarsSchema instancerPrimvars = HdPrimvarsSchema::GetFromParent(
+          GetPrim(sceneDelegate, Base::GetInstancerId()).dataSource);
+      useMotionBlurValue = ReadPrimvar(instancerPrimvars, cyclesMotionBlur);
+      if (useMotionBlurValue.IsEmpty()) {
+        useMotionBlurValue = ReadPrimvar(instancerPrimvars, karmaMotionBlur);
+      }
+      if (useMotionBlurValue.IsHolding<VtBoolArray>()) {
+        const VtBoolArray &values = useMotionBlurValue.UncheckedGet<VtBoolArray>();
+        useMotionBlurValue = VtValue(values.empty() ||
+                                     std::find(values.begin(), values.end(), true) != values.end());
+      }
     }
     const bool useMotionBlur = VtValue::Cast<bool>(useMotionBlurValue).GetWithDefault(true);
     /* Number of samples from the Cycles setting, else Karma's (0: not authored). */
@@ -206,11 +227,16 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     if (!Base::GetInstancerId().IsEmpty()) {
       const HdPrimvarsSchema instancerPrimvars = HdPrimvarsSchema::GetFromParent(
           GetPrim(sceneDelegate, Base::GetInstancerId()).dataSource);
-      _motion.instanceSamples = std::max(
-          0,
-          VtValue::Cast<int>(
-              ReadPrimvar(instancerPrimvars, TfToken("karma:object:instance_samples")))
-              .GetWithDefault(0));
+      const VtValue samples = ReadPrimvar(instancerPrimvars,
+                                          TfToken("karma:object:instance_samples"));
+      _motion.instanceSamples = std::max(0, VtValue::Cast<int>(samples).GetWithDefault(0));
+      /* One value per instance on native instances: the instances move at the same motion
+       * steps, so the most any of them asks for. */
+      if (samples.IsHolding<VtIntArray>()) {
+        for (const int value : samples.UncheckedGet<VtIntArray>()) {
+          _motion.instanceSamples = std::max(_motion.instanceSamples, value);
+        }
+      }
     }
 
     _geomTransform = GfMatrix4d(1.0);

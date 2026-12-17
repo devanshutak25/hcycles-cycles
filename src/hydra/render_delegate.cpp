@@ -127,7 +127,22 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
 );
 // clang-format on
 
+#ifdef WITH_DLSS
+/* Not in the public tokens: builds without DLSS have no Upscaler setting. */
+TF_DEFINE_PRIVATE_TOKENS(_dlssTokens, ((denoisingUpscaler, "cycles:denoising_upscaler")));
+#endif
+
 namespace {
+
+bool IsUpscalerSetting(const TfToken &key)
+{
+#ifdef WITH_DLSS
+  return key == _dlssTokens->denoisingUpscaler;
+#else
+  (void)key;
+  return false;
+#endif
+}
 
 const TfTokenVector kSupportedRPrimTypes = {
     HdPrimTypeTokens->basisCurves,
@@ -512,6 +527,11 @@ void WarnUnknownCyclesSetting(Scene *scene, const TfToken &key)
   for (const TfToken &token : HdCyclesRenderSettingsTokens->allTokens) {
     known.push_back(token.GetString());
   }
+#ifdef WITH_DLSS
+  for (const TfToken &token : _dlssTokens->allTokens) {
+    known.push_back(token.GetString());
+  }
+#endif
   for (const auto &[prefix, node] : GetSettingNodes(scene)) {
     for (const SocketType &socket : node->type->inputs) {
       known.push_back(prefix + socket.name.string());
@@ -2898,7 +2918,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
   else if (key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
            key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale ||
-           key == HdCyclesRenderSettingsTokens->denoisingDlssUpscaler)
+           IsUpscalerSetting(key))
   {
     /* Read by UpdateDenoiser() below. */
   }
@@ -3261,7 +3281,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality ||
       key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
       key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale ||
-      key == HdCyclesRenderSettingsTokens->denoisingDlssUpscaler ||
+      IsUpscalerSetting(key) ||
       key == HdCyclesRenderSettingsTokens->houdiniViewport)
   {
     /* The menus have no socket of their own: restart the render when they change the passes, so
@@ -3273,7 +3293,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
                              key == HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality ||
                              key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
                              key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale ||
-                             key == HdCyclesRenderSettingsTokens->denoisingDlssUpscaler))
+                             IsUpscalerSetting(key)))
     {
       ++_settingsVersion;
     }
@@ -3510,7 +3530,7 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
      * OptiX denoisers. Path trace at 1 / factor of the resolution, the denoiser keeps that
      * resolution and DLSS upscales its image (PathTrace), following the depth and motion passes.
      * Final renders jitter each frame as with Ray Reconstruction (HdCyclesRenderPass). */
-    const auto upscaler = _settingsMap.find(HdCyclesRenderSettingsTokens->denoisingDlssUpscaler);
+    const auto upscaler = _settingsMap.find(_dlssTokens->denoisingUpscaler);
     if (factor == 1.0f || upscaler == _settingsMap.end() ||
         GetStringSetting(upscaler->second, "") != "super_resolution")
     {

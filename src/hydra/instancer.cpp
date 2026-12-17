@@ -245,6 +245,13 @@ void HdCyclesInstancer::SyncPrimvars()
   }
 }
 
+const VtValue &HdCyclesInstancer::Primvar::Element(const size_t i) const
+{
+  static const VtValue empty;
+  const size_t index = constant ? 0 : i;
+  return index < elements.size() ? elements[index] : empty;
+}
+
 /* Primvars of nested instances, at index `outer * numInner + inner` like the transforms. The inner
  * instancer's primvar wins over an outer one of the same name, like Karma. */
 static std::vector<HdCyclesInstancer::Primvar> ComposeNested(
@@ -264,7 +271,9 @@ static std::vector<HdCyclesInstancer::Primvar> ComposeNested(
       own = std::move(values);
     };
     repeat(pv.values);
-    repeat(pv.elements);
+    if (!pv.constant) {
+      repeat(pv.elements);
+    }
   }
   for (const HdCyclesInstancer::Primvar &pv : outer) {
     const auto match = std::find_if(inner.begin(), inner.begin() + numOwn, [&](const auto &own) {
@@ -305,6 +314,10 @@ static std::vector<HdCyclesInstancer::Primvar> ComposeNested(
           match->elements[i] = merged;
         }
       }
+      continue;
+    }
+    if (pv.constant) {
+      inner.push_back(pv);
       continue;
     }
     inner.push_back({pv.name, pv.width, {}, {}});
@@ -409,8 +422,7 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
          PrimvarNamesAtInterpolation(primvarsSchema, HdInterpolationConstant))
     {
       if (IsObjectSetting(name)) {
-        std::vector<VtValue> elements(instanceIndices.size(), ReadPrimvar(primvarsSchema, name));
-        localPrimvars.push_back({name, 0, {}, std::move(elements)});
+        localPrimvars.push_back({name, 0, {}, {ReadPrimvar(primvarsSchema, name)}, true});
       }
     }
     if (!_categories.empty()) {

@@ -27,12 +27,17 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
  public:
   /* Per-instance primvar, `width` (1 to 4) floats per instance (0 when not numeric). Object
    * settings ("cycles:object:*") also keep their value of each instance, of any type, in
-   * `elements` (empty where an instance has none). */
+   * `elements` (empty where an instance has none). A `constant` setting keeps one element for
+   * all instances, so it costs no memory per instance. */
   struct Primvar {
     PXR_NS::TfToken name;
     size_t width;
     std::vector<float> values;
     std::vector<PXR_NS::VtValue> elements;
+    bool constant = false;
+
+    /* Element of instance `i`, empty when it has none. */
+    const PXR_NS::VtValue &Element(size_t i) const;
   };
 
   /* Pseudo primvar with the light linking categories (HdsiLightLinkingSceneIndex) of each

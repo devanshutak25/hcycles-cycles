@@ -292,7 +292,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
             if (pv.name == karmaCaustics) {
               return false; /* Fake caustics on or off per instance (UpdateObjectSettings). */
             }
-            if (pv.elements.empty()) {
+            if (pv.elements.empty() || pv.constant) {
               return true;
             }
             /* Object settings and categories: one value for all instances. The instances of a
@@ -693,15 +693,15 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   struct InstanceSetting {
     uint ray;
     const SocketType *socket;
-    const std::vector<VtValue> *elements;
+    const HdCyclesInstancer::Primvar *elements;
   };
   std::vector<InstanceSetting> instanceSettings;
   bool instanceRays = false;
   static const TfToken karmaLpeTag("karma:object:lpetag");
-  const std::vector<VtValue> *instanceLpeTags = nullptr;
+  const HdCyclesInstancer::Primvar *instanceLpeTags = nullptr;
   for (const HdCyclesInstancer::Primvar &pv : _instanceSettings) {
     if (pv.name == karmaLpeTag) {
-      instanceLpeTags = &pv.elements;
+      instanceLpeTags = &pv;
       continue;
     }
     if (std::find(ownSettings.begin(), ownSettings.end(), pv.name) != ownSettings.end()) {
@@ -710,7 +710,7 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
     uint ray;
     const SocketType *socket = findSetting(pv.name, ray);
     if (ray || socket) {
-      instanceSettings.push_back({ray, socket, &pv.elements});
+      instanceSettings.push_back({ray, socket, &pv});
       instanceRays |= ray != 0;
     }
   }
@@ -873,10 +873,10 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
       SetNodeValue(instance, *socket, value);
     }
     for (const InstanceSetting &setting : instanceSettings) {
-      if (i >= setting.elements->size() || (*setting.elements)[i].IsEmpty()) {
+      const VtValue &value = setting.elements->Element(i);
+      if (value.IsEmpty()) {
         continue;
       }
-      const VtValue &value = (*setting.elements)[i];
       if (setting.ray) {
         uint &rays = _instanceVisibility[i];
         rays = VtValue::Cast<bool>(value).GetWithDefault(true) ?

@@ -188,8 +188,15 @@ const std::vector<HdCyclesInstancer::Sample> &HdCyclesInstancer::GetSamples(
 /* Whether the primvar is an object setting that instances can have (UpdateObjectSettings). */
 static bool IsObjectSetting(const TfToken &name)
 {
-  static const TfToken karmaLpeTag("karma:object:lpetag");
-  return TfStringStartsWith(name.GetString(), "cycles:object:") || name == karmaLpeTag;
+  /* Karma's settings that work per instance (HdCyclesGeometry::UpdateObjectSettings). */
+  static const TfToken karmaSettings[] = {TfToken("karma:object:lpetag"),
+                                          TfToken("karma:object:rendervisibility"),
+                                          TfToken("karma:object:holdoutmode"),
+                                          TfToken("karma:object:dielectricpriority"),
+                                          TfToken("karma:object:thinwallatrefractlimit")};
+  return TfStringStartsWith(name.GetString(), "cycles:object:") ||
+         std::find(std::begin(karmaSettings), std::end(karmaSettings), name) !=
+             std::end(karmaSettings);
 }
 
 void HdCyclesInstancer::SyncPrimvars()

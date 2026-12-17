@@ -681,10 +681,10 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(primDs);
   for (const TfToken &primvarName : PrimvarNamesAtInterpolation(primvars, HdInterpolationConstant))
   {
+    ownSettings.push_back(primvarName);
     if (!TfStringStartsWith(primvarName.GetString(), prefix)) {
       continue;
     }
-    ownSettings.push_back(primvarName);
     const VtValue value = ReadPrimvar(primvars, primvarName);
 
     uint ray;
@@ -710,13 +710,31 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   std::vector<InstanceSetting> instanceSettings;
   bool instanceRays = false;
   static const TfToken karmaLpeTag("karma:object:lpetag");
+  static const TfToken karmaVisibility("karma:object:rendervisibility");
+  static const TfToken karmaHoldout("karma:object:holdoutmode");
+  static const TfToken karmaPriority("karma:object:dielectricpriority");
   const HdCyclesInstancer::Primvar *instanceLpeTags = nullptr;
+  /* Karma's settings of native instances, converted per instance like the prim's below. */
+  std::vector<const HdCyclesInstancer::Primvar *> karmaInstanceSettings;
+  bool instancePriority = false;
   for (const HdCyclesInstancer::Primvar &pv : _instanceSettings) {
     if (pv.name == karmaLpeTag) {
       instanceLpeTags = &pv;
       continue;
     }
     if (std::find(ownSettings.begin(), ownSettings.end(), pv.name) != ownSettings.end()) {
+      continue;
+    }
+    if (!TfStringStartsWith(pv.name.GetString(), prefix)) {
+      const auto set = std::find_if(pv.elements.begin(),
+                                    pv.elements.end(),
+                                    [](const VtValue &value) { return !value.IsEmpty(); });
+      if (set != pv.elements.end()) {
+        WarnUnsupportedKarmaSetting(pv.name, *set, Base::GetId());
+      }
+      karmaInstanceSettings.push_back(&pv);
+      instanceRays |= pv.name == karmaVisibility;
+      instancePriority |= pv.name == karmaPriority;
       continue;
     }
     uint ray;
@@ -729,19 +747,20 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
 
   /* Karma's Render Visibility for the ray types without a Cycles setting, so scenes set up for
    * Karma (and Houdini's SOP Import, which makes Gaussian splats invisible to shadows) work. */
-  static const TfToken karmaVisibility("karma:object:rendervisibility");
-  const VtValue karma = ReadPrimvar(primvars, karmaVisibility);
-  if (karma.IsHolding<std::string>() || karma.IsHolding<TfToken>()) {
+  const auto karmaHidden = [&](const VtValue &karma) -> uint {
+    if (!karma.IsHolding<std::string>() && !karma.IsHolding<TfToken>()) {
+      return 0;
+    }
     const uint karmaRays = PATH_RAY_VISIBILITY_CAMERA | PATH_RAY_VISIBILITY_SHADOW |
                            PATH_RAY_VISIBILITY_DIFFUSE | PATH_RAY_VISIBILITY_GLOSSY |
                            PATH_RAY_VISIBILITY_TRANSMIT | PATH_RAY_VISIBILITY_VOLUME_SCATTER;
     const uint visible = KarmaRenderVisibility(karma.IsHolding<TfToken>() ?
                                                    karma.UncheckedGet<TfToken>().GetString() :
                                                    karma.UncheckedGet<std::string>());
-    visibility &= ~(karmaRays & ~cyclesRays & ~visible);
-  }
+    return karmaRays & ~cyclesRays & ~visible;
+  };
+  visibility &= ~karmaHidden(ReadPrimvar(primvars, karmaVisibility));
   /* Karma's Holdout Mode: Matte is a Cycles holdout, Background a shadow catcher. */
-  static const TfToken karmaHoldout("karma:object:holdoutmode");
   const int holdout = VtValue::Cast<int>(ReadPrimvar(primvars, karmaHoldout)).GetWithDefault(0);
   const auto authored = [&](const char *name) {
     return std::any_of(values.begin(), values.end(), [&](const auto &value) {
@@ -773,13 +792,12 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   /* Karma's Dielectric Priority (nested dielectrics). It beats the one of Karma Material
    * Properties, as in Karma. While Karma priorities are used, dielectrics without one take Karma's
    * default 0, the highest priority, as in Karma. */
-  static const TfToken karmaPriority("karma:object:dielectricpriority");
   const VtValue priority = VtValue::Cast<int>(ReadPrimvar(primvars, karmaPriority));
   if (!priority.IsEmpty() && !authored("dielectric_priority")) {
     values.emplace_back(Object::get_node_type()->find_input(ustring("dielectric_priority")),
                         VtValue(KarmaDielectricPriority(priority.UncheckedGet<int>())));
   }
-  _session->SetKarmaDielectricPriority(Base::GetId(), !priority.IsEmpty());
+  _session->SetKarmaDielectricPriority(Base::GetId(), !priority.IsEmpty() || instancePriority);
   /* Karma's LPE tag, as the light group: light path expressions name tags as light groups
    * (Film::update_lightgroups). */
   const VtValue lpeTag = ReadPrimvar(primvars, karmaLpeTag);
@@ -883,6 +901,31 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
     }
     for (const auto &[socket, value] : values) {
       SetNodeValue(instance, *socket, value);
+    }
+    /* Before the Cycles settings of the instance, which win. */
+    for (const HdCyclesInstancer::Primvar *pv : karmaInstanceSettings) {
+      const VtValue &value = pv->Element(i);
+      if (value.IsEmpty()) {
+        continue;
+      }
+      if (pv->name == karmaVisibility) {
+        _instanceVisibility[i] &= ~karmaHidden(value);
+      }
+      else if (pv->name == karmaHoldout) {
+        const int mode = VtValue::Cast<int>(value).GetWithDefault(0);
+        if (mode == 1 && !authored("use_holdout")) {
+          instance->set_use_holdout(true);
+        }
+        else if (mode == 2 && !authored("is_shadow_catcher")) {
+          instance->set_is_shadow_catcher(true);
+        }
+      }
+      else if (pv->name == karmaPriority && !authored("dielectric_priority")) {
+        const VtValue priority = VtValue::Cast<int>(value);
+        if (!priority.IsEmpty()) {
+          instance->set_dielectric_priority(KarmaDielectricPriority(priority.UncheckedGet<int>()));
+        }
+      }
     }
     for (const InstanceSetting &setting : instanceSettings) {
       const VtValue &value = setting.elements->Element(i);

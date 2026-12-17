@@ -201,6 +201,8 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * Cycles Light Mixer panel (HdCyclesSetViewportLightMix), as Houdini's Python cannot set display
    * options. Returns the number of viewport delegates. */
   static int SetViewportLightMix(int enable, const char *weights);
+  /* The number of delegates created so far: the panel sends its mix again to new renders. */
+  static int CreatedDelegates();
 
   PXR_NS::TfToken GetMaterialBindingPurpose() const override;
 

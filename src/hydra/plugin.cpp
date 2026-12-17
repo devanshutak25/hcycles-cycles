@@ -223,3 +223,10 @@ extern "C" ARCH_EXPORT int HdCyclesSetViewportLightMix(const int enable, const c
 {
   return HD_CYCLES_NS::HdCyclesDelegate::SetViewportLightMix(enable, weights);
 }
+
+/* The number of render delegates created so far: the Light Mixer panel sends its mix again when
+ * it grows, as a new viewport render starts without it. */
+extern "C" ARCH_EXPORT int HdCyclesCreatedDelegates()
+{
+  return HD_CYCLES_NS::HdCyclesDelegate::CreatedDelegates();
+}

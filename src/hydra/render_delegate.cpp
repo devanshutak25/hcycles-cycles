@@ -325,6 +325,12 @@ std::set<HdCyclesDelegate *> &LiveDelegates()
   static std::set<HdCyclesDelegate *> delegates;
   return delegates;
 }
+/* The delegates created so far, under LiveDelegatesMutex(). */
+int &CreatedDelegateCount()
+{
+  static int count = 0;
+  return count;
+}
 
 /* The viewport light mix weights (rm78): "<group>=<weight>" separated by spaces or commas, e.g.
  * "key=1.5 fill=0.4 Environment=0.8". Light group names cannot hold spaces, commas or '='.
@@ -1418,6 +1424,7 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
 
   const std::lock_guard<std::mutex> lock(LiveDelegatesMutex());
   LiveDelegates().insert(this);
+  ++CreatedDelegateCount();
 }
 
 HdCyclesDelegate::~HdCyclesDelegate()
@@ -1446,6 +1453,12 @@ int HdCyclesDelegate::SetViewportLightMix(const int enable, const char *weights)
     ++viewports;
   }
   return viewports;
+}
+
+int HdCyclesDelegate::CreatedDelegates()
+{
+  const std::lock_guard<std::mutex> lock(LiveDelegatesMutex());
+  return CreatedDelegateCount();
 }
 
 void HdCyclesDelegate::SetDrivers(const HdDriverVector &drivers)

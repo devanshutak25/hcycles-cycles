@@ -35,6 +35,7 @@ class MultiDevice : public Device {
   list<SubDevice> devices;
   std::atomic<device_ptr> unique_key = 1;
   vector<vector<SubDevice *>> peer_islands;
+  string all_error_msg;
 
   /* Different memory might be allocated/freed in different threads across
    * multiple devices, so the ptr_map needs to be mutex protected. */
@@ -144,13 +145,14 @@ class MultiDevice : public Device {
 
   const string &error_message() override
   {
-    error_msg.clear();
+    /* Its own error (set_error() on the multi device) first, then those of the sub-devices. */
+    all_error_msg = error_msg;
 
     for (SubDevice &sub : devices) {
-      error_msg += sub.device->error_message();
+      all_error_msg += sub.device->error_message();
     }
 
-    return error_msg;
+    return all_error_msg;
   }
 
   BVHLayoutMask get_bvh_layout_mask(const uint64_t kernel_features) const override

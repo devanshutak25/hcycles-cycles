@@ -14,6 +14,7 @@
 #include "scene/pass.h"
 #include "scene/scene.h"
 #include "session/session.h"
+#include "util/tbb.h"
 #include "util/time.h"
 
 #include <algorithm>
@@ -27,11 +28,14 @@ namespace {
  * reverse-Z) projection for the composite, tumble pivot and picking. Background is 0 there. */
 void convert_depth(float *depth, const size_t num_pixels)
 {
-  for (size_t i = 0; i < num_pixels; ++i) {
-    if (depth[i] >= 1e9f) {
-      depth[i] = 0.0f;
+  /* In parallel: a 2K depth AOV took about 2 ms of each viewport update on one thread. */
+  parallel_for(blocked_range<size_t>(0, num_pixels), [&](const blocked_range<size_t> &range) {
+    for (size_t i = range.begin(); i < range.end(); ++i) {
+      if (depth[i] >= 1e9f) {
+        depth[i] = 0.0f;
+      }
     }
-  }
+  });
 }
 
 /* The light mix: combined + sum (w_i - 1) * group_i into `out`, in the color channels (alpha
@@ -368,7 +372,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
 {
   // The bound render buffers stay alive and bound while this writes them
   const auto bindingsLock = _renderParam->LockAovBindings();
-  std::vector<float> pixels;
+  std::vector<float> &pixels = _pixels;
 
   // The render report's time to first pixel
   double totalTime;

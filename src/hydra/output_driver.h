@@ -49,6 +49,9 @@ class HdCyclesOutputDriver final : public CCL_NS::OutputDriver {
   double _aovsUpdateCost = 0.0;
   // The light mix weights version last checked for unknown group names
   unsigned int _lightMixWarned = 0;
+  // The pixels of an AOV that is not written into its buffer directly, kept between updates: a
+  // new 2K color AOV (35 MB) took about 5 ms per update to allocate and fill
+  std::vector<float> _pixels;
 };
 
 /* The viewport light mix (rm78): the shown color AOV again from the last passes the output driver

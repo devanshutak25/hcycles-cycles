@@ -7,6 +7,7 @@
 #include "hydra/session.h"
 #include "util/half.h"
 #include "util/math_base.h"
+#include "util/tbb.h"
 #include "util/time.h"
 
 #include <pxr/base/gf/vec3i.h>
@@ -214,18 +215,19 @@ void writePixels(const SrcT *srcPtr,
   const auto writeSize = GfVec2i(GfMin(srcSize[0], dstSize[0]), GfMin(srcSize[1], dstSize[1]));
   const auto writeChannelCount = GfMin(srcChannelCount, dstChannelCount);
 
-  for (int y = 0; y < writeSize[1]; ++y) {
+  /* Rows in parallel: the viewport writes a 2K half float color AOV on every update. */
+  parallel_for(0, writeSize[1], [&](const int y) {
+    const SrcT *const srcRow = srcPtr + size_t(y) * srcSize[0] * srcChannelCount;
+    DstT *const dstRow = dstPtr + size_t(y) * dstSize[0] * dstChannelCount;
     for (int x = 0; x < writeSize[0]; ++x) {
       for (int c = 0; c < writeChannelCount; ++c) {
-        dstPtr[x * dstChannelCount + c] = convertor.convert(srcPtr[x * srcChannelCount + c]);
+        dstRow[x * dstChannelCount + c] = convertor.convert(srcRow[x * srcChannelCount + c]);
       }
       for (int c = writeChannelCount; c < dstChannelCount; ++c) {
-        dstPtr[x * dstChannelCount + c] = DstT(0);
+        dstRow[x * dstChannelCount + c] = DstT(0);
       }
     }
-    srcPtr += srcSize[0] * srcChannelCount;
-    dstPtr += dstSize[0] * dstChannelCount;
-  }
+  });
 }
 
 }  // namespace

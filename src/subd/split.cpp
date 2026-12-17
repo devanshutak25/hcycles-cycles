@@ -870,8 +870,7 @@ void DiagSplit::split_face(const Patch *patches,
                            const size_t patches_byte_stride,
                            const int face_index)
 {
-  /* shortcut: base vertices used only by hole faces get no position (bounds may reach the
-   * origin), write the cage position in EdgeDice if that matters. */
+  /* Base vertices used only by hole faces keep the cage position EdgeDice gives them. */
   if (params.mesh->is_subd_face_hole(face_index)) {
     return;
   }

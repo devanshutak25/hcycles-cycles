@@ -10,6 +10,7 @@
 #include "subd/patch.h"
 #include "subd/split.h"
 
+#include "util/algorithm.h"
 #include "util/tbb.h"
 
 CCL_NAMESPACE_BEGIN
@@ -40,6 +41,16 @@ EdgeDice::EdgeDice(const SubdParams &params_,
   mesh_smooth = mesh->smooth.data();
   mesh_P = mesh->get_position_for_write();
   mesh_N = attr_vN->data_for_write<packed_normal>();
+
+  /* Base vertices used only by hole faces are not diced, give them their cage position in every
+   * motion step so that the mesh bounds stay valid. Diced vertices are written again. */
+  const Attribute *subd_attr_P = mesh->subd_attributes.find(ATTR_STD_POSITION);
+  Attribute *attr_P = mesh->attributes.find(ATTR_STD_POSITION);
+  for (int step = 0; step < attr_P->num_motion_steps(); step++) {
+    std::copy_n(subd_attr_P->data<packed_float3>(step),
+                mesh->get_num_subd_base_verts(),
+                attr_P->data_for_write<packed_float3>(step));
+  }
 
   if (params.ptex) {
     Attribute *attr_ptex_face_id = params.mesh->attributes.add(ATTR_STD_PTEX_FACE_ID);

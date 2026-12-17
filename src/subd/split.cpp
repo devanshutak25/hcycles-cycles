@@ -15,6 +15,7 @@
 #include "subd/subpatch.h"
 #include "util/algorithm.h"
 
+#include "util/hash.h"
 #include "util/math.h"
 #include "util/types.h"
 
@@ -34,12 +35,64 @@ int DiagSplit::alloc_verts(int num)
   return index;
 }
 
+static uint64_t edge_key(const int v0, const int v1)
+{
+  const uint32_t a = uint32_t(min(v0, v1));
+  const uint32_t b = uint32_t(max(v0, v1));
+  return (uint64_t(a) << 32) | b;
+}
+
+static size_t edge_slot(const uint64_t key, const size_t mask)
+{
+  return size_t(hash_uint2(uint32_t(key >> 32), uint32_t(key))) & mask;
+}
+
+void DiagSplit::resize_edge_table(const size_t size)
+{
+  vector<std::pair<uint64_t, SubEdge *>> table(size, std::make_pair(uint64_t(0), nullptr));
+  const size_t mask = size - 1;
+  for (const std::pair<uint64_t, SubEdge *> &entry : edge_table) {
+    if (entry.second) {
+      size_t slot = edge_slot(entry.first, mask);
+      while (table[slot].second) {
+        slot = (slot + 1) & mask;
+      }
+      table[slot] = entry;
+    }
+  }
+  edge_table.swap(table);
+}
+
 SubEdge *DiagSplit::alloc_edge(const int v0, const int v1, const int depth, bool &was_missing)
 {
-  const SubEdge edge(v0, v1, depth);
-  const auto it = edges.find(edge);
-  was_missing = (it == edges.end());
-  return const_cast<SubEdge *>(was_missing ? &*(edges.emplace(edge).first) : &*it);
+  /* Keep the table at most half full. */
+  if ((num_edges + 1) * 2 > edge_table.size()) {
+    resize_edge_table(max(edge_table.size() * 2, size_t(1024)));
+  }
+
+  /* Same identity as SubEdge::Hash and SubEdge::Equal: the unordered vertex pair. */
+  const uint64_t key = edge_key(v0, v1);
+  const size_t mask = edge_table.size() - 1;
+  for (size_t slot = edge_slot(key, mask);; slot = (slot + 1) & mask) {
+    std::pair<uint64_t, SubEdge *> &entry = edge_table[slot];
+    if (entry.second == nullptr) {
+      const size_t chunk_size = 4096;
+      if (edge_chunks.empty() || edge_chunk_used == chunk_size) {
+        edge_chunks.push_back(make_unique<SubEdge[]>(chunk_size));
+        edge_chunk_used = 0;
+      }
+      SubEdge *edge = &edge_chunks.back()[edge_chunk_used++];
+      *edge = SubEdge(v0, v1, depth);
+      entry = std::make_pair(key, edge);
+      num_edges++;
+      was_missing = true;
+      return edge;
+    }
+    if (entry.first == key) {
+      was_missing = false;
+      return entry.second;
+    }
+  }
 }
 
 void DiagSplit::alloc_edge(SubPatch::Edge *sub_edge,

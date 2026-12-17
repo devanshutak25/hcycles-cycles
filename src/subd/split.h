@@ -14,8 +14,8 @@
 #include "subd/dice.h"
 #include "subd/subpatch.h"
 
-#include "util/set.h"
 #include "util/types.h"
+#include "util/unique_ptr.h"
 #include "util/vector.h"
 
 CCL_NAMESPACE_BEGIN
@@ -29,13 +29,19 @@ class DiagSplit {
   SubdParams params;
   vector<SubPatch> subpatches;
   vector<bool> owned_verts;
-  unordered_set<SubEdge, SubEdge::Hash, SubEdge::Equal> edges;
+  /* Edges keyed by their unordered pair of vertex indices, in an open addressing table.
+   * Edges are stored in chunks, so their addresses stay valid. */
+  vector<std::pair<uint64_t, SubEdge *>> edge_table;
+  size_t num_edges = 0;
+  vector<unique_ptr<SubEdge[]>> edge_chunks;
+  size_t edge_chunk_used = 0;
   int num_verts = 0;
   int num_triangles = 0;
 
   /* Allocate vertices, edges and subpatches. */
   int alloc_verts(const int num);
   SubEdge *alloc_edge(const int v0, const int v1, const int depth, bool &was_missing);
+  void resize_edge_table(const size_t size);
   void alloc_edge(SubPatch::Edge *sub_edge,
                   const int v0,
                   const int v1,

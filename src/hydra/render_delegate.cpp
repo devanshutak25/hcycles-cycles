@@ -677,15 +677,23 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
   std::transform(deviceType.begin(), deviceType.end(), deviceType.begin(), ::toupper);
 
   vector<DeviceInfo> devices;
+  /* GPUs whose driver is too old (NVIDIA below 580): the CPU renders without them. */
+  string oldDrivers;
+  const auto add = [&](const DeviceInfo &info) {
+    if (info.meets_driver_requirement) {
+      devices.push_back(info);
+    }
+    else if (oldDrivers.find(info.description) == string::npos) { /* OptiX and CUDA: once. */
+      oldDrivers += (oldDrivers.empty() ? "" : ", ") + info.description;
+    }
+  };
   if (deviceType == "AUTO") {
     // Prefer OptiX over CUDA on NVIDIA, like the order of the Blender preferences
     for (const DeviceType type :
          {DEVICE_OPTIX, DEVICE_CUDA, DEVICE_HIP, DEVICE_METAL, DEVICE_ONEAPI})
     {
       for (const DeviceInfo &info : Device::available_devices(DEVICE_MASK(type))) {
-        if (info.meets_driver_requirement) {
-          devices.push_back(info);
-        }
+        add(info);
       }
       if (!devices.empty()) {
         break;
@@ -696,9 +704,7 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
     for (const DeviceInfo &info :
          Device::available_devices(DEVICE_MASK(Device::type_from_string(deviceType.c_str()))))
     {
-      if (info.meets_driver_requirement) {
-        devices.push_back(info);
-      }
+      add(info);
     }
   }
   /* GPU subset, like the device checkboxes in Blender's preferences: comma separated indices
@@ -750,6 +756,13 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
   }
 
   if (devices.empty()) {
+    if (!oldDrivers.empty()) {
+      TF_WARN("Cycles: the driver of %s is too old (NVIDIA: 580 or above), rendering on the CPU",
+              oldDrivers.c_str());
+      /* husk hides TF warnings, the Cycles log reaches its output. */
+      LOG_WARNING << "The driver of " << oldDrivers
+                  << " is too old (NVIDIA: 580 or above), rendering on the CPU";
+    }
     devices = Device::available_devices(DEVICE_MASK_CPU);
     if (!devices.empty()) {
       params.device = devices.front();

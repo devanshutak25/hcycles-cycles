@@ -298,7 +298,11 @@ void DiagSplit::assign_edge_factor(SubEdge *edge,
                                    float2 uv_end,
                                    const bool recursive_resolve)
 {
-  assert(edge->T <= 0);
+  /* Faces that share more than one edge (duplicates, n-gons that use an edge twice) can split
+   * across an edge that already exists: keep the edge factor it already has. */
+  if (edge->T != 0) {
+    return;
+  }
 
   const auto result = T(patch, uv_start, uv_end, edge->depth, recursive_resolve);
   edge->T = result.first;

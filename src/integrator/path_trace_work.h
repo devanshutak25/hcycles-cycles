@@ -128,6 +128,21 @@ class PathTraceWork {
   bool get_render_tile_pixels(const vector<const PassAccessor *> &accessors,
                               const vector<PassAccessor::Destination> &destinations);
 
+  /* hdCycles: read one pass on the device into a buffer of the work that holds only that pass,
+   * and copy only it to the host: no copy of the whole render buffers (the drawn passes of a
+   * viewport update). The pixels of get_render_tile_pixels() with a pass accessor of these
+   * arguments, in rows of the window width, valid until the next read. Nullptr when this work
+   * cannot do it: read the copied render buffers instead. */
+  virtual float *get_render_tile_pixels_on_device(
+      const PassAccessor::PassAccessInfo & /*pass_access_info*/,
+      const float /*exposure*/,
+      const int /*num_samples*/,
+      const int /*num_components*/,
+      const bool /*use_effective_params*/)
+  {
+    return nullptr;
+  }
+
   /* Set pass data for baking. */
   bool set_render_tile_pixels(PassAccessor &pass_accessor, const PassAccessor::Source &source);
 

@@ -46,6 +46,12 @@ class PathTraceWorkGPU : public PathTraceWork {
   bool copy_render_buffers_to_device() override;
   bool zero_render_buffers() override;
 
+  float *get_render_tile_pixels_on_device(const PassAccessor::PassAccessInfo &pass_access_info,
+                                          const float exposure,
+                                          const int num_samples,
+                                          const int num_components,
+                                          const bool use_effective_params) override;
+
   int adaptive_sampling_converge_filter_count_active(const float threshold, bool reset) override;
   void cryptomatte_postproces() override;
   void denoise_volume_guiding_buffers() override;
@@ -153,6 +159,9 @@ class PathTraceWorkGPU : public PathTraceWork {
   /* Temporary buffer used by the copy_to_display() whenever graphics interoperability is not
    * available. Is allocated on-demand. */
   device_vector<half4> display_rgba_half_;
+
+  /* hdCycles: one pass read by get_render_tile_pixels_on_device(). Is allocated on-demand. */
+  device_vector<float> pass_pixels_;
 
   unique_ptr<DeviceGraphicsInterop> device_graphics_interop_;
 

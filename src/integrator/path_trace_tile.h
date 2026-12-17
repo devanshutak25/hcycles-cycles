@@ -49,6 +49,16 @@ class PathTraceTile : public OutputDriver::Tile {
    * demand), so the output driver does it before it locks the Hydra render buffers. */
   void copy_from_device() const;
 
+  /* hdCycles: read each pass on the device and copy only it, instead of copying the whole render
+   * buffers, as long as they are not copied (one GPU). For updates that read a few passes: the
+   * drawn ones of a running viewport render. Returns whether they are read so. */
+  bool set_read_on_device(const bool read_on_device) const;
+
+  /* hdCycles: with set_read_on_device(), the pixels of the pass at the tile's resolution, read on
+   * the device into memory of the tile, valid until the next pass is read: get_pass_pixels()
+   * without its copy. Nullptr when it cannot be read this way: use get_pass_pixels(). */
+  float *get_pass_pixels_on_device(const string_view pass_name, const int num_channels) const;
+
  private:
   /* The access to a pass of the tile, false if there is none. `low_resolution`: read at the lower
    * resolution the pass has (denoiser upscale, Pixel Size, start resolution divider) and scale
@@ -57,9 +67,17 @@ class PathTraceTile : public OutputDriver::Tile {
                             const int num_channels,
                             PassAccessor::PassAccessInfo &pass_access_info,
                             bool &low_resolution) const;
+  float *read_pixels_on_device(const PassAccessor::PassAccessInfo &pass_access_info,
+                               int num_channels,
+                               bool use_effective_params) const;
+  /* Read a pass into the destination, on the device or from the copied render buffers. */
+  bool read_pixels(const PassAccessor::PassAccessInfo &pass_access_info,
+                   const PassAccessor::Destination &destination,
+                   bool use_effective_params) const;
 
   PathTrace &path_trace_;
   mutable bool copied_from_device_;
+  mutable bool read_on_device_ = false;
   /* hdCycles: a pass at the lower resolution of the denoiser upscale, reused by the tile's passes. */
   mutable vector<float> low_pixels_;
 };

@@ -175,6 +175,19 @@ class PathTrace {
   bool get_render_tile_pixels(const vector<const PassAccessor *> &accessors,
                               const vector<PassAccessor::Destination> &destinations);
 
+  /* hdCycles: the pixels of get_render_tile_pixels() with a pass accessor of these arguments,
+   * read on the device without copying the whole render buffers to the host: see
+   * PathTraceWork::get_render_tile_pixels_on_device(). Nullptr when this cannot be done (several
+   * devices, CPU, full frame buffers): copy the render tile from the device and read it on the
+   * host instead. */
+  /* hdCycles: whether get_render_tile_pixels_on_device() can read the passes: one GPU. */
+  bool can_read_render_tile_on_device() const;
+  float *get_render_tile_pixels_on_device(const PassAccessor::PassAccessInfo &pass_access_info,
+                                          const float exposure,
+                                          const int num_samples,
+                                          const int num_components,
+                                          bool use_effective_params);
+
   /* Set pass data for baking. */
   bool set_render_tile_pixels(PassAccessor &pass_accessor, const PassAccessor::Source &source);
 

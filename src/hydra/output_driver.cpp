@@ -543,13 +543,35 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
     /* Houdini maps it on every redraw: the shown AOV, depth and the picking IDs. */
     bool drawn;
   };
+  const auto skipped = [&](const HdRenderPassAovBinding &aovBinding) {
+    const bool drawnWith = (domeColor || batch) && (&aovBinding == &aovBindings.front() ||
+                                                    aovBinding.aovName == HdAovTokens->depth);
+    return aovBinding == displayAovBinding ? skipDisplayAov : (skipOtherAovs && !drawnWith);
+  };
+  /* An update of a running viewport render that reads only color and depth reads these two
+   * passes on the GPU and copies only them, not the whole render buffers (2K: 135 MB, about
+   * 10 ms). Other AOVs, the light mix and baking read the copied render buffers. */
+  bool readOnDevice = pathTraceTile && !final && !batch && !lightMix && bake.object.empty();
+  for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
+    if (readOnDevice && aovBinding.renderBuffer && !skipped(aovBinding)) {
+      readOnDevice = (aovBinding.aovName == HdAovTokens->color ||
+                      aovBinding.aovName == HdAovTokens->depth) &&
+                     !HdCyclesSession::IsPerSampleAov(
+                         HdCyclesSession::GetAovSourceName(aovBinding)) &&
+                     _renderParam->GetLpeShadowUnoccludedPass(aovBinding.aovName).empty() &&
+                     _renderParam->GetLpeHoldoutCoveragePass(aovBinding.aovName).empty();
+    }
+  }
+  /* Several devices and the CPU read the copied render buffers. */
+  if (pathTraceTile) {
+    readOnDevice = pathTraceTile->set_read_on_device(readOnDevice);
+  }
+
   std::vector<AovRead> reads;
   reads.reserve(aovBindings.size());
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     if (auto *const renderBuffer = static_cast<HdCyclesRenderBuffer *>(aovBinding.renderBuffer)) {
-      const bool drawnWith = (domeColor || batch) && (&aovBinding == &aovBindings.front() ||
-                                                      aovBinding.aovName == HdAovTokens->depth);
-      if (aovBinding == displayAovBinding ? skipDisplayAov : (skipOtherAovs && !drawnWith)) {
+      if (skipped(aovBinding)) {
         continue;
       }
       /* A render var whose light path expression the engine cannot write has no pass: it stays
@@ -560,7 +582,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       }
       /* The device to host copy (OptiX: the whole render buffer) before the first buffer lock:
        * Houdini's Map() of the drawn AOVs waits for these locks. */
-      if (pathTraceTile) {
+      if (pathTraceTile && !readOnDevice) {
         pathTraceTile->copy_from_device();
       }
       /* Hydra must not resize the buffer between the size check and the write. LockData() is a
@@ -671,12 +693,20 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       const bool holdsIds = read.holdsIds;
       const bool direct = read.direct;
       float *data = read.data;
+      /* Read on the GPU: the pixels stay where the device copied them to, until the next read. */
+      bool readFromDevice = false;
       if (!direct) {
-        pixels.resize(channels * tile.size.x * tile.size.y);
-        data = pixels.data();
+        data = readOnDevice ? pathTraceTile->get_pass_pixels_on_device(passName, int(channels)) :
+                              nullptr;
+        readFromDevice = data != nullptr;
+        if (!readFromDevice) {
+          pixels.resize(channels * tile.size.x * tile.size.y);
+          data = pixels.data();
+        }
       }
-      if (!(pathTraceTile && direct ? readDirect[readIndex] :
-                                      tile.get_pass_pixels(passName, channels, data)))
+      if (!(readFromDevice ||
+            (pathTraceTile && direct ? readDirect[readIndex] :
+                                       tile.get_pass_pixels(passName, channels, data))))
       {
         if (direct) {
           renderBuffer->Unmap();

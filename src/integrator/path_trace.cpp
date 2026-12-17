@@ -1456,6 +1456,26 @@ bool PathTrace::get_render_tile_pixels(const vector<const PassAccessor *> &acces
   return success;
 }
 
+bool PathTrace::can_read_render_tile_on_device() const
+{
+  return !full_frame_state_.render_buffers && path_trace_works_.size() == 1 &&
+         path_trace_works_.front()->get_device()->info.type != DEVICE_CPU;
+}
+
+float *PathTrace::get_render_tile_pixels_on_device(
+    const PassAccessor::PassAccessInfo &pass_access_info,
+    const float exposure,
+    const int num_samples,
+    const int num_components,
+    const bool use_effective_params)
+{
+  if (!can_read_render_tile_on_device()) {
+    return nullptr;
+  }
+  return path_trace_works_.front()->get_render_tile_pixels_on_device(
+      pass_access_info, exposure, num_samples, num_components, use_effective_params);
+}
+
 bool PathTrace::set_render_tile_pixels(PassAccessor &pass_accessor,
                                        const PassAccessor::Source &source)
 {

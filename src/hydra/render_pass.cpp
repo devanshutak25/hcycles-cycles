@@ -260,6 +260,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
   if (scene->mutex.try_lock()) {
     auto *const renderDelegate = static_cast<HdCyclesDelegate *>(
         GetRenderIndex()->GetRenderDelegate());
+    /* A sync reset the render for its scene changes since the last execute
+     * (HD_CYCLES_RESET_AT_SYNC). */
+    const bool syncReset = std::exchange(_renderParam->syncReset, false);
 
     const unsigned int settingsVersion = renderDelegate->GetRenderSettingsVersion();
 
@@ -295,7 +298,8 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     /* The light mix turned on or off, or a light group added or renamed while it is on (an edit,
      * which restarts the render anyway). */
     const bool lightMixChanged = _renderParam->lightMixChanged.exchange(false) ||
-                                 ((_renderParam->sceneChanged || scene->need_reset()) &&
+                                 ((_renderParam->sceneChanged || syncReset ||
+                                   scene->need_reset()) &&
                                   _renderParam->LightMixGroupsChanged());
     if (_renderParam->GetAovBindings() != aovBindings ||
         // Need to resync passes when denoising is enabled or disabled to update the pass mode
@@ -677,9 +681,16 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     }
     /* The light mix on or off also from the Cycles Light Mixer panel, which bumps no settings
      * version. */
-    const bool reset = needReset || sceneChanged ||
-                       settingsVersion != _lastSettingsVersion || displayChanged ||
-                       framing.dataWindow != _lastDataWindow || lightMixChanged;
+    bool reset = needReset || sceneChanged || settingsVersion != _lastSettingsVersion ||
+                 displayChanged || framing.dataWindow != _lastDataWindow || lightMixChanged;
+    if (syncReset && !reset) {
+      /* The session thread already renders the synced scene: the steps of a reset below that
+       * follow a sync, which reset once more only when culling or the headlight change objects. */
+      _renderParam->CullObjects(scene);
+      _renderParam->UpdateHeadlight(scene);
+      _renderParam->LightMixSceneRendered();
+      reset = scene->need_reset();
+    }
     if (reset) {
       static const bool debugRestart = TfGetenvBool("HD_CYCLES_DEBUG_RESTART", false);
       if (debugRestart) {
@@ -738,6 +749,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
         _renderParam->UpdateCheckpoint(renderDelegate->GetCheckpointSettings());
       }
       session->reset(session->params, buffer_params);
+      if (_renderParam->IsViewport()) {
+        _renderParam->syncResetBuffer = buffer_params;
+      }
       // Background sessions do not restart the clock at a reset (total time per husk frame)
       if (session->params.background) {
         session->progress.set_start_time();

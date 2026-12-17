@@ -542,12 +542,32 @@ SceneLock::~SceneLock()
   }
   /* Still locked: the session thread can clear the update tags as soon as the lock is released,
    * before the render pass checks them to reset the render. */
-  if (scene->need_reset()) {
-    session->sceneChanged = true;
-    static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
-    if (timeLock && session->sceneChangedTime == 0.0) {
-      session->sceneChangedTime = time_dt();
+  if (!scene->need_reset()) {
+    return;
+  }
+  static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
+  /* Viewport: restart the render now, not at the next redraw, so the session thread does not go
+   * on with the old samples. Not while it loads kernels with the scene unlocked: the render pass
+   * limits those resets. A reset that is still pending costs nothing more. */
+  static const bool resetAtSync = TfGetenvBool("HD_CYCLES_RESET_AT_SYNC", false);
+  if (resetAtSync && session->syncResetBuffer && !scene->loading_kernels) {
+    const double start = timeLock ? time_dt() : 0.0;
+    Session *const cyclesSession = session->session;
+    cyclesSession->reset(cyclesSession->params, *session->syncResetBuffer);
+    /* After the cancel: a last write of the old render must not mark the new one converged. The
+     * new render cannot write before the scene is unlocked. */
+    session->ResetConverged();
+    session->syncReset = true;
+    if (timeLock) {
+      printf("hdCycles timing: reset at the sync, waited %.3f ms for the render (thread %lu)\n",
+             (time_dt() - start) * 1000.0,
+             NativeThreadId());
     }
+    return;
+  }
+  session->sceneChanged = true;
+  if (timeLock && session->sceneChangedTime == 0.0) {
+    session->sceneChangedTime = time_dt();
   }
 }
 
@@ -674,6 +694,9 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
   _lastGeometryCount = 0;
   _studioWorld = nullptr;
   _studioObject = nullptr;
+  /* The new session renders after the render pass resets it. */
+  syncResetBuffer.reset();
+  syncReset = false;
   {
     /* The new scene prints its warnings again. Its materials are all deleted (IsSessionUnused),
      * which removed their warnings already. */

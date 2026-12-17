@@ -9,6 +9,7 @@
 #include "hydra/config.h"
 #include "device/denoise.h"
 #include "scene/pass.h"
+#include "session/buffers.h"
 #include "util/boundbox.h"
 #include "util/set.h"
 #include "util/thread.h"
@@ -1176,6 +1177,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // HD_CYCLES_TIMING_LOCK: when a SceneLock first set sceneChanged since the render pass last
   // reset the render (time_dt, 0: none). Scene mutex.
   double sceneChangedTime = 0.0;
+  // HD_CYCLES_RESET_AT_SYNC: the buffer of the render pass's last viewport reset. A SceneLock
+  // that changed the scene resets the render with it at once, instead of the next redraw, and
+  // sets syncReset for the render pass instead of sceneChanged. Scene mutex.
+  std::optional<CCL_NS::BufferParams> syncResetBuffer;
+  bool syncReset = false;
   // A SceneLock was taken since the last full CommitResources, which then has work to do. Also
   // set for a new scene, whose default world UpdateScene sets up.
   std::atomic<bool> lockedSinceCommit = true;

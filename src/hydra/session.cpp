@@ -544,6 +544,10 @@ SceneLock::~SceneLock()
    * before the render pass checks them to reset the render. */
   if (scene->need_reset()) {
     session->sceneChanged = true;
+    static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
+    if (timeLock && session->sceneChangedTime == 0.0) {
+      session->sceneChangedTime = time_dt();
+    }
   }
 }
 

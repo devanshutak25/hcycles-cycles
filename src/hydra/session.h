@@ -1173,6 +1173,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // session thread updates the device and clears the update tags whenever it gets the lock, also
   // between a sync and the render pass that resets the render for it.
   std::atomic<bool> sceneChanged = false;
+  // HD_CYCLES_TIMING_LOCK: when a SceneLock first set sceneChanged since the render pass last
+  // reset the render (time_dt, 0: none). Scene mutex.
+  double sceneChangedTime = 0.0;
   // A SceneLock was taken since the last full CommitResources, which then has work to do. Also
   // set for a new scene, whose default world UpdateScene sets up.
   std::atomic<bool> lockedSinceCommit = true;

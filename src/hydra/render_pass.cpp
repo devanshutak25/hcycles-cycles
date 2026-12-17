@@ -36,6 +36,7 @@
 #include "session/session.h"
 
 #include "util/log.h"
+#include "util/time.h"
 
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
@@ -687,6 +688,14 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       }
       _lastSettingsVersion = settingsVersion;
       _lastDataWindow = framing.dataWindow;
+
+      /* HD_CYCLES_TIMING_LOCK: how long the render went on after a sync changed the scene. */
+      static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
+      if (timeLock && _renderParam->sceneChangedTime != 0.0) {
+        printf("hdCycles timing: reset %.3f ms after the sync changed the scene\n",
+               (time_dt() - _renderParam->sceneChangedTime) * 1000.0);
+      }
+      _renderParam->sceneChangedTime = 0.0;
 
       /* Simplify's Camera and Distance Culling for this camera, again after every sync, which
        * may move objects or change their visibility. Culling only changes when the camera, the

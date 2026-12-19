@@ -512,7 +512,8 @@ ustring UsdImageColorSpace(const std::string &colorSpace)
   if (colorSpace == "sRGB") {
     return u_colorspace_srgb_float;
   }
-  if (colorSpace == "raw" || colorSpace == "identity") {
+  /* "Non-Color" is Blender's name, which Houdini's configurations do not have. */
+  if (colorSpace == "raw" || colorSpace == "identity" || colorSpace == "Non-Color") {
     return u_colorspace_data;
   }
   /* USD's standard names (UsdColorSpaceAPI): aliases in Houdini's configurations, Cycles' own

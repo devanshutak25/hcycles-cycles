@@ -22,7 +22,9 @@
 
 #  include <openvdb/tools/GridTransformer.h>
 
+#  include <algorithm>
 #  include <cmath>
+#  include <fstream>
 #endif
 
 #include <pxr/imaging/hd/sceneDelegate.h>
@@ -59,6 +61,45 @@ struct ResampleGridOp {
       newGrid->transform().preScale(1.0 / factor);
       newGrid->transform().postTranslate(-newGrid->voxelSize() / 2.0);
       result = newGrid;
+      return true;
+    }
+  }
+};
+
+/* Whether a VDB file ends before its last grid does. OpenVDB does not check its reads: past the
+ * end of the file it takes the size of a name from uninitialized memory, up to 4 GB. */
+class VDBFileCheck : private openvdb::io::Archive {
+ public:
+  bool IsTruncated(const std::string &filePath)
+  {
+    std::ifstream file(filePath, std::ios_base::in | std::ios_base::binary);
+    if (!file) {
+      return false; /* OpenVDB reports it. */
+    }
+    file.exceptions(std::ios_base::eofbit | std::ios_base::failbit | std::ios_base::badbit);
+    try {
+      file.seekg(0, std::ios_base::end);
+      const int64_t size = file.tellg();
+      file.seekg(0);
+
+      /* Like openvdb::io::File::open(). */
+      readHeader(file);
+      setFormatVersion(file);
+      setLibraryVersion(file);
+      openvdb::MetaMap().readMeta(file);
+      if (!inputHasGridOffsets()) {
+        return false;
+      }
+      int64_t end = 0;
+      for (int i = readGridCount(file); i > 0; --i) {
+        openvdb::io::GridDescriptor descriptor;
+        descriptor.read(file);
+        descriptor.seekToEnd(file);
+        end = std::max(end, descriptor.getEndPos());
+      }
+      return size < end;
+    }
+    catch (const std::ios_base::failure &) {
       return true;
     }
   }
@@ -162,6 +203,11 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
 #  endif
     try {
       openvdb::initialize();
+      if (VDBFileCheck().IsTruncated(filePath)) {
+        LOG_ERROR << "Error loading OpenVDB file '" << filePath << "', grid '" << gridName
+                  << "': the file is truncated";
+        return;
+      }
       openvdb::io::File file(filePath);
 #  ifdef OPENVDB_USE_DELAYED_LOADING
       file.setCopyMaxBytes(0);

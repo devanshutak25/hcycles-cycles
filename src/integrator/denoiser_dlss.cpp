@@ -773,6 +773,9 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
     last_history_id_ = denoise_params.history_id;
     last_frame_ = final_render ? denoise_params.frame : INT_MIN;
   }
+  else {
+    LOG_WARNING << "DLSS evaluation failed (result 0x" << std::hex << unsigned(result) << ")";
+  }
 
   return NVSDK_NGX_SUCCEED(result);
 }

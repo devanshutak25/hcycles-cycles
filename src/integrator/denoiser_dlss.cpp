@@ -336,7 +336,9 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
 
   /* Feature creation fails below these dimensions.
    * Avoid hard error that stops rendering and only disable denoising for very small viewports. */
-  if (context.denoised_buffer_params.width < 32 || context.denoised_buffer_params.height < 32) {
+  if (context.denoised_buffer_params.width < MIN_DENOISED_SIZE ||
+      context.denoised_buffer_params.height < MIN_DENOISED_SIZE)
+  {
     last_width_ = 0;
     last_height_ = 0;
     return false;

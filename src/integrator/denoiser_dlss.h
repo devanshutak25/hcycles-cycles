@@ -16,6 +16,9 @@ CCL_NAMESPACE_BEGIN
 /* Implementation of denoising API which uses DLSS. */
 class DLSSDenoiser : public DenoiserGPU {
  public:
+  /* hdCycles: smaller denoised images are not denoised. */
+  static constexpr int MIN_DENOISED_SIZE = 32;
+
   DLSSDenoiser(Device *denoiser_device, const DenoiseParams &params);
   ~DLSSDenoiser();
 

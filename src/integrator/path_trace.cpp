@@ -9,6 +9,7 @@
 #include "device/cpu/device.h"
 #include "device/device.h"
 
+#include "integrator/denoiser_dlss.h"
 #include "integrator/pass_accessor.h"
 #include "integrator/path_trace_display.h"
 #include "integrator/path_trace_tile.h"
@@ -699,7 +700,7 @@ void PathTrace::set_upscaler_params(const DenoiseParams &params)
     upscale_failed_ = false;
     return;
   }
-  if (upscale_failed_) {
+  if (upscale_failed_ && !upscaler_) {
     return;
   }
 
@@ -711,6 +712,7 @@ void PathTrace::set_upscaler_params(const DenoiseParams &params)
    * frame before (DLSSDenoiser::denoise_run), the viewport its own until a cut. */
   upscaler_params.temporally_stable = render_scheduler_.is_background();
   if (upscaler_) {
+    upscale_failed_ = false;
     upscaler_->set_params(upscaler_params);
     return;
   }
@@ -820,9 +822,13 @@ void PathTrace::denoise(const RenderWork &render_work)
                                  allow_inplace_modification,
                                  device_scene_->data.integrator.pixel_jitter))
   {
-    LOG_WARNING << "DLSS Super Resolution failed, the denoised image stays at the render "
-                   "resolution";
-    upscaler_.reset();
+    /* A small Render Region or start resolution must not turn the upscaler off for the session. */
+    const BufferParams &params = render_state_.effective_denoised_big_tile_params;
+    if (min(params.width, params.height) >= DLSSDenoiser::MIN_DENOISED_SIZE) {
+      LOG_WARNING << "DLSS Super Resolution failed, the denoised image stays at the render "
+                     "resolution";
+      upscaler_.reset();
+    }
     upscale_failed_ = true;
   }
 #endif

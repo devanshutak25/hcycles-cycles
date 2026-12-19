@@ -337,7 +337,8 @@ class PathTrace {
 
   /* hdCycles: DLSS Super Resolution, which upscales the image of denoiser_ (that then runs at the
    * render resolution). Unavailable or failed: the denoised image stays at the render resolution
-   * for the session and is shown scaled up (upscale_failed_). */
+   * for the session and is shown scaled up (upscale_failed_). When only the image is too small for
+   * DLSS, upscaler_ stays and the next work tries again. */
   unique_ptr<Denoiser> upscaler_;
   bool upscale_failed_ = false;
 

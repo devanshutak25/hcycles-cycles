@@ -240,11 +240,20 @@ void HdCyclesInstancer::SyncPrimvars()
   {
     Primvar pv{CategoriesPrimvar(), 0, {}, std::vector<VtValue>(instanceDs->GetNumElements())};
     for (size_t i = 0; i < pv.elements.size(); ++i) {
+      VtArray<TfToken> names;
       if (HdCategoriesSchema categories{HdContainerDataSource::Cast(instanceDs->GetElement(i))}) {
-        pv.elements[i] = VtValue(categories.GetIncludedCategoryNames());
+        names = categories.GetIncludedCategoryNames();
       }
+      /* Instances also belong to the categories of the instancer itself. */
+      for (const TfToken &name : _categories) {
+        names.push_back(name);
+      }
+      pv.elements[i] = VtValue(std::move(names));
     }
-    _primvars.push_back(std::move(pv));
+    if (!pv.elements.empty()) {
+      _primvars.push_back(std::move(pv));
+      _categories = {}; /* Now in the elements. */
+    }
   }
 
   if (sceneDelegate) {

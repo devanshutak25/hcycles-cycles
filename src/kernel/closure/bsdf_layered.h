@@ -666,6 +666,31 @@ ccl_device_inline float layered_proxy_pdf(const ccl_private LayeredBsdf *bsdf,
   return pdf;
 }
 
+/* Squared roughness of the lobes that sample `wo`, weighted by their pdf: the mean alpha^2 of the
+ * proxy mixture. Not the roughness of the closure, which has none: see #bsdf_widen_dD. */
+ccl_device float bsdf_layered_roughness_squared(const ccl_private ShaderClosure *sc,
+                                                const float3 wi,
+                                                const float3 wo)
+{
+  const ccl_private LayeredBsdf *bsdf = (const ccl_private LayeredBsdf *)sc;
+  float3 X, Y;
+  make_orthonormals(bsdf->N, &X, &Y);
+  const float3 local_o = to_local(wi, X, Y, bsdf->N);
+  const float3 local_i = to_local(wo, X, Y, bsdf->N);
+  if (local_o.z <= 0.0f || local_i.z <= 0.0f) {
+    return 1.0f;
+  }
+
+  const float4 lobes = layered_proxy_lobes(bsdf, local_o.z);
+  const float pdf_coat = lobes.x * layered_ggx_reflect_pdf(bsdf->coat_alpha, local_o, local_i);
+  const float pdf_base = (lobes.y > 0.0f) ?
+                             lobes.y * layered_ggx_reflect_pdf(lobes.w, local_o, local_i) :
+                             0.0f;
+  const float pdf_cos = lobes.z * local_i.z * M_1_PI_F;
+  return (pdf_coat * sqr(bsdf->coat_alpha) + pdf_base * sqr(lobes.w) + pdf_cos) /
+         (pdf_coat + pdf_base + pdf_cos);
+}
+
 ccl_device_inline uint layered_seed(const uint lcg_state, const float3 wo)
 {
   return hash_uint3(

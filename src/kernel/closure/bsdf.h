@@ -41,6 +41,20 @@ ccl_device_inline float bsdf_get_specular_roughness_squared(const ccl_private Sh
   return 1.0f;
 }
 
+/* The same for one direction, for closures that mix sharp and rough lobes. */
+ccl_device_inline float bsdf_get_direction_roughness_squared(
+    ccl_attr_maybe_unused const ccl_private ShaderData *sd,
+    const ccl_private ShaderClosure *sc,
+    ccl_attr_maybe_unused const float3 wo)
+{
+#if defined(__SVM__) || defined(__OSL__)
+  if (sc->type == CLOSURE_BSDF_LAYERED_ID) {
+    return bsdf_layered_roughness_squared(sc, sd->wi, wo);
+  }
+#endif
+  return bsdf_get_specular_roughness_squared(sc);
+}
+
 ccl_device_inline float bsdf_get_roughness_pass_squared(const ccl_private ShaderClosure *sc)
 {
   if (sc->type == CLOSURE_BSDF_OREN_NAYAR_ID || sc->type == CLOSURE_BSDF_ROUGH_TRANSLUCENT_ID) {

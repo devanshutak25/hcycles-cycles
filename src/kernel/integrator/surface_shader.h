@@ -324,7 +324,7 @@ ccl_device_inline float _surface_shader_bsdf_eval_mis(KernelGlobals kg,
           sum_pdf += weight;
 
           /* See #bsdf_widen_dD for the motivation for this weighted average roughness. */
-          sum_pdf_roughness_squared += weight * bsdf_get_specular_roughness_squared(sc);
+          sum_pdf_roughness_squared += weight * bsdf_get_direction_roughness_squared(sd, sc, wo);
         }
       }
 
@@ -379,7 +379,7 @@ ccl_device_inline float surface_shader_bsdf_eval_pdfs(const KernelGlobals kg,
           pdfs[i] = weight;
 
           /* See #bsdf_widen_dD for the motivation for this weighted average roughness. */
-          sum_pdf_roughness_squared += weight * bsdf_get_specular_roughness_squared(sc);
+          sum_pdf_roughness_squared += weight * bsdf_get_direction_roughness_squared(sd, sc, wo);
         }
         else {
           pdfs[i] = 0.0f;
@@ -638,7 +638,7 @@ ccl_device int surface_shader_bsdf_guided_sample_closure_mis(
 
       kernel_assert(reduce_min(bsdf_eval_sum(bsdf_eval)) >= 0.0f);
 
-      const float roughness_squared = bsdf_get_specular_roughness_squared(sc);
+      const float roughness_squared = bsdf_get_direction_roughness_squared(sd, sc, *wo);
       if (sd->num_closure > 1) {
         const float sweight = sc->sample_weight;
         const float weight = (*unguided_bsdf_pdf) * sweight;
@@ -739,7 +739,8 @@ ccl_device int surface_shader_bsdf_guided_sample_closure_ris(
     bsdf_eval_init(
         &ris_samples[0].bsdf_eval, sd, sc, ris_samples[0].wo, ris_samples[0].eval * sc->weight);
     if (ris_samples[0].bsdf_pdf > 0.0f) {
-      const float roughness_squared = bsdf_get_specular_roughness_squared(sc);
+      const float roughness_squared = bsdf_get_direction_roughness_squared(
+          sd, sc, ris_samples[0].wo);
       if (sd->num_closure > 1) {
         const float sweight = sc->sample_weight;
         const float weight = ris_samples[0].bsdf_pdf * sweight;
@@ -905,7 +906,7 @@ ccl_device int surface_shader_bsdf_guided_sample_closure_ris(
 
       kernel_assert(reduce_min(bsdf_eval_sum(bsdf_eval)) >= 0.0f);
 
-      const float roughness_squared = bsdf_get_specular_roughness_squared(sc);
+      const float roughness_squared = bsdf_get_direction_roughness_squared(sd, sc, *wo);
       if (sd->num_closure > 1) {
         const float sweight = sc->sample_weight;
         const float weight = (*unguided_bsdf_pdf) * sweight;
@@ -1024,7 +1025,7 @@ ccl_device int surface_shader_bsdf_sample_closure(KernelGlobals kg,
     bsdf_eval_init(bsdf_eval, sd, sc, *wo, eval * sc->weight);
 
     const float sweight = sc->sample_weight;
-    const float roughness_squared = bsdf_get_specular_roughness_squared(sc);
+    const float roughness_squared = bsdf_get_direction_roughness_squared(sd, sc, *wo);
 
     if (sd->num_closure > 1) {
       const float weight = *pdf * sweight;

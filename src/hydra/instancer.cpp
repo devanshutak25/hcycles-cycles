@@ -209,8 +209,8 @@ void HdCyclesInstancer::SyncPrimvars()
 
   /* Per-instance primvars for the prototypes' shaders. Constant ones need nothing here: UsdImaging
    * already passes them on to prototypes below a point instancer (not to others, for which
-   * ComputeInstanceTransforms adds the object settings), and turns the constant primvars of native
-   * instances into instance primvars of their instancer. */
+   * ComputeInstanceTransforms adds them), and turns the constant primvars of native instances into
+   * instance primvars of their instancer. */
   _primvars.clear();
   for (const TfToken &name : PrimvarNamesAtInterpolation(primvars, HdInterpolationInstance)) {
     if (TfStringStartsWith(name.GetString(), "hydra:")) {
@@ -432,13 +432,35 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
         localPrimvars.push_back({pv.name, width, std::move(values), std::move(elements)});
       }
     }
-    /* Constant object settings of a point instancer apply to all its instances, as in Karma, also
-     * when the prototypes are elsewhere in the stage and do not inherit them. */
+    const HdPrimvarsSchema prototypePrimvars = HdPrimvarsSchema::GetFromParent(
+        sceneIndex ? sceneIndex->GetPrim(prototypeId).dataSource : nullptr);
+    /* Constant object settings and shader primvars of a point instancer apply to all its
+     * instances, as in Karma, also when the prototypes are elsewhere in the stage and do not
+     * inherit them. */
     for (const TfToken &name :
          PrimvarNamesAtInterpolation(primvarsSchema, HdInterpolationConstant))
     {
       if (IsObjectSetting(name)) {
         localPrimvars.push_back({name, 0, {}, {ReadPrimvar(primvarsSchema, name)}, true});
+        continue;
+      }
+      /* Not those the prototype has (inherited or its own, which wins).
+       * shortcut: Karma's fake caustics (karma:object:*) are read from the prototype only. */
+      if (TfStringStartsWith(name.GetString(), "karma:") || (wanted && !wanted(name)) ||
+          prototypePrimvars.GetPrimvar(name))
+      {
+        continue;
+      }
+      const VtValue value = PrimvarAsFloats(ReadPrimvar(primvarsSchema, name));
+      if (value.GetArraySize() == 1) {
+        const size_t width = HdGetComponentCount(HdGetValueTupleType(value).type);
+        const float *const data = static_cast<const float *>(HdGetValueData(value));
+        std::vector<float> values;
+        values.reserve(instanceIndices.size() * width);
+        for (size_t i = 0; i < instanceIndices.size(); ++i) {
+          values.insert(values.end(), data, data + width);
+        }
+        localPrimvars.push_back({name, width, std::move(values), {}});
       }
     }
     if (!_categories.empty()) {

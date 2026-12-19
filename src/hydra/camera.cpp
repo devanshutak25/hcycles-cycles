@@ -784,9 +784,8 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     }
 
     /* Karma's Physical Lens and Room Lens as the shipped OSL cameras, unless the camera has a
-     * Cycles custom lens or panorama. shortcut: edits of the lens material do not re-sync the camera (nothing
-     * dirties it), a husk render or a camera edit picks them up; add a dependency on the bound
-     * material if live lens edits are needed. */
+     * Cycles custom lens or panorama. HdCyclesResyncSceneIndex dirties the camera for edits of
+     * the lens material. */
     settings.karmaLens = false;
     std::map<std::string, VtValue> lens, script;
     bool lensMaterial = false;

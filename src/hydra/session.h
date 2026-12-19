@@ -989,8 +989,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   const WorldMaterial *GetWorldOf(const std::string &material) const;
   // Whether a non-dome light uses the material as its shader
   bool IsLightMaterial(const std::string &material) const;
-  // Sync again the non-dome lights using the material, once its shader exists
-  void DeferSyncLightsOf(const std::string &material);
+  /* Sync again the lights using the material: once its shader exists (not the dome lights, which
+   * find it in UpdateScene()) and when it loses its Cycles network. */
+  void DeferSyncLightsOf(const std::string &material, bool domes);
   /* The material bound to a light that renders its own shader because the material has no Cycles
    * network ("" for none). The light syncs again once the network is there. Scene locked. */
   void SetIgnoredMaterial(CCL_NS::Light *light,

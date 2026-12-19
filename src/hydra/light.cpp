@@ -1103,7 +1103,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                                  DomeRotation(_object, _worldRotation),
                                  _shader,
                                  _worldStrength,
-                                 _worldSaturation});
+                                 _worldSaturation,
+                                 true,
+                                 _lightType});
     }
     else {
       /* The material's shader as the light's, like Blender's light node tree: the light's color,

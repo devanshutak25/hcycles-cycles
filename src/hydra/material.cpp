@@ -3867,6 +3867,10 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     if (matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles)) {
       session->DeferSyncLightsIgnoring(id.GetString());
     }
+    /* Lights and worlds that used the network go back to their own shader when it is gone. */
+    else if (_shader) {
+      session->DeferSyncLightsOf(id.GetString(), true);
+    }
 
     const HdCyclesSession::WorldMaterial *const world = session->GetWorldOf(id.GetString());
     const Transform *const worldRotation = world ? &world->rotation : nullptr;
@@ -3956,7 +3960,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
       }
       /* Other lights take the shader in their sync. */
-      session->DeferSyncLightsOf(id.GetString());
+      session->DeferSyncLightsOf(id.GetString(), false);
       /* Geometry that lost a material at this path (an undo of its removal). */
       session->RequestRebind(id.GetString());
     }

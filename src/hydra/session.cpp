@@ -1453,10 +1453,10 @@ bool HdCyclesSession::IsLightMaterial(const std::string &material) const
   return false;
 }
 
-void HdCyclesSession::DeferSyncLightsOf(const std::string &material)
+void HdCyclesSession::DeferSyncLightsOf(const std::string &material, const bool domes)
 {
   for (const auto &[light, world] : _worldMaterials) {
-    if (!world.world && world.material == material) {
+    if ((domes || !world.world) && world.material == material) {
       DeferSync(SdfPath(light->name.string()), world.sprimType);
     }
   }

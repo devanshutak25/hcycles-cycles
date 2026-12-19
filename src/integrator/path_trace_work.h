@@ -128,6 +128,13 @@ class PathTraceWork {
   bool get_render_tile_pixels(const vector<const PassAccessor *> &accessors,
                               const vector<PassAccessor::Destination> &destinations);
 
+  /* hdCycles: allocate the buffer of get_render_tile_pixels_on_device(). False when this work
+   * cannot read on the device or the device has no room for the buffer. */
+  virtual bool alloc_render_tile_pixels_on_device()
+  {
+    return false;
+  }
+
   /* hdCycles: read one pass on the device into a buffer of the work that holds only that pass,
    * and copy only it to the host: no copy of the whole render buffers (the drawn passes of a
    * viewport update). The pixels of get_render_tile_pixels() with a pass accessor of these

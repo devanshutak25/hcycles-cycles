@@ -1466,7 +1466,7 @@ bool PathTrace::get_render_tile_pixels(const vector<const PassAccessor *> &acces
 bool PathTrace::can_read_render_tile_on_device() const
 {
   return !full_frame_state_.render_buffers && path_trace_works_.size() == 1 &&
-         path_trace_works_.front()->get_device()->info.type != DEVICE_CPU;
+         path_trace_works_.front()->alloc_render_tile_pixels_on_device();
 }
 
 float *PathTrace::get_render_tile_pixels_on_device(

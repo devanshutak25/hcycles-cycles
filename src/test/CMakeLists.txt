@@ -31,6 +31,7 @@ set(SRC
   integrator_render_scheduler_test.cpp
   integrator_tile_test.cpp
   device_cuda_kernel_test.cpp
+  device_gpu_memory_test.cpp
   device_multi_test.cpp
   kernel_camera_projection_test.cpp
   kernel_shadow_catcher_split_test.cpp

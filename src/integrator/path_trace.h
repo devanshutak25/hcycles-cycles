@@ -180,7 +180,8 @@ class PathTrace {
    * PathTraceWork::get_render_tile_pixels_on_device(). Nullptr when this cannot be done (several
    * devices, CPU, full frame buffers): copy the render tile from the device and read it on the
    * host instead. */
-  /* hdCycles: whether get_render_tile_pixels_on_device() can read the passes: one GPU. */
+  /* hdCycles: whether get_render_tile_pixels_on_device() can read the passes: one GPU with room
+   * for the buffer, which this allocates. */
   bool can_read_render_tile_on_device() const;
   float *get_render_tile_pixels_on_device(const PassAccessor::PassAccessInfo &pass_access_info,
                                           const float exposure,

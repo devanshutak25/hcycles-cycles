@@ -805,7 +805,10 @@ GPUDevice::Mem *GPUDevice::generic_alloc(device_memory &mem, const size_t pitch_
                           (&mem != &image_info);
   const bool is_image = is_texture && (mem.data_height > 1);
 
-  const size_t headroom = (is_texture) ? device_image_headroom : device_working_headroom;
+  /* Optional memory leaves the same room for working memory as textures. */
+  const bool optional = (mem.flags & MEM_FLAG_OPTIONAL);
+  const size_t headroom = (is_texture || optional) ? device_image_headroom :
+                                                     device_working_headroom;
 
   const bool no_host_fallback = (mem.type == MEM_DEVICE_ONLY) ||
                                 ((mem.flags & MEM_FLAG_NO_HOST_FALLBACK) && !mem.move_to_host);
@@ -816,7 +819,7 @@ GPUDevice::Mem *GPUDevice::generic_alloc(device_memory &mem, const size_t pitch_
      * Not for image_info, it's reallocated right before kernel enqueue while
      * other devices may be using the textures. Without host fallback it may use
      * the working memory headroom, which is much larger than image_info. */
-    if (!is_image && can_map_host && &mem != &image_info) {
+    if (!is_image && can_map_host && &mem != &image_info && !optional) {
       move_textures_to_host(size, headroom, is_texture);
     }
 
@@ -831,6 +834,13 @@ GPUDevice::Mem *GPUDevice::generic_alloc(device_memory &mem, const size_t pitch_
         status = " in device memory";
       }
     }
+  }
+
+  if (!mem_alloc_result && optional) {
+    LOG_DEBUG << "Buffer allocate: " << mem.log_name() << ", "
+              << string_human_readable_size(mem.memory_size())
+              << " do not fit in device memory, continuing without";
+    return nullptr;
   }
 
   /* Fall back to mapped host memory if needed and possible. */

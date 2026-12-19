@@ -46,6 +46,7 @@ class PathTraceWorkGPU : public PathTraceWork {
   bool copy_render_buffers_to_device() override;
   bool zero_render_buffers() override;
 
+  bool alloc_render_tile_pixels_on_device() override;
   float *get_render_tile_pixels_on_device(const PassAccessor::PassAccessInfo &pass_access_info,
                                           const float exposure,
                                           const int num_samples,
@@ -160,7 +161,8 @@ class PathTraceWorkGPU : public PathTraceWork {
    * available. Is allocated on-demand. */
   device_vector<half4> display_rgba_half_;
 
-  /* hdCycles: one pass read by get_render_tile_pixels_on_device(). Is allocated on-demand. */
+  /* hdCycles: one pass read by get_render_tile_pixels_on_device(). Is allocated on-demand, when
+   * the device has room for it. */
   device_vector<float> pass_pixels_;
 
   unique_ptr<DeviceGraphicsInterop> device_graphics_interop_;

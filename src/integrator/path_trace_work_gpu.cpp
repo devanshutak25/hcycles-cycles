@@ -107,7 +107,7 @@ PathTraceWorkGPU::PathTraceWorkGPU(Device *device,
       num_queued_paths_(device, "num_queued_paths", MEM_READ_WRITE, MEM_FLAG_NO_HOST_FALLBACK),
       work_tiles_(device, "work_tiles", MEM_READ_WRITE),
       display_rgba_half_(device, "display buffer half", MEM_READ_WRITE),
-      pass_pixels_(device, "pass pixels", MEM_READ_WRITE),
+      pass_pixels_(device, "pass pixels", MEM_READ_WRITE, MEM_FLAG_OPTIONAL),
       max_num_paths_(0),
       min_num_active_main_paths_(0),
       max_active_main_path_index_(0)
@@ -1310,6 +1310,24 @@ bool PathTraceWorkGPU::copy_render_buffers_from_device()
   return !device_->have_error();
 }
 
+bool PathTraceWorkGPU::alloc_render_tile_pixels_on_device()
+{
+  if (!buffers_->buffer.device_pointer) {
+    return false;
+  }
+  /* Allocated for the whole buffer, so that a lower start resolution does not allocate again.
+   * Its host memory is page-locked (CUDA), copies to it are about twice as fast. */
+  const size_t num_floats = size_t(buffers_->params.width) * buffers_->params.height * 4;
+  if (pass_pixels_.size() < max(num_floats, size_t(1))) {
+    pass_pixels_.alloc(max(num_floats, size_t(1)));
+  }
+  if (!pass_pixels_.device_pointer) {
+    /* Not through the queue, which needs the allocation to succeed. */
+    pass_pixels_.zero_to_device();
+  }
+  return pass_pixels_.device_pointer != 0;
+}
+
 float *PathTraceWorkGPU::get_render_tile_pixels_on_device(
     const PassAccessor::PassAccessInfo &pass_access_info,
     const float exposure,
@@ -1322,8 +1340,8 @@ float *PathTraceWorkGPU::get_render_tile_pixels_on_device(
                                             pass_access_info.mode,
                                             pass_access_info.include_albedo,
                                             pass_access_info.is_lightgroup);
-  if (!buffers_->buffer.device_pointer || pass_info.num_components != num_components ||
-      is_volume_guiding_pass(pass_access_info.type))
+  if (pass_info.num_components != num_components ||
+      is_volume_guiding_pass(pass_access_info.type) || !alloc_render_tile_pixels_on_device())
   {
     return nullptr;
   }
@@ -1335,14 +1353,6 @@ float *PathTraceWorkGPU::get_render_tile_pixels_on_device(
                                                               effective_buffer_params_;
   const size_t num_floats = size_t(buffer_params.window_width) * buffer_params.window_height *
                             num_components;
-
-  /* Allocated for the whole buffer, so that a lower start resolution does not allocate again.
-   * Its host memory is page-locked (CUDA), copies to it are about twice as fast. */
-  if (pass_pixels_.size() < max(num_floats, size_t(1))) {
-    pass_pixels_.alloc(
-        max(num_floats, size_t(buffers_->params.width) * buffers_->params.height * 4));
-    queue_->zero_to_device(pass_pixels_);
-  }
 
   PassAccessor::Destination destination;
   destination.d_pixels = pass_pixels_.device_pointer;

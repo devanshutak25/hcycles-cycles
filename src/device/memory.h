@@ -48,6 +48,9 @@ enum MemoryFlag {
   /* Allocate a copy on every device instead of distributing across peer devices,
    * for memory that devices write to during rendering. */
   MEM_FLAG_PER_DEVICE = (1 << 1),
+  /* Memory that the render can do without: when it does not fit on the GPU it stays unallocated
+   * (no device_pointer), without an error and without moving scene data to the host. */
+  MEM_FLAG_OPTIONAL = (1 << 2),
 };
 
 /* Supported Data Types */

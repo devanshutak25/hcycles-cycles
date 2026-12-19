@@ -331,8 +331,12 @@ LightTree::LightTree(Scene *scene,
       }
     }
     else {
-      /* Emissive triangles. */
-      light_link_receiver_used |= (uint64_t(1) << object->get_receiver_light_set());
+      /* Emissive triangles. Sets past the maximum use set 0, as in
+       * ObjectManager::device_update_object_transform(). */
+      const uint receiver_light_set = object->get_receiver_light_set();
+      light_link_receiver_used |= uint64_t(1) << (receiver_light_set >= LIGHT_LINK_SET_MAX ?
+                                                      0 :
+                                                      receiver_light_set);
 
       if (!object->usable_as_light()) {
         continue;

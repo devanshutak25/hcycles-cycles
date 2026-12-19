@@ -4330,8 +4330,9 @@ class Translator {
    * conductor base) as Cycles' exact layered BSDF, which simulates the light bouncing between coat
    * and base instead of weighting the base by the coat's throughput. Other stacks, and coats with
    * a tint (a reflection tint in MaterialX), thin film, retroreflection or a normal of their own,
-   * keep the approximate layering. A rough diffuse base (Oren-Nayar, Burley) is Oren-Nayar, as the
-   * Diffuse BSDF it maps to without layering.
+   * keep the approximate layering. So does a base with a normal of its own: the closure has one
+   * normal, which would give the bump of the base to the coat too. A rough diffuse base
+   * (Oren-Nayar, Burley) is Oren-Nayar, as the Diffuse BSDF it maps to without layering.
    * shortcut: the base's own `energy_compensation` is not read (the node's switch, on, covers coat
    * and base); read it if an uncompensated base under a coat must match Karma closely. */
   template<typename InputFn>
@@ -4355,7 +4356,8 @@ class Translator {
     const auto under = [&](const char *name) { return Input(base, name, scope); };
     if (coat("scatter_mode").str != "R" || !IsWhite(coat("tint")) ||
         !IsZero(coat("thinfilm_thickness")) || !IsZero(coat("retroreflective")) ||
-        !coat("normal").geomDefault || (metal && !IsZero(under("thinfilm_thickness"))))
+        !coat("normal").geomDefault || !under("normal").geomDefault ||
+        (metal && !IsZero(under("thinfilm_thickness"))))
     {
       return std::nullopt;
     }
@@ -4363,7 +4365,6 @@ class Translator {
     ShaderNode *bsdf = Create("layered_bsdf");
     Link(coat("ior"), In(bsdf, "Coat IOR"));
     Link(RoughnessFromAlpha(coat("roughness")), In(bsdf, "Coat Roughness"));
-    LinkGeom(under("normal"), In(bsdf, "Normal"));
     if (metal) {
       /* Normal incidence reflectance of the complex IOR, for the closure's Schlick conductor.
        * shortcut: the base weight scales F0, not the whole base lobe; exact for weight 1. */

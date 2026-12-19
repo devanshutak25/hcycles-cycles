@@ -1000,7 +1000,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // The shader of the material at a path, nullptr before its first sync. Scene locked.
   CCL_NS::Shader *FindMaterialShader(const std::string &material) const;
   void SetLightShader(CCL_NS::Light *light, CCL_NS::Shader *shader);
-  // Scales the strength and the saturation of the Background nodes of a world shader graph
+  // Scales the strength and the saturation of the Background and Emission nodes of the surface
+  // of a world shader graph
   static void AdjustWorld(CCL_NS::ShaderGraph *graph, float strength, float saturation);
   // Replaces the Dome Texture nodes of a world material's graph by a copy of its dome light's
   // color (texture times color and intensity, without the quick adjustments)

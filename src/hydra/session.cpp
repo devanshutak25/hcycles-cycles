@@ -1498,14 +1498,9 @@ void HdCyclesSession::AdjustWorld(ShaderGraph *graph, const float strength, cons
   if (strength == 1.0f && saturation == 1.0f) {
     return;
   }
-  const vector<ShaderNode *> nodes(graph->nodes.begin(), graph->nodes.end());
-  for (ShaderNode *node : nodes) {
-    if (node->type != BackgroundNode::get_node_type()) {
-      continue;
-    }
-    BackgroundNode *background = static_cast<BackgroundNode *>(node);
+  const auto adjust = [&](auto *closure) {
     if (saturation != 1.0f) {
-      ShaderInput *color = background->input("Color");
+      ShaderInput *color = closure->input("Color");
       HSVNode *hsv = graph->create_node<HSVNode>();
       hsv->set_saturation(saturation);
       if (ShaderOutput *source = color->link) {
@@ -1513,11 +1508,11 @@ void HdCyclesSession::AdjustWorld(ShaderGraph *graph, const float strength, cons
         graph->connect(source, hsv->input("Color"));
       }
       else {
-        hsv->set_color(background->get_color());
+        hsv->set_color(closure->get_color());
       }
       graph->connect(hsv->output("Color"), color);
     }
-    ShaderInput *strengthIn = background->input("Strength");
+    ShaderInput *strengthIn = closure->input("Strength");
     if (ShaderOutput *source = strengthIn->link) {
       MathNode *multiply = graph->create_node<MathNode>();
       multiply->set_math_type(NODE_MATH_MULTIPLY);
@@ -1527,7 +1522,30 @@ void HdCyclesSession::AdjustWorld(ShaderGraph *graph, const float strength, cons
       graph->connect(multiply->output("Value"), strengthIn);
     }
     else {
-      background->set_strength(background->get_strength() * strength);
+      closure->set_strength(closure->get_strength() * strength);
+    }
+  };
+  /* The closures of the world surface: an Emission shader is a background too, but in the Volume
+   * output it is the light of the world volume, which stays. */
+  std::set<ShaderNode *> visited;
+  std::vector<ShaderNode *> pending;
+  const auto visit = [&](const ShaderInput *input) {
+    if (input->link && visited.insert(input->link->parent).second) {
+      pending.push_back(input->link->parent);
+    }
+  };
+  visit(graph->output()->input("Surface"));
+  while (!pending.empty()) {
+    ShaderNode *const node = pending.back();
+    pending.pop_back();
+    for (const ShaderInput *input : node->inputs) {
+      visit(input);
+    }
+    if (node->type == BackgroundNode::get_node_type()) {
+      adjust(static_cast<BackgroundNode *>(node));
+    }
+    else if (node->type == EmissionNode::get_node_type()) {
+      adjust(static_cast<EmissionNode *>(node));
     }
   }
 }

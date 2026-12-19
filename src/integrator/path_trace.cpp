@@ -1405,7 +1405,8 @@ bool PathTrace::get_render_tile_pixels(const PassAccessor &pass_accessor,
      * The guiding passes are allowed to be modified in-place for the needs of the denoiser,
      * so copy those from the original devices buffers. */
     if (pass_accessor.get_pass_access_info().mode == PassMode::DENOISED) {
-      return big_tile_denoise_work_->get_render_tile_pixels(pass_accessor, destination);
+      return big_tile_denoise_work_->get_render_tile_pixels(
+          pass_accessor, destination, use_effective_params);
     }
   }
 

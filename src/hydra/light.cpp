@@ -865,6 +865,15 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                           "supported on a dome light: they are 1",
                       id.GetString() + "\nmultiplier");
     }
+    if (dome && !(GetTypedValue<TfToken>(lightDs, HdTokens->lightLink, TfToken()).IsEmpty() &&
+                  GetTypedValue<TfToken>(lightDs, HdTokens->shadowLink, TfToken()).IsEmpty()))
+    {
+      MaterialWarning("Light " + id.GetString() +
+                          ": light and shadow linking work only in part on a dome light: rays "
+                          "that bounce into the world ignore the links (excluded objects stay "
+                          "lit), and several dome lights all use those of the first visible one",
+                      id.GetString() + "\nlinking");
+    }
     /* Karma light settings without a Cycles counterpart, when not at Karma's default. */
     if (!dome && GetKarmaLightValue<bool>(lightDs, _tokens->karmaGeoCastsShadow, false)) {
       MaterialWarning("Light " + id.GetString() +

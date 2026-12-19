@@ -104,6 +104,9 @@ struct Val {
   /* Value of a default geometric property (shading normal, tangent, ...), that Cycles nodes
    * already use when their input is not connected. */
   bool geomDefault = false;
+  /* X and Y are linked to the same output, as in a textured isotropic roughness. False does not
+   * mean that they differ. */
+  bool equalXY = false;
   /* Output of chiang_hair_roughness: the Cycles hair roughnesses (longitudinal, azimuthal), from
    * which Cycles computes the variance and logistic scale itself, instead of those. */
   bool hairRoughness = false;
@@ -595,7 +598,9 @@ class Translator {
     Link(Cast(x, Kind::Float), In(node, "X"));
     Link(Cast(y, Kind::Float), In(node, "Y"));
     Link(Cast(z, Kind::Float), In(node, "Z"));
-    return Of(Out(node, "Vector"), Kind::Vec3);
+    Val v = Of(Out(node, "Vector"), Kind::Vec3);
+    v.equalXY = x.out && x.out == y.out;
+    return v;
   }
 
   static Val WithAlpha(Val rgb, const Val &alpha)
@@ -620,6 +625,7 @@ class Translator {
         if (v.kind == Kind::Float) {
           /* Cycles broadcasts a float output linked to a vector input. */
           v.c = make_float4(v.c.x, v.c.x, v.c.x, 1.0f);
+          v.equalXY = true;
         }
         v.kind = Kind::Vec3;
         v.alpha = nullptr;
@@ -1666,7 +1672,9 @@ class Translator {
         v->c.z = 0.0f;
       }
       else {
+        const bool equalXY = v->equalXY;
         *v = VMath("multiply", *v, Const(1.0f, 1.0f, 0.0f));
+        v->equalXY = equalXY;
       }
     }
     return v;
@@ -2381,7 +2389,9 @@ class Translator {
     }
     if (category == "roughness_dual") {
       const Val roughness = input("roughness");
-      return Op(Kind::Vec3, "multiply", "multiply", roughness, roughness);
+      Val alpha = Op(Kind::Vec3, "multiply", "multiply", roughness, roughness);
+      alpha.equalXY = roughness.equalXY;
+      return alpha;
     }
 
     return std::nullopt;
@@ -4330,7 +4340,9 @@ class Translator {
    * conductor base) as Cycles' exact layered BSDF, which simulates the light bouncing between coat
    * and base instead of weighting the base by the coat's throughput. Other stacks, and coats with
    * a tint (a reflection tint in MaterialX), thin film, retroreflection or a normal of their own,
-   * keep the approximate layering. So does a base with a normal of its own: the closure has one
+   * keep the approximate layering. So do an anisotropic coat or metal base, as the closure has one
+   * alpha per interface (unless known to be equal, a connected roughness counts as anisotropic),
+   * and a retroreflective metal base. So does a base with a normal of its own: the closure has one
    * normal, which would give the bump of the base to the coat too. A rough diffuse base
    * (Oren-Nayar, Burley) is Oren-Nayar, as the Diffuse BSDF it maps to without layering.
    * shortcut: the base's own `energy_compensation` is not read (the node's switch, on, covers coat
@@ -4354,10 +4366,13 @@ class Translator {
     }
     const auto coat = [&](const char *name) { return Input(top, name, scope); };
     const auto under = [&](const char *name) { return Input(base, name, scope); };
+    const auto isotropic = [](const Val &alpha) { return alpha.equalXY || IsIsotropic(alpha); };
     if (coat("scatter_mode").str != "R" || !IsWhite(coat("tint")) ||
         !IsZero(coat("thinfilm_thickness")) || !IsZero(coat("retroreflective")) ||
         !coat("normal").geomDefault || !under("normal").geomDefault ||
-        (metal && !IsZero(under("thinfilm_thickness"))))
+        !isotropic(coat("roughness")) ||
+        (metal && (!IsZero(under("thinfilm_thickness")) || !IsZero(under("retroreflective")) ||
+                   !isotropic(under("roughness")))))
     {
       return std::nullopt;
     }

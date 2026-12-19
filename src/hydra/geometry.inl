@@ -536,13 +536,22 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
    * motion steps freed. */
   rebuild |= _geom->motion_steps_is_modified() || _geom->use_motion_blur_is_modified();
 
+  static const TfToken cyclesLightgroup("cycles:object:lightgroup");
+  const auto instanceGroups = std::find_if(
+      _instanceSettings.begin(),
+      _instanceSettings.end(),
+      [](const HdCyclesInstancer::Primvar &pv) { return pv.name == cyclesLightgroup; });
+  const bool ownGroup =
+      !GetObjectSetting(HdPrimvarsSchema::GetFromParent(primDs), "lightgroup").IsEmpty();
   if (_light.Sync(static_cast<HdCyclesSession *>(renderParam),
                   lock.scene,
                   sceneDelegate,
                   id,
                   primDs,
                   _geom,
-                  _instances))
+                  _instances,
+                  ownGroup || instanceGroups == _instanceSettings.end() ? nullptr :
+                                                                          &*instanceGroups))
   {
     UpdateObjectSettings(primDs);
   }

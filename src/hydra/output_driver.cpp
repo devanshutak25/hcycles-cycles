@@ -263,17 +263,21 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
     /* The tile's place in the camera's raster, as for add_near_clip. */
     const HdCyclesSession::RenderWindow window = _renderParam->GetRenderWindow();
     const bool hasWindow = window.size.x > 0 && window.size.y > 0;
-    WriteDeepOutput(tile,
-                    deepSlots,
-                    _renderParam->GetDeepSampleCountPass(),
-                    _renderParam->GetDeepBeautyPass(),
-                    _renderParam->session->scene->film->get_exposure(),
-                    hasWindow ? window.offset + tile.offset : tile.offset,
-                    hasWindow ? window.size : tile.full_size,
-                    deep.colorOpacity,
-                    deep.sourceColorSpace,
-                    deep.outputColorSpace,
-                    deep.path);
+    if (!WriteDeepOutput(tile,
+                         deepSlots,
+                         _renderParam->GetDeepSampleCountPass(),
+                         _renderParam->GetDeepBeautyPass(),
+                         _renderParam->session->scene->film->get_exposure(),
+                         hasWindow ? window.offset + tile.offset : tile.offset,
+                         hasWindow ? window.size : tile.full_size,
+                         deep.colorOpacity,
+                         deep.sourceColorSpace,
+                         deep.outputColorSpace,
+                         deep.path))
+    {
+      /* husk must not report success without the file. The checkpoint stays for a retry. */
+      session->progress.set_error("Deep output " + deep.path + " could not be written");
+    }
   }
 
   // Update convergence state of all render buffers, unless the render pass reset meanwhile

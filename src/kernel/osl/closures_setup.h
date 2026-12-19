@@ -996,6 +996,7 @@ ccl_device void osl_closure_layered_bsdf_setup(KernelGlobals /*kg*/,
                                          rgb_to_spectrum(closure->coat_tint),
                                          closure->coat_scatter,
                                          closure->coat_energy_compensation != 0);
+  bsdf_layered_split_coat(sd, bsdf);
 }
 
 ccl_device void osl_closure_diffuse_toon_setup(KernelGlobals kg,

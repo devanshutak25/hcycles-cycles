@@ -286,6 +286,7 @@ ccl_device_inline int bsdf_sample(KernelGlobals kg,
       *eta = 1.0f;
       break;
     case CLOSURE_BSDF_LAYERED_ID:
+    case CLOSURE_BSDF_LAYERED_DIFFUSE_ID:
       label = bsdf_layered_sample(kg, sc, Ng, sd->wi, rand, sd->lcg_state, eval, wo, pdf);
       *sampled_roughness = one_float2();
       *eta = 1.0f;
@@ -425,6 +426,7 @@ ccl_device_inline void bsdf_roughness_eta(const ccl_private ShaderClosure *sc,
       *eta = 1.0f;
       break;
     case CLOSURE_BSDF_LAYERED_ID:
+    case CLOSURE_BSDF_LAYERED_DIFFUSE_ID:
       *roughness = one_float2();
       *eta = 1.0f;
       break;
@@ -524,6 +526,7 @@ ccl_device_inline int bsdf_label(const KernelGlobals kg,
       label = LABEL_REFLECT | LABEL_DIFFUSE;
       break;
     case CLOSURE_BSDF_DIFFUSE_TOON_ID:
+    case CLOSURE_BSDF_LAYERED_DIFFUSE_ID:
       label = LABEL_REFLECT | LABEL_DIFFUSE;
       break;
     case CLOSURE_BSDF_GLOSSY_TOON_ID:
@@ -647,6 +650,7 @@ ccl_device_inline
       eval = bsdf_glossy_toon_eval(sc, sd->wi, wo, pdf);
       break;
     case CLOSURE_BSDF_LAYERED_ID:
+    case CLOSURE_BSDF_LAYERED_DIFFUSE_ID:
       eval = bsdf_layered_eval(kg, sc, sd->wi, wo, sd->lcg_state, pdf);
       break;
 #  ifdef __PRINCIPLED_HAIR__
@@ -743,7 +747,7 @@ ccl_device_inline Spectrum bsdf_albedo(KernelGlobals kg,
     albedo = bsdf_microfacet_estimate_albedo(
         kg, sd->wi, (const ccl_private MicrofacetBsdf *)sc, reflection, transmission);
   }
-  else if (sc->type == CLOSURE_BSDF_LAYERED_ID) {
+  else if (sc->type == CLOSURE_BSDF_LAYERED_ID || sc->type == CLOSURE_BSDF_LAYERED_DIFFUSE_ID) {
     albedo = (reflection) ? bsdf_layered_albedo((const ccl_private LayeredBsdf *)sc, sd->wi) :
                             zero_spectrum();
   }

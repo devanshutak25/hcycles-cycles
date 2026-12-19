@@ -1154,7 +1154,8 @@ ccl_device float3 surface_shader_average_normal(const ccl_private ShaderData *sd
   return (is_zero(N)) ? sd->N : normalize(N);
 }
 
-ccl_device Spectrum surface_shader_ao(const ccl_private ShaderData *sd,
+ccl_device Spectrum surface_shader_ao(KernelGlobals kg,
+                                      const ccl_private ShaderData *sd,
                                       const float ao_factor,
                                       ccl_private float3 *N_)
 {
@@ -1166,7 +1167,7 @@ ccl_device Spectrum surface_shader_ao(const ccl_private ShaderData *sd,
 
     if (CLOSURE_IS_BSDF_DIFFUSE(sc->type)) {
       const ccl_private DiffuseBsdf *bsdf = (const ccl_private DiffuseBsdf *)sc;
-      eval += sc->weight * ao_factor;
+      eval += closure_albedo(kg, sd, sc, true, true) * ao_factor;
       N += bsdf->N * fabsf(average(sc->weight));
     }
   }

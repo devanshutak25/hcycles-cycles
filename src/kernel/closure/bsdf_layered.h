@@ -520,8 +520,11 @@ ccl_device_noinline Spectrum bsdf_layered_f(KernelGlobals kg,
   /* Isotropic phase function value, equal to its sampling pdf. */
   const float phase = 0.25f * M_1_PI_F;
 
-  /* Reflection at the top interface. */
-  Spectrum f = make_spectrum(layered_coat_full_f(kg, &coat, wo, wi, true));
+  /* Reflection at the top interface. The split closure leaves the single scattering part to its
+   * coat closure, see bsdf_layered_split_coat(). */
+  Spectrum f = make_spectrum(bsdf->type == CLOSURE_BSDF_LAYERED_DIFFUSE_ID ?
+                                 layered_coat_ms(kg, &coat, wo, wi, true) :
+                                 layered_coat_full_f(kg, &coat, wo, wi, true));
 
   /* Refraction into the layer from the viewer, and from the light (as a virtual light source for
    * next event estimation; importance mode makes its value the radiance mode exit value). */
@@ -637,6 +640,7 @@ ccl_device_inline float4 layered_proxy_lobes(const ccl_private LayeredBsdf *bsdf
   const float F = fresnel_dielectric_cos(cos_o, eta);
   const float base = (1.0f - F) * average(bsdf->base_color) * average(exp(-bsdf->sigma_a));
   const float scatter = 1.0f - expf(-2.0f * bsdf->sigma_s);
+  const float c_coat = (bsdf->type == CLOSURE_BSDF_LAYERED_DIFFUSE_ID) ? 0.0f : F;
   float c_base = 0.0f;
   float c_cos = base;
   float alpha = 1.0f;
@@ -648,9 +652,9 @@ ccl_device_inline float4 layered_proxy_lobes(const ccl_private LayeredBsdf *bsdf
                   1.0f);
   }
   /* Defensive cosine lobe: full support for multiple scattering and total internal reflection. */
-  c_cos += 0.1f * (F + c_base + c_cos) + 1e-3f;
-  const float inv_sum = 1.0f / (F + c_base + c_cos);
-  return make_float4(F * inv_sum, c_base * inv_sum, c_cos * inv_sum, alpha);
+  c_cos += 0.1f * (c_coat + c_base + c_cos) + 1e-3f;
+  const float inv_sum = 1.0f / (c_coat + c_base + c_cos);
+  return make_float4(c_coat * inv_sum, c_base * inv_sum, c_cos * inv_sum, alpha);
 }
 
 ccl_device_inline float layered_proxy_pdf(const ccl_private LayeredBsdf *bsdf,
@@ -701,7 +705,8 @@ ccl_device_inline uint layered_seed(const uint lcg_state, const float3 wo)
 ccl_device_inline Spectrum bsdf_layered_albedo(const ccl_private LayeredBsdf *bsdf, const float3 wi)
 {
   const float F = fresnel_dielectric_cos(dot(bsdf->N, wi), fabsf(bsdf->coat_ior));
-  return make_spectrum(F) + (1.0f - F) * bsdf->base_color * exp(-bsdf->sigma_a);
+  const Spectrum base = (1.0f - F) * bsdf->base_color * exp(-bsdf->sigma_a);
+  return (bsdf->type == CLOSURE_BSDF_LAYERED_DIFFUSE_ID) ? base : make_spectrum(F) + base;
 }
 
 /* Parameters are clamped to the range the walk handles. `coat_tint` is the transmittance of the
@@ -736,6 +741,38 @@ ccl_device int bsdf_layered_setup(ccl_private LayeredBsdf *bsdf,
   }
 
   return SR_BSDF | SR_BSDF_HAS_EVAL;
+}
+
+/* Split the coat's own reflection off a closure with a diffuse base into a GGX closure. The rest
+ * becomes a diffuse closure, so that passes, light path expressions, the diffuse and glossy
+ * multipliers of lights and bounce limits treat both parts as they do without layering. The sum
+ * is the same. Without room for a second closure the stack stays one glossy closure. */
+ccl_device void bsdf_layered_split_coat(ccl_private ShaderData *sd,
+                                        ccl_private LayeredBsdf *bsdf)
+{
+  if (bsdf->base_alpha >= 0.0f) {
+    return;
+  }
+  ccl_private MicrofacetBsdf *coat = (ccl_private MicrofacetBsdf *)bsdf_alloc(
+      sd, sizeof(MicrofacetBsdf), bsdf->weight);
+  if (!coat) {
+    return;
+  }
+  coat->N = bsdf->N;
+  coat->T = zero_float3();
+  coat->alpha_x = coat->alpha_y = bsdf->coat_alpha;
+  coat->ior = fabsf(bsdf->coat_ior);
+  coat->retroreflectivity = 0.0f;
+  coat->fresnel = nullptr;
+  sd->runtime_flag |= bsdf_microfacet_ggx_setup(coat, sd);
+  coat->fresnel_type = MicrofacetFresnel::DIELECTRIC;
+
+  /* Share the sample weight as the proxy of the whole closure does, so that both together sample
+   * the same distribution, its defensive part for a black base included. */
+  const float4 lobes = layered_proxy_lobes(bsdf, dot(bsdf->N, sd->wi));
+  coat->sample_weight = bsdf->sample_weight * lobes.x;
+  bsdf->sample_weight *= lobes.z;
+  bsdf->type = CLOSURE_BSDF_LAYERED_DIFFUSE_ID;
 }
 
 ccl_device Spectrum bsdf_layered_eval(KernelGlobals kg,
@@ -802,7 +839,8 @@ ccl_device int bsdf_layered_sample(KernelGlobals kg,
   }
   *pdf = layered_proxy_pdf(bsdf, lobes, local_o, local_e);
   *eval = bsdf_layered_f(kg, bsdf, local_o, local_e, layered_seed(lcg_state, *wo)) * local_e.z;
-  return LABEL_REFLECT | LABEL_GLOSSY;
+  return LABEL_REFLECT |
+         (bsdf->type == CLOSURE_BSDF_LAYERED_DIFFUSE_ID ? LABEL_DIFFUSE : LABEL_GLOSSY);
 }
 
 CCL_NAMESPACE_END

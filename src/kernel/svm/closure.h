@@ -1436,6 +1436,7 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
             rgb_to_spectrum(stack_load(stack, bsdf_data.coat_tint)),
             stack_load(stack, bsdf_data.coat_scatter),
             bsdf_data.coat_energy_compensation != 0);
+        bsdf_layered_split_coat(sd, bsdf);
       }
       break;
     }

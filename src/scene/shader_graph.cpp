@@ -1308,6 +1308,7 @@ int ShaderGraph::get_num_closures()
              closure_type == CLOSURE_BSDF_F82_CONDUCTOR ||
              closure_type == CLOSURE_BSDF_MICROFACET_BECKMANN_GLASS_ID ||
              closure_type == CLOSURE_BSDF_MICROFACET_GGX_GLASS_ID ||
+             closure_type == CLOSURE_BSDF_LAYERED_ID ||
              closure_type == CLOSURE_BSDF_HAIR_CHIANG_ID ||
              closure_type == CLOSURE_BSDF_HAIR_HUANG_ID)
     {

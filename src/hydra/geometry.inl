@@ -531,7 +531,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   // Must happen after material ID update, so that attribute decisions can be made
   // based on it (e.g. check whether an attribute is actually needed)
   bool rebuild = false;
-  Populate(sceneDelegate, *dirtyBits, rebuild);
+  /* Isolated: while a parallel loop waits, this thread must not run another prim's sync, which
+   * would wait for the scene lock this one holds. */
+  isolate_task([&] { Populate(sceneDelegate, *dirtyBits, rebuild); });
   /* A refit keeps the time steps the BVH was built with, and their buffers that changing the
    * motion steps freed. */
   rebuild |= _geom->motion_steps_is_modified() || _geom->use_motion_blur_is_modified();

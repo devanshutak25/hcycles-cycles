@@ -213,7 +213,8 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device, const bool supe
   /* 'NVSDK_NGX_CUDA_GetFeatureRequirements' is an expensive call, so cache the result (since
    * 'is_device_supported' is called a lot). hdCycles: called on the session thread and Hydra's
    * threads since device enumeration no longer probes (device/cuda/device.cpp): the cache is
-   * locked, the query is not (a concurrent first query of the same GPU only repeats it). */
+   * not locked during the query (a concurrent first query of the same GPU only repeats it),
+   * which takes ngx_mutex like all NGX calls. */
   static thread_mutex supported_mutex;
   static ccl::map<int, NVSDK_NGX_Feature_Support_Result> supported_cache;
   /* hdCycles: one entry per GPU and feature. */
@@ -254,8 +255,11 @@ bool DLSSDenoiser::is_device_supported(const DeviceInfo &device, const bool supe
 
   NVSDK_NGX_FeatureRequirement requirement = {NVSDK_NGX_FeatureSupportResult_Supported};
 
-  const NVSDK_NGX_Result result = NVSDK_NGX_CUDA_GetFeatureRequirements(
-      cuDevice, &discovery_info, &requirement);
+  NVSDK_NGX_Result result;
+  {
+    const thread_scoped_lock lock(ngx_mutex);
+    result = NVSDK_NGX_CUDA_GetFeatureRequirements(cuDevice, &discovery_info, &requirement);
+  }
 
   if (NVSDK_NGX_SUCCEED(result)) {
     const int support = requirement.FeatureSupported;

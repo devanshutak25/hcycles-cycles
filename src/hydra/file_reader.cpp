@@ -5,7 +5,9 @@
 #include "hydra/file_reader.h"
 #include "hydra/camera.h"
 #include "hydra/render_delegate.h"
+#include "hydra/resync_scene_index.h"
 #include "hydra/session.h"
+#include "hydra/si_observer.h"
 
 #include "util/log.h"
 #include "util/path.h"
@@ -17,7 +19,9 @@
 #include <pxr/imaging/hd/flatteningSceneIndex.h>
 #include <pxr/imaging/hd/legacyTaskFactory.h>
 #include <pxr/imaging/hd/legacyTaskSchema.h>
+#include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/mergingSceneIndex.h>
+#include <pxr/imaging/hd/purposeSchema.h>
 #include <pxr/imaging/hd/renderDelegate.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
@@ -34,6 +38,8 @@
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usdImaging/usdImaging/flattenedDataSourceProviders.h>
 #include <pxr/usdImaging/usdImaging/materialBindingsResolvingSceneIndex.h>
+#include <pxr/usdImaging/usdImaging/niPrototypePropagatingSceneIndex.h>
+#include <pxr/usdImaging/usdImaging/piPrototypePropagatingSceneIndex.h>
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -107,8 +113,18 @@ bool HdCyclesFileReader::read(Session *session, const char *filepath, const bool
 
   HdSceneIndexBaseRefPtr filtered = stage_si;
   filtered = HdSiExtComputationPrimvarPruningSceneIndex::New(filtered);
+  /* Point instancers and native instances, as UsdImagingCreateSceneIndices does. Without these a
+   * point instancer prototype renders once at its own place and native instances not at all. */
+  filtered = UsdImagingPiPrototypePropagatingSceneIndex::New(filtered);
+  filtered = UsdImagingNiPrototypePropagatingSceneIndex::New(
+      filtered,
+      {HdMaterialBindingsSchema::GetSchemaToken(), HdPurposeSchema::GetSchemaToken()},
+      nullptr);
   filtered = HdFlatteningSceneIndex::New(filtered, UsdImagingFlattenedDataSourceProviders());
   filtered = UsdImagingMaterialBindingsResolvingSceneIndex::New(filtered, nullptr);
+  /* The end of the Cycles chain in hdCycles (plugin.cpp): the scene index observer owns the prim
+   * types renamed there. Without it the observer's geometry finds no observer instancer. */
+  filtered = HdCyclesRetypeSceneIndex::New(HdCyclesResyncSceneIndex::New(filtered));
 
   /* Provide DummyHdTask as a task prim to the scene index. */
   HdRprimCollection collection(HdTokens->geometry, HdReprSelector(HdReprTokens->smoothHull));

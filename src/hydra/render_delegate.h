@@ -251,6 +251,10 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * only made again by the sync (sync true). */
   void UpdateSession(bool sync = false);
   std::atomic<bool> _sessionOutdated = false;
+  /* The device the constructor's settings choose, which the render stats and the device setting
+   * show while the first session has none. Not changed after the constructor. */
+  std::string _firstDevice;
+  PXR_NS::TfToken _firstDeviceType;
 
   /* Set the integrator's denoising sockets from the settings, with what DLSS needs when it
    * denoises, or another denoiser when it cannot. Returns whether they changed. */

@@ -1449,6 +1449,16 @@ float DlssUpscaleFactor(const std::string &mode, DenoiserQuality &quality)
   return 1.0f;
 }
 
+/* A multi device (several GPUs, or GPU and CPU) lists its devices instead of "Multi Device". */
+std::string DeviceDescription(const DeviceInfo &info)
+{
+  std::string device;
+  for (const DeviceInfo &subdevice : info.multi_devices) {
+    device += (device.empty() ? "" : " + ") + subdevice.description;
+  }
+  return device.empty() ? info.description : device;
+}
+
 }  // namespace
 
 HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
@@ -1465,6 +1475,8 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
      * makes the real one from all settings at the first sync. */
     SessionParams params = GetSessionParams(settingsMap);
     const SceneParams sceneParams = GetSceneParams(settingsMap, params);
+    _firstDevice = DeviceDescription(params.device);
+    _firstDeviceType = TfToken(Device::string_from_type(params.device.type));
     params.device = params.denoise_device = Device::dummy_device();
     _renderParam = std::make_unique<HdCyclesSession>(params, sceneParams);
     _sessionOutdated = true;
@@ -2313,15 +2325,13 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
   const double remaining = (fractionDone > 0.0 && fractionDone < 1.0) ?
                                renderTime * (1.0 / fractionDone - 1.0) :
                                0.0;
-  /* A multi device (several GPUs, or GPU and CPU) lists its devices instead of "Multi Device". */
   std::string device;
   if (session->device) {
-    for (const DeviceInfo &info : session->device->info.multi_devices) {
-      device += (device.empty() ? "" : " + ") + info.description;
-    }
-    if (device.empty()) {
-      device = session->device->info.description;
-    }
+    /* The first session has no device until the first sync: the one it is made with. A device
+     * that failed is a dummy device with an error. */
+    device = session->device->info.type == DEVICE_DUMMY && !progress.get_error() ?
+                 _firstDevice :
+                 DeviceDescription(session->device->info);
   }
 
   VtDictionary renderStats = {{"rendererName", VtValue("Cycles")},
@@ -3816,7 +3826,10 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
     return VtValue(_renderParam->GetStageUpAxis());
   }
   if (key == HdCyclesRenderSettingsTokens->device) {
-    return VtValue(TfToken(Device::string_from_type(session->params.device.type)));
+    /* The first session has no device until the first sync. */
+    return VtValue(session->params.device.type == DEVICE_DUMMY ?
+                       _firstDeviceType :
+                       TfToken(Device::string_from_type(session->params.device.type)));
   }
   if (key == HdCyclesRenderSettingsTokens->threads) {
     return VtValue(session->params.threads);

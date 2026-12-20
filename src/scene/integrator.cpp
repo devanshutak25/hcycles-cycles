@@ -145,6 +145,7 @@ NODE_DEFINE(Integrator)
 
   SOCKET_BOOLEAN(use_light_tree, "Use light tree to optimize many light sampling", true);
   SOCKET_FLOAT(light_sampling_threshold, "Light Sampling Threshold", 0.0f);
+  SOCKET_INT(light_candidates, "Light Candidates", 1);
 
   static NodeEnum sampling_pattern_enum;
   sampling_pattern_enum.insert("sobol_burley", SAMPLING_PATTERN_SOBOL_BURLEY);
@@ -375,6 +376,7 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
   else {
     kintegrator->light_inv_rr_threshold = 0.0f;
   }
+  kintegrator->light_candidates = clamp(light_candidates, 1, 32);
 
   /* Build pre-tabulated Sobol samples if needed. */
   const int sequence_size = clamp(

@@ -406,6 +406,102 @@ integrate_direct_light_shadow_init_common(KernelGlobals kg,
   return shadow_state;
 }
 
+/* Resampled importance sampling of the light at a camera hit: draw several light tree
+ * candidates and pick one in proportion to its unshadowed contribution. Writes the pick to `ls`
+ * (its pdf stays the light tree pdf, which multiple importance sampling needs) and the inverse
+ * of the resampled pdf to `r_inv_pdf`, which replaces 1 / ls.pdf in the estimate. */
+ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
+                                                          IntegratorState state,
+                                                          ccl_private ShaderData *sd,
+                                                          const ccl_private RNGState *rng_state,
+                                                          const float3 rand_light,
+                                                          const uint bounce,
+                                                          const uint32_t path_flag,
+                                                          ccl_private LightSample *ls,
+                                                          ccl_private float &r_inv_pdf)
+{
+  const int num_candidates = kernel_data.integrator.light_candidates;
+  /* The pick reuses the light termination dimension, which is unused with the light tree. */
+  float rand_pick = path_state_rng_1D(kg, rng_state, PRNG_LIGHT_TERMINATE);
+  float weight_sum = 0.0f;
+  float pick_target = 0.0f;
+
+  for (int i = 0; i < num_candidates; i++) {
+    /* Shift the light dimensions by a fixed irrational step per candidate (R3 sequence). Candidate
+     * 0 uses the same numbers as a render without candidates. */
+    const float3 rand = make_float3(fractf(rand_light.x + i * 0.8191725134f),
+                                    fractf(rand_light.y + i * 0.6710436067f),
+                                    fractf(rand_light.z + i * 0.5497004779f));
+    LightSample candidate ccl_optional_struct_init;
+    if (!light_sample_from_position(kg,
+                                    rand,
+                                    sd->time,
+                                    sd->P,
+                                    sd->N,
+                                    light_link_receiver_nee(kg, sd),
+                                    sd->runtime_flag,
+                                    bounce,
+                                    path_flag,
+                                    &candidate) ||
+        !(candidate.pdf > 0.0f))
+    {
+      continue;
+    }
+    if (candidate.prim != PRIM_NONE && candidate.prim == sd->prim &&
+        candidate.object == sd->object)
+    {
+      const bool is_transmission = dot(candidate.D, sd->N) < 0.0f;
+      if (dot(candidate.D, is_transmission ? -sd->Ng : sd->Ng) > 0.0f) {
+        continue;
+      }
+    }
+
+    /* Target: unshadowed contribution, sum of absolute channels so that negative lights work. */
+    Spectrum light_eval ccl_optional_struct_init;
+    light_sample_shader_eval_nee_constant(
+        kg, candidate.shader, candidate.prim, candidate.type != LIGHT_TRIANGLE, light_eval);
+    BsdfEval bsdf_eval ccl_optional_struct_init;
+    float avg_roughness_squared = 0.0f;
+    surface_shader_bsdf_eval(
+        kg, state, sd, candidate.D, &bsdf_eval, candidate.shader, avg_roughness_squared);
+    const float target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval) * light_eval)) *
+                         fabsf(candidate.eval_fac);
+    const float weight = target / candidate.pdf;
+    if (!(weight > 0.0f) || !isfinite_safe(weight)) {
+      continue;
+    }
+
+    /* Streaming selection with one random number, rescaled after each decision. */
+    weight_sum += weight;
+    const float select = weight / weight_sum;
+    if (rand_pick < select) {
+      *ls = candidate;
+      pick_target = target;
+      rand_pick = min(rand_pick / select, 0.99999994f);
+    }
+    else {
+      rand_pick = min((rand_pick - select) / (1.0f - select), 0.99999994f);
+    }
+  }
+
+  if (!(pick_target > 0.0f)) {
+    return false;
+  }
+  r_inv_pdf = weight_sum / (num_candidates * pick_target);
+  return true;
+}
+
+ccl_device_inline bool integrate_surface_use_light_candidates(KernelGlobals kg,
+                                                              const ccl_private ShaderData *sd,
+                                                              const uint bounce,
+                                                              const uint32_t path_flag,
+                                                              const bool subsurface_exit)
+{
+  return kernel_data.integrator.light_candidates > 1 && kernel_data.integrator.use_light_tree &&
+         bounce == 0 && !subsurface_exit && !(path_flag & PATH_RAY_SHADOW_CATCHER_PASS) &&
+         !(sd->object_flag & SD_OBJECT_SHADOW_CATCHER);
+}
+
 /* Path tracing: sample point on light and evaluate light shader, then
  * queue shadow ray to be traced. */
 template<uint64_t node_feature_mask>
@@ -432,6 +528,7 @@ ccl_device
 
   LightSample ls ccl_optional_struct_init;
   int mnee_vertex_count = 0;  // NOLINT
+  float inv_pdf = 0.0f;
 
 #ifdef __MNEE__
   if ((kernel_data.kernel_features & KERNEL_FEATURE_MNEE) &&
@@ -448,16 +545,23 @@ ccl_device
     const uint bounce = INTEGRATOR_STATE(state, path, bounce);
     const float3 rand_light = path_state_rng_3D(kg, rng_state, PRNG_LIGHT);
 
-    if (!light_sample_from_position(kg,
-                                    rand_light,
-                                    sd->time,
-                                    sd->P,
-                                    sd->N,
-                                    light_link_receiver_nee(kg, sd),
-                                    sd->runtime_flag,
-                                    bounce,
-                                    path_flag,
-                                    &ls))
+    if (integrate_surface_use_light_candidates(kg, sd, bounce, path_flag, subsurface_exit)) {
+      if (!integrate_surface_light_candidates(
+              kg, state, sd, rng_state, rand_light, bounce, path_flag, &ls, inv_pdf))
+      {
+        return SHADER_EVAL_EMPTY;
+      }
+    }
+    else if (!light_sample_from_position(kg,
+                                         rand_light,
+                                         sd->time,
+                                         sd->P,
+                                         sd->N,
+                                         light_link_receiver_nee(kg, sd),
+                                         sd->runtime_flag,
+                                         bounce,
+                                         path_flag,
+                                         &ls))
     {
       return SHADER_EVAL_EMPTY;
     }
@@ -529,7 +633,9 @@ ccl_device
 #endif /* __MNEE__ */
   {
     mis_weight = light_sample_mis_weight_nee(kg, ls.pdf, bsdf_pdf);
-    bsdf_eval_mul(&bsdf_eval, light_shader_eval * ls.eval_fac / ls.pdf * mis_weight);
+    bsdf_eval_mul(&bsdf_eval,
+                  (inv_pdf != 0.0f) ? light_shader_eval * ls.eval_fac * inv_pdf * mis_weight :
+                                      light_shader_eval * ls.eval_fac / ls.pdf * mis_weight);
 
     /* Path termination for constant light shader. */
     if (is_constant_light_shader && !(kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_TREE)) {

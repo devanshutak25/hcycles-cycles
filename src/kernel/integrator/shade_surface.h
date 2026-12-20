@@ -472,10 +472,18 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
                candidate.pdf_selection;
     }
     else {
-      Spectrum light_eval ccl_optional_struct_init;
-      light_sample_shader_eval_nee_constant(
-          kg, candidate.shader, candidate.prim, candidate.type != LIGHT_TRIANGLE, light_eval);
-      target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval) * light_eval)) *
+      /* The shader's emission estimate, exact for constant emission. Textured emission has only
+       * the estimate here, which `light_sample_shader_eval_nee_constant` would replace by 1. */
+      const ccl_global KernelShader *kshader = &kernel_data_fetch(shaders,
+                                                                  candidate.shader & SHADER_MASK);
+      float3 emission = make_float3(kshader->constant_emission[0],
+                                    kshader->constant_emission[1],
+                                    kshader->constant_emission[2]);
+      if (candidate.type != LIGHT_TRIANGLE) {
+        const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
+        emission *= make_float3(klight->strength[0], klight->strength[1], klight->strength[2]);
+      }
+      target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval) * rgb_to_spectrum(emission))) *
                fabsf(candidate.eval_fac);
     }
     const float weight = target / candidate.pdf;

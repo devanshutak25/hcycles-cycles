@@ -2013,7 +2013,12 @@ void HdCyclesSession::UpdateLightLinking()
     }
   }
 
-  std::array<std::map<std::vector<TfToken>, uint>, 2> sets = {{{{{}, 0}}, {{{}, 0}}}};
+  /* Blocker set 0 must block every shadow-linked light: the dedicated light kernels stop looking
+   * for those lights at its objects (shadow_linking_pick_mesh_intersection). These are the
+   * objects in all shadow link categories. Objects in none, which block no linked light, get a
+   * set of their own. */
+  std::array<std::map<std::vector<TfToken>, uint>, 2> sets = {
+      {{{{}, 0}}, {{{linkCategories[1].begin(), linkCategories[1].end()}, 0}}}};
   /* The receiver and blocker set of an object in these categories. */
   const auto setsOf = [&](const VtArray<TfToken> &categories, const VtArray<TfToken> &more) {
     std::array<uint, 2> result;
@@ -2032,6 +2037,7 @@ void HdCyclesSession::UpdateLightLinking()
     }
     return result;
   };
+  const std::array<uint, 2> noSet = setsOf({}, {});
   /* The bits of Object::filter_link_bits of the light filter link categories of an object. */
   const auto filterBitsOf = [&](const VtArray<TfToken> &categories, const VtArray<TfToken> &more) {
     uint bits = 0;
@@ -2104,7 +2110,7 @@ void HdCyclesSession::UpdateLightLinking()
   };
 
   for (Object *object : scene->objects) {
-    std::array<uint, 3> objectSet = {0, 0, 0};
+    std::array<uint, 3> objectSet = {noSet[0], noSet[1], 0};
     std::pair<TfToken, TfToken> links;
     /* Lights, and mesh lights (cylinder lights, geometry lights) by their name. Geometry lights
      * are linked to other lights too. */

@@ -171,6 +171,11 @@ void device_cuda_info(vector<DeviceInfo> &devices)
     info.has_gpu_queue = true;
     info.meets_driver_requirement = meets_driver_requirement;
 
+    int cc_major = 0, cc_minor = 0;
+    cuDeviceGetAttribute(&cc_major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, num);
+    cuDeviceGetAttribute(&cc_minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, num);
+    info.has_kernel = CUDADevice::has_kernel(cc_major, cc_minor);
+
     /* Check if the device has P2P access to any other device in the system. */
     for (int peer_num = 0; peer_num < count && !info.has_peer_memory; peer_num++) {
       if (num != peer_num) {
@@ -211,9 +216,6 @@ void device_cuda_info(vector<DeviceInfo> &devices)
      * RTX GPU, Turing 7.5 and newer): the NGX feature query takes long and enumeration runs on
      * the UI thread when the renderer is selected. DLSSDenoiser::is_device_supported() does the
      * real (cached) check when DLSS is used; without support the denoiser falls back. */
-    int cc_major = 0, cc_minor = 0;
-    cuDeviceGetAttribute(&cc_major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, num);
-    cuDeviceGetAttribute(&cc_minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, num);
     if (cc_major * 10 + cc_minor >= 75) {
       info.denoisers |= DENOISER_DLSS;
     }

@@ -262,6 +262,60 @@ string CUDADevice::compile_kernel_get_common_cflags(const uint64_t kernel_featur
   return cflags;
 }
 
+string CUDADevice::find_precompiled_kernel(const char *name, const int major, const int minor)
+{
+  /* Binaries within a major version are compatible, so find the closest one. */
+  int cubin_minor = minor;
+  while (cubin_minor >= 0) {
+    const string cubin = path_get(
+        string_printf("lib/%s_sm_%d%d.cubin.zst", name, major, cubin_minor));
+    LOG_INFO << "Testing for pre-compiled kernel " << cubin << ".";
+    if (path_exists(cubin)) {
+      LOG_INFO << "Using precompiled kernel.";
+      return cubin;
+    }
+
+    cubin_minor--;
+  }
+
+  /* The driver can JIT-compile PTX generated for older generations, so find the closest one. */
+  int ptx_major = major, ptx_minor = minor;
+  while (ptx_major >= 5) {
+    const string ptx = path_get(
+        string_printf("lib/%s_compute_%d%d.ptx.zst", name, ptx_major, ptx_minor));
+    LOG_INFO << "Testing for pre-compiled kernel " << ptx << ".";
+    if (path_exists(ptx)) {
+      LOG_INFO << "Using precompiled kernel.";
+      return ptx;
+    }
+
+    if (ptx_minor > 0) {
+      ptx_minor--;
+    }
+    else {
+      ptx_major--;
+      ptx_minor = 9;
+    }
+  }
+
+  return string();
+}
+
+bool CUDADevice::has_kernel(const int major, const int minor)
+{
+  if (use_adaptive_compilation() || !find_precompiled_kernel("kernel", major, minor).empty()) {
+    return true;
+  }
+  /* Otherwise compile_kernel() compiles one, on Windows only without precompiled kernels.
+   * shortcut: does not look for a kernel that was compiled before, since that hashes all kernel
+   * sources; add it if an install mixes precompiled and locally compiled kernels. */
+#  ifdef _WIN32
+  return !have_precompiled_kernels();
+#  else
+  return cuewCompilerPath() != nullptr;
+#  endif
+}
+
 string CUDADevice::compile_kernel(const string &common_cflags, const char *name, bool optix)
 {
   /* Compute kernel name. */
@@ -279,38 +333,9 @@ string CUDADevice::compile_kernel(const string &common_cflags, const char *name,
   }
   /* Attempt to use kernel provided with Blender. */
   else if (!use_adaptive_compilation()) {
-    /* Binaries within a major version are compatible, so find the closest one. */
-    int cubin_minor = minor;
-    while (cubin_minor >= 0) {
-      const string cubin = path_get(
-          string_printf("lib/%s_sm_%d%d.cubin.zst", name, major, cubin_minor));
-      LOG_INFO << "Testing for pre-compiled kernel " << cubin << ".";
-      if (path_exists(cubin)) {
-        LOG_INFO << "Using precompiled kernel.";
-        return cubin;
-      }
-
-      cubin_minor--;
-    }
-
-    /* The driver can JIT-compile PTX generated for older generations, so find the closest one. */
-    int ptx_major = major, ptx_minor = minor;
-    while (ptx_major >= 5) {
-      const string ptx = path_get(
-          string_printf("lib/%s_compute_%d%d.ptx.zst", name, ptx_major, ptx_minor));
-      LOG_INFO << "Testing for pre-compiled kernel " << ptx << ".";
-      if (path_exists(ptx)) {
-        LOG_INFO << "Using precompiled kernel.";
-        return ptx;
-      }
-
-      if (ptx_minor > 0) {
-        ptx_minor--;
-      }
-      else {
-        ptx_major--;
-        ptx_minor = 9;
-      }
+    const string kernel = find_precompiled_kernel(name, major, minor);
+    if (!kernel.empty()) {
+      return kernel;
     }
   }
 

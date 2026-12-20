@@ -104,6 +104,8 @@ class DeviceInfo {
    * especially since CPU devices do not have any minimal versions, as well as some GPU backends,
    * for example CUDA. */
   bool meets_driver_requirement = true;
+  /* False if the install has no kernel for the GPU and cannot compile one (CUDA, OptiX only). */
+  bool has_kernel = true;
 
   KernelOptimizationLevel kernel_optimization_level =
       KERNEL_OPTIMIZATION_LEVEL_FULL;         /* Optimization level applied to path tracing

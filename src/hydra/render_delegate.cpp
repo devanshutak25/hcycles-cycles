@@ -50,6 +50,7 @@
 #include "util/string.h"
 #include "util/system.h"
 #include "util/task.h"
+#include "util/thread.h"
 #include "util/time.h"
 #include "util/version.h"
 #include "util/windows.h"
@@ -708,14 +709,18 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
   std::transform(deviceType.begin(), deviceType.end(), deviceType.begin(), ::toupper);
 
   vector<DeviceInfo> devices;
-  /* GPUs whose driver is too old (NVIDIA below 580): the CPU renders without them. */
-  string oldDrivers;
+  /* GPUs that cannot render, with the reason: the other GPUs or the CPU render without them. */
+  string skippedGpus;
   const auto add = [&](const DeviceInfo &info) {
-    if (info.meets_driver_requirement) {
+    if (info.has_kernel && info.meets_driver_requirement) {
       devices.push_back(info);
     }
-    else if (oldDrivers.find(info.description) == string::npos) { /* OptiX and CUDA: once. */
-      oldDrivers += (oldDrivers.empty() ? "" : ", ") + info.description;
+    /* A GPU comes as OptiX and as CUDA device: name it once. */
+    else if (skippedGpus.find(info.description + " (") == string::npos) {
+      skippedGpus += (skippedGpus.empty() ? "" : ", ") + info.description +
+                     (info.has_kernel ? " (driver too old, NVIDIA: 580 or above)" :
+                                        " (no GPU kernel for it in this install, NVIDIA: GTX 16 "
+                                        "or RTX 20 series or newer)");
     }
   };
   if (deviceType == "AUTO") {
@@ -736,6 +741,19 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
          Device::available_devices(DEVICE_MASK(Device::type_from_string(deviceType.c_str()))))
     {
       add(info);
+    }
+  }
+  if (!skippedGpus.empty()) {
+    const string message = "GPU not used: " + skippedGpus + ". Rendering on " +
+                           (devices.empty() ? "the CPU" : "the other GPUs");
+    /* This function runs again for each setting of the session: warn once. */
+    static thread_mutex mutex;
+    static std::set<string> warned;
+    const thread_scoped_lock lock(mutex);
+    if (warned.insert(message).second) {
+      TF_WARN("Cycles: %s", message.c_str());
+      /* husk hides TF warnings, the Cycles log reaches its output. */
+      LOG_WARNING << message;
     }
   }
   /* GPU subset, like the device checkboxes in Blender's preferences: comma separated indices
@@ -787,13 +805,6 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
   }
 
   if (devices.empty()) {
-    if (!oldDrivers.empty()) {
-      TF_WARN("Cycles: the driver of %s is too old (NVIDIA: 580 or above), rendering on the CPU",
-              oldDrivers.c_str());
-      /* husk hides TF warnings, the Cycles log reaches its output. */
-      LOG_WARNING << "The driver of " << oldDrivers
-                  << " is too old (NVIDIA: 580 or above), rendering on the CPU";
-    }
     devices = Device::available_devices(DEVICE_MASK_CPU);
     if (!devices.empty()) {
       params.device = devices.front();

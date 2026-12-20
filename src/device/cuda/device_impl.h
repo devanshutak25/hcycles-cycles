@@ -52,7 +52,14 @@ class CUDADevice : public GPUDevice {
 
   bool check_peer_access(Device *peer_device) override;
 
-  bool use_adaptive_compilation();
+  static bool use_adaptive_compilation();
+
+  /* Path of the kernel in the install that a GPU of this compute capability loads, empty if there
+   * is none. */
+  static string find_precompiled_kernel(const char *name, const int major, const int minor);
+
+  /* Whether load_kernels() can find or compile a kernel for this compute capability. */
+  static bool has_kernel(const int major, const int minor);
 
   string compile_kernel_get_common_cflags(uint64_t kernel_features);
 

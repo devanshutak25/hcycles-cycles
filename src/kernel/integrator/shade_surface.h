@@ -457,15 +457,27 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
     }
 
     /* Target: unshadowed contribution, sum of absolute channels so that negative lights work. */
-    Spectrum light_eval ccl_optional_struct_init;
-    light_sample_shader_eval_nee_constant(
-        kg, candidate.shader, candidate.prim, candidate.type != LIGHT_TRIANGLE, light_eval);
     BsdfEval bsdf_eval ccl_optional_struct_init;
     float avg_roughness_squared = 0.0f;
     surface_shader_bsdf_eval(
         kg, state, sd, candidate.D, &bsdf_eval, candidate.shader, avg_roughness_squared);
-    const float target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval) * light_eval)) *
-                         fabsf(candidate.eval_fac);
+    float target;
+    if (candidate.type == LIGHT_BACKGROUND) {
+      /* The background shader is unknown here, and its strength alone would undo the importance
+       * map. Estimate the radiance from the map pdf, which follows it, scaled by the average
+       * radiance in the light tree energy (average radiance x pi):
+       * L ~= average x 4 pi x pdf in the light. */
+      const float energy = kernel_data_fetch(light_tree_emitters, candidate.emitter_id).energy;
+      target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval))) * 4.0f * energy * candidate.pdf /
+               candidate.pdf_selection;
+    }
+    else {
+      Spectrum light_eval ccl_optional_struct_init;
+      light_sample_shader_eval_nee_constant(
+          kg, candidate.shader, candidate.prim, candidate.type != LIGHT_TRIANGLE, light_eval);
+      target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval) * light_eval)) *
+               fabsf(candidate.eval_fac);
+    }
     const float weight = target / candidate.pdf;
     if (!(weight > 0.0f) || !isfinite_safe(weight)) {
       continue;

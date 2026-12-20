@@ -100,8 +100,10 @@ bool HdCyclesFileReader::read(Session *session, const char *filepath, const bool
   stage_si->SetStage(stage);
   /* The start frame like husk: at the default time, time-sampled attributes (Houdini writes the
    * camera transform so) have no value and the camera sits at the origin. */
-  stage_si->SetTime(stage->HasAuthoredTimeCodeRange() ? UsdTimeCode(stage->GetStartTimeCode()) :
-                                                       UsdTimeCode::Default());
+  const UsdTimeCode time = stage->HasAuthoredTimeCodeRange() ?
+                               UsdTimeCode(stage->GetStartTimeCode()) :
+                               UsdTimeCode::Default();
+  stage_si->SetTime(time);
 
   HdSceneIndexBaseRefPtr filtered = stage_si;
   filtered = HdSiExtComputationPrimvarPruningSceneIndex::New(filtered);
@@ -168,11 +170,9 @@ bool HdCyclesFileReader::read(Session *session, const char *filepath, const bool
   /* The render settings camera like husk (the first product's, else the settings'), else the
    * first camera in the stage. */
   if (use_camera) {
-    HdCyclesCamera *camera = nullptr;
+    UsdGeomCamera camera;
     const auto cameraAt = [&](const SdfPath &path) {
-      return path.IsEmpty() ? nullptr :
-                              dynamic_cast<HdCyclesCamera *>(
-                                  render_index->GetSprim(HdPrimTypeTokens->camera, path));
+      return path.IsEmpty() ? UsdGeomCamera() : UsdGeomCamera(stage->GetPrimAtPath(path));
     };
     const auto relTarget = [](const UsdPrim &prim) {
       SdfPathVector targets;
@@ -213,12 +213,26 @@ bool HdCyclesFileReader::read(Session *session, const char *filepath, const bool
         break;
       }
       if (prim.IsA<UsdGeomCamera>()) {
-        camera = cameraAt(prim.GetPath());
+        camera = UsdGeomCamera(prim);
       }
     }
     if (camera) {
-      camera->ApplyCameraSettings(
-          render_delegate.GetRenderParam(), session->scene->camera, camera->GetWindowPolicy());
+      if (const HdCyclesCamera *sprim = dynamic_cast<HdCyclesCamera *>(
+              render_index->GetSprim(HdPrimTypeTokens->camera, camera.GetPath())))
+      {
+        sprim->ApplyCameraSettings(
+            render_delegate.GetRenderParam(), session->scene->camera, sprim->GetWindowPolicy());
+      }
+      else {
+        /* Houdini's USD registers its camera adapter in its own plug-in (hdHoudini), so
+         * UsdImaging makes no camera sprim here: read the prim itself.
+         * shortcut: no Cycles camera settings (panoramas) and no motion blur, upgrade if
+         * the standalone needs them with Houdini's USD. */
+        HdCyclesCamera::ApplyCameraSettings(render_delegate.GetRenderParam(),
+                                            camera.GetCamera(time),
+                                            CameraUtilFit,
+                                            session->scene->camera);
+      }
       return true;
     }
   }

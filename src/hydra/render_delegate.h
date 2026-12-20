@@ -247,8 +247,9 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   /* Make the session again when session settings changed since it was created. A new session
    * creates its device again, so this is not done for each setting, but once when the host goes
    * on: it creates prims, the render pass or syncs. Houdini creates its render buffers first, on
-   * the thread that also reads the render stats. */
-  void UpdateSession();
+   * the thread that also reads the render stats. The first session, which has no device, is
+   * only made again by the sync (sync true). */
+  void UpdateSession(bool sync = false);
   std::atomic<bool> _sessionOutdated = false;
 
   /* Set the integrator's denoising sockets from the settings, with what DLSS needs when it

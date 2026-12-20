@@ -1460,8 +1460,14 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
     _renderParam = std::make_unique<HdCyclesSession>(session_, keep_nodes);
   }
   else {
-    const SessionParams params = GetSessionParams(settingsMap);
-    _renderParam = std::make_unique<HdCyclesSession>(params, GetSceneParams(settingsMap, params));
+    /* Hosts send settings after this, Houdini's viewport the session ones too, which made a
+     * second device (120-190 ms on OptiX). Start on a device that costs nothing: UpdateSession()
+     * makes the real one from all settings at the first sync. */
+    SessionParams params = GetSessionParams(settingsMap);
+    const SceneParams sceneParams = GetSceneParams(settingsMap, params);
+    params.device = params.denoise_device = Device::dummy_device();
+    _renderParam = std::make_unique<HdCyclesSession>(params, sceneParams);
+    _sessionOutdated = true;
   }
 
   _settingsMap = settingsMap;
@@ -1900,7 +1906,7 @@ static bool SprimsAndBprimsClean(HdRenderIndex &renderIndex, const HdRenderDeleg
 /* Called at the start of HdRenderIndex::SyncAll, which syncs the prims SendResync() dirtied. */
 void HdCyclesDelegate::Update()
 {
-  UpdateSession();
+  UpdateSession(true);
   /* Restart the render with the synced prims. The session thread takes scene changes into the
    * running render without restarting it, which the render pass could miss. */
   if (_renderParam->resyncPending.exchange(false)) {
@@ -2657,8 +2663,13 @@ HdRenderSettingsMap HdCyclesDelegate::GetSessionSettings() const
   return settings;
 }
 
-void HdCyclesDelegate::UpdateSession()
+void HdCyclesDelegate::UpdateSession(const bool sync)
 {
+  /* The first session has no device (see the constructor) until the first sync: the render index
+   * and the host make prims (fallbacks, render buffers, the camera) before they send settings. */
+  if (!sync && _renderParam->session->device->info.type == DEVICE_DUMMY) {
+    return;
+  }
   if (!_sessionOutdated.exchange(false)) {
     return;
   }
@@ -2767,6 +2778,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   if (IsSessionSetting(key)) {
     if (key == HdCyclesRenderSettingsTokens->threads) {
       SetViewportCpuThreads(*_renderParam, _settingsMap);
+    }
+    /* The first session, which has no device, is made at the first sync from all settings. */
+    if (session->device->info.type == DEVICE_DUMMY) {
+      _sessionOutdated = true;
+      return;
     }
     const HdRenderSettingsMap settings = GetSessionSettings();
     const SessionParams params = GetSessionParams(settings);

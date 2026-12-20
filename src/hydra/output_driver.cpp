@@ -14,14 +14,58 @@
 #include "scene/pass.h"
 #include "scene/scene.h"
 #include "session/session.h"
+#include "util/log.h"
 #include "util/tbb.h"
 #include "util/time.h"
+#include "util/windows.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <mutex>
+
+#ifndef _WIN32
+#  include <unistd.h>
+#endif
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
+
+/* A deep EXR that could not be written fails the husk job, but only once husk saved the flat
+ * products: a delegate abort (huskErrorStatus) would stop it before the save, and the stats after
+ * the last frame do not change its exit code. So the process exit code changes when this library
+ * unloads, at the end of the process, which a fast exit (husk --fast-exit 1) also reaches.
+ * shortcut: assumes the library is not unloaded before the process ends, as Hydra plugins are. */
+class DeepOutputFailure {
+ public:
+  void set(const std::string &error)
+  {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    if (error_.empty()) {
+      error_ = error;
+    }
+  }
+
+  ~DeepOutputFailure()
+  {
+    if (error_.empty()) {
+      return;
+    }
+    fprintf(stderr, "Cycles: exit code 1, %s\n", error_.c_str());
+    fflush(nullptr);
+#ifdef _WIN32
+    TerminateProcess(GetCurrentProcess(), 1);
+#else
+    _exit(1);
+#endif
+  }
+
+ private:
+  std::mutex mutex_;
+  std::string error_;
+};
+
+DeepOutputFailure deep_output_failure;
 
 /* Cycles writes the distance along the camera axis (1e10 for background), which is the viewport's
  * "linear" depth style (UsdRenderers.json), Karma's: Houdini projects it with its own (also
@@ -256,6 +300,7 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
   // A finished final render writes its deep product, a canceled one does not
   const HdCyclesSession::DeepOutput deep = _renderParam->GetDeepOutput();
   const int deepSlots = _renderParam->GetDeepSlots();
+  bool deepFailed = false;
   if (deepSlots > 0 && !deep.path.empty() &&
       !_renderParam->session->progress.get_cancel() &&
       !_renderParam->session->progress.get_error())
@@ -275,8 +320,11 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
                          deep.outputColorSpace,
                          deep.path))
     {
-      /* husk must not report success without the file. The checkpoint stays for a retry. */
-      session->progress.set_error("Deep output " + deep.path + " could not be written");
+      /* husk saves the flat products of the frame first. The checkpoint stays for a retry. */
+      const std::string error = "deep output " + deep.path + " could not be written";
+      LOG_ERROR << "Cycles: " << error << ", the job fails at its end";
+      deep_output_failure.set(error);
+      deepFailed = true;
     }
   }
 
@@ -286,6 +334,7 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
   // A finished render no longer needs its checkpoint; a canceled one writes its tile too
   if (!_renderParam->session->progress.get_cancel() &&
       !_renderParam->session->progress.get_error() &&
+      !deepFailed &&
       _renderParam->GetConvergedResets() == resets)
   {
     _renderParam->RemoveCheckpoint();

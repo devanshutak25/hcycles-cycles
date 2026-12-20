@@ -293,6 +293,12 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   mutable PXR_NS::VtDictionary _lightTypes;
   mutable PXR_NS::VtDictionary _geometryCounts;
 
+  /* The Cryptomatte metadata of GetRenderStats, for the ConvergedResets() of its render: the
+   * manifests of 100 000 objects take about 80 ms, and the stats are polled. */
+  mutable std::mutex _cryptomatteMutex;
+  mutable unsigned int _cryptomatteResets = UINT_MAX;
+  mutable PXR_NS::VtDictionary _cryptomatteStats;
+
   /* houdini:cop_texture_changed arrived: the next CommitResources converts the op: images
    * again. */
   std::atomic<bool> _copTexturesChanged = false;

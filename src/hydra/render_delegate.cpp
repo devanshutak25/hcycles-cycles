@@ -2476,23 +2476,34 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
   // Cryptomatte metadata of the specification, which husk writes into the image with the stats
   const int cryptomatte = scene->film->get_cryptomatte_passes();
   if (cryptomatte != CRYPT_NONE) {
-    const thread_scoped_lock lock(scene->mutex);
-    auto addLayer = [&](const string &name, const string &manifest) {
-      const uint32_t hash = util_murmur_hash3(name.c_str(), name.length(), 0);
-      const string prefix = string_printf("cryptomatte/%08x", hash).substr(0, 19) + "/";
-      renderStats[prefix + "name"] = VtValue(name);
-      renderStats[prefix + "hash"] = VtValue(string("MurmurHash3_32"));
-      renderStats[prefix + "conversion"] = VtValue(string("uint32_to_float32"));
-      renderStats[prefix + "manifest"] = VtValue(manifest);
-    };
-    if (cryptomatte & CRYPT_OBJECT) {
-      addLayer("CryptoObject", scene->object_manager->get_cryptomatte_objects(scene));
+    const std::lock_guard<std::mutex> cacheLock(_cryptomatteMutex);
+    if (resets != _cryptomatteResets) {
+      _cryptomatteStats.clear();
+      const thread_scoped_lock lock(scene->mutex);
+      auto addLayer = [&](const string &name, const string &manifest) {
+        const uint32_t hash = util_murmur_hash3(name.c_str(), name.length(), 0);
+        const string prefix = string_printf("cryptomatte/%08x", hash).substr(0, 19) + "/";
+        _cryptomatteStats[prefix + "name"] = VtValue(name);
+        _cryptomatteStats[prefix + "hash"] = VtValue(string("MurmurHash3_32"));
+        _cryptomatteStats[prefix + "conversion"] = VtValue(string("uint32_to_float32"));
+        _cryptomatteStats[prefix + "manifest"] = VtValue(manifest);
+      };
+      if (cryptomatte & CRYPT_OBJECT) {
+        addLayer("CryptoObject", scene->object_manager->get_cryptomatte_objects(scene));
+      }
+      if (cryptomatte & CRYPT_MATERIAL) {
+        addLayer("CryptoMaterial", scene->shader_manager->get_cryptomatte_materials(scene));
+      }
+      if (cryptomatte & CRYPT_ASSET) {
+        addLayer("CryptoAsset", scene->object_manager->get_cryptomatte_assets(scene));
+      }
+      /* Before the first pixels the scene can still change without another reset. */
+      if (firstPixelTime >= 0.0) {
+        _cryptomatteResets = resets;
+      }
     }
-    if (cryptomatte & CRYPT_MATERIAL) {
-      addLayer("CryptoMaterial", scene->shader_manager->get_cryptomatte_materials(scene));
-    }
-    if (cryptomatte & CRYPT_ASSET) {
-      addLayer("CryptoAsset", scene->object_manager->get_cryptomatte_assets(scene));
+    for (const auto &[key, value] : _cryptomatteStats) {
+      renderStats[key] = value;
     }
   }
 

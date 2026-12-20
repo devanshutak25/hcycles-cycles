@@ -1908,6 +1908,11 @@ void HdCyclesDelegate::Update()
   }
   _renderParam->deferredPending = false;
   _renderParam->LightMixLightsSynced();
+  if (_frameChanged.exchange(false)) {
+    if (HdCyclesResyncSceneIndexPtr resyncSceneIndex = GetResyncSceneIndex()) {
+      resyncSceneIndex->ResyncAnimatedSubsets();
+    }
+  }
   /* Before the render index syncs its prims: its materials see the lights synced here. The
    * observer's materials sync after the render index's lights and render settings
    * (SyncMaterials). */
@@ -3364,6 +3369,11 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     _renderParam->temporalDenoiseBetweenFrames =
         !frame.IsEmpty() && std::abs(frame.UncheckedGet<double>() -
                                      std::round(frame.UncheckedGet<double>())) > 1e-4;
+  }
+  /* Houdini's viewport sends the same frame again on each redraw. */
+  if (key == HdCyclesRenderSettingsTokens->houdiniFrame && value != _frame) {
+    _frame = value;
+    _frameChanged = true;
   }
 
   SendResync();

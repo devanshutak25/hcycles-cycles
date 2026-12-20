@@ -6,11 +6,14 @@
 
 #include "hydra/config.h"
 
+#include <pxr/base/vt/array.h>
 #include <pxr/imaging/hd/filteringSceneIndex.h>
 #include <pxr/usd/sdf/path.h>
 
 #include <atomic>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -47,6 +50,11 @@ class HdCyclesResyncSceneIndex final : public HdSingleInputFilteringSceneIndexBa
   /* Frame rate of velocities, 0 to use the one of the scene globals. */
   void SetTimeCodesPerSecond(double timeCodesPerSecond);
 
+  /* Nothing dirties a mesh when the indices of its geometry subsets change with the time (KI
+   * #200, Karma too): after a time change, this dirties the topology of the meshes whose subset
+   * indices differ from those of the last call. */
+  void ResyncAnimatedSubsets();
+
  protected:
   HdCyclesResyncSceneIndex(const HdSceneIndexBaseRefPtr &inputSceneIndex,
                            std::shared_ptr<std::atomic<double>> timeCodesPerSecond);
@@ -79,6 +87,10 @@ class HdCyclesResyncSceneIndex final : public HdSingleInputFilteringSceneIndexBa
   PathMap _lightFilters;
   PathMap _volumeFields;
   PathMap _cameraMaterials;
+  /* Indices of the geometry subsets of meshes, by subset path. Locked: Houdini's viewport syncs
+   * (ResyncAnimatedSubsets) on another thread than its scene notices. */
+  std::mutex _subsetMutex;
+  std::map<SdfPath, VtIntArray> _subsetIndices;
   EntriesMap _users;
   bool _usersValid = true;
 };

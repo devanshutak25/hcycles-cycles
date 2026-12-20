@@ -12,8 +12,10 @@
 
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/cameraSchema.h>
+#include <pxr/imaging/hd/geomSubsetSchema.h>
 #include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/materialBindingsSchema.h>
+#include <pxr/imaging/hd/meshSchema.h>
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/primvarSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
@@ -156,6 +158,13 @@ class SceneGlobalsSceneIndex final : public HdSingleInputFilteringSceneIndexBase
   std::shared_ptr<const std::atomic<double>> _timeCodesPerSecond;
 };
 
+VtIntArray SubsetIndices(const HdSceneIndexBase &sceneIndex, const SdfPath &subset)
+{
+  const HdIntArrayDataSourceHandle ds =
+      HdGeomSubsetSchema::GetFromParent(sceneIndex.GetPrim(subset).dataSource).GetIndices();
+  return ds ? ds->GetTypedValue(0.0f) : VtIntArray();
+}
+
 }  // namespace
 
 HdCyclesResyncSceneIndexRefPtr HdCyclesResyncSceneIndex::New(
@@ -179,6 +188,24 @@ HdCyclesResyncSceneIndex::HdCyclesResyncSceneIndex(
 void HdCyclesResyncSceneIndex::SetTimeCodesPerSecond(const double timeCodesPerSecond)
 {
   *_timeCodesPerSecond = timeCodesPerSecond;
+}
+
+void HdCyclesResyncSceneIndex::ResyncAnimatedSubsets()
+{
+  HdSceneIndexObserver::DirtiedPrimEntries entries;
+  {
+    const std::lock_guard<std::mutex> lock(_subsetMutex);
+    for (auto &[subset, indices] : _subsetIndices) {
+      VtIntArray now = SubsetIndices(*_GetInputSceneIndex(), subset);
+      if (now != indices) {
+        indices = std::move(now);
+        entries.emplace_back(subset.GetParentPath(), HdMeshSchema::GetTopologyLocator());
+      }
+    }
+  }
+  if (!entries.empty()) {
+    _SendPrimsDirtied(entries);
+  }
 }
 
 HdSceneIndexPrim HdCyclesResyncSceneIndex::GetPrim(const SdfPath &primPath) const
@@ -292,6 +319,20 @@ void HdCyclesResyncSceneIndex::_PrimsAdded(const HdSceneIndexBase & /*sender*/,
       _usersValid = false;
     }
   }
+  {
+    const std::lock_guard<std::mutex> lock(_subsetMutex);
+    for (const HdSceneIndexObserver::AddedPrimEntry &entry : entries) {
+      if (entry.primType == HdPrimTypeTokens->geomSubset &&
+          _GetInputSceneIndex()->GetPrim(entry.primPath.GetParentPath()).primType ==
+              HdPrimTypeTokens->mesh)
+      {
+        _subsetIndices[entry.primPath] = SubsetIndices(*_GetInputSceneIndex(), entry.primPath);
+      }
+      else {
+        _subsetIndices.erase(entry.primPath);
+      }
+    }
+  }
   /* The lights of a filter added at a path sync again, whatever its type now: it may replace a
    * removed filter, or a prim retyped to or from a light filter. The same for the volumes of a
    * field and the cameras of a material. */
@@ -326,6 +367,15 @@ void HdCyclesResyncSceneIndex::_PrimsRemoved(
         else {
           ++it;
         }
+      }
+    }
+  }
+  {
+    const std::lock_guard<std::mutex> lock(_subsetMutex);
+    for (const HdSceneIndexObserver::RemovedPrimEntry &entry : entries) {
+      auto it = _subsetIndices.lower_bound(entry.primPath);
+      while (it != _subsetIndices.end() && it->first.HasPrefix(entry.primPath)) {
+        it = _subsetIndices.erase(it);
       }
     }
   }

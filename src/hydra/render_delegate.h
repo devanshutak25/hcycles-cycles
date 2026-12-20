@@ -302,6 +302,11 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   /* houdini:cop_texture_changed arrived: the next CommitResources converts the op: images
    * again. */
   std::atomic<bool> _copTexturesChanged = false;
+
+  /* houdini:frame changed: the next Update() looks for animated geometry subset indices, when
+   * the stage has the new time. */
+  PXR_NS::VtValue _frame;
+  std::atomic<bool> _frameChanged = false;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

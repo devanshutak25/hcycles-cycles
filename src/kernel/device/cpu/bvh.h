@@ -72,6 +72,11 @@ struct CCLFirstHitContext : public RTCRayQueryContext {
   KernelGlobals kg;
   /* For avoiding self intersections */
   const Ray *ray;
+  /* Closest accepted hit, to break ties between coincident surfaces. */
+  float tie_t = FLT_MAX;
+  int tie_object = 0;
+  unsigned int tie_prim = 0;
+  unsigned int tie_geom = 0;
 };
 
 struct CCLShadowContext : public RTCRayQueryContext {
@@ -308,6 +313,29 @@ ccl_device_forceinline void kernel_embree_filter_intersection_func_impl(
     return;
   }
 #endif
+
+  /* Embree visits the BVH in an order that depends on its build, which runs on several threads.
+   * Between surfaces hit at exactly the same distance keep the lowest object, primitive and
+   * geometry, so renders repeat. The ray is kept a little longer than the closest hit, else
+   * Embree can cull the box of a coincident surface: its box test rounds differently. */
+  RTCRay *rtc_ray = (RTCRay *)args->ray;
+  const float t = rtc_ray->tfar;
+  const int tie_object = kernel_embree_get_hit_object(kg, hit);
+  if (t > ctx->tie_t ||
+      (t == ctx->tie_t &&
+       (tie_object > ctx->tie_object ||
+        (tie_object == ctx->tie_object &&
+         (hit->primID > ctx->tie_prim ||
+          (hit->primID == ctx->tie_prim && hit->geomID >= ctx->tie_geom))))))
+  {
+    *args->valid = 0;
+    return;
+  }
+  ctx->tie_t = t;
+  ctx->tie_object = tie_object;
+  ctx->tie_prim = hit->primID;
+  ctx->tie_geom = hit->geomID;
+  rtc_ray->tfar = t * (1.0f + 1e-5f);
 }
 
 /* As kernel_embree_get_hit_object(). */
@@ -903,6 +931,8 @@ ccl_device_intersect bool kernel_embree_intersect(KernelGlobals kg,
     return false;
   }
 
+  /* The filter left the ray a little longer than the hit. */
+  ray_hit.ray.tfar = ctx.tie_t;
   kernel_embree_convert_hit(kg, &ray_hit.ray, &ray_hit.hit, isect);
   return true;
 }

@@ -2170,6 +2170,10 @@ bool HdCyclesSession::UseTemporalDenoise() const
     return false;
   }
   const Integrator *const integrator = session->scene->integrator;
+  /* DLSS keeps its own history, see UseDlssFinal(). */
+  if (integrator->get_denoiser_type() == DENOISER_DLSS) {
+    return false;
+  }
   const char *reason = !integrator->get_use_denoise() ? nullptr :
                        integrator->get_denoiser_type() != DENOISER_OPTIX ?
                                                         "needs the OptiX denoiser" :

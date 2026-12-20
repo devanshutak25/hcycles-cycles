@@ -21,6 +21,7 @@
 #include "session/output_driver.h"
 #include "session/session.h"
 
+#include "util/debug.h"
 #include "util/log.h"
 #include "util/math.h"
 #include "util/task.h"
@@ -255,6 +256,15 @@ void Session::run_main_render_loop()
 
 void Session::thread_run()
 {
+  /* Load the CUDA module (also used by OptiX) while the host syncs the scene, instead of after
+   * it: about 100 ms on the way to the first picture. No path tracing feature, so OptiX makes
+   * no modules here, which depend on the scene. Adaptive compilation needs the scene features. */
+  if ((params.device.type == DEVICE_CUDA || params.device.type == DEVICE_OPTIX) &&
+      !DebugFlags().cuda.adaptive_compile)
+  {
+    device->load_kernels(0);
+  }
+
   while (true) {
     {
       thread_scoped_lock session_thread_lock(session_thread_mutex_);

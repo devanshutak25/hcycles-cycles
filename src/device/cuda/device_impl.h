@@ -9,6 +9,9 @@
 #  include "device/cuda/util.h"
 #  include "device/device.h"
 
+#  include "util/thread.h"
+#  include "util/unique_ptr.h"
+
 #  ifdef WITH_CUDA_DYNLOAD
 #    include "cuew.h"
 #  else
@@ -37,6 +40,12 @@ class CUDADevice : public GPUDevice {
   int scene_max_shaders_ = 0;
 
   CUDADeviceKernels kernels;
+
+  /* The precompiled kernel, read and decompressed while the context is made (about 40 ms), for
+   * load_kernels(). */
+  string kernel_prefetch_path;
+  string kernel_prefetch_data;
+  unique_ptr<thread> kernel_prefetch_thread;
 
   static bool have_precompiled_kernels();
 

@@ -94,6 +94,23 @@ CUDADevice::CUDADevice(const DeviceInfo &info, Stats &stats, Profiler &profiler,
     return;
   }
 
+  /* Read the precompiled kernel while the context is made, instead of in load_kernels() on the
+   * way to the first picture. */
+  if (!use_adaptive_compilation()) {
+    int major = 0;
+    int minor = 0;
+    cuDeviceGetAttribute(&major, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR, cuDevId);
+    cuDeviceGetAttribute(&minor, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, cuDevId);
+    kernel_prefetch_path = find_precompiled_kernel("kernel", major, minor);
+    if (!kernel_prefetch_path.empty()) {
+      kernel_prefetch_thread = make_unique<thread>([this]() {
+        if (!path_read_compressed_text(kernel_prefetch_path, kernel_prefetch_data)) {
+          kernel_prefetch_data.clear();
+        }
+      });
+    }
+  }
+
   /* CU_CTX_MAP_HOST for mapping host memory when out of device memory.
    * CU_CTX_LMEM_RESIZE_TO_MAX for reserving local memory ahead of render,
    * so we can predict which memory to map to host. */
@@ -489,7 +506,14 @@ bool CUDADevice::load_kernels(const uint64_t kernel_features)
   string cubin_data;
   CUresult result;
 
-  if (path_read_compressed_text(cubin, cubin_data)) {
+  kernel_prefetch_thread.reset(); /* Joins it. */
+  if (cubin == kernel_prefetch_path) {
+    cubin_data = std::move(kernel_prefetch_data);
+  }
+  kernel_prefetch_path.clear();
+  kernel_prefetch_data.clear();
+
+  if (!cubin_data.empty() || path_read_compressed_text(cubin, cubin_data)) {
     result = cuModuleLoadData(&cuModule, cubin_data.c_str());
   }
   else {

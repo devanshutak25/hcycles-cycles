@@ -581,6 +581,23 @@ static std::string LightTextureColorSpace(const HdContainerDataSourceHandle &pri
   return std::string();
 }
 
+/* The material if it has a Cycles network, else "" and the material in ignored. A missing material
+ * (deactivated, not loaded yet) is kept: the light then renders its own shader, and the
+ * material's first sync finds the light again (DeferSyncLightsOf). */
+static std::string CyclesMaterial(HdSceneDelegate *sceneDelegate,
+                                  const SdfPath &path,
+                                  std::string &ignored)
+{
+  const HdSceneIndexPrim material = GetPrim(sceneDelegate, path);
+  if (material.dataSource &&
+      !HdMaterialSchema::GetFromParent(material.dataSource).GetMaterialNetwork(_tokens->cycles))
+  {
+    ignored = path.GetString();
+    return "";
+  }
+  return path.GetString();
+}
+
 /* A material bound to the light (Assign Material) with a Cycles network, empty for none. Others
  * are skipped, so a material assigned to the whole stage does not become the world or replace the
  * shader of every light, and returned in `ignored`. */
@@ -601,16 +618,7 @@ static std::string BoundCyclesMaterial(HdSceneDelegate *sceneDelegate,
   if (!path.IsPrimPath()) {
     return "";
   }
-  /* A missing material (deactivated, not loaded yet) keeps the binding: the light then renders its
-   * own shader, and the material's first sync finds the light again (DeferSyncLightsOf). */
-  const HdSceneIndexPrim material = GetPrim(sceneDelegate, path);
-  if (material.dataSource &&
-      !HdMaterialSchema::GetFromParent(material.dataSource).GetMaterialNetwork(_tokens->cycles))
-  {
-    ignored = path.GetString();
-    return "";
-  }
-  return path.GetString();
+  return CyclesMaterial(sceneDelegate, path, ignored);
 }
 
 /* The inputs of a light that build its own shader (PopulateShaderGraph), which a bound material
@@ -762,8 +770,16 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       material = GetTypedValue<std::string>(lightDs, _tokens->worldMaterial, "");
     }
     std::string ignoredMaterial;
+    if (SdfPath::IsValidPathString(material) && SdfPath(material).IsPrimPath()) {
+      /* Without a Cycles network the binding or the dome's own shader is the world. */
+      material = CyclesMaterial(sceneDelegate, SdfPath(material), ignoredMaterial);
+    }
     if (material.empty()) {
-      material = BoundCyclesMaterial(sceneDelegate, primDs, ignoredMaterial);
+      std::string ignoredBinding;
+      material = BoundCyclesMaterial(sceneDelegate, primDs, ignoredBinding);
+      if (ignoredMaterial.empty()) {
+        ignoredMaterial = ignoredBinding;
+      }
     }
     static_cast<HdCyclesSession *>(renderParam)
         ->SetIgnoredMaterial(_light, ignoredMaterial, _lightType);

@@ -286,7 +286,7 @@ void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   const VtValue value = ReadPrimvar(primvars, HdTokens->widths);
-  const HdInterpolation interpolation = ReadPrimvarInterpolation(primvars, HdTokens->widths);
+  const HdInterpolation widthsInterpolation = ReadPrimvarInterpolation(primvars, HdTokens->widths);
   Attribute *attr_R = _geom->attributes.add(ATTR_STD_RADIUS);
 
   if (_pointsCollapsed) {
@@ -311,6 +311,10 @@ void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
     if (!widthsValue.IsHolding<VtFloatArray>()) {
       return false;
     }
+    /* One value is the width of every curve, whatever its interpolation. */
+    const HdInterpolation interpolation = widthsValue.GetArraySize() == 1 ?
+                                              HdInterpolationConstant :
+                                              widthsInterpolation;
     const VtValue keyValue = (interpolation == HdInterpolationVertex) ?
                                  _vertexMap.Apply(widthsValue) :
                              (interpolation == HdInterpolationVarying ||

@@ -533,6 +533,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       }
       camera->ApplyCameraSettings(_renderParam, scene->camera, windowPolicy, aspectRatio);
       exposureScale = camera->GetExposureScale();
+      if (camera->UseLensShaderChanged(GetRenderIndex()->GetTerminalSceneIndex())) {
+        _renderParam->DeferSync(camera->GetId(), HdPrimTypeTokens->camera);
+      }
     }
     else {
       HdCyclesCamera::ApplyCameraSettings(_renderParam,

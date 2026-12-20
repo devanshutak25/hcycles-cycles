@@ -12,6 +12,7 @@
 
 #include <pxr/base/gf/camera.h>
 #include <pxr/imaging/hd/camera.h>
+#include <pxr/imaging/hd/sceneIndex.h>
 #include <pxr/imaging/hd/timeSampleArray.h>
 
 #include <string>
@@ -59,6 +60,10 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
   {
     return _exposureScale;
   }
+
+  /* Use Lens Shader (karma:camera:use_lensshader) differs from the last sync: USD sends no
+   * notice for that attribute, the render pass checks it. */
+  bool UseLensShaderChanged(const PXR_NS::HdSceneIndexBaseRefPtr &sceneIndex) const;
 
   PXR_NS::HdDirtyBits GetInitialDirtyBitsMask() const override;
 
@@ -120,6 +125,7 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
 
   CyclesSettings _settings;
   float _exposureScale = 1.0f;
+  bool _useLensShader = false;
   PXR_NS::GfCamera _data;
   PXR_NS::HdTimeSampleArray<PXR_NS::GfMatrix4d, 2> _transformSamples;
   /* Zoom blur, focus pulls and iris changes over the motion steps. */

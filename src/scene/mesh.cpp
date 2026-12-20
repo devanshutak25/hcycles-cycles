@@ -387,6 +387,9 @@ void Mesh::resize_subd_faces(const int numfaces, const int numcorners)
  * The count of added vertices goes with the vertices, the base vertex count is wrong otherwise. */
 void Mesh::clear_tessellation()
 {
+  /* The next tessellation adds the motion of the cage again, if it has any. Drop it here and not
+   * there: the object flags are written before, and would find the old steps. */
+  attributes.add(ATTR_STD_POSITION)->remove_motion();
   resize_mesh(get_num_subd_base_verts(), 0);
   num_subd_added_verts = 0;
 }

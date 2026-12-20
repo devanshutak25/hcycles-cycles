@@ -129,6 +129,23 @@ ccl_device_inline ShaderEvalResult integrate_background(
   }
 #endif /* __MNEE__ */
 
+  /* Light and shadow linking of the world light, as for sun lights. Without an enabled world
+   * light the links are not set. */
+  if (!(path_visibility & PATH_RAY_VISIBILITY_CAMERA) && kernel_data.background.use_mis) {
+    const int object = kernel_data.background.object_index;
+#ifdef __LIGHT_LINKING__
+    if (!light_link_object_match(kg, light_link_receiver_forward(kg, state), object)) {
+      eval_background = false;
+    }
+#endif
+#ifdef __SHADOW_LINKING__
+    /* Accumulated by the dedicated light kernels instead. */
+    if (kernel_object(object).shadow_set_membership != LIGHT_LINK_MASK_ALL) {
+      eval_background = false;
+    }
+#endif
+  }
+
   /* Evaluate background shader. */
   Spectrum L = zero_spectrum();
 

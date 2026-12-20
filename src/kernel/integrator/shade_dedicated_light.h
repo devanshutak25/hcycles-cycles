@@ -25,6 +25,13 @@ shadow_linking_light_eval_from_intersection(KernelGlobals kg,
   const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
   const LightType type = LightType(klight->type);
 
+  if (type == LIGHT_BACKGROUND) {
+    /* The PDF is computed by the MIS weight. */
+    LightEval eval;
+    eval.eval_fac = 1.0f;
+    return eval;
+  }
+
   return (type == LIGHT_SUN) ?
              sun_light_eval_from_intersection(klight, ray.D) :
              light_eval_from_intersection(kg, &isect, ray.P, ray.D, N, path_flag);
@@ -40,7 +47,12 @@ ccl_device_inline float shadow_linking_light_sample_mis_weight(
     const float light_sample_pdf,
     const float3 P)
 {
-  if (kernel_data_fetch(lights, light_id).type == LIGHT_SUN) {
+  const LightType type = LightType(kernel_data_fetch(lights, light_id).type);
+  if (type == LIGHT_BACKGROUND) {
+    /* The state holds the ray of the main path, which goes to the world. */
+    return light_sample_mis_weight_forward_background(kg, state, path_visibility, path_flag);
+  }
+  if (type == LIGHT_SUN) {
     return light_sample_mis_weight_forward_distant(
         kg, state, path_visibility, path_flag, object_id, light_sample_pdf);
   }

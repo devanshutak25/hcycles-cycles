@@ -349,6 +349,13 @@ ccl_device_forceinline int lights_intersect_impl(KernelGlobals kg,
         continue;
       }
     }
+    else if (type == LIGHT_BACKGROUND) {
+      /* Only for shadow linking: the main path evaluates the world in shade_background. */
+      if (is_main_path || ray->tmax != FLT_MAX) {
+        continue;
+      }
+      t = FLT_MAX;
+    }
     else {
       continue;
     }

@@ -643,8 +643,11 @@ void LightManager::test_enabled_lights(Scene *scene)
       /* Shadow Color only tints light sampling, so a shadow-colored world needs it even when
        * the world is uniform. */
       const bool has_shadow_color = reduce_max(object->get_shadow_color()) > 0.0f;
+      /* So does a linked world: the kernel finds its links through the enabled world light. */
+      const bool is_linked = object->has_light_linking() || object->has_shadow_linking();
       light->is_enabled = has_portal || (light->use_mis && (shader->has_surface_spatial_varying ||
-                                                            has_shadow_color || lpe_unoccluded));
+                                                            has_shadow_color || lpe_unoccluded ||
+                                                            is_linked));
       if (light->is_enabled) {
         background_enabled = true;
         background_resolution = light->get_map_resolution();

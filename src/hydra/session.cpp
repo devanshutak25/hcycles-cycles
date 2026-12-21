@@ -738,6 +738,13 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
   /* Houdini reads the render stats on its UI thread while the first sync runs this. */
   _retiredSessions.emplace_back(session);
   CreateSession(params, scene_params);
+  session->set_pause(_paused);
+}
+
+void HdCyclesSession::SetPause(const bool pause)
+{
+  _paused = pause;
+  session->set_pause(pause);
 }
 
 void HdCyclesSession::DeleteNode(Object *node)

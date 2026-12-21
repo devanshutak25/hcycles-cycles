@@ -1594,13 +1594,13 @@ bool HdCyclesDelegate::IsPauseSupported() const
 
 bool HdCyclesDelegate::Pause()
 {
-  _renderParam->session->set_pause(true);
+  _renderParam->SetPause(true);
   return true;
 }
 
 bool HdCyclesDelegate::Resume()
 {
-  _renderParam->session->set_pause(false);
+  _renderParam->SetPause(false);
   return true;
 }
 

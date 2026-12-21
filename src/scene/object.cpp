@@ -39,6 +39,10 @@
 
 CCL_NAMESPACE_BEGIN
 
+/* Source of Object::update_generation. Shared by all scenes, so a value is never reused for
+ * another object. */
+static std::atomic<uint64_t> object_update_generation{0};
+
 /* Global state of object transform update. */
 
 struct UpdateObjectTransformState {
@@ -75,6 +79,8 @@ struct UpdateObjectTransformState {
   bool have_points;
   bool have_volumes;
   bool have_gsplat_peel;
+  /* Object::gsplat_peel changed for an object: its visibility in the scene BVH changes. */
+  bool gsplat_peel_modified;
 
   /* ** Scheduling queue. ** */
   Scene *scene;
@@ -890,6 +896,12 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
     flag |= SD_OBJECT_GSPLAT_PEEL;
     state->have_gsplat_peel = true;
   }
+  if (ob->gsplat_peel != ((flag & SD_OBJECT_GSPLAT_PEEL) != 0)) {
+    ob->gsplat_peel = !ob->gsplat_peel;
+    /* The OptiX top level rewrites the instance of the object (its mask). */
+    ob->update_generation = ++object_update_generation;
+    state->gsplat_peel_modified = true;
+  }
   state->object_flag[ob->index] = flag;
 
   /* Have curves. */
@@ -1024,6 +1036,7 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   state.have_points = false;
   state.have_volumes = false;
   state.have_gsplat_peel = false;
+  state.gsplat_peel_modified = false;
   state.scene = scene;
   state.queue_start_object = 0;
 
@@ -1333,13 +1346,14 @@ void ObjectManager::device_update_transforms(DeviceScene *dscene, Scene *scene, 
   dscene->data.bvh.have_curves = state.have_curves;
   dscene->data.bvh.have_points = state.have_points;
   dscene->data.bvh.have_volumes = state.have_volumes;
-  /* Camera rays and the reflections and refractions of the splats look the same. Diffuse rays
-   * stay stochastic, their blur hides the difference. */
   dscene->data.bvh.gsplat_peel_visibility = state.have_gsplat_peel ?
-                                                (PATH_RAY_VISIBILITY_CAMERA |
-                                                 PATH_RAY_VISIBILITY_GLOSSY |
-                                                 PATH_RAY_VISIBILITY_TRANSMIT) :
+                                                PATH_RAY_VISIBILITY_GSPLAT_PEEL :
                                                 0;
+  if (state.gsplat_peel_modified) {
+    /* The BVH of OptiX hides depth-peeled splat objects from these rays (device_impl.cpp). */
+    scene->geometry_manager->tag_update(
+        scene, GeometryManager::VISIBILITY_MODIFIED | GeometryManager::OBJECT_MANAGER);
+  }
 
   dscene->objects.clear_modified();
   dscene->object_rows.clear_modified();
@@ -1559,9 +1573,7 @@ void ObjectManager::device_update(Device *device,
       /* this is a bit too broad, however a bigger refactor might be needed to properly separate
        * update each type of data (transform, flags, etc.) */
       if (object->is_modified()) {
-        /* Shared by all scenes, so a value is never reused for another object. */
-        static std::atomic<uint64_t> generation{0};
-        object->update_generation = ++generation;
+        object->update_generation = ++object_update_generation;
         dscene->objects.tag_modified();
         dscene->object_rows.tag_modified();
         dscene->object_motion_pass.tag_modified();

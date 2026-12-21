@@ -118,6 +118,8 @@ class Object : public Node {
 
   /* Set during device update. */
   bool intersects_volume;
+  /* Set during device update: the object has SD_OBJECT_GSPLAT_PEEL. */
+  bool gsplat_peel = false;
 
   /* Specifies the position of the object in scene->objects and
    * in the device vectors. Gets set in device_update. */

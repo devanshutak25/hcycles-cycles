@@ -273,6 +273,20 @@ void BVHEmbree::add_object(Object *ob, const int i)
   }
 }
 
+/* Depth-peeled splat objects (Object::gsplat_peel) swap the visibility bits of the rays that
+ * composite them for PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL: the closest hit query of those rays skips
+ * them without visiting their splats, the peel query and the rays that hit them like other splats
+ * find them with that bit (kernel_embree_intersect_gsplat_peel, intersect_closest.h). Not on
+ * oneAPI, which has no peel query. */
+static uint embree_object_mask(const Object *ob, const bool is_sycl)
+{
+  const uint visibility = ob->visibility_for_tracing();
+  if (!ob->gsplat_peel || is_sycl) {
+    return visibility;
+  }
+  return (visibility & ~PATH_RAY_VISIBILITY_GSPLAT_PEEL) | PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL;
+}
+
 void BVHEmbree::add_instance(Object *ob, const int i)
 {
   BVHEmbree *instance_bvh = static_cast<BVHEmbree *>(ob->get_geometry()->bvh.get());
@@ -316,7 +330,7 @@ void BVHEmbree::add_instance(Object *ob, const int i)
 #  endif
   );
 
-  rtcSetGeometryMask(geom_id, ob->visibility_for_tracing());
+  rtcSetGeometryMask(geom_id, embree_object_mask(ob, rtc_device_is_sycl));
   rtcSetGeometryEnableFilterFunctionFromArguments(geom_id, true);
 
   rtcCommitGeometry(geom_id);
@@ -355,7 +369,7 @@ void BVHEmbree::add_instance_array(Object *ob, const int i)
 #    endif
   );
 
-  rtcSetGeometryMask(geom_id, ob->visibility_for_tracing());
+  rtcSetGeometryMask(geom_id, embree_object_mask(ob, rtc_device_is_sycl));
   rtcSetGeometryEnableFilterFunctionFromArguments(geom_id, true);
 
   rtcCommitGeometry(geom_id);
@@ -876,7 +890,11 @@ void BVHEmbree::add_gsplats(const Object *ob, const PointCloud *pointcloud, cons
   rtcSetGeometryBuildQuality(geom_id, build_quality);
 
   rtcSetGeometryUserData(geom_id, const_cast<PointCloud *>(pointcloud));
-  rtcSetGeometryMask(geom_id, ob->visibility_for_tracing());
+  /* The splats of an instanced geometry are found by the mask of each instance. */
+  rtcSetGeometryMask(geom_id,
+                     params.top_level ?
+                         embree_object_mask(ob, rtc_device_is_sycl) :
+                         (ob->visibility_for_tracing() | PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL));
 
   rtcSetGeometryUserPrimitiveCount(geom_id, pointcloud->num_points());
   rtcSetGeometryTimeStepCount(geom_id, num_motion_steps);

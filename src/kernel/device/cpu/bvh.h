@@ -105,6 +105,8 @@ struct CCLLocalContext : public RTCRayQueryContext {
 struct CCLGSplatPeelContext : public RTCRayQueryContext {
   KernelGlobals kg;
   GSplatPeelBuffer *buffer;
+  /* The ray's visibility: the ray mask only finds the depth-peeled splat objects. */
+  uint visibility;
 };
 #endif
 
@@ -476,7 +478,7 @@ ccl_device_forceinline void kernel_embree_custom_gsplat_peel_func(
                           ray_D,
                           ray_hit->ray.tnear,
                           ray_hit->ray.tfar,
-                          ray_hit->ray.mask,
+                          ctx->visibility,
                           object,
                           prim,
                           ray_hit->ray.time,
@@ -948,9 +950,12 @@ ccl_device_intersect void kernel_embree_intersect_gsplat_peel(KernelGlobals kg,
   rtcInitRayQueryContext(&ctx);
   ctx.kg = kg;
   ctx.buffer = buffer;
+  ctx.visibility = visibility;
 
   RTCRayHit ray_hit;
-  kernel_embree_setup_rayhit(*ray, ray_hit, visibility);
+  /* Depth-peeled splat objects have this bit instead of the peel visibility bits (see
+   * embree_object_mask() in embree.cpp). */
+  kernel_embree_setup_rayhit(*ray, ray_hit, PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL);
 
   RTCIntersectArguments args;
   rtcInitIntersectArguments(&args);

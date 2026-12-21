@@ -545,6 +545,12 @@ ccl_device_intersect bool scene_intersect(KernelGlobals kg,
   else if (visibility & PATH_RAY_VISIBILITY_SHADOW_OPAQUE) {
     ray_flags |= OPTIX_RAY_FLAG_TERMINATE_ON_FIRST_HIT;
   }
+#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
+  if (visibility & PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL) {
+    /* Depth-peeled splat objects have the raycast bit instead of the peel visibility bits. */
+    ray_mask |= PATH_RAY_VISIBILITY_RAYCAST;
+  }
+#endif
 
   /* Start rays leaving a surface behind their origin, see optix_ray_t_shift(). */
   const float t_shift = optix_ray_t_shift(ray);
@@ -655,10 +661,9 @@ ccl_device_intersect void scene_intersect_gsplat_peel_optix(const ccl_private Ra
   uint p6 = pointer_pack_to_uint_0(ray);
   uint p7 = pointer_pack_to_uint_1(ray);
 
-  uint ray_mask = visibility & 0xFF;
-  if (0 == ray_mask && (visibility & ~0xFF) != 0) {
-    ray_mask = 0xFF;
-  }
+  /* Depth-peeled splat objects have the raycast bit instead of the peel visibility bits (see
+   * OptiXDevice::build_bvh), the other objects add nothing to the query. */
+  const uint ray_mask = PATH_RAY_VISIBILITY_RAYCAST;
 
   optixTraverse(intersection_ray_valid(ray) ? kernel_data.device_bvh : 0,
                 ray->P,

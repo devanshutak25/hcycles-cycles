@@ -2287,6 +2287,15 @@ void OptiXDevice::fill_top_level_instance(TopLevelCache &cache, const size_t slo
 
     /* Also skip point clouds in local trace calls. */
     instance.visibilityMask |= 4;
+
+    if (ob->gsplat_peel) {
+      /* Rays that composite depth-peeled splats skip them in the closest hit query, which would
+       * otherwise run the intersection program of every splat along the ray. The peel query and
+       * rays that hit them like other splats find them with the raycast bit (see scene_intersect
+       * and scene_intersect_gsplat_peel_optix). */
+      instance.visibilityMask = (instance.visibilityMask & ~PATH_RAY_VISIBILITY_GSPLAT_PEEL) |
+                                PATH_RAY_VISIBILITY_RAYCAST;
+    }
   }
   {
     /* Can disable __anyhit__kernel_optix_visibility_test by default (except for thick

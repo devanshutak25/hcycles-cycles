@@ -192,6 +192,12 @@ enum PathRayVisibilityFlag : uint32_t {
    * NOTE: SHADOW_CATCHER and OSL macros below assume there are no more than 16 visibility bits. */
   PATH_RAY_VISIBILITY_OBJECT_ALL = (PATH_RAY_VISIBILITY_ALL | PATH_RAY_VISIBILITY_RAYCAST),
 
+  /* Rays that composite the depth-peeled Gaussian splats (KernelBVH::gsplat_peel_visibility).
+   * Camera rays and the reflections and refractions of the splats look the same. Diffuse rays stay
+   * stochastic, their blur hides the difference. */
+  PATH_RAY_VISIBILITY_GSPLAT_PEEL = (PATH_RAY_VISIBILITY_CAMERA | PATH_RAY_VISIBILITY_GLOSSY |
+                                     PATH_RAY_VISIBILITY_TRANSMIT),
+
   /* Scene intersection only: hit the depth-peeled Gaussian splats like other splats (a ray inside a
    * volume, whose attenuation the peeled emission would miss). */
   PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL = (1U << 14U),

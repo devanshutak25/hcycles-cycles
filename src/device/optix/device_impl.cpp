@@ -76,6 +76,23 @@ static OptixPrimitiveType optix_curve_type_catmullrom()
   return OPTIX_PRIMITIVE_TYPE_ROUND_CATMULLROM;
 }
 
+/* Module creation stopped by cancel(): fail without a device error, so that the next render
+ * loads the kernels again. */
+static bool optix_creation_canceled(const std::initializer_list<OptixResult> results)
+{
+#  if OPTIX_VERSION >= 90100
+  for (const OptixResult result : results) {
+    if (result == OPTIX_ERROR_CREATION_CANCELED) {
+      LOG_INFO << "OptiX: module creation canceled.";
+      return true;
+    }
+  }
+#  else
+  (void)results;
+#  endif
+  return false;
+}
+
 OptiXDevice::OptiXDevice(const DeviceInfo &info, Stats &stats, Profiler &profiler, bool headless)
     : CUDADevice(info, stats, profiler, headless),
 #  ifdef WITH_OSL
@@ -292,6 +309,16 @@ static unsigned int hit_program_continuation_stack_size(const OptixStackSizes *s
     trace_css = std::max(trace_css, stack_size[i].cssIS + stack_size[i].cssAH);
   }
   return trace_css;
+}
+
+void OptiXDevice::cancel()
+{
+#  if OPTIX_VERSION >= 90100
+  /* A first compile of the modules can take minutes: stop it instead of waiting for it. */
+  if (context) {
+    optixDeviceContextCancelCreations(context, OPTIX_CREATION_FLAG_NONE);
+  }
+#  endif
 }
 
 bool OptiXDevice::load_kernels(const uint64_t kernel_features)
@@ -597,6 +624,17 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
 #  endif
     pool.wait_work();
     LOG_INFO << "OptiX: modules created in " << load_module_timer.get_time() << " seconds.";
+
+    if (optix_creation_canceled({base_result, mnee_result, shader_raytrace_result})) {
+      return false;
+    }
+#  ifdef WITH_OSL
+    if (optix_creation_canceled(
+            {osl_camera_result, osl_shadow_result, osl_shadow_curve_result, osl_volume_result}))
+    {
+      return false;
+    }
+#  endif
 
     if (base_result != OPTIX_SUCCESS) {
       set_error(string_printf("Failed to load OptiX kernel from '%s' (%s)",
@@ -1142,6 +1180,10 @@ bool OptiXDevice::load_osl_kernels()
                << " seconds.";
     }
 
+    if (optix_creation_canceled({services_result, shadeops_result})) {
+      return false;
+    }
+
     {
       if (services_result != OPTIX_SUCCESS) {
         set_error(string_printf("Failed to load OptiX OSL services kernel from '%s' (%s)",
@@ -1205,6 +1247,9 @@ bool OptiXDevice::load_osl_kernels()
       continue;
     }
 
+    if (optix_creation_canceled({results[i]})) {
+      return false;
+    }
     if (results[i] != OPTIX_SUCCESS) {
       set_error(string_printf("Failed to load OptiX OSL kernel for %s (%s)",
                               osl_kernels[i].fused_entry.c_str(),

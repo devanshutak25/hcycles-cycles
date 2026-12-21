@@ -191,6 +191,8 @@ class OptiXDevice : public CUDADevice {
                            OptixModule &module,
                            OptixResult &failure_reason);
 
+  void cancel() override;
+
   bool load_kernels(uint64_t kernel_features) override;
 
   bool load_osl_kernels() override;

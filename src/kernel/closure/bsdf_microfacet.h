@@ -652,6 +652,7 @@ ccl_device_inline void microfacet_ggx_preserve_energy(KernelGlobals kg,
   float E;
   float E_avg;
   if (bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_ID ||
+      bsdf->type == CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID ||
       bsdf->type == CLOSURE_BSDF_THIN_GLASS_TRANSMISSION_ID)
   {
     E = lookup_table_read_2D(

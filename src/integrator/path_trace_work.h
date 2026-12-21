@@ -164,6 +164,9 @@ class PathTraceWork {
   /* Run cryptomatte pass post-processing kernels. */
   virtual void cryptomatte_postproces() = 0;
 
+  /* Merge what the light candidates cache learned in the last samples (film/light_cache.h). */
+  virtual void light_cache_fold() = 0;
+
   /* Cheap-ish request to see whether rendering is requested and is to be stopped as soon as
    * possible, without waiting for any samples to be finished. */
   bool is_cancel_requested() const

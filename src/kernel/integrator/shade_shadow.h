@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "kernel/film/light_cache.h"
+
 #include "kernel/integrator/guiding.h"
 #include "kernel/integrator/shade_volume.h"
 #include "kernel/integrator/surface_shader.h"
@@ -289,6 +291,7 @@ ccl_device_inline void integrate_shadow_color_occluded(KernelGlobals kg,
                                                        ccl_global float *ccl_restrict
                                                            render_buffer)
 {
+  film_write_light_cache(kg, state, render_buffer, 0.0f);
   film_write_direct_light_unoccluded(kg, state, render_buffer, true);
   if (integrate_shadow_color(kg, state, true)) {
     film_write_direct_light(kg, state, render_buffer);
@@ -305,7 +308,7 @@ ccl_device void integrator_shade_shadow(KernelGlobals kg,
   /* An opaque hit with a shadow color or `unoccluded;` light path expressions
    * (integrator_intersect_shadow), skip the transparency. */
   if (kernel_data.kernel_features &
-      (KERNEL_FEATURE_SHADOW_COLOR | KERNEL_FEATURE_LPE_UNOCCLUDED))
+      (KERNEL_FEATURE_SHADOW_COLOR | KERNEL_FEATURE_LPE_UNOCCLUDED | KERNEL_FEATURE_LIGHT_CACHE))
   {
     const Spectrum throughput = INTEGRATOR_STATE(state, shadow_path, throughput);
     if (is_zero(throughput)) {
@@ -341,6 +344,14 @@ ccl_device void integrator_shade_shadow(KernelGlobals kg,
 
   /* Path guiding learns the light without its shadow color. */
   guiding_record_direct_light(kg, state);
+  if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_CACHE) {
+    const Spectrum throughput = INTEGRATOR_STATE(state, shadow_path, throughput);
+    film_write_light_cache(kg,
+                           state,
+                           render_buffer,
+                           reduce_add(fabs(throughput)) *
+                               INTEGRATOR_STATE(state, shadow_path, light_cache_norm));
+  }
   film_write_direct_light_unoccluded(kg, state, render_buffer, false);
   integrate_shadow_color(kg, state, false);
   film_write_direct_light(kg, state, render_buffer);

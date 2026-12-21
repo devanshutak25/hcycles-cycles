@@ -642,6 +642,10 @@ bool oneapi_enqueue_kernel(KernelContext *kernel_context,
               kg, cgh, global_size, local_size, args, oneapi_kernel_volume_guiding_filter_y);
           break;
         }
+        case DEVICE_KERNEL_LIGHT_CACHE_FOLD: {
+          oneapi_call(kg, cgh, global_size, local_size, args, oneapi_kernel_light_cache_fold);
+          break;
+        }
 
         /* clang-format off */
     #  define DEVICE_KERNEL_FILM_CONVERT_PARTIAL(VARIANT, variant) \

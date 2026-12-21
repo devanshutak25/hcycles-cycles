@@ -259,6 +259,8 @@ class PathTrace {
   void set_upscaler_params(const DenoiseParams &params);
   void denoise_volume_guiding_buffers(const RenderWork &render_work, const bool has_volume);
   void cryptomatte_postprocess(const RenderWork &render_work);
+  static uint light_cache_next_fold_sample(const uint num_samples);
+  void light_cache_fold(const RenderWork &render_work);
   void update_display(const RenderWork &render_work);
   void rebalance(const RenderWork &render_work);
   void write_tile_buffer(const RenderWork &render_work);

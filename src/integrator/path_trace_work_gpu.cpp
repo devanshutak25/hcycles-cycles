@@ -1287,6 +1287,23 @@ void PathTraceWorkGPU::denoise_volume_guiding_buffers()
   }
 }
 
+void PathTraceWorkGPU::light_cache_fold()
+{
+  const int work_size = effective_buffer_params_.width * effective_buffer_params_.height;
+  if (work_size == 0) {
+    return;
+  }
+
+  const DeviceKernelArguments args(&buffers_->buffer.device_pointer,
+                                   &effective_buffer_params_.full_x,
+                                   &effective_buffer_params_.full_y,
+                                   &effective_buffer_params_.width,
+                                   &effective_buffer_params_.height,
+                                   &effective_buffer_params_.offset,
+                                   &effective_buffer_params_.stride);
+  queue_->enqueue(DEVICE_KERNEL_LIGHT_CACHE_FOLD, work_size, args);
+}
+
 bool PathTraceWorkGPU::copy_render_buffers_from_device()
 {
   /* May not exist if cancelled before rendering started. */

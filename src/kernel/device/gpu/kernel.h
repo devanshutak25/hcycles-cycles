@@ -43,6 +43,7 @@
 #include "kernel/bake/bake.h"
 
 #include "kernel/film/adaptive_sampling.h"
+#include "kernel/film/light_cache.h"
 #include "kernel/film/volume_guiding_denoise.h"
 
 #ifdef __KERNEL_METAL__
@@ -1504,6 +1505,31 @@ ccl_gpu_kernel(GPU_KERNEL_BLOCK_NUM_THREADS, GPU_KERNEL_MAX_REGISTERS)
     atomic_fetch_and_add_uint32(num_possible_splits, popcount(can_split_mask));
   }
 #endif
+}
+ccl_gpu_kernel_postfix
+
+/* --------------------------------------------------------------------
+ * Light candidates cache.
+ */
+
+ccl_gpu_kernel(GPU_KERNEL_BLOCK_NUM_THREADS, GPU_KERNEL_MAX_REGISTERS)
+    ccl_gpu_kernel_signature(light_cache_fold,
+                             ccl_global float *render_buffer,
+                             const int sx,
+                             const int sy,
+                             const int sw,
+                             const int sh,
+                             const int offset,
+                             const int stride)
+{
+  const int work_index = ccl_gpu_global_id_x();
+  const int y = work_index / sw;
+  const int x = work_index - y * sw;
+
+  if (y < sh) {
+    ccl_gpu_kernel_call(
+        film_light_cache_fold(nullptr, render_buffer, sx + x, sy + y, offset, stride));
+  }
 }
 ccl_gpu_kernel_postfix
 

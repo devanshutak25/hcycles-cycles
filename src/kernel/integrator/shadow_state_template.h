@@ -90,6 +90,10 @@ KERNEL_STRUCT_MEMBER(shadow_path, uint16_t, packed_num_hits, KERNEL_FEATURE_PATH
 KERNEL_STRUCT_MEMBER(shadow_path, uint8_t, lightgroup, KERNEL_FEATURE_PATH_TRACING)
 /* Object lit by the shadow ray (light linking receiver), for light filters linked to objects. */
 KERNEL_STRUCT_MEMBER(shadow_path, int, light_link_receiver, KERNEL_FEATURE_LIGHT_LINKING)
+/* Light candidates cache: key of the picked light (0 for other shadow rays) and the factor that
+ * turns the final throughput into the ratio to the candidate's target (film/light_cache.h). */
+KERNEL_STRUCT_MEMBER(shadow_path, uint16_t, light_cache_key, KERNEL_FEATURE_LIGHT_CACHE)
+KERNEL_STRUCT_MEMBER(shadow_path, float, light_cache_norm, KERNEL_FEATURE_LIGHT_CACHE)
 /* Path guiding. */
 KERNEL_STRUCT_MEMBER(shadow_path,
                      SpectrumCompressedOnGPU,

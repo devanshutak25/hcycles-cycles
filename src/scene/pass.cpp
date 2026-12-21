@@ -107,6 +107,7 @@ const NodeEnum *Pass::get_type_enum()
     pass_type_enum.insert("indirect_ray_count", PASS_INDIRECT_RAY_COUNT);
     pass_type_enum.insert("cryptomatte_refract", PASS_CRYPTOMATTE_REFRACT);
     pass_type_enum.insert("cryptomatte_refract_weight", PASS_CRYPTOMATTE_REFRACT_WEIGHT);
+    pass_type_enum.insert("light_cache", PASS_LIGHT_CACHE);
 
     pass_type_enum.insert("shadow_catcher", PASS_SHADOW_CATCHER);
     pass_type_enum.insert("shadow_catcher_sample_count", PASS_SHADOW_CATCHER_SAMPLE_COUNT);
@@ -402,6 +403,12 @@ PassInfo Pass::get_info(const PassType type,
     case PASS_INDIRECT_RAY_COUNT:
       /* A sum over the pixel's samples, like Karma's `accumulate` filter. */
       pass_info.num_components = 1;
+      pass_info.use_exposure = false;
+      pass_info.use_filter = false;
+      break;
+    case PASS_LIGHT_CACHE:
+      /* Integer words, see film/light_cache.h. */
+      pass_info.num_components = 16;
       pass_info.use_exposure = false;
       pass_info.use_filter = false;
       break;

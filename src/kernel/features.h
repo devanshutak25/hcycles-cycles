@@ -119,6 +119,9 @@ CCL_NAMESPACE_BEGIN
  * film/deep_passes.h). hdCycles: bit 44, after the session 59 lanes (39-43). */
 #define KERNEL_FEATURE_DEEP (1ULL << 44ULL)
 
+/* Light candidates cache: shadow rays of resampled light candidates learn per pixel how much of
+ * the candidate target each light delivers (PASS_LIGHT_CACHE, film/light_cache.h). */
+#define KERNEL_FEATURE_LIGHT_CACHE (1ULL << 46ULL)
 /* hdCycles: Cryptomatte through refractive and transparent surfaces (PASS_CRYPTOMATTE_REFRACT,
  * film/cryptomatte_refract.h). Bit 47, after the session 84 light cache (46). */
 #define KERNEL_FEATURE_CRYPTOMATTE_REFRACT (1ULL << 47ULL)

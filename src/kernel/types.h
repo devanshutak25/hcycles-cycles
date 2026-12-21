@@ -497,6 +497,9 @@ enum PassType {
   PASS_DENOISING_BACKWARD_MOTION,
   PASS_DENOISING_SPECULAR_MOTION,
   PASS_DENOISING_SPECULAR_HIT_DISTANCE,
+  /* hdCycles: internal, the light candidates cache (film/light_cache.h). Here because the data
+   * passes are full; nothing reads its bit of denoising_pass_flag. */
+  PASS_LIGHT_CACHE,
   PASS_CATEGORY_DENOISING_END = 95,
 
   PASS_BAKE_PRIMITIVE,
@@ -2124,6 +2127,8 @@ enum DeviceKernel : int {
 
   DEVICE_KERNEL_VOLUME_GUIDING_FILTER_X,
   DEVICE_KERNEL_VOLUME_GUIDING_FILTER_Y,
+
+  DEVICE_KERNEL_LIGHT_CACHE_FOLD,
 
   DEVICE_KERNEL_CRYPTOMATTE_POSTPROCESS,
 

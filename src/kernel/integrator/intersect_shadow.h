@@ -236,11 +236,13 @@ ccl_device void integrator_intersect_shadow(KernelGlobals kg, IntegratorShadowSt
             Spectrum(INTEGRATOR_STATE(state, shadow_path, shadow_color_throughput)) :
             zero_spectrum();
     if (!is_zero(shadow_color_throughput) ||
-        (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED))
+        (kernel_data.kernel_features & KERNEL_FEATURE_LPE_UNOCCLUDED) ||
+        ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_CACHE) &&
+         INTEGRATOR_STATE(state, shadow_path, light_cache_key) != 0))
     {
-      /* A light with a shadow color still writes the tint, and `unoccluded;` light path
-       * expressions the light: zero throughput tells the shadow kernel the hit was opaque
-       * (integrator_shade_shadow). */
+      /* A light with a shadow color still writes the tint, `unoccluded;` light path
+       * expressions the light, and the light candidates cache learns the shadow: zero
+       * throughput tells the shadow kernel the hit was opaque (integrator_shade_shadow). */
       INTEGRATOR_STATE_WRITE(state, shadow_path, throughput) = zero_spectrum();
       INTEGRATOR_STATE_WRITE(state, shadow_path, packed_num_hits) = 0;
       integrator_shadow_path_next(

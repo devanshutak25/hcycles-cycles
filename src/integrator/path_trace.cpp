@@ -225,9 +225,22 @@ void PathTrace::render_pipeline(RenderWork render_work)
     render_scheduler_.set_limit_samples_per_update(limit);
   }
 
+  const bool use_light_cache = device_scene_->data.film.pass_light_cache != PASS_UNUSED;
+  if (use_light_cache) {
+    /* The next batch ends at the next fold, so that the image does not depend on the batch
+     * sizes the scheduler picks from timings. */
+    const uint num_rendered_samples = render_scheduler_.get_num_rendered_samples();
+    render_scheduler_.set_limit_samples_per_update(
+        light_cache_next_fold_sample(num_rendered_samples) - num_rendered_samples);
+  }
+
   path_trace(render_work);
   if (render_cancel_.is_requested) {
     return;
+  }
+
+  if (use_light_cache) {
+    light_cache_fold(render_work);
   }
 
   /* Update the guiding field using the training data/samples collected during the rendering
@@ -865,6 +878,31 @@ void PathTrace::set_upscaler_params(const DenoiseParams &params)
 void PathTrace::set_adaptive_sampling(const AdaptiveSampling &adaptive_sampling)
 {
   render_scheduler_.set_adaptive_sampling(adaptive_sampling);
+}
+
+/* Samples after which the light candidates cache folds: powers of two up to 64, then every 64
+ * samples. Learning is fastest in the first samples, and a batch of 64 samples keeps the device
+ * busy. */
+uint PathTrace::light_cache_next_fold_sample(const uint num_samples)
+{
+  return (num_samples < 64) ? next_power_of_two(num_samples) : (num_samples / 64 + 1) * 64;
+}
+
+void PathTrace::light_cache_fold(const RenderWork &render_work)
+{
+  const uint num_samples = render_work.path_trace.num_samples;
+  if (num_samples == 0) {
+    return;
+  }
+  /* The scheduler already counts the samples of this work. */
+  const uint num_rendered_samples = render_scheduler_.get_num_rendered_samples();
+  if (light_cache_next_fold_sample(num_rendered_samples - num_samples) > num_rendered_samples) {
+    return;
+  }
+
+  parallel_for_each(path_trace_works_, [&](unique_ptr<PathTraceWork> &path_trace_work) {
+    path_trace_work->light_cache_fold();
+  });
 }
 
 void PathTrace::cryptomatte_postprocess(const RenderWork &render_work)

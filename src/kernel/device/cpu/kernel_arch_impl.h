@@ -28,6 +28,7 @@
 
 #    include "kernel/film/adaptive_sampling.h"
 #    include "kernel/film/cryptomatte_passes.h"
+#    include "kernel/film/light_cache.h"
 #    include "kernel/film/read.h"
 #    include "kernel/film/volume_guiding_denoise.h"
 
@@ -295,6 +296,34 @@ void KERNEL_FUNCTION_FULL_NAME(volume_guiding_filter_y)(const ThreadKernelGlobal
   (void)stride;
 #else
   volume_guiding_filter_y(kg, render_buffer, x, min_y, max_y, offset, stride);
+#endif
+}
+
+/* --------------------------------------------------------------------
+ * Light candidates cache.
+ */
+
+void KERNEL_FUNCTION_FULL_NAME(light_cache_fold)(const ThreadKernelGlobalsCPU *kg,
+                                                 ccl_global float *render_buffer,
+                                                 const int y,
+                                                 const int start_x,
+                                                 const int width,
+                                                 const int offset,
+                                                 const int stride)
+{
+#ifdef KERNEL_STUB
+  STUB_ASSERT(KERNEL_ARCH, light_cache_fold);
+  (void)kg;
+  (void)render_buffer;
+  (void)y;
+  (void)start_x;
+  (void)width;
+  (void)offset;
+  (void)stride;
+#else
+  for (int x = start_x; x < start_x + width; x++) {
+    film_light_cache_fold(kg, render_buffer, x, y, offset, stride);
+  }
 #endif
 }
 

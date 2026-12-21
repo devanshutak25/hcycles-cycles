@@ -9,6 +9,7 @@
 
 #include "kernel/film/data_passes.h"
 #include "kernel/film/denoising_passes.h"
+#include "kernel/film/light_cache.h"
 #include "kernel/film/light_passes.h"
 
 #include "kernel/light/sample.h"
@@ -449,15 +450,19 @@ ccl_device_inline float3 light_candidate_rand(const float4 rand,
 /* Resampled importance sampling of the light at a camera hit: draw several light tree
  * candidates and pick one in proportion to its unshadowed contribution. Writes the pick to `ls`
  * (its pdf stays the light tree pdf, which multiple importance sampling needs) and the inverse
- * of the resampled pdf to `r_inv_pdf`, which replaces 1 / ls.pdf in the estimate. */
+ * of the resampled pdf to `r_inv_pdf`, which replaces 1 / ls.pdf in the estimate. With the light
+ * candidates cache, targets are scaled by what the pixel learned (film/light_cache.h), and
+ * `r_target` is the pick's target without that scale. */
 ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
                                                           IntegratorState state,
                                                           ccl_private ShaderData *sd,
                                                           const ccl_private RNGState *rng_state,
                                                           const uint bounce,
                                                           const uint32_t path_flag,
+                                                          const ccl_global uint *light_cache,
                                                           ccl_private LightSample *ls,
-                                                          ccl_private float &r_inv_pdf)
+                                                          ccl_private float &r_inv_pdf,
+                                                          ccl_private float &r_target)
 {
   const int num_candidates = kernel_data.integrator.light_candidates;
   /* The fourth light dimension picks the candidate. It is stratified together with the other
@@ -553,7 +558,11 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
     if (kernel_data.integrator.direct_light_sampling_type != DIRECT_LIGHT_SAMPLING_FORWARD) {
       target *= light_sample_mis_weight_nee(kg, num_candidates * candidate.pdf, bsdf_pdf);
     }
-    const float weight = target / candidate.pdf;
+    const float cache_scale = (light_cache) ?
+                                  light_cache_target_scale(light_cache,
+                                                           light_cache_key(&candidate)) :
+                                  1.0f;
+    const float weight = target * cache_scale / candidate.pdf;
     if (!(weight > 0.0f) || !isfinite_safe(weight)) {
       continue;
     }
@@ -596,6 +605,9 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
   }
   /* The target of the pick is its weight times its pdf. */
   r_inv_pdf = weight_sum / (num_candidates * weights[pick] * ls->pdf);
+  /* The cache scale of the picked light, to give its target without the scale. */
+  r_target = weights[pick] * ls->pdf /
+             ((light_cache) ? light_cache_target_scale(light_cache, light_cache_key(ls)) : 1.0f);
   return true;
 }
 
@@ -650,7 +662,8 @@ ccl_device
                                                     IntegratorState state,
                                                     ccl_private ShaderData *sd,
                                                     const ccl_private RNGState *rng_state,
-                                                    const bool subsurface_exit)
+                                                    const bool subsurface_exit,
+                                                    ccl_global float *ccl_restrict render_buffer)
 {
   /* Test if there is a light or BSDF that needs direct light. */
   if (!(kernel_data.integrator.use_direct_light && (sd->runtime_flag & SR_BSDF_HAS_EVAL))) {
@@ -660,6 +673,8 @@ ccl_device
   LightSample ls ccl_optional_struct_init;
   int mnee_vertex_count = 0;  // NOLINT
   float inv_pdf = 0.0f;
+  /* Target of a light candidate without the cache scale, for the light candidates cache. */
+  float candidate_target = 0.0f;
 
 #ifdef __MNEE__
   if ((kernel_data.kernel_features & KERNEL_FEATURE_MNEE) &&
@@ -677,8 +692,20 @@ ccl_device
     const float3 rand_light = path_state_rng_3D(kg, rng_state, PRNG_LIGHT);
 
     if (integrate_surface_use_light_candidates(kg, sd, bounce, path_flag, subsurface_exit)) {
-      if (!integrate_surface_light_candidates(
-              kg, state, sd, rng_state, bounce, path_flag, &ls, inv_pdf))
+      const ccl_global uint *light_cache =
+          (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_CACHE) ?
+              light_cache_pixel(kg, state, render_buffer) :
+              nullptr;
+      if (!integrate_surface_light_candidates(kg,
+                                              state,
+                                              sd,
+                                              rng_state,
+                                              bounce,
+                                              path_flag,
+                                              light_cache,
+                                              &ls,
+                                              inv_pdf,
+                                              candidate_target))
       {
         return SHADER_EVAL_EMPTY;
       }
@@ -809,6 +836,16 @@ ccl_device
       is_constant_light_shader);
   if (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_LINKING) {
     INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, light_link_receiver) = sd->object;
+  }
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_CACHE) && candidate_target > 0.0f) {
+    /* The final throughput divided by this is the delivered fraction of the target: texture,
+     * shadow, MIS weight and light multipliers included. */
+    const float scale = average(INTEGRATOR_STATE(state, path, throughput)) * inv_pdf *
+                        candidate_target;
+    if (scale > 0.0f) {
+      INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, light_cache_key) = light_cache_key(&ls);
+      INTEGRATOR_STATE_WRITE(shadow_state, shadow_path, light_cache_norm) = 1.0f / scale;
+    }
   }
   light_sample_shadow_color_init(kg, shadow_state, ls.object, mis_weight);
   light_sample_shadow_distance_init(kg, shadow_state, &ls, mis_weight);
@@ -1292,7 +1329,7 @@ ccl_device int integrate_surface(KernelGlobals kg,
     PROFILING_EVENT(PROFILING_SHADE_SURFACE_DIRECT_LIGHT);
     const bool subsurface_exit = (path_flag & PATH_RAY_SUBSURFACE) != 0;
     const ShaderEvalResult result = integrate_surface_direct_light<node_feature_mask>(
-        kg, state, &sd, &rng_state, subsurface_exit);
+        kg, state, &sd, &rng_state, subsurface_exit, render_buffer);
     if (result == SHADER_EVAL_CACHE_MISS) {
       return LABEL_CACHE_MISS;
     }

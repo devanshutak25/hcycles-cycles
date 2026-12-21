@@ -188,7 +188,8 @@ KERNEL_STRUCT_MEMBER(film, int, lpe_num_classes)
 /* Ray count passes (KERNEL_FEATURE_RAY_COUNT). */
 KERNEL_STRUCT_MEMBER(film, int, pass_ray_count)
 KERNEL_STRUCT_MEMBER(film, int, pass_indirect_ray_count)
-KERNEL_STRUCT_MEMBER(film, int, pad_ray_count1)
+/* Light candidates cache (film/light_cache.h), in the place of a padding member. */
+KERNEL_STRUCT_MEMBER(film, int, pass_light_cache)
 /* Deep output: the optical depth the bins of a world volume end at (integrator/shade_volume.h),
  * in the place of a padding member. */
 KERNEL_STRUCT_MEMBER(film, float, deep_world_depth)

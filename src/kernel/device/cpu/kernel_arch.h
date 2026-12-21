@@ -145,4 +145,16 @@ void KERNEL_FUNCTION_FULL_NAME(volume_guiding_filter_y)(const ThreadKernelGlobal
                                                         const int offset,
                                                         int stride);
 
+/* --------------------------------------------------------------------
+ * Light candidates cache.
+ */
+
+void KERNEL_FUNCTION_FULL_NAME(light_cache_fold)(const ThreadKernelGlobalsCPU *kg,
+                                                 ccl_global float *render_buffer,
+                                                 const int y,
+                                                 const int start_x,
+                                                 const int width,
+                                                 const int offset,
+                                                 int stride);
+
 #undef KERNEL_ARCH

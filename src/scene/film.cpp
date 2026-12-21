@@ -233,6 +233,7 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
   kfilm->pass_render_time = PASS_UNUSED;
   kfilm->pass_ray_count = PASS_UNUSED;
   kfilm->pass_indirect_ray_count = PASS_UNUSED;
+  kfilm->pass_light_cache = PASS_UNUSED;
   kfilm->pass_adaptive_aux_buffer = PASS_UNUSED;
   kfilm->pass_shadow_catcher = PASS_UNUSED;
   kfilm->pass_shadow_catcher_sample_count = PASS_UNUSED;
@@ -486,6 +487,9 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
       case PASS_CRYPTOMATTE_REFRACT_WEIGHT:
         kfilm->pass_cryptomatte_refract_weight = kfilm->pass_stride;
         break;
+      case PASS_LIGHT_CACHE:
+        kfilm->pass_light_cache = kfilm->pass_stride;
+        break;
 
       case PASS_AOV_COLOR:
         if (!have_aov_color) {
@@ -685,6 +689,14 @@ void Film::update_passes(Scene *scene)
   if (adaptive_sampling.use) {
     add_auto_pass(scene, PASS_SAMPLE_COUNT);
     add_auto_pass(scene, PASS_ADAPTIVE_AUX_BUFFER);
+  }
+
+  /* The light candidates cache, only when light candidates are resampled
+   * (integrate_surface_use_light_candidates). */
+  if (integrator->get_light_candidates() > 1 && integrator->get_use_light_tree() &&
+      integrator->get_use_light_candidates_cache())
+  {
+    add_auto_pass(scene, PASS_LIGHT_CACHE);
   }
 
   /* Create passes needed for denoising. */
@@ -1005,6 +1017,10 @@ uint64_t Film::get_kernel_features(const Scene *scene) const
 
     if (pass_type == PASS_CRYPTOMATTE_REFRACT) {
       kernel_features |= KERNEL_FEATURE_CRYPTOMATTE_REFRACT;
+    }
+
+    if (pass_type == PASS_LIGHT_CACHE) {
+      kernel_features |= KERNEL_FEATURE_LIGHT_CACHE;
     }
 
     /* An expression that does not parse leaves its pass black: no LPE kernel code for it. */

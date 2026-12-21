@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "kernel/film/light_cache.h"
 #include "kernel/film/light_passes.h"
 
 #include "kernel/camera/camera.h"
@@ -298,7 +299,7 @@ ccl_device ShaderEvalResult integrate_light_nee(KernelGlobals kg, IntegratorShad
  * shadow ray intersection. Only when the light has non-constant emission. */
 ccl_device void integrator_shade_light_nee(KernelGlobals kg,
                                            IntegratorShadowState state,
-                                           ccl_global float *ccl_restrict /*render_buffer*/)
+                                           ccl_global float *ccl_restrict render_buffer)
 {
   PROFILING_INIT(kg, PROFILING_SHADE_LIGHT_SETUP);
 
@@ -308,6 +309,8 @@ ccl_device void integrator_shade_light_nee(KernelGlobals kg,
     integrator_shadow_path_cache_miss(state, DEVICE_KERNEL_INTEGRATOR_SHADE_LIGHT_NEE);
   }
   else if (result == SHADER_EVAL_EMPTY) {
+    /* No emission where the light was sampled: the light candidates cache learns it. */
+    film_write_light_cache(kg, state, render_buffer, 0.0f);
     integrator_shadow_path_terminate(state, DEVICE_KERNEL_INTEGRATOR_SHADE_LIGHT_NEE);
   }
   else {

@@ -330,6 +330,26 @@ void PathTraceWorkCPU::cryptomatte_postproces()
   });
 }
 
+void PathTraceWorkCPU::light_cache_fold()
+{
+  const int full_x = effective_buffer_params_.full_x;
+  const int full_y = effective_buffer_params_.full_y;
+  const int width = effective_buffer_params_.width;
+  const int height = effective_buffer_params_.height;
+  const int offset = effective_buffer_params_.offset;
+  const int stride = effective_buffer_params_.stride;
+
+  float *render_buffer = buffers_->buffer.data();
+
+  tbb::task_arena local_arena = local_tbb_arena_create(device_);
+  local_arena.execute([&]() {
+    parallel_for(full_y, full_y + height, [&](int y) {
+      ThreadKernelGlobalsCPU *kernel_globals = kernel_thread_globals_->data();
+      kernels_.light_cache_fold(kernel_globals, render_buffer, y, full_x, width, offset, stride);
+    });
+  });
+}
+
 void PathTraceWorkCPU::denoise_volume_guiding_buffers()
 {
   const int min_x = effective_buffer_params_.full_x;

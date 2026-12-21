@@ -183,6 +183,10 @@ const char *device_kernel_as_string(DeviceKernel kernel)
     case DEVICE_KERNEL_VOLUME_GUIDING_FILTER_Y:
       return "volume_guiding_filter_y";
 
+    /* Light candidates cache. */
+    case DEVICE_KERNEL_LIGHT_CACHE_FOLD:
+      return "light_cache_fold";
+
     /* Cryptomatte. */
     case DEVICE_KERNEL_CRYPTOMATTE_POSTPROCESS:
       return "cryptomatte_postprocess";

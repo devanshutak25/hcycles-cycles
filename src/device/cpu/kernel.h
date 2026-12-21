@@ -87,6 +87,9 @@ class CPUKernels {
       volume_guiding_filter_x;
   FilterYFunction volume_guiding_filter_y;
 
+  /* Light candidates cache, one row of pixels. */
+  FilterXFunction light_cache_fold;
+
   /* Cryptomatte. */
 
   using CryptomattePostprocessFunction = CPUKernelFunction<void (*)(

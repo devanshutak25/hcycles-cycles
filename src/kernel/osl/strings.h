@@ -21,7 +21,9 @@ CCL_NAMESPACE_BEGIN
  * and need to hard-code it. The static assert checks it's correct and also shows the
  * value in the error message for adding new entries. */
 #ifdef __KERNEL_GPU__
-#  define OSL_DEVICE_STRING(name, str, hash) ccl_device_constant DeviceString name = hash;
+/* Internal linkage: every OptiX module of the pipeline has its own copy, and OptiX 9.1 refuses a
+ * symbol that two modules define ("Symbol ... was defined multiple times"). */
+#  define OSL_DEVICE_STRING(name, str, hash) static ccl_device_constant DeviceString name = hash;
 #else
 #  define OSL_DEVICE_STRING(name, str, hash) \
     static ustring name(str); \

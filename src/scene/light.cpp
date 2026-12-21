@@ -2098,6 +2098,95 @@ void LightManager::device_update_lights(DeviceScene *dscene, Scene *scene)
   dscene->lights.copy_to_device();
 }
 
+/* The light candidates' emission estimate of each light, without its strength: the shader's
+ * constant emission, or for a light whose shader varies (a texture) the shader's average over the
+ * light, evaluated on the device. Only with light candidates: one render without them needs none,
+ * and the array is left out when every light is constant. */
+void LightManager::device_update_light_emission(Device *device,
+                                                DeviceScene *dscene,
+                                                Scene *scene,
+                                                Progress &progress)
+{
+  KernelIntegrator *kintegrator = &dscene->data.integrator;
+  dscene->light_emission.free();
+  kintegrator->use_light_emission = false;
+  if (scene->integrator->get_light_candidates() <= 1 || !kintegrator->use_light_tree) {
+    return;
+  }
+
+  const int num_lights = kintegrator->num_lights;
+  const KernelLight *klights = dscene->lights.data();
+  const KernelShader *kshaders = dscene->shaders.data();
+  vector<int> varying;
+  for (int i = 0; i < num_lights; i++) {
+    if (klights[i].type != LIGHT_BACKGROUND &&
+        !(kshaders[klights[i].shader_id & SHADER_MASK].flags & SD_HAS_CONSTANT_EMISSION))
+    {
+      varying.push_back(i);
+    }
+  }
+  if (varying.empty()) {
+    return;
+  }
+
+  float4 *emission = dscene->light_emission.alloc(num_lights);
+  for (int i = 0; i < num_lights; i++) {
+    const KernelShader &kshader = kshaders[klights[i].shader_id & SHADER_MASK];
+    emission[i] = make_float4(kshader.constant_emission[0],
+                              kshader.constant_emission[1],
+                              kshader.constant_emission[2],
+                              0.0f);
+  }
+
+  /* A stratified grid of points on each varying light, each seen from its own direction. */
+  constexpr int grid = 16;
+  constexpr int num_samples = grid * grid;
+  const int size = int(varying.size()) * num_samples;
+  device->const_copy_to("data", &dscene->data, sizeof(dscene->data));
+  ShaderEval shader_eval(device, progress);
+  shader_eval.eval(
+      SHADER_EVAL_BACKGROUND,
+      size,
+      3,
+      [&](device_vector<KernelShaderEvalInput> &d_input) {
+        KernelShaderEvalInput *d_input_data = d_input.data();
+        for (int l = 0; l < varying.size(); l++) {
+          for (int s = 0; s < num_samples; s++) {
+            KernelShaderEvalInput in;
+            /* A negative object selects the light evaluation (kernel_light_emission_evaluate). */
+            in.object = -1 - varying[l];
+            in.prim = s;
+            in.u = (s % grid + 0.5f) / grid;
+            in.v = (s / grid + 0.5f) / grid;
+            d_input_data[l * num_samples + s] = in;
+          }
+        }
+        return size;
+      },
+      [&](device_vector<float> &d_output) {
+        const float *d_output_data = d_output.data();
+        for (int l = 0; l < varying.size(); l++) {
+          float3 sum = zero_float3();
+          int count = 0;
+          for (int s = 0; s < num_samples; s++) {
+            const float *out = d_output_data + (l * num_samples + s) * 3;
+            if (out[0] >= 0.0f) {
+              sum += make_float3(out[0], out[1], out[2]);
+              count++;
+            }
+          }
+          if (count > 0) {
+            emission[varying[l]] = make_float4(sum.x / count, sum.y / count, sum.z / count, 0.0f);
+          }
+          LOG_DEBUG << "Light candidates: light " << varying[l] << " emission estimate "
+                    << emission[varying[l]];
+        }
+      });
+
+  dscene->light_emission.copy_to_device();
+  kintegrator->use_light_emission = true;
+}
+
 void LightManager::device_update(Device *device,
                                  DeviceScene *dscene,
                                  Scene *scene,
@@ -2130,6 +2219,11 @@ void LightManager::device_update(Device *device,
   device_free(device, dscene, need_update_background, !refit);
 
   device_update_lights(dscene, scene);
+  if (progress.get_cancel()) {
+    return;
+  }
+
+  device_update_light_emission(device, dscene, scene, progress);
   if (progress.get_cancel()) {
     return;
   }
@@ -2195,6 +2289,7 @@ void LightManager::device_free(Device * /*unused*/,
 
   dscene->light_distribution.free();
   dscene->lights.free();
+  dscene->light_emission.free();
   if (free_background) {
     dscene->light_background_marginal_cdf.free();
     dscene->light_background_conditional_cdf.free();

@@ -473,13 +473,17 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
     }
     else {
       /* The shader's emission estimate, exact for constant emission. Textured emission has only
-       * the estimate here, which `light_sample_shader_eval_nee_constant` would replace by 1. */
+       * the estimate here, which `light_sample_shader_eval_nee_constant` would replace by 1. A
+       * light's estimate is the average of its shader over the light (LightManager). */
       const ccl_global KernelShader *kshader = &kernel_data_fetch(shaders,
                                                                   candidate.shader & SHADER_MASK);
       float3 emission = make_float3(kshader->constant_emission[0],
                                     kshader->constant_emission[1],
                                     kshader->constant_emission[2]);
       if (candidate.type != LIGHT_TRIANGLE) {
+        if (kernel_data.integrator.use_light_emission) {
+          emission = make_float3(kernel_data_fetch(light_emission, candidate.prim));
+        }
         const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
         emission *= make_float3(klight->strength[0], klight->strength[1], klight->strength[2]);
       }

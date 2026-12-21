@@ -15,6 +15,8 @@
 #include "kernel/geom/object.h"
 #include "kernel/geom/shader_data.h"
 
+#include "kernel/light/light.h"
+
 #include "kernel/util/colorspace.h"
 
 #include "util/types_rgbe.h"
@@ -88,6 +90,96 @@ ccl_device void kernel_triangle_emission_evaluate(KernelGlobals kg,
   output[offset * 3 + 2] = emission.z;
 }
 
+/* Emission of a light's shader, without the light's strength, at a point on the light seen from
+ * a direction in front of it: `u`, `v` place the point, the sample index in `prim` the direction.
+ * The light candidates' estimate of a textured light averages these (LightManager). Negative
+ * emission counts as its magnitude, like the candidates' target. A point outside an ellipse
+ * writes -1. */
+ccl_device void kernel_light_emission_evaluate(KernelGlobals kg,
+                                               const KernelShaderEvalInput in,
+                                               ccl_global float *output,
+                                               ccl_global uint *cache_miss,
+                                               const int offset)
+{
+  const int lamp = -1 - in.object;
+  const ccl_global KernelLight *klight = &kernel_data_fetch(lights, lamp);
+  const LightType type = LightType(klight->type);
+  /* Direction numbers from the sample index (R2 sequence), independent of the point's. */
+  const float2 rand_dir = make_float2(fractf(0.5f + in.prim * 0.7548776662f),
+                                      fractf(0.5f + in.prim * 0.5698402910f));
+
+  float3 P;
+  float3 w;
+  float t = 1.0f;
+  float unused;
+  if (type == LIGHT_AREA) {
+    const float2 uv = make_float2(in.u - 0.5f, in.v - 0.5f);
+    if (klight->area.invarea < 0.0f && len_squared(uv) > 0.25f) {
+      output[offset * 3 + 0] = -1.0f;
+      output[offset * 3 + 1] = -1.0f;
+      output[offset * 3 + 2] = -1.0f;
+      return;
+    }
+    P = klight->co + klight->area.axis_u * (klight->area.len_u * uv.x) +
+        klight->area.axis_v * (klight->area.len_v * uv.y);
+    sample_cos_hemisphere(klight->area.dir, rand_dir, &w, &unused);
+  }
+  else if (type == LIGHT_SUN) {
+    w = sample_uniform_cone(
+        klight->co, klight->sun.one_minus_cosangle, make_float2(in.u, in.v), &unused, &unused);
+    P = w;
+    t = FLT_MAX;
+  }
+  else {
+    /* Point and spot light: a point on the sphere facing a direction the light shines in. */
+    w = (type == LIGHT_SPOT) ? sample_uniform_cone(klight->spot.dir,
+                                                   1.0f - klight->spot.cos_half_spot_angle,
+                                                   make_float2(in.u, in.v),
+                                                   &unused,
+                                                   &unused) :
+                               sample_uniform_sphere(make_float2(in.u, in.v));
+    P = klight->co + w * klight->spot.radius;
+  }
+  const float3 ray_D = -w;
+  const float3 ray_P = (t == FLT_MAX) ? zero_float3() : P + w;
+
+  float3 Ng = zero_float3();
+  float2 uv = zero_float2();
+  light_normal_uv_from_position(kg, klight, P, ray_D, Ng, uv);
+
+  ShaderData sd;
+  shader_setup_from_sample(kg,
+                           &sd,
+                           P,
+                           Ng,
+                           -ray_D,
+                           klight->shader_id,
+                           klight->object_id,
+                           lamp,
+                           uv.x,
+                           uv.y,
+                           t,
+                           0.5f,
+                           false,
+                           true);
+  sd.ray_P = ray_P;
+
+  /* The node mask of the background evaluation, so that this kernel compiles the shader nodes
+   * once. */
+  ConstIntegratorBakeState state;
+  surface_shader_eval<KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT &
+                      ~(KERNEL_FEATURE_NODE_RAYTRACE | KERNEL_FEATURE_NODE_LIGHT_PATH)>(
+      kg, state, &sd, nullptr, PATH_RAY_VISIBILITY_NONE, PATH_RAY_EMISSION);
+  if (sd.runtime_flag & SR_CACHE_MISS) {
+    *cache_miss = true;
+  }
+
+  const float3 emission = fabs(ensure_finite(spectrum_to_rgb(surface_shader_emission(&sd))));
+  output[offset * 3 + 0] = emission.x;
+  output[offset * 3 + 1] = emission.y;
+  output[offset * 3 + 2] = emission.z;
+}
+
 ccl_device void kernel_background_evaluate(KernelGlobals kg,
                                            const ccl_global KernelShaderEvalInput *input,
                                            ccl_global float *output,
@@ -96,6 +188,10 @@ ccl_device void kernel_background_evaluate(KernelGlobals kg,
 {
   /* Setup ray */
   const KernelShaderEvalInput in = input[offset];
+  if (in.object < 0) {
+    kernel_light_emission_evaluate(kg, in, output, cache_miss, offset);
+    return;
+  }
   if (in.prim < 0) {
     kernel_triangle_emission_evaluate(kg, in, output, cache_miss, offset);
     return;

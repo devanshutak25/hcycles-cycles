@@ -252,6 +252,10 @@ class LightManager {
   void count_lights(KernelIntegrator *kintegrator, const Scene *scene);
 
   void device_update_lights(DeviceScene *dscene, Scene *scene);
+  void device_update_light_emission(Device *device,
+                                    DeviceScene *dscene,
+                                    Scene *scene,
+                                    Progress &progress);
   void device_update_distribution(Device *device,
                                   DeviceScene *dscene,
                                   Scene *scene,

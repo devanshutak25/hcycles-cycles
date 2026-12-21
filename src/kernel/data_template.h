@@ -281,7 +281,8 @@ KERNEL_STRUCT_MEMBER(integrator, int, thin_wall_at_transmission_limit)
 KERNEL_STRUCT_MEMBER(integrator, int, light_candidates)
 /* Transmittance at which depth-peeled Gaussian splats are opaque. */
 KERNEL_STRUCT_MEMBER(integrator, float, gsplat_peel_transmittance_min)
-KERNEL_STRUCT_MEMBER(integrator, int, pad_light_candidates2)
+/* The light candidates' emission estimate of each light is in `light_emission`. */
+KERNEL_STRUCT_MEMBER(integrator, int, use_light_emission)
 /* Jackknife transmittance estimator for heterogeneous volumes (biased, fixed cost). */
 KERNEL_STRUCT_MEMBER(integrator, int, volume_jackknife)
 /* hdCycles: sample the pixel filter around pixel_jitter, not a point at it (DLSS upscale of a

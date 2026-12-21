@@ -47,6 +47,7 @@ DeviceScene::DeviceScene(Device *device)
           device, "attributes_spherical_harmonics_rest", MEM_GLOBAL),
       light_distribution(device, "light_distribution", MEM_GLOBAL),
       lights(device, "lights", MEM_GLOBAL),
+      light_emission(device, "light_emission", MEM_GLOBAL),
       light_background_marginal_cdf(device, "light_background_marginal_cdf", MEM_GLOBAL),
       light_background_conditional_cdf(device, "light_background_conditional_cdf", MEM_GLOBAL),
       light_tree_nodes(device, "light_tree_nodes", MEM_GLOBAL),

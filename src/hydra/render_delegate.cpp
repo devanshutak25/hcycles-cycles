@@ -2742,7 +2742,12 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     _settingsMap.erase(key);
   }
   else {
-    _settingsMap[key] = value;
+    /* UpdateSession() sets the same values again during a sync, while the host can read them on
+     * another thread (GetRenderSetting): only write changes. */
+    const auto it = _settingsMap.find(key);
+    if (it == _settingsMap.end() || it->second != value) {
+      _settingsMap[key] = value;
+    }
   }
   /* Karma settings only set the Cycles settings they are a fallback for. */
   if (TfStringStartsWith(key.GetString(), "karma:")) {

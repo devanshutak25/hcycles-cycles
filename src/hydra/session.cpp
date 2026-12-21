@@ -705,7 +705,8 @@ void HdCyclesSession::RecreateSession(const SessionParams &params, const ScenePa
     _storedMaterialWarnings = 0;
     _printedMaterialWarnings.clear();
   }
-  delete session;
+  /* Houdini reads the render stats on its UI thread while the first sync runs this. */
+  _retiredSessions.emplace_back(session);
   CreateSession(params, scene_params);
 }
 

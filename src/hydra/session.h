@@ -1154,6 +1154,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void RecreateSession(const CCL_NS::SessionParams &params,
                        const CCL_NS::SceneParams &scene_params);
 
+  /* RecreateSession() replaces it during a sync. Other threads read it without a lock, so the
+   * sessions before it live as long as this one. */
   CCL_NS::Session *session;
   /* The scene outlives its prims (HdCyclesFileReader): finalizing them must not change it. */
   bool keep_nodes;
@@ -1326,6 +1328,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // Guards _resyncMaterialIds, _deferredSyncs, _unboundGeometry and _rebinds
   mutable CCL_NS::thread_mutex _resyncMaterialIdsMutex;
   const bool _ownCyclesSession;
+  /* Unused and idle, normally only the first one on the dummy device. */
+  std::vector<std::unique_ptr<CCL_NS::Session>> _retiredSessions;
   double _stageMetersPerUnit = 0.01;
   PXR_NS::GfMatrix4d _projectionMatrix = PXR_NS::GfMatrix4d(1.0);
   RenderCamera _renderCamera;

@@ -58,6 +58,11 @@ struct VolumeIntegrateResult {
    * known, and where the emission of the segment goes (volume_deep_emission_candidate). */
   float deep_far;
   float deep_emission_t;
+
+  /* Light candidates (volume_light_candidates_sample): the kept one, and the factor of its
+   * estimate, 0 without candidates. */
+  int light_candidate;
+  float light_candidate_weight;
 };
 
 /* Deep output (film/deep_passes.h, integrate_volume_deep_begin): whether the path is on the
@@ -2165,6 +2170,192 @@ ccl_device_forceinline bool integrate_volume_sample_direct_light(
   return volume_valid_direct_ray_segment(kg, ray->P, ray->D, &equiangular_coeffs->t_range, ls);
 }
 
+/* Whether the light for a volume segment is resampled from several candidates. */
+ccl_device_inline bool volume_use_light_candidates(KernelGlobals kg, const IntegratorState state)
+{
+  return kernel_data.integrator.light_candidates > 1 && kernel_data.integrator.use_light_tree &&
+         INTEGRATOR_STATE(state, path, bounce) == 0 &&
+         !(INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_PASS);
+}
+
+/* Random numbers of light candidate i: a fixed irrational shift per candidate (R3 sequence), as
+ * at surfaces. Candidate 0 uses the numbers of a render without candidates. */
+ccl_device_inline float3 volume_light_candidate_rand(const float3 rand_light, const int i)
+{
+  return make_float3(fractf(rand_light.x + i * 0.8191725134f),
+                     fractf(rand_light.y + i * 0.6710436067f),
+                     fractf(rand_light.z + i * 0.5497004779f));
+}
+
+/* Target of a light candidate for a volume segment: its unshadowed light integrated over the
+ * part of the segment it lights, divided by the probability of the candidate's light and point,
+ * as the estimate of the candidate would be. Isotropic scattering and no attenuation: the phase
+ * function and the medium are not known before the scatter position. The light is evaluated at
+ * one point of that part, times r^2 and the integral of 1 / r^2 over the part (the normalization
+ * of equiangular sampling); distant light times the part's length. */
+ccl_device_inline float volume_light_candidate_target(KernelGlobals kg,
+                                                      const ccl_private Ray *ccl_restrict ray,
+                                                      const ccl_private ShaderData *ccl_restrict
+                                                          sd,
+                                                      const float3 rand,
+                                                      const Interval<float> t_range,
+                                                      const ccl_private LightSample &candidate,
+                                                      const int object_receiver,
+                                                      const uint bounce,
+                                                      const uint32_t path_flag)
+{
+  const bool is_distant = (candidate.t == FLT_MAX);
+  /* shortcut: an unbounded segment (world volume) gets a fixed length, which favours distant
+   * lights there; use the medium's attenuation if that matters. */
+  const float length = min(t_range.length(), 1e4f);
+
+  /* Emission estimate, as integrate_surface_light_candidates. */
+  float emission;
+  if (candidate.type == LIGHT_BACKGROUND) {
+    emission = 4.0f * kernel_data_fetch(light_tree_emitters, candidate.emitter_id).energy;
+  }
+  else {
+    const ccl_global KernelShader *kshader = &kernel_data_fetch(shaders,
+                                                                candidate.shader & SHADER_MASK);
+    float3 rgb = make_float3(kshader->constant_emission[0],
+                             kshader->constant_emission[1],
+                             kshader->constant_emission[2]);
+    if (candidate.type != LIGHT_TRIANGLE) {
+      const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
+      rgb *= make_float3(klight->strength[0], klight->strength[1], klight->strength[2]);
+    }
+    emission = reduce_add(fabs(rgb));
+  }
+  /* Local light: the equiangular median of the part, away from its ends, where one-sided lights
+   * have no light. */
+  const float delta = dot(candidate.P - ray->P, ray->D);
+  const float D = max(len(candidate.P - ray->P - ray->D * delta), 1e-4f * length);
+  const float theta_a = atan2f(t_range.min - delta, D);
+  const float theta_b = atan2f(min(t_range.max, t_range.min + length) - delta, D);
+  const float t = is_distant ? t_range.min + 0.5f * length :
+                               delta + D * tanf(0.5f * (theta_a + theta_b));
+  /* Light along the part per unit of intensity: its length, or the integral of 1 / r^2. */
+  const float extent = is_distant ? length : (theta_b - theta_a) / D;
+
+  /* Floor where the evaluation below misses light that the segment test lets through, so that
+   * every candidate that can contribute keeps a chance (unbiased). Small against the target of a
+   * light of the same strength, and not by the point's pdf, which is 0 when the segment starts
+   * behind a one-sided light. */
+  const float floor = 1e-4f * emission * extent / candidate.pdf_selection;
+
+  LightSample ls = candidate;
+  if (!light_sample<false>(kg,
+                           rand,
+                           sd->time,
+                           ray->P + ray->D * t,
+                           zero_float3(),
+                           object_receiver,
+                           SR_BSDF_HAS_TRANSMISSION,
+                           bounce,
+                           path_flag,
+                           &ls) ||
+      !(ls.pdf > 0.0f))
+  {
+    return floor;
+  }
+
+  float target;
+  if (candidate.type == LIGHT_BACKGROUND) {
+    /* Radiance estimate from the importance map, see integrate_surface_light_candidates. */
+    target = emission / ls.pdf_selection * extent;
+  }
+  else if (is_distant) {
+    target = emission * fabsf(ls.eval_fac) / ls.pdf * extent;
+  }
+  else {
+    /* Light at that point times r^2: intensity toward the segment. */
+    target = emission * fabsf(ls.eval_fac) / ls.pdf * sqr(ls.t) * extent;
+  }
+  return isfinite_safe(target) ? max(target, floor) : floor;
+}
+
+/* Resampled importance sampling of the light for a volume segment: M candidates, each the random
+ * numbers of one sample of integrate_volume_sample_direct_light, keep one in proportion to its
+ * target. The kept one then runs as usual (equiangular or distance sampling, a position on the
+ * light from the scatter position with its random numbers), and its estimate is scaled by
+ * weight_sum / (M x target). Unbiased for any target that is positive where a candidate can
+ * contribute; the MIS weight keeps the light's own pdf. */
+ccl_device_inline bool volume_light_candidates_sample(
+    KernelGlobals kg,
+    const IntegratorState state,
+    const ccl_private Ray *ccl_restrict ray,
+    const ccl_private ShaderData *ccl_restrict sd,
+    const ccl_private RNGState *ccl_restrict rng_state,
+    ccl_private EquiangularCoefficients *ccl_restrict equiangular_coeffs,
+    ccl_private LightSample *ccl_restrict ls,
+    ccl_private VolumeIntegrateResult &result)
+{
+  if (!kernel_data.integrator.use_direct_light) {
+    return false;
+  }
+
+  const int num_candidates = kernel_data.integrator.light_candidates;
+  const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
+  const uint bounce = INTEGRATOR_STATE(state, path, bounce);
+  const int object_receiver = light_link_receiver_nee(kg, sd);
+  const float3 rand_light = path_state_rng_3D(kg, rng_state, PRNG_LIGHT);
+  /* The pick reuses the light termination dimension, which is unused with the light tree. */
+  float rand_pick = path_state_rng_1D(kg, rng_state, PRNG_LIGHT_TERMINATE);
+  float weight_sum = 0.0f;
+  float pick_target = 0.0f;
+  Interval<float> pick_range = equiangular_coeffs->t_range;
+
+  for (int i = 0; i < num_candidates; i++) {
+    const float3 rand = volume_light_candidate_rand(rand_light, i);
+    LightSample candidate ccl_optional_struct_init;
+    Interval<float> t_range = equiangular_coeffs->t_range;
+    if (!light_sample_from_volume_segment(kg,
+                                          rand,
+                                          sd->time,
+                                          sd->P,
+                                          ray->D,
+                                          ray->tmax - ray->tmin,
+                                          object_receiver,
+                                          bounce,
+                                          path_flag,
+                                          &candidate) ||
+        (candidate.shader & SHADER_EXCLUDE_SCATTER) ||
+        !volume_valid_direct_ray_segment(kg, ray->P, ray->D, &t_range, &candidate))
+    {
+      continue;
+    }
+
+    /* The candidates are uniform random numbers (pdf 1): the weight is the target. */
+    const float weight = volume_light_candidate_target(
+        kg, ray, sd, rand, t_range, candidate, object_receiver, bounce, path_flag);
+    if (!(weight > 0.0f) || !isfinite_safe(weight)) {
+      continue;
+    }
+
+    weight_sum += weight;
+    const float select = weight / weight_sum;
+    if (rand_pick < select) {
+      *ls = candidate;
+      pick_target = weight;
+      pick_range = t_range;
+      result.light_candidate = i;
+      rand_pick = min(rand_pick / select, 0.99999994f);
+    }
+    else {
+      rand_pick = min((rand_pick - select) / (1.0f - select), 0.99999994f);
+    }
+  }
+
+  if (!(pick_target > 0.0f)) {
+    ls->emitter_id = EMITTER_NONE;
+    return false;
+  }
+  equiangular_coeffs->P = ls->P;
+  equiangular_coeffs->t_range = pick_range;
+  result.light_candidate_weight = weight_sum / (num_candidates * pick_target);
+  return true;
+}
+
 /* Determine the method to sample direct light, based on the volume property and settings. */
 ccl_device_forceinline VolumeSampleMethod
 volume_direct_sample_method(KernelGlobals kg,
@@ -2173,13 +2364,19 @@ volume_direct_sample_method(KernelGlobals kg,
                             const ccl_private ShaderData *ccl_restrict sd,
                             const ccl_private RNGState *ccl_restrict rng_state,
                             ccl_private EquiangularCoefficients *coeffs,
-                            ccl_private LightSample *ccl_restrict ls)
+                            ccl_private LightSample *ccl_restrict ls,
+                            ccl_private VolumeIntegrateResult &result)
 {
   if (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_TERMINATE) {
     return VOLUME_SAMPLE_NONE;
   }
 
-  if (!integrate_volume_sample_direct_light(kg, state, ray, sd, rng_state, coeffs, ls)) {
+  if (volume_use_light_candidates(kg, state)) {
+    if (!volume_light_candidates_sample(kg, state, ray, sd, rng_state, coeffs, ls, result)) {
+      return VOLUME_SAMPLE_NONE;
+    }
+  }
+  else if (!integrate_volume_sample_direct_light(kg, state, ray, sd, rng_state, coeffs, ls)) {
     return VOLUME_SAMPLE_NONE;
   }
 
@@ -2202,7 +2399,7 @@ ccl_device void volume_integrate_null_scattering(KernelGlobals kg,
 
   EquiangularCoefficients equiangular_coeffs = {zero_float3(), {ray->tmin, ray->tmax}};
   const VolumeSampleMethod direct_sample_method = volume_direct_sample_method(
-      kg, state, ray, sd, rng_state, &equiangular_coeffs, ls);
+      kg, state, ray, sd, rng_state, &equiangular_coeffs, ls, result);
 
   /* Initialize volume integration state. */
   VolumeIntegrateState vstate ccl_optional_struct_init;
@@ -2576,7 +2773,7 @@ ccl_device_forceinline void volume_integrate_ray_marching(
 
   EquiangularCoefficients equiangular_coeffs = {zero_float3(), {ray->tmin, ray->tmax}};
   const VolumeSampleMethod direct_sample_method = volume_direct_sample_method(
-      kg, state, ray, sd, rng_state, &equiangular_coeffs, ls);
+      kg, state, ray, sd, rng_state, &equiangular_coeffs, ls, result);
 
   /* Prepare for stepping. */
   VolumeStep vstep;
@@ -2703,6 +2900,7 @@ ccl_device_forceinline void integrate_volume_direct_light(
     const ccl_private Spectrum unlit_throughput,
 #  endif
     const ccl_private Spectrum throughput,
+    const ccl_private VolumeIntegrateResult &result,
     ccl_private LightSample &ccl_restrict ls)
 {
   PROFILING_INIT(kg, PROFILING_SHADE_VOLUME_DIRECT_LIGHT);
@@ -2716,7 +2914,10 @@ ccl_device_forceinline void integrate_volume_direct_light(
   {
     const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
     const uint bounce = INTEGRATOR_STATE(state, path, bounce);
-    const float3 rand_light = path_state_rng_3D(kg, rng_state, PRNG_LIGHT);
+    float3 rand_light = path_state_rng_3D(kg, rng_state, PRNG_LIGHT);
+    if (result.light_candidate_weight != 0.0f) {
+      rand_light = volume_light_candidate_rand(rand_light, result.light_candidate);
+    }
     const float3 N = zero_float3();
     const int object_receiver = light_link_receiver_nee(kg, sd);
     const int runtime_flags = SR_BSDF_HAS_TRANSMISSION;
@@ -2750,6 +2951,10 @@ ccl_device_forceinline void integrate_volume_direct_light(
   const float phase_pdf = volume_shader_phase_eval(
       kg, state, sd, phases, ls.D, &phase_eval, ls.shader);
   const float mis_weight = light_sample_mis_weight_nee(kg, ls.pdf, phase_pdf);
+  if (result.light_candidate_weight != 0.0f) {
+    /* Resampled light: scale the estimate, not the MIS weight. */
+    ls.pdf /= result.light_candidate_weight;
+  }
   bsdf_eval_mul(&phase_eval, light_shader_eval * ls.eval_fac / ls.pdf * mis_weight);
 
   /* Path termination for constant light shader. */
@@ -3094,6 +3299,7 @@ volume_integrate_event(KernelGlobals kg,
                                   unlit_throughput,
 #  endif
                                   result.direct_throughput,
+                                  result,
                                   ls);
   }
 

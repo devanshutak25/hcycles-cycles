@@ -12,8 +12,10 @@
 #include "hydra/util.h"
 #include "scene/geometry.h"
 #include "scene/integrator.h"
+#include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/scene.h"
+#include "scene/shader.h"
 #include "session/session.h"
 #include "util/hash.h"
 #include "util/log.h"
@@ -27,6 +29,9 @@
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/imaging/hd/xformSchema.h>
+#include <pxr/usd/sdf/assetPath.h>
+
+#include <type_traits>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -512,6 +517,41 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       (*dirtyBits & HdChangeTracker::DirtyPrimvar))
   {
     UpdateObjectSettings(primDs);
+  }
+
+  /* Karma's Stencil Map and Stencil Threshold (Render Geometry Settings, polygon meshes only like
+   * Karma): the materials' stencil copies, before Populate() reads which primvars they need. Not
+   * on geometry lights, whose light shader replaces the materials (HdCyclesGeometryLight). */
+  if constexpr (std::is_same_v<CyclesBase, Mesh>) {
+    const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(primDs);
+    const VtValue mapValue = ReadPrimvar(primvars, TfToken("karma:object:stencilmap"));
+    std::string map;
+    if (mapValue.IsHolding<SdfAssetPath>()) {
+      const SdfAssetPath &path = mapValue.UncheckedGet<SdfAssetPath>();
+      map = path.GetResolvedPath().empty() ? path.GetAssetPath() : path.GetResolvedPath();
+    }
+    else {
+      map = VtValue::Cast<std::string>(mapValue).GetWithDefault(std::string());
+    }
+    if (HdLightSchema::GetFromParent(primDs).GetContainer()) {
+      map.clear();
+    }
+    const float threshold = VtValue::Cast<float>(
+                                ReadPrimvar(primvars, TfToken("karma:object:stencilthresh")))
+                                .GetWithDefault(0.0f);
+    array<Node *> shaders = _geom->get_used_shaders();
+    bool changed = false;
+    for (Node *&node : shaders) {
+      Shader *const shader = session->StencilShader(static_cast<Shader *>(node), map, threshold);
+      if (shader != node) {
+        node = shader;
+        shader->tag_used(lock.scene);
+        changed = true;
+      }
+    }
+    if (changed) {
+      _geom->set_used_shaders(shaders);
+    }
   }
 
   /* A static BVH (final renders) moved the positions and normals of single user geometry to

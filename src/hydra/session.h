@@ -1001,6 +1001,14 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void DeferSyncLightsIgnoring(const std::string &material);
   // The shader of the material at a path, nullptr before its first sync. Scene locked.
   CCL_NS::Shader *FindMaterialShader(const std::string &material) const;
+  /* Karma's stencil maps (HdCyclesGeometry): a copy of a shader whose surface is transparent where
+   * the map, read at the UV map, is not above the threshold. `shader` may be such a copy, of which
+   * the original is used. No map gives the original. Scene locked. */
+  CCL_NS::Shader *StencilShader(CCL_NS::Shader *shader, const std::string &map, float threshold);
+  /* Builds the stencil copies of a material's shader again from its new, not yet compiled graph
+   * (HdCyclesMaterial::Sync), and removes them with the shader. Scene locked. */
+  void UpdateStencilShaders(CCL_NS::Shader *shader);
+  void RemoveStencilShaders(CCL_NS::Shader *shader, bool keepNodes);
   void SetLightShader(CCL_NS::Light *light, CCL_NS::Shader *shader);
   // Scales the strength and the saturation of the Background and Emission nodes of the surface
   // of a world shader graph
@@ -1266,6 +1274,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // Link categories of the filters of each light, and the filter_link_bits bit of each category
   std::unordered_map<std::string, std::vector<PXR_NS::TfToken>> _filterLinks;
   std::map<PXR_NS::TfToken, int> _filterLinkBits;
+  /* Stencil copies by original shader, map and threshold, and the original of each copy. */
+  std::map<CCL_NS::Shader *, std::map<std::pair<std::string, float>, CCL_NS::Shader *>> _stencils;
+  std::unordered_map<const CCL_NS::Shader *, CCL_NS::Shader *> _stencilOriginals;
   // Per prototype, not per instance: each distinct category list of its instances once, and
   // which one each instance has (none: all have the first). Instances from `count` on have only
   // those of the prototype.

@@ -1599,8 +1599,10 @@ void HdCyclesSession::AdjustWorld(ShaderGraph *graph, const float strength, cons
 namespace {
 
 /* Clones the nodes of src, except its output node, into dst. Returns the outputs in dst that
- * fed src's Surface and Volume. */
-std::pair<ShaderOutput *, ShaderOutput *> CopyGraphNodes(ShaderGraph &src, ShaderGraph *dst)
+ * fed src's Surface and Volume, and in `displacement` the one that fed its Displacement. */
+std::pair<ShaderOutput *, ShaderOutput *> CopyGraphNodes(ShaderGraph &src,
+                                                         ShaderGraph *dst,
+                                                         ShaderOutput **displacement = nullptr)
 {
   ShaderNode *const srcOutput = src.output();
   std::unordered_map<const ShaderNode *, ShaderNode *> nodes;
@@ -1630,7 +1632,48 @@ std::pair<ShaderOutput *, ShaderOutput *> CopyGraphNodes(ShaderGraph &src, Shade
     return input && input->link ? nodes[input->link->parent]->output(input->link->name()) :
                                   nullptr;
   };
+  if (displacement) {
+    *displacement = mapped("Displacement");
+  }
   return {mapped("Surface"), mapped("Volume")};
+}
+
+/* Karma's stencil map over a copy of a shader's graph: the surface where the map at the UV map
+ * is above the threshold, else a Transparent BSDF (camera, shadow and all other rays pass). Like
+ * Karma: decal (nothing outside 0-1), closest texel (aliased edges), data values. */
+void BuildStencilGraph(ShaderGraph &src,
+                       ShaderGraph *dst,
+                       const std::string &map,
+                       const float threshold)
+{
+  ShaderOutput *displacement = nullptr;
+  const auto [surface, volume] = CopyGraphNodes(src, dst, &displacement);
+  ShaderNode *const output = dst->output();
+  if (volume) {
+    dst->connect(volume, output->input("Volume"));
+  }
+  if (displacement) {
+    dst->connect(displacement, output->input("Displacement"));
+  }
+  ImageTextureNode *image = dst->create_node<ImageTextureNode>();
+  image->set_filename(ustring(map));
+  image->set_colorspace(u_colorspace_data);
+  image->set_interpolation(INTERPOLATION_CLOSEST);
+  image->set_extension(EXTENSION_CLIP);
+  RGBToBWNode *value = dst->create_node<RGBToBWNode>();
+  dst->connect(image->output("Color"), value->input("Color"));
+  MathNode *above = dst->create_node<MathNode>();
+  above->set_math_type(NODE_MATH_GREATER_THAN);
+  above->set_value2(threshold);
+  dst->connect(value->output("Val"), above->input("Value1"));
+  MixClosureNode *mix = dst->create_node<MixClosureNode>();
+  dst->connect(above->output("Value"), mix->input("Fac"));
+  dst->connect(dst->create_node<TransparentBsdfNode>()->output("BSDF"), mix->input("Closure1"));
+  if (surface) {
+    dst->connect(surface, mix->input("Closure2"));
+  }
+  dst->connect(mix->output("Closure"), output->input("Surface"));
+  HdCyclesMaterial::SetUdimTiles(dst);
 }
 
 void AddClosure(ShaderGraph *graph, ShaderOutput *&sum, ShaderOutput *closure)
@@ -1649,6 +1692,78 @@ void AddClosure(ShaderGraph *graph, ShaderOutput *&sum, ShaderOutput *closure)
 }
 
 }  // namespace
+
+Shader *HdCyclesSession::StencilShader(Shader *shader,
+                                       const std::string &map,
+                                       const float threshold)
+{
+  if (const auto it = _stencilOriginals.find(shader); it != _stencilOriginals.end()) {
+    shader = it->second;
+  }
+  if (!shader || map.empty()) {
+    return shader;
+  }
+  /* shortcut: copies of a map no geometry uses anymore stay until their material is removed. */
+  Shader *&copy = _stencils[shader][{map, threshold}];
+  if (copy) {
+    return copy;
+  }
+  Scene *const scene = session->scene.get();
+  copy = scene->create_node<Shader>();
+  /* The material's name: Cryptomatte, and FindMaterialShader() finds the original first. */
+  copy->name = shader->name;
+  _stencilOriginals[copy] = shader;
+  /* A compiled graph was changed by the compilation: build the copy in the material's next sync
+   * (UpdateStencilShaders).
+   * shortcut: the default surface has no material sync, its copy stays transparent when a stencil
+   * is added to geometry without a material during a live render; restart the render then. */
+  if (shader->graph && (shader->graph->finalized || shader->graph->simplified)) {
+    RequestMaterialResync(shader->name.string());
+    unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+    graph->connect(graph->create_node<TransparentBsdfNode>()->output("BSDF"),
+                   graph->output()->input("Surface"));
+    copy->set_graph(std::move(graph));
+    copy->tag_update(scene);
+    return copy;
+  }
+  UpdateStencilShaders(shader);
+  return copy;
+}
+
+void HdCyclesSession::UpdateStencilShaders(Shader *shader)
+{
+  const auto it = _stencils.find(shader);
+  if (it == _stencils.end() || !shader->graph) {
+    return;
+  }
+  Scene *const scene = session->scene.get();
+  for (const auto &[key, copy] : it->second) {
+    /* The material settings (displacement method, emission sampling, ...), then the graph. */
+    for (const SocketType &socket : shader->type->inputs) {
+      copy->copy_value(socket, *shader, socket);
+    }
+    unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+    BuildStencilGraph(*shader->graph, graph.get(), key.first, key.second);
+    copy->set_graph(std::move(graph));
+    copy->tag_update(scene);
+  }
+}
+
+void HdCyclesSession::RemoveStencilShaders(Shader *shader, const bool keepNodes)
+{
+  const auto it = _stencils.find(shader);
+  if (it == _stencils.end()) {
+    return;
+  }
+  for (const auto &[key, copy] : it->second) {
+    _stencilOriginals.erase(copy);
+    if (!keepNodes) {
+      DeleteNode(copy);
+      copy->name = ustring();
+    }
+  }
+  _stencils.erase(it);
+}
 
 void HdCyclesSession::SetWorldSource(Shader *shader, ShaderGraph &graph)
 {

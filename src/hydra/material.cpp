@@ -3996,6 +3996,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     }
     _shader->set_graph(std::move(graph));
     _shader->tag_update(lock.scene);
+    session->UpdateStencilShaders(_shader);
 
     if (printTiming) {
       timer.Stop();
@@ -4717,6 +4718,7 @@ void HdCyclesMaterial::Finalize(HdRenderParam *renderParam)
 
   /* The world material of a dome light: UpdateScene() picks the light's own shader again. */
   session->ReleaseWorldShader(_shader);
+  session->RemoveStencilShaders(_shader, keep_nodes);
   session->SetKarmaDielectricPriority(GetId(), false);
   /* Materials rendered as this override material go back to their own. */
   if (session->GetMaterialOverride() == GetId().GetString()) {

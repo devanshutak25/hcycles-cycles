@@ -842,17 +842,21 @@ void HdCyclesOutputDriver::warn_cryptomatte_refract_full(const string &passName,
   if (depth == 0 || !string_endswith(passName, string_printf("Refract%02d", depth - 1))) {
     return;
   }
+  const string layer = passName.substr(0, passName.size() - 2);
   for (size_t i = 0; i < num_pixels; i++) {
     if (data[i * 4 + 3] > 0.0f) {
-      const string layer = passName.substr(0, passName.size() - 2);
       const string message = layer + ": some pixels fill all " + std::to_string(depth * 2) +
                              " ranks, IDs past them are merged into the last; raise the levels";
-      if (_renderParam->AddMaterialWarning("Cryptomatte", layer, message)) {
+      if (_renderParam->AddMaterialWarning(layer, layer, message)) {
         TF_WARN("%s", message.c_str());
         LOG_WARNING << message;
       }
       return;
     }
+  }
+  /* An edit can clear it too. Final renders can have several tiles: one of them warned. */
+  if (!_renderParam->session->params.background) {
+    _renderParam->ClearMaterialWarnings(layer);
   }
 }
 

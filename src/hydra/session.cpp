@@ -2547,6 +2547,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   scene->film->set_cryptomatte_refract_passes(CryptomatteType(cryptomatteTypes[1]));
   scene->film->set_cryptomatte_refract_depth(cryptomattePasses[1]);
   for (const CryptomatteLayer &layer : kCryptomatteTypes) {
+    /* HdCyclesOutputDriver::warn_cryptomatte_refract_full, for the old layers and levels. */
+    ClearMaterialWarnings(layer.prefix);
     if (cryptomatteTypes[layer.refract] & layer.type) {
       for (int index = 0; index < cryptomattePasses[layer.refract]; index++) {
         Pass *pass = scene->create_node<Pass>();

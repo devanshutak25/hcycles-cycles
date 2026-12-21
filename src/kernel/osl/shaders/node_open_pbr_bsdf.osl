@@ -395,7 +395,8 @@ color openpbr_coat_darkening(
     color E_translucent = E_glossy + (1.0 - F0) * transmission.tint;
     color E_dielectric = mix(E_opaque, E_translucent, transmission.weight);
 
-    color E_metal = base.tint;
+    /* The metal lobe is scaled by the specular weight (clamped as there). */
+    color E_metal = base.tint * min(specular.weight, 1.0);
     E_b = mix(E_dielectric, E_metal, base.metalness);
   }
 

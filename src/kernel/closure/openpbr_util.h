@@ -261,7 +261,8 @@ ccl_device_inline float3 openpbr_coat_darkening(const ccl_global SVMNodeOpenPBRB
     const float3 E_translucent = E_glossy + (1.0f - F0) * transmission.color;
     const float3 E_dielectric = mix(E_opaque, E_translucent, transmission.weight);
 
-    const float3 E_metal = base.color;
+    /* The metal lobe is scaled by the specular weight (clamped as there). */
+    const float3 E_metal = base.color * min(specular.weight, 1.0f);
     E_b = mix(E_dielectric, E_metal, base.metalness);
   }
 

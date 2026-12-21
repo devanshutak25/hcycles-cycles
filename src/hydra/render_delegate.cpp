@@ -1607,7 +1607,9 @@ bool HdCyclesDelegate::Resume()
 HdRenderPassSharedPtr HdCyclesDelegate::CreateRenderPass(HdRenderIndex *index,
                                                          const HdRprimCollection &collection)
 {
-  UpdateSession();
+  /* The render pass sets the output driver of the session: make the real one now if a host
+   * creates it before the first sync. */
+  UpdateSession(true);
   _renderIndex = index;
   /* Frame rate of velocities, set before the render index was known (houdini:fps). */
   if (HdCyclesResyncSceneIndexPtr resyncSceneIndex = GetResyncSceneIndex()) {

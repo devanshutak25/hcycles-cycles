@@ -1809,6 +1809,36 @@ void LightManager::device_update_background(Device *device,
     return;
   }
 
+  /* MIS compensation (Karlik et al. 2019, "MIS Compensation: Optimizing Sampling Techniques in
+   * Multiple Importance Sampling"): BSDF sampling, MIS-combined with the map, already covers the
+   * directions where the world is near its average, so sample the map by its excess over the
+   * average only. Not when the world is uniform: nothing would be left to sample. The light tree
+   * keeps the average radiance of the world itself. */
+  float compensated_average_radiance = -1.0f;
+  if (scene->integrator->get_use_background_mis_compensation()) {
+    double weighted_sum = 0.0;
+    for (int y = 0; y < res.y; y++) {
+      const float sin_theta = sinf(M_PI_F * (y + 0.5f) / res.y);
+      for (int x = 0; x < res.x; x++) {
+        weighted_sum += average(fabs(pixels[y * res.x + x])) * sin_theta;
+      }
+    }
+    /* Per solid angle: the sines of the rows sum to 2 / pi per pixel. */
+    const float average_radiance = float(weighted_sum / (double(res.x) * res.y)) * M_PI_2_F;
+    bool has_excess = false;
+    for (const float3 &pixel : pixels) {
+      has_excess |= average(fabs(pixel)) > average_radiance;
+    }
+    if (has_excess) {
+      for (float3 &pixel : pixels) {
+        pixel = make_float3(max(average(fabs(pixel)) - average_radiance, 0.0f));
+      }
+      compensated_average_radiance = average_radiance;
+    }
+    LOG_INFO << "Background MIS compensation " << (has_excess ? "on" : "off (uniform world)")
+             << ", average radiance " << average_radiance;
+  }
+
   /* build row distributions and column distribution for the infinite area environment light */
   const int cdf_width = res.x + 1;
   float2 *marg_cdf = dscene->light_background_marginal_cdf.alloc(res.y + 1);
@@ -1835,7 +1865,9 @@ void LightManager::device_update_background(Device *device,
   const float cdf_total = marg_cdf[res.y - 1].y + marg_cdf[res.y - 1].x / res.y;
   marg_cdf[res.y].x = cdf_total;
 
-  const float map_average_radiance = cdf_total * M_PI_2_F;
+  const float map_average_radiance = (compensated_average_radiance >= 0.0f) ?
+                                         compensated_average_radiance :
+                                         cdf_total * M_PI_2_F;
   if (sun_average_radiance > 0.0f) {
     /* The weighting here is just a heuristic that was empirically determined.
      * The Sun's average radiance is much higher than the map's average radiance,

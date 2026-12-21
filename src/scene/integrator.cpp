@@ -150,6 +150,7 @@ NODE_DEFINE(Integrator)
   SOCKET_BOOLEAN(use_light_tree, "Use light tree to optimize many light sampling", true);
   SOCKET_FLOAT(light_sampling_threshold, "Light Sampling Threshold", 0.0f);
   SOCKET_INT(light_candidates, "Light Candidates", 1);
+  SOCKET_BOOLEAN(use_background_mis_compensation, "Background MIS Compensation", false);
 
   static NodeEnum sampling_pattern_enum;
   sampling_pattern_enum.insert("sobol_burley", SAMPLING_PATTERN_SOBOL_BURLEY);

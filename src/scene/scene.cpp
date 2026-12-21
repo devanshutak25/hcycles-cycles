@@ -211,6 +211,11 @@ void Scene::device_update(Device *device_, Progress &progress)
     if (film->exposure_is_modified()) {
       integrator->tag_modified();
     }
+    /* The importance map of the world depends on the compensation. */
+    if (integrator->use_background_mis_compensation_is_modified()) {
+      light_manager->need_update_background = true;
+      light_manager->tag_update(this, ccl::LightManager::LIGHT_MODIFIED);
+    }
 
     /* The constant emission flag of a shader with AOVs depends on it being the background. */
     if (background->shader_is_modified() || background->use_shader_is_modified()) {

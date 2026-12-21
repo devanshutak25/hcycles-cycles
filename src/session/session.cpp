@@ -344,7 +344,7 @@ RenderWork Session::run_update_for_next_iteration()
   bool reset_buffers = delayed_reset_buffer_params();
 
   /* Update scene */
-  const bool reset_scene = update_scene(delayed_reset_.do_reset);
+  const bool reset_scene = update_scene(reset_buffers);
 
   /* The kernels address the render buffers with the passes of the scene. These can change
    * without a reset of the buffers: the host changed a setting that adds passes (like denoising)

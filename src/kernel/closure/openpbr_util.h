@@ -208,9 +208,11 @@ ccl_device_inline float2 openpbr_specular_roughness(const ccl_global SVMNodeOpen
                                                     const ccl_private Coat &coat)
 {
   if ((coat.weight > 0.0f) && (coat.roughness > 0.0f)) {
-    /* Coat roughening, OpenPBR Surface specification v1.1, Eq. (73). */
+    /* Coat roughening, OpenPBR Surface specification v1.1, Eq. (73), with the factor x_C of the
+     * OpenPBR paper (arXiv 2512.23696, Eq. 86): an index-matched coat does not roughen. */
+    const float x_c = 1.0f - fminf(coat.ior, 1.0f / coat.ior);
     const float min_coated_roughness = min(
-        1.0f, powf(sqr(sqr(specular_roughness)) + 2.0f * sqr(sqr(coat.roughness)), 0.25f));
+        1.0f, powf(sqr(sqr(specular_roughness)) + 2.0f * x_c * sqr(sqr(coat.roughness)), 0.25f));
     specular_roughness = mix(specular_roughness, min_coated_roughness, coat.weight);
   }
 

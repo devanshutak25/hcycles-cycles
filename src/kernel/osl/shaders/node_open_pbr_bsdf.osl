@@ -110,9 +110,11 @@ vector2 openpbr_specular_roughness(float roughness, float anisotropy, Coat coat)
 {
   float specular_roughness = roughness;
   if ((coat.weight > 0.0) && (coat.roughness > 0.0)) {
-    /* Coat roughening, OpenPBR Surface specification v1.1, Eq. (73). */
+    /* Coat roughening, OpenPBR Surface specification v1.1, Eq. (73), with the factor x_C of the
+     * OpenPBR paper (arXiv 2512.23696, Eq. 86): an index-matched coat does not roughen. */
+    float x_c = 1.0 - min(coat.ior, 1.0 / coat.ior);
     float min_coated_roughness = min(
-        1.0, pow(sqr(sqr(specular_roughness)) + 2.0 * sqr(sqr(coat.roughness)), 0.25));
+        1.0, pow(sqr(sqr(specular_roughness)) + 2.0 * x_c * sqr(sqr(coat.roughness)), 0.25));
     specular_roughness = mix(specular_roughness, min_coated_roughness, coat.weight);
   }
 

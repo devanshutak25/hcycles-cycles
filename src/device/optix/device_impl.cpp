@@ -54,6 +54,28 @@ static void execute_optix_task(TaskPool &pool, OptixTask task, OptixResult &fail
   }
 }
 
+/* Smooth 3D curves with the Rocaps intersector of OptiX 9 instead of the default one. Opt-in for
+ * measurements: CYCLES_OPTIX_ROCAPS=1. */
+static bool optix_use_rocaps()
+{
+#  if OPTIX_VERSION >= 90000
+  static const bool use_rocaps = getenv("CYCLES_OPTIX_ROCAPS") != nullptr;
+  return use_rocaps;
+#  else
+  return false;
+#  endif
+}
+
+static OptixPrimitiveType optix_curve_type_catmullrom()
+{
+#  if OPTIX_VERSION >= 90000
+  if (optix_use_rocaps()) {
+    return OPTIX_PRIMITIVE_TYPE_ROUND_CATMULLROM_ROCAPS;
+  }
+#  endif
+  return OPTIX_PRIMITIVE_TYPE_ROUND_CATMULLROM;
+}
+
 OptiXDevice::OptiXDevice(const DeviceInfo &info, Stats &stats, Profiler &profiler, bool headless)
     : CUDADevice(info, stats, profiler, headless),
 #  ifdef WITH_OSL
@@ -429,8 +451,14 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
 
   pipeline_options.usesPrimitiveTypeFlags = OPTIX_PRIMITIVE_TYPE_FLAGS_TRIANGLE;
   if (kernel_features & KERNEL_FEATURE_HAIR_THICK) {
-    pipeline_options.usesPrimitiveTypeFlags |= OPTIX_PRIMITIVE_TYPE_FLAGS_ROUND_LINEAR |
-                                               OPTIX_PRIMITIVE_TYPE_FLAGS_ROUND_CATMULLROM;
+    pipeline_options.usesPrimitiveTypeFlags |= OPTIX_PRIMITIVE_TYPE_FLAGS_ROUND_LINEAR;
+#  if OPTIX_VERSION >= 90000
+    pipeline_options.usesPrimitiveTypeFlags |= optix_use_rocaps() ?
+                                                   OPTIX_PRIMITIVE_TYPE_FLAGS_ROUND_CATMULLROM_ROCAPS :
+                                                   OPTIX_PRIMITIVE_TYPE_FLAGS_ROUND_CATMULLROM;
+#  else
+    pipeline_options.usesPrimitiveTypeFlags |= OPTIX_PRIMITIVE_TYPE_FLAGS_ROUND_CATMULLROM;
+#  endif
   }
   if (kernel_features & (KERNEL_FEATURE_HAIR_RIBBON | KERNEL_FEATURE_POINTCLOUD)) {
     pipeline_options.usesPrimitiveTypeFlags |= OPTIX_PRIMITIVE_TYPE_FLAGS_CUSTOM;
@@ -660,7 +688,7 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
   if (kernel_features & KERNEL_FEATURE_HAIR_THICK) {
     /* Built-in thick curve intersection. */
     OptixBuiltinISOptions builtin_options = {};
-    builtin_options.builtinISModuleType = OPTIX_PRIMITIVE_TYPE_ROUND_CATMULLROM;
+    builtin_options.builtinISModuleType = optix_curve_type_catmullrom();
     builtin_options.buildFlags = OPTIX_BUILD_FLAG_PREFER_FAST_TRACE |
                                  OPTIX_BUILD_FLAG_ALLOW_COMPACTION | OPTIX_BUILD_FLAG_ALLOW_UPDATE;
     builtin_options.curveEndcapFlags = OPTIX_CURVE_ENDCAP_DEFAULT; /* Disable end-caps. */
@@ -1706,7 +1734,7 @@ void OptiXDevice::build_bvh(BVH *bvh, Progress &progress, bool refit)
           build_input.curveArray.curveType = OPTIX_PRIMITIVE_TYPE_ROUND_LINEAR;
         }
         else {
-          build_input.curveArray.curveType = OPTIX_PRIMITIVE_TYPE_ROUND_CATMULLROM;
+          build_input.curveArray.curveType = optix_curve_type_catmullrom();
         }
         build_input.curveArray.numPrimitives = num_segments;
         build_input.curveArray.vertexBuffers = (CUdeviceptr *)vertex_ptrs.data();

@@ -406,6 +406,33 @@ integrate_direct_light_shadow_init_common(KernelGlobals kg,
   return shadow_state;
 }
 
+/* The light candidates' emission estimate of a lamp from the light manager, without its strength:
+ * the light's average, or for a textured area light the average of the cell of its grid that
+ * holds the sample point `P`. Not inlined: inlined into the candidate loop, OptiX renders of
+ * textured area lights came out biased (about -4 %) while the CPU and a build with a printf in the
+ * loop were right. */
+ccl_device_noinline float3 integrate_surface_light_candidate_emission(KernelGlobals kg,
+                                                                      const int lamp,
+                                                                      const float3 P)
+{
+  const float4 average = kernel_data_fetch(light_emission, lamp);
+  if (!(average.w > 0.0f)) {
+    return make_float3(average);
+  }
+  const ccl_global KernelLight *klight = &kernel_data_fetch(lights, lamp);
+  const float3 inplane = P - klight->co;
+  const int x = clamp(int((dot(inplane, klight->area.axis_u) / klight->area.len_u + 0.5f) *
+                          LIGHT_EMISSION_GRID),
+                      0,
+                      LIGHT_EMISSION_GRID - 1);
+  const int y = clamp(int((dot(inplane, klight->area.axis_v) / klight->area.len_v + 0.5f) *
+                          LIGHT_EMISSION_GRID),
+                      0,
+                      LIGHT_EMISSION_GRID - 1);
+  return make_float3(
+      kernel_data_fetch(light_emission, int(average.w) + y * LIGHT_EMISSION_GRID + x));
+}
+
 /* Resampled importance sampling of the light at a camera hit: draw several light tree
  * candidates and pick one in proportion to its unshadowed contribution. Writes the pick to `ls`
  * (its pdf stays the light tree pdf, which multiple importance sampling needs) and the inverse
@@ -481,25 +508,10 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
                                     kshader->constant_emission[1],
                                     kshader->constant_emission[2]);
       if (candidate.type != LIGHT_TRIANGLE) {
-        const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
         if (kernel_data.integrator.use_light_emission) {
-          float4 average = kernel_data_fetch(light_emission, candidate.prim);
-          if (average.w > 0.0f) {
-            /* The cell of the area light's grid that holds the candidate point. */
-            const float3 inplane = candidate.P - klight->co;
-            const int x = clamp(int((dot(inplane, klight->area.axis_u) / klight->area.len_u + 0.5f) *
-                                    LIGHT_EMISSION_GRID),
-                                0,
-                                LIGHT_EMISSION_GRID - 1);
-            const int y = clamp(int((dot(inplane, klight->area.axis_v) / klight->area.len_v + 0.5f) *
-                                    LIGHT_EMISSION_GRID),
-                                0,
-                                LIGHT_EMISSION_GRID - 1);
-            average = kernel_data_fetch(light_emission,
-                                        int(average.w) + y * LIGHT_EMISSION_GRID + x);
-          }
-          emission = make_float3(average);
+          emission = integrate_surface_light_candidate_emission(kg, candidate.prim, candidate.P);
         }
+        const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
         emission *= make_float3(klight->strength[0], klight->strength[1], klight->strength[2]);
       }
       target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval) * rgb_to_spectrum(emission))) *

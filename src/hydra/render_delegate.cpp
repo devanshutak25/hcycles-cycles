@@ -1846,17 +1846,21 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
 
 void HdCyclesDelegate::SetSyncThread(const std::thread::id thread)
 {
-  /* Before the lock: other threads keep their settings from now on, so this only waits for the one
-   * being set. */
-  _syncThread = thread;
+  /* This thread, before the lock: other threads keep their settings from now on, so this only
+   * waits for the one being set. */
+  _syncThread = std::this_thread::get_id();
+  std::unique_lock<std::recursive_mutex> lock(_syncMutex);
   std::vector<std::pair<TfToken, VtValue>> settings;
-  {
-    const std::lock_guard<std::recursive_mutex> lock(_syncMutex);
-    settings.swap(_syncSettings);
+  settings.swap(_syncSettings);
+  /* At the end of a sync other threads wait until these are applied: else a newer value of the
+   * same setting could be applied before the one kept here. At the start they keep theirs. */
+  if (thread == std::this_thread::get_id()) {
+    lock.unlock();
   }
   for (const auto &[key, value] : settings) {
     ApplyRenderSetting(key, value);
   }
+  _syncThread = thread;
 }
 
 void HdCyclesDelegate::CommitLocked(const SceneLock &lock)

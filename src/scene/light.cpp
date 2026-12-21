@@ -1906,12 +1906,24 @@ void LightManager::device_update_triangle_emission(Device *device,
                                                    Scene *scene,
                                                    Progress &progress)
 {
-  triangle_emission.clear();
+  /* IES profiles, and the tags of a host that asks for a full update. The shaders of lights tag
+   * this manager too: Scene::device_update looks for the ones of geometry. */
+  if (update_flags & ~(LIGHT_MODIFIED | LIGHT_ADDED | LIGHT_REMOVED | OBJECT_MANAGER |
+                       SHADER_MODIFIED | SHADER_COMPILED))
+  {
+    need_update_triangle_emission = true;
+  }
   if (!dscene->data.integrator.use_light_tree ||
       !scene->integrator->get_use_light_tree_textured_emission())
   {
+    triangle_emission.clear();
+    need_update_triangle_emission = true;
     return;
   }
+  if (!need_update_triangle_emission) {
+    return;
+  }
+  triangle_emission.clear();
 
   /* Meshes with textured emission, the object row to evaluate them with, their triangles. */
   struct TexturedMesh {
@@ -1946,6 +1958,7 @@ void LightManager::device_update_triangle_emission(Device *device,
     }
   }
   if (meshes.empty()) {
+    need_update_triangle_emission = false;
     return;
   }
 
@@ -1959,7 +1972,7 @@ void LightManager::device_update_triangle_emission(Device *device,
   scene->object_manager->device_upload_row_tables(dscene);
   device->const_copy_to("data", &dscene->data, sizeof(dscene->data));
   ShaderEval shader_eval(device, progress);
-  shader_eval.eval(
+  const bool success = shader_eval.eval(
       SHADER_EVAL_BACKGROUND,
       size,
       3,
@@ -2018,6 +2031,12 @@ void LightManager::device_update_triangle_emission(Device *device,
           }
         }
       });
+
+  /* A cancelled evaluation runs again. */
+  if (!success || progress.get_cancel()) {
+    return;
+  }
+  need_update_triangle_emission = false;
 
   LOG_INFO << "Light tree textured emission: " << num_triangles << " triangles of "
            << meshes.size() << " meshes, " << num_samples << " points each, in "

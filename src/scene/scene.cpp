@@ -174,6 +174,22 @@ void Scene::free_memory(bool final)
   }
 }
 
+/* Whether a shader of a geometry other than a light changed. */
+static bool geometry_shaders_modified(const Scene *scene)
+{
+  for (const Geometry *geom : scene->geometry) {
+    if (geom->is_light()) {
+      continue;
+    }
+    for (const Node *shader : geom->get_used_shaders()) {
+      if (shader->is_modified()) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 void Scene::device_update(Device *device_, Progress &progress)
 {
   if (!device) {
@@ -195,6 +211,15 @@ void Scene::device_update(Device *device_, Progress &progress)
   });
 
   while (true) {
+    /* The estimates of textured mesh lights evaluate shaders, which can read all of these. Here,
+     * as the updates below clear the tags. */
+    if ((shader_manager->need_update() && geometry_shaders_modified(this)) ||
+        camera->is_modified() || scene_attribute->is_modified() ||
+        particle_system_manager->need_update())
+    {
+      light_manager->need_update_triangle_emission = true;
+    }
+
     /* Only report the last pass when the scene was updated while loading the kernels. */
     if (update_stats) {
       update_stats->clear();
@@ -285,6 +310,12 @@ void Scene::device_update(Device *device_, Progress &progress)
 
   if (progress.get_cancel()) {
     return;
+  }
+
+  /* After the shaders and procedurals, which tag images and geometry. A change of an object that
+   * is no light tags the geometry manager too. */
+  if (geometry_manager->need_update() || image_manager->need_update()) {
+    light_manager->need_update_triangle_emission = true;
   }
 
   progress.set_status("Updating Background");

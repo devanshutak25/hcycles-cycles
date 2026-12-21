@@ -217,6 +217,11 @@ class LightManager {
   /* Need to update background (including multiple importance map) */
   bool need_update_background;
 
+  /* The next update evaluates the emission estimates of textured mesh lights again. Set by
+   * Scene::device_update for a change of what they depend on; an update that only changes lights
+   * keeps them. */
+  bool need_update_triangle_emission = true;
+
   LightManager();
   ~LightManager();
 

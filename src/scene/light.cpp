@@ -23,6 +23,7 @@
 #include "util/log.h"
 #include "util/path.h"
 #include "util/progress.h"
+#include "util/set.h"
 #include "util/time.h"
 
 CCL_NAMESPACE_BEGIN
@@ -1895,6 +1896,140 @@ void LightManager::device_update_background(Device *device,
   dscene->light_background_conditional_cdf.copy_to_device();
 }
 
+/* The light tree's estimate of each emissive triangle of a mesh whose shader varies over it (a
+ * texture): the average emission over the triangle, evaluated on the device at a few points per
+ * triangle, in place of one estimate per shader (`LightTreeEmitter`). Triangles with constant
+ * emission keep the shader's exact value. An instanced mesh shares the estimate of its first
+ * object. */
+void LightManager::device_update_triangle_emission(Device *device,
+                                                   DeviceScene *dscene,
+                                                   Scene *scene,
+                                                   Progress &progress)
+{
+  triangle_emission.clear();
+  if (!dscene->data.integrator.use_light_tree ||
+      !scene->integrator->get_use_light_tree_textured_emission())
+  {
+    return;
+  }
+
+  /* Meshes with textured emission, the object row to evaluate them with, their triangles. */
+  struct TexturedMesh {
+    const Mesh *mesh;
+    int object;
+    vector<int> triangles;
+  };
+  vector<TexturedMesh> meshes;
+  unordered_set<const Mesh *> seen;
+  size_t num_triangles = 0;
+  for (Object *object : scene->objects) {
+    if (object->get_geometry()->is_light() || !object->usable_as_light()) {
+      continue;
+    }
+    Mesh *mesh = static_cast<Mesh *>(object->get_geometry());
+    if (!seen.insert(mesh).second) {
+      continue;
+    }
+    TexturedMesh textured{mesh, object->get_device_index(0), {}};
+    const size_t mesh_num_triangles = mesh->num_triangles();
+    for (size_t i = 0; i < mesh_num_triangles; i++) {
+      if (LightTree::triangle_usable_as_light(mesh, i) &&
+          !static_cast<const Shader *>(mesh->get_used_shaders()[mesh->get_shader()[i]])
+               ->emission_is_constant)
+      {
+        textured.triangles.push_back(int(i));
+      }
+    }
+    if (!textured.triangles.empty()) {
+      num_triangles += textured.triangles.size();
+      meshes.push_back(std::move(textured));
+    }
+  }
+  if (meshes.empty()) {
+    return;
+  }
+
+  /* About a million evaluations in all: many points per triangle for a few large triangles (a
+   * textured quad), one per triangle for dense meshes. */
+  const int num_samples = clamp(int((1 << 20) / num_triangles), 1, 64);
+  const int size = int(num_triangles) * num_samples;
+  const double start = time_dt();
+
+  progress.set_status("Updating Lights", "Textured emission");
+  scene->object_manager->device_upload_row_tables(dscene);
+  device->const_copy_to("data", &dscene->data, sizeof(dscene->data));
+  ShaderEval shader_eval(device, progress);
+  shader_eval.eval(
+      SHADER_EVAL_BACKGROUND,
+      size,
+      3,
+      [&](device_vector<KernelShaderEvalInput> &d_input) {
+        KernelShaderEvalInput *d_input_data = d_input.data();
+        int k = 0;
+        for (const TexturedMesh &textured : meshes) {
+          for (const int triangle : textured.triangles) {
+            for (int s = 0; s < num_samples; s++) {
+              /* R2 sequence over the unit square, folded onto the triangle. */
+              float u = fractf(0.5f + s * 0.7548776662f);
+              float v = fractf(0.5f + s * 0.5698402910f);
+              if (u + v > 1.0f) {
+                u = 1.0f - u;
+                v = 1.0f - v;
+              }
+              KernelShaderEvalInput in;
+              /* A negative prim selects the triangle evaluation (kernel_triangle_emission_evaluate). */
+              in.object = textured.object;
+              in.prim = -1 - int(textured.mesh->prim_offset + triangle);
+              in.u = u;
+              in.v = v;
+              d_input_data[k++] = in;
+            }
+          }
+        }
+        return size;
+      },
+      [&](device_vector<float> &d_output) {
+        const float *d_output_data = d_output.data();
+        int k = 0;
+        for (const TexturedMesh &textured : meshes) {
+          vector<float> &estimates = triangle_emission[textured.mesh];
+          estimates.resize(textured.mesh->num_triangles(), -1.0f);
+          double mesh_sum = 0.0;
+          for (const int triangle : textured.triangles) {
+            float sum = 0.0f;
+            for (int s = 0; s < num_samples; s++, k++) {
+              sum += (d_output_data[k * 3 + 0] + d_output_data[k * 3 + 1] +
+                      d_output_data[k * 3 + 2]) *
+                     (1.0f / 3.0f);
+            }
+            estimates[triangle] = sum / num_samples;
+            mesh_sum += estimates[triangle];
+          }
+          /* A triangle whose points all missed a small bright spot keeps a share of the mesh's
+           * average, so that light sampling still finds it. A mesh seen as black on every point
+           * keeps the shader's estimate. */
+          const float floor = 0.05f * float(mesh_sum / textured.triangles.size());
+          if (floor == 0.0f) {
+            triangle_emission.erase(textured.mesh);
+            continue;
+          }
+          for (const int triangle : textured.triangles) {
+            estimates[triangle] = max(estimates[triangle], floor);
+          }
+        }
+      });
+
+  LOG_INFO << "Light tree textured emission: " << num_triangles << " triangles of "
+           << meshes.size() << " meshes, " << num_samples << " points each, in "
+           << time_dt() - start << " s";
+}
+
+float LightManager::get_triangle_emission(const Mesh *mesh, const int prim) const
+{
+  const auto it = triangle_emission.find(mesh);
+  return (it == triangle_emission.end()) ? -1.0f : it->second[prim];
+}
+
 void LightManager::count_lights(KernelIntegrator *kintegrator, const Scene *scene)
 {
   size_t num_lights = 0;
@@ -2007,6 +2142,11 @@ void LightManager::device_update(Device *device,
   }
 
   device_update_distribution(device, dscene, scene, progress);
+  if (progress.get_cancel()) {
+    return;
+  }
+
+  device_update_triangle_emission(device, dscene, scene, progress);
   if (progress.get_cancel()) {
     return;
   }

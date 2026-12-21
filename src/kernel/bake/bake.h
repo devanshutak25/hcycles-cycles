@@ -59,6 +59,35 @@ ccl_device void kernel_displace_evaluate(KernelGlobals kg,
   output[offset * 3 + 2] = D.z;
 }
 
+/* Emission of a mesh light's shader at a point of one of its triangles, for the light tree's
+ * estimate of textured mesh lights (LightManager): `object` is the object, `-1 - prim` the
+ * triangle, `u` and `v` the point. */
+ccl_device void kernel_triangle_emission_evaluate(KernelGlobals kg,
+                                                  const KernelShaderEvalInput in,
+                                                  ccl_global float *output,
+                                                  ccl_global uint *cache_miss,
+                                                  const int offset)
+{
+  ShaderData sd;
+  shader_setup_from_displace(kg, &sd, in.object, -1 - in.prim, in.u, in.v);
+
+  /* The node mask of the background evaluation, so that this kernel compiles the shader nodes
+   * once. */
+  ConstIntegratorBakeState state;
+  surface_shader_eval<KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT &
+                      ~(KERNEL_FEATURE_NODE_RAYTRACE | KERNEL_FEATURE_NODE_LIGHT_PATH)>(
+      kg, state, &sd, nullptr, PATH_RAY_VISIBILITY_NONE, PATH_RAY_EMISSION);
+  if (sd.runtime_flag & SR_CACHE_MISS) {
+    *cache_miss = true;
+  }
+
+  /* Negative emission counts as its magnitude, as in the light tree. */
+  const float3 emission = fabs(ensure_finite(spectrum_to_rgb(surface_shader_emission(&sd))));
+  output[offset * 3 + 0] = emission.x;
+  output[offset * 3 + 1] = emission.y;
+  output[offset * 3 + 2] = emission.z;
+}
+
 ccl_device void kernel_background_evaluate(KernelGlobals kg,
                                            const ccl_global KernelShaderEvalInput *input,
                                            ccl_global float *output,
@@ -67,6 +96,10 @@ ccl_device void kernel_background_evaluate(KernelGlobals kg,
 {
   /* Setup ray */
   const KernelShaderEvalInput in = input[offset];
+  if (in.prim < 0) {
+    kernel_triangle_emission_evaluate(kg, in, output, cache_miss, offset);
+    return;
+  }
   const float3 ray_P = zero_float3();
   const float3 ray_D = equirectangular_to_direction(in.u, in.v);
   const float ray_time = 0.5f;

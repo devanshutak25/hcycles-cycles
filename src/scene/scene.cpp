@@ -216,6 +216,10 @@ void Scene::device_update(Device *device_, Progress &progress)
       light_manager->need_update_background = true;
       light_manager->tag_update(this, ccl::LightManager::LIGHT_MODIFIED);
     }
+    /* The light tree's estimates of textured mesh lights. */
+    if (integrator->use_light_tree_textured_emission_is_modified()) {
+      light_manager->tag_update(this, ccl::LightManager::EMISSIVE_MESH_MODIFIED);
+    }
 
     /* The constant emission flag of a shader with AOVs depends on it being the background. */
     if (background->shader_is_modified() || background->use_shader_is_modified()) {

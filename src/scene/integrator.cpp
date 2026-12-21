@@ -152,7 +152,8 @@ NODE_DEFINE(Integrator)
   SOCKET_INT(light_candidates, "Light Candidates", 1);
   SOCKET_BOOLEAN(use_background_mis_compensation, "Background MIS Compensation", false);
   SOCKET_BOOLEAN(use_light_tree_textured_emission, "Light Tree Textured Emission", true);
-  SOCKET_BOOLEAN(use_light_candidates_cache, "Use Light Candidates Cache", true);
+  /* Experimental: helps textured lights a little, costs time (film/light_cache.h). */
+  SOCKET_BOOLEAN(use_light_candidates_cache, "Use Light Candidates Cache", false);
 
   static NodeEnum sampling_pattern_enum;
   sampling_pattern_enum.insert("sobol_burley", SAMPLING_PATTERN_SOBOL_BURLEY);

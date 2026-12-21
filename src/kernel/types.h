@@ -1806,6 +1806,9 @@ struct KernelSunLight {
   float pad[3];
 };
 
+/* Cells per side of the light candidates' emission grid of an area light. */
+#define LIGHT_EMISSION_GRID 8
+
 struct KernelLight {
   int type;
   packed_float3 co;

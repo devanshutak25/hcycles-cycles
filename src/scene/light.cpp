@@ -2100,8 +2100,10 @@ void LightManager::device_update_lights(DeviceScene *dscene, Scene *scene)
 
 /* The light candidates' emission estimate of each light, without its strength: the shader's
  * constant emission, or for a light whose shader varies (a texture) the shader's average over the
- * light, evaluated on the device. Only with light candidates: one render without them needs none,
- * and the array is left out when every light is constant. */
+ * light, evaluated on the device. An area light also gets the averages of the cells of a coarse
+ * grid over it (LIGHT_EMISSION_GRID), after the lights' entries; `w` of its entry is the grid's
+ * offset, 0 for none. Only with light candidates: one render without them needs none, and the
+ * array is left out when every light is constant. */
 void LightManager::device_update_light_emission(Device *device,
                                                 DeviceScene *dscene,
                                                 Scene *scene,
@@ -2129,7 +2131,12 @@ void LightManager::device_update_light_emission(Device *device,
     return;
   }
 
-  float4 *emission = dscene->light_emission.alloc(num_lights);
+  int num_grids = 0;
+  for (const int i : varying) {
+    num_grids += (klights[i].type == LIGHT_AREA);
+  }
+  constexpr int cells = LIGHT_EMISSION_GRID * LIGHT_EMISSION_GRID;
+  float4 *emission = dscene->light_emission.alloc(num_lights + num_grids * cells);
   for (int i = 0; i < num_lights; i++) {
     const KernelShader &kshader = kshaders[klights[i].shader_id & SHADER_MASK];
     emission[i] = make_float4(kshader.constant_emission[0],
@@ -2165,20 +2172,42 @@ void LightManager::device_update_light_emission(Device *device,
       },
       [&](device_vector<float> &d_output) {
         const float *d_output_data = d_output.data();
+        int grid_offset = num_lights;
         for (int l = 0; l < varying.size(); l++) {
-          float3 sum = zero_float3();
-          int count = 0;
+          constexpr int sub = grid / LIGHT_EMISSION_GRID;
+          float3 cell_sum[cells] = {};
+          int cell_count[cells] = {};
           for (int s = 0; s < num_samples; s++) {
             const float *out = d_output_data + (l * num_samples + s) * 3;
             if (out[0] >= 0.0f) {
-              sum += make_float3(out[0], out[1], out[2]);
-              count++;
+              const int cell = (s / grid / sub) * LIGHT_EMISSION_GRID + (s % grid) / sub;
+              cell_sum[cell] += make_float3(out[0], out[1], out[2]);
+              cell_count[cell]++;
             }
+          }
+          float3 sum = zero_float3();
+          int count = 0;
+          for (int c = 0; c < cells; c++) {
+            sum += cell_sum[c];
+            count += cell_count[c];
           }
           /* No emission found keeps the shader's estimate: a target of 0 would never pick the
            * light where it does emit, which biases the render. */
-          if (count > 0 && reduce_max(sum) > 0.0f) {
-            emission[varying[l]] = make_float4(sum.x / count, sum.y / count, sum.z / count, 0.0f);
+          if (count == 0 || !(reduce_max(sum) > 0.0f)) {
+            continue;
+          }
+          const float3 average = sum / count;
+          emission[varying[l]] = make_float4(average.x, average.y, average.z, 0.0f);
+          if (klights[varying[l]].type == LIGHT_AREA) {
+            /* A cell outside an ellipse is never sampled: it keeps the average. A dark cell keeps
+             * a tenth of it, for the same reason as above. */
+            for (int c = 0; c < cells; c++) {
+              const float3 e = max(cell_count[c] ? cell_sum[c] / cell_count[c] : average,
+                                   average * 0.1f);
+              emission[grid_offset + c] = make_float4(e.x, e.y, e.z, 0.0f);
+            }
+            emission[varying[l]].w = float(grid_offset);
+            grid_offset += cells;
           }
           LOG_DEBUG << "Light candidates: light " << varying[l] << " emission estimate "
                     << emission[varying[l]];

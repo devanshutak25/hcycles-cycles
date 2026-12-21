@@ -1495,7 +1495,7 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
       continue;
     }
 
-    SetRenderSetting(setting.first, setting.second);
+    ApplyRenderSetting(setting.first, setting.second);
   }
   /* The defaults of settings that are not authored (Automatic sampling pattern), and Simplify,
    * a session setting skipped above. */
@@ -1831,8 +1831,30 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
   _renderParam->rprimsResyncing = false;
   _renderParam->materialsResyncing = false;
 
+  /* The settings that arrived during the sync can change the scene: the next sync commits it,
+   * which the render waits for. */
+  SetSyncThread(std::thread::id());
+  if (_renderParam->lockedSinceCommit) {
+    _renderParam->commitDeferred = true;
+  }
+
   /* Requests of the prims just synced, for the next sync. */
   SendResync();
+}
+
+void HdCyclesDelegate::SetSyncThread(const std::thread::id thread)
+{
+  /* Before the lock: other threads keep their settings from now on, so this only waits for the one
+   * being set. */
+  _syncThread = thread;
+  std::vector<std::pair<TfToken, VtValue>> settings;
+  {
+    const std::lock_guard<std::recursive_mutex> lock(_syncMutex);
+    settings.swap(_syncSettings);
+  }
+  for (const auto &[key, value] : settings) {
+    ApplyRenderSetting(key, value);
+  }
 }
 
 void HdCyclesDelegate::CommitLocked(const SceneLock &lock)
@@ -1918,6 +1940,7 @@ static bool SprimsAndBprimsClean(HdRenderIndex &renderIndex, const HdRenderDeleg
 /* Called at the start of HdRenderIndex::SyncAll, which syncs the prims SendResync() dirtied. */
 void HdCyclesDelegate::Update()
 {
+  SetSyncThread(std::this_thread::get_id());
   UpdateSession(true);
   /* Restart the render with the synced prims. The session thread takes scene changes into the
    * running render without restarting it, which the render pass could miss. */
@@ -2707,7 +2730,7 @@ void HdCyclesDelegate::UpdateSession(const bool sync)
   for (const auto &[key, value] : settings) {
     /* Settings from Karma are set again by their Karma settings. */
     if (!IsSessionSetting(key) && !_karmaFallbacks.count(key)) {
-      SetRenderSetting(key, value);
+      ApplyRenderSetting(key, value);
     }
   }
   UpdateSampling();
@@ -2715,13 +2738,6 @@ void HdCyclesDelegate::UpdateSession(const bool sync)
 
 void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
 {
-  Scene *const scene = _renderParam->session->scene.get();
-  Session *const session = _renderParam->session;
-  const std::vector<float> motionTimes = _renderParam->GetMotionTimes();
-  const bool motionBlur = scene->integrator->get_motion_blur();
-  static const TfToken instanceArraysSetting("cycles:instance_arrays");
-  static const TfToken instanceArrayMinSetting("cycles:instance_array_min");
-
   /* Every setting the host sends, with its value type: what a viewer tool sends (Render Region,
    * click-to-focus, Lighting) without a debugger. */
   static const bool debugSettings = TfGetenvBool("HD_CYCLES_DEBUG_SETTINGS", false);
@@ -2742,21 +2758,57 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
   }
 #endif
 
+  /* Houdini's viewport syncs on a background thread while its main thread can send settings. That
+   * sync replaces the session and changes the prims that SendResync() below reads: set them after
+   * it, in CommitResources() or the next Update() (Houdini syncs again on its main thread, and
+   * commits that sync only). A sync that starts meanwhile waits for this in Update(). */
+  const std::lock_guard<std::recursive_mutex> lock(_syncMutex);
+  const std::thread::id syncThread = _syncThread;
+  if (syncThread != std::thread::id() && syncThread != std::this_thread::get_id()) {
+    /* Only the last value: a long sync can see many. */
+    const auto it = std::find_if(_syncSettings.begin(),
+                                 _syncSettings.end(),
+                                 [&](const auto &setting) { return setting.first == key; });
+    if (it != _syncSettings.end()) {
+      it->second = value;
+    }
+    else {
+      _syncSettings.emplace_back(key, value);
+    }
+    return;
+  }
+  ApplyRenderSetting(key, value);
+}
+
+void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &value)
+{
+  Scene *const scene = _renderParam->session->scene.get();
+  Session *const session = _renderParam->session;
+  const std::vector<float> motionTimes = _renderParam->GetMotionTimes();
+  const bool motionBlur = scene->integrator->get_motion_blur();
+  static const TfToken instanceArraysSetting("cycles:instance_arrays");
+  static const TfToken instanceArrayMinSetting("cycles:instance_array_min");
+
   /* Houdini's viewport creates the render delegate without settings and sets them afterwards,
    * also the ones it restarts the delegate for, one at a time. While nothing uses the session,
    * UpdateSession() makes it again for all of them at once. */
   /* Houdini sets the settings of a render settings prim that went away (display flag moved above
    * it) to empty values: they go back to their defaults, not to zero (zero film exposure renders
    * black). */
-  if (value.IsEmpty()) {
-    _settingsMap.erase(key);
-  }
-  else {
-    /* UpdateSession() sets the same values again during a sync, while the host can read them on
-     * another thread (GetRenderSetting): only write changes. */
-    const auto it = _settingsMap.find(key);
-    if (it == _settingsMap.end() || it->second != value) {
-      _settingsMap[key] = value;
+  {
+    /* Houdini sets some on its background thread while it polls the render stats, which read
+     * others (GetRenderSetting), on its main thread. */
+    const std::lock_guard<std::mutex> lock(_settingsMutex);
+    if (value.IsEmpty()) {
+      _settingsMap.erase(key);
+    }
+    else {
+      /* UpdateSession() sets the same values again during a sync, while the host can read them on
+       * another thread (GetRenderSetting): only write changes. */
+      const auto it = _settingsMap.find(key);
+      if (it == _settingsMap.end() || it->second != value) {
+        _settingsMap[key] = value;
+      }
     }
   }
   /* Karma settings only set the Cycles settings they are a fallback for. */
@@ -2778,7 +2830,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
     if (key == _tokens->karmaDcmExcludeHoldouts) {
       const auto products = _settingsMap.find(_tokens->delegateRenderProducts);
       if (products != _settingsMap.end()) {
-        SetRenderSetting(_tokens->delegateRenderProducts, VtValue(products->second));
+        ApplyRenderSetting(_tokens->delegateRenderProducts, VtValue(products->second));
       }
     }
     if (IsKarmaFakeCausticsSetting(key)) {
@@ -2908,7 +2960,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
       const auto it = _settingsMap.find(setting);
       if (it != _settingsMap.end()) {
         const VtValue settingValue = it->second;
-        SetRenderSetting(setting, settingValue);
+        ApplyRenderSetting(setting, settingValue);
         break;
       }
     }
@@ -3444,7 +3496,7 @@ void HdCyclesDelegate::ApplyKarmaFallbacks(const TfToken &key)
       continue;
     }
     /* Empty resets it to the Cycles default. Setting it erases it from _karmaFallbacks. */
-    SetRenderSetting(fallback.cycles, value);
+    ApplyRenderSetting(fallback.cycles, value);
     if (!value.IsEmpty()) {
       _karmaFallbacks.insert(fallback.cycles);
     }
@@ -3906,6 +3958,7 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
   }
 
   // Other settings as they were set, like HdRenderDelegate does (husk's resolution)
+  const std::lock_guard<std::mutex> lock(_settingsMutex);
   const auto it = _settingsMap.find(key);
   return it != _settingsMap.end() ? it->second : VtValue();
 }

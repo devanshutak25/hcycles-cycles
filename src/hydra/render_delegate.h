@@ -15,6 +15,8 @@
 #include <climits>
 #include <mutex>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace CCL_NS {
@@ -233,6 +235,9 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   PXR_NS::HdRenderIndex *_renderIndex = nullptr;
   HdCyclesResyncSceneIndexPtr _resyncSceneIndex;
 
+  /* SetRenderSetting() on the thread that syncs, or while there is no sync. */
+  void ApplyRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value);
+
   /* The part of CommitResources that needs the scene lock: COP images, UpdateScene. */
   void CommitLocked(const SceneLock &lock);
 
@@ -303,6 +308,18 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   mutable std::mutex _cryptomatteMutex;
   mutable unsigned int _cryptomatteResets = UINT_MAX;
   mutable PXR_NS::VtDictionary _cryptomatteStats;
+
+  /* The thread of the last sync, from its Update() to CommitResources(), else none, and the
+   * settings the host sent on another thread meanwhile. Setting the thread applies them. The
+   * mutex is held while the host sets a setting, before the scene is locked, never the other
+   * way. Recursive: a thread that waits for TBB meanwhile can take up another task of the host. */
+  void SetSyncThread(std::thread::id thread);
+  std::recursive_mutex _syncMutex;
+  std::atomic<std::thread::id> _syncThread = std::thread::id();
+  std::vector<std::pair<PXR_NS::TfToken, PXR_NS::VtValue>> _syncSettings;
+  /* The settings map between SetRenderSetting() and GetRenderSetting(), nothing else is locked
+   * meanwhile. */
+  mutable std::mutex _settingsMutex;
 
   /* houdini:cop_texture_changed arrived: the next CommitResources converts the op: images
    * again. */

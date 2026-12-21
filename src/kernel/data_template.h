@@ -279,7 +279,8 @@ KERNEL_STRUCT_MEMBER(integrator, int, dielectric_default_priority)
 KERNEL_STRUCT_MEMBER(integrator, int, thin_wall_at_transmission_limit)
 /* Light candidates resampled per camera hit (1 = off). Padded to keep the size 16 byte aligned. */
 KERNEL_STRUCT_MEMBER(integrator, int, light_candidates)
-KERNEL_STRUCT_MEMBER(integrator, int, pad_light_candidates1)
+/* Transmittance at which depth-peeled Gaussian splats are opaque. */
+KERNEL_STRUCT_MEMBER(integrator, float, gsplat_peel_transmittance_min)
 KERNEL_STRUCT_MEMBER(integrator, int, pad_light_candidates2)
 /* Jackknife transmittance estimator for heterogeneous volumes (biased, fixed cost). */
 KERNEL_STRUCT_MEMBER(integrator, int, volume_jackknife)

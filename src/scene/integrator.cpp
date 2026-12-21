@@ -85,6 +85,7 @@ NODE_DEFINE(Integrator)
   SOCKET_INT(dielectric_default_priority, "Dielectric Default Priority", 0);
   SOCKET_BOOLEAN(thin_wall_at_transmission_limit, "Thin Wall at Transmission Limit", true);
   SOCKET_BOOLEAN(use_gsplat_peeling, "Depth Peel Gaussian Splats", true);
+  SOCKET_FLOAT(gsplat_peel_transmittance_min, "Gaussian Splat Transmittance Cutoff", 1e-4f);
   SOCKET_FLOAT(volume_step_rate, "Volume Step Rate", 1.0f);
 
   static NodeEnum guiding_distribution_enum;
@@ -280,6 +281,7 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
   kintegrator->volume_jackknife = volume_jackknife;
   kintegrator->dielectric_default_priority = max(dielectric_default_priority, 0);
   kintegrator->thin_wall_at_transmission_limit = thin_wall_at_transmission_limit;
+  kintegrator->gsplat_peel_transmittance_min = clamp(gsplat_peel_transmittance_min, 0.0f, 1.0f);
 
   kintegrator->caustics_reflective = caustics_reflective;
   kintegrator->caustics_refractive = caustics_refractive;

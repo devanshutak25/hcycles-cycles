@@ -70,6 +70,8 @@ class Integrator : public Node {
   /* Composite Gaussian splats with the default splat shader by depth peeling, noise free and in
    * their sRGB encoded space, instead of hitting them stochastically. */
   NODE_SOCKET_API(bool, use_gsplat_peeling)
+  /* Transmittance at which depth-peeled Gaussian splats are opaque and the path ends. */
+  NODE_SOCKET_API(float, gsplat_peel_transmittance_min)
   NODE_SOCKET_API(float, volume_step_rate)
 
   NODE_SOCKET_API(bool, use_guiding);

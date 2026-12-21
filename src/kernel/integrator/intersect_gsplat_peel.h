@@ -35,8 +35,9 @@ CCL_NAMESPACE_BEGIN
 /* Depth of a round after a full one, in depth spans of that round (see
  * integrator_intersect_gsplat_peel). */
 #  define GSPLAT_PEEL_ROUND_SPAN 1.5f
-/* Transmittance at which the composite stops, as in [3dgs2023]. */
-#  define GSPLAT_PEEL_TRANSMITTANCE_MIN 1e-4f
+/* Transmittance at which the composite stops (Integrator::gsplat_peel_transmittance_min, 1e-4
+ * by default as in [3dgs2023]). */
+#  define GSPLAT_PEEL_TRANSMITTANCE_MIN (kernel_data.integrator.gsplat_peel_transmittance_min)
 /* First-hit data passes peeled splats write (film_write_data_passes). */
 #  define GSPLAT_PEEL_DATA_PASSES \
     (PASSMASK(DEPTH) | PASSMASK(OBJECT_ID) | PASSMASK(MATERIAL_ID) | PASSMASK(POSITION) | \

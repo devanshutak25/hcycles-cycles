@@ -1355,6 +1355,11 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
       _geom->set_subd_dicing_rate(std::max(
           0.1f, (_session->IsViewport() ? dicing.previewRate : dicing.rate) * dicingScale));
       _geom->set_subd_max_level(dicing.maxLevel);
+      /* Karma's Dicing Z-Importance: lower values dice edge-on surfaces more coarsely. */
+      _geom->set_subd_z_importance(std::max(
+          0.0f,
+          VtValue::Cast<float>(ReadPrimvar(primvars, TfToken("karma:object:dicingzimportance")))
+              .GetWithDefault(1.0f)));
     }
     else {
       _geom->set_subd_dicing_rate(1.0f);

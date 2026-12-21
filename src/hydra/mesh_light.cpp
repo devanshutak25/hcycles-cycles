@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/mesh_light.h"
+#include "hydra/light.h"
 #include "hydra/material.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
@@ -425,16 +426,15 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
       session->SetLightLinks(id.GetString(), TfToken(), TfToken());
     }
   }
+  /* Light filters like a cylinder light's, in the emission shader. */
+  std::vector<HdCyclesLightFilter> filters;
   if (isLight) {
     session->SetLightLinks(id.GetString(),
                            GetTypedValue<TfToken>(lightDs, HdTokens->lightLink, TfToken()),
                            GetTypedValue<TfToken>(lightDs, HdTokens->shadowLink, TfToken()));
-    if (!_warnedFilters && !LightFilterPaths(lightDs).empty()) {
-      _warnedFilters = true;
-      TF_WARN("Geometry light %s: light filters of geometry lights are not supported, ignored",
-              id.GetText());
-    }
+    filters = ReadLightFilters(sceneDelegate, lightDs, id, HdPrimTypeTokens->meshLight);
   }
+  LinkLightFilters(session, id.GetString(), filters);
 
   /* The materials of the geometry, as set before the light shader replaced them. */
   array<Node *> shaders = geom->get_used_shaders();
@@ -455,6 +455,13 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
   const TfToken mode = GetTypedValue<TfToken>(lightDs, HdTokens->materialSyncMode, TfToken());
   const bool emit = isLight && !geom->is_volume() &&
                     (mode == _tokens->noMaterialResponse || !hasMaterial);
+  if (!emit && !filters.empty() && !_warnedFilters) {
+    _warnedFilters = true;
+    TF_WARN(
+        "Geometry light %s: light filters apply only when the light emits instead of the "
+        "material (Material Sync Mode No Material Response), ignored",
+        id.GetText());
+  }
 
   if (emit) {
     /* Radiance like the other USD lights. */
@@ -476,6 +483,7 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
         strength /= area;
       }
     }
+    strength = ApplyLightFilterColor(strength, filters);
     const float temperature =
         GetTypedValue<bool>(lightDs, HdLightTokens->enableColorTemperature, false) ?
             GetTypedValue<float>(lightDs, HdLightTokens->colorTemperature, 6500.0f) :
@@ -487,9 +495,11 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
       _shader = scene->create_node<Shader>();
       _shader->name = id.GetString();
     }
+    /* shortcut: a light with filters rebuilds its shader on every sync (filters have no key). */
     if (!std::equal(std::begin(key), std::end(key), std::begin(_key)) ||
-        _aovs != session->GetPrimvarAovs())
+        _aovs != session->GetPrimvarAovs() || !filters.empty() || _hadFilters)
     {
+      _hadFilters = !filters.empty();
       std::copy(std::begin(key), std::end(key), std::begin(_key));
       _aovs = session->GetPrimvarAovs();
       unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
@@ -506,6 +516,7 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
         graph->connect(blackbody->output("Color"), multiply->input("Vector1"));
         graph->connect(multiply->output("Vector"), emission->input("Color"));
       }
+      BuildCylinderLightFilterNodes(graph.get(), filters, emission);
       graph->connect(emission->output("Emission"), graph->output()->input("Surface"));
       /* The ID, primvar and geometry AOVs, like every material writes them. */
       HdCyclesMaterial::AddIdAOVs(graph.get());

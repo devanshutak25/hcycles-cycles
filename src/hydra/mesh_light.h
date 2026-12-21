@@ -95,6 +95,7 @@ class HdCyclesGeometryLight {
   bool _lightGroup = false;
   /* Light filters are not supported: warned about once. */
   bool _warnedFilters = false;
+  bool _hadFilters = false;
 };
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

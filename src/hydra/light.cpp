@@ -297,8 +297,10 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
     const TfToken &lightType)
 {
   std::vector<HdCyclesLightFilter> filters;
-  /* Cylinder lights (HdCyclesCylinderLight): no attenuation, constant tints and intensities. */
-  const bool cylinder = lightType == HdPrimTypeTokens->cylinderLight;
+  /* Cylinder lights (HdCyclesCylinderLight) and geometry lights (HdCyclesGeometryLight): no
+   * attenuation, constant tints and intensities. */
+  const bool cylinder = lightType == HdPrimTypeTokens->cylinderLight ||
+                        lightType == HdPrimTypeTokens->meshLight;
   for (const SdfPath &path : LightFilterPaths(lightDs)) {
     const auto warn = [&](const std::string &message) {
       MaterialWarning("Light filter " + path.GetString() + ": " + message,
@@ -334,7 +336,7 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
         (lightType == HdPrimTypeTokens->domeLight ||
          lightType == HdPrimTypeTokens->distantLight || cylinder))
     {
-      warn("an attenuation of a dome, distant or cylinder light is ignored");
+      warn("an attenuation of a dome, distant, cylinder or geometry light is ignored");
       continue;
     }
 
@@ -441,7 +443,8 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
       for (const TfToken &name : {_tokens->diffuse, _tokens->specular}) {
         if (FilterFloat(filter, name) != 1.0f) {
           warn("a " + name.GetString() +
-               " multiplier other than 1 is not supported on a cylinder light: it is 1");
+               " multiplier other than 1 is not supported on cylinder and geometry lights: "
+               "it is 1");
         }
       }
     }

@@ -2175,7 +2175,9 @@ void LightManager::device_update_light_emission(Device *device,
               count++;
             }
           }
-          if (count > 0) {
+          /* No emission found keeps the shader's estimate: a target of 0 would never pick the
+           * light where it does emit, which biases the render. */
+          if (count > 0 && reduce_max(sum) > 0.0f) {
             emission[varying[l]] = make_float4(sum.x / count, sum.y / count, sum.z / count, 0.0f);
           }
           LOG_DEBUG << "Light candidates: light " << varying[l] << " emission estimate "

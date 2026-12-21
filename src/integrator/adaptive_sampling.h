@@ -38,6 +38,9 @@ class AdaptiveSampling {
   int adaptive_step = 0;
   int min_samples = 0;
   float threshold = 0.0f;
+  /* Stop sampling when the estimated relative error of the denoised image is below this
+   * threshold, zero when not used. See `adaptive_sampling_denoised_error()`. */
+  float denoised_threshold = 0.0f;
 };
 
 /* Estimate the relative error of a denoised image from the denoised images of two independent

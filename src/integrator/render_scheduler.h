@@ -41,6 +41,10 @@ class RenderWork {
 
     /* Reset convergency flag when filtering, forcing a re-check of whether pixel did converge. */
     bool reset = false;
+
+    /* Estimate the error of the denoised image and stop when it is below the denoised threshold.
+     */
+    bool denoised_check = false;
   } adaptive_sampling;
 
   struct {
@@ -208,6 +212,12 @@ class RenderScheduler {
    * the path tracer is to finish the current pixels) then false is returned. */
   bool render_work_reschedule_on_idle(RenderWork &render_work);
 
+  /* Stop path tracing because the denoised image did converge, scheduling its final denoising. */
+  void render_work_reschedule_on_denoised_converge(RenderWork &render_work);
+
+  /* Threshold for the estimated error of the denoised image, zero when not used. */
+  float get_adaptive_denoised_threshold() const;
+
   /* Reschedule work when rendering has been requested to cancel.
    *
    * Will skip all work which is not needed anymore because no more samples will be added (for
@@ -234,6 +244,7 @@ class RenderScheduler {
                              const double time,
                              bool balance_changed);
   void report_volume_guiding_denoise_time(const RenderWork &render_work, const double time);
+  void report_denoised_check_time(const double time);
 
   /* Generate full multi-line report of the rendering process, including rendering parameters,
    * times, and so on. */
@@ -289,6 +300,9 @@ class RenderScheduler {
 
   /* Whether adaptive sampling convergence check and filter is to happen. */
   bool work_need_adaptive_filter() const;
+
+  /* Whether the error of the denoised image is to be estimated. */
+  bool work_need_denoised_check() const;
 
   /* Calculate threshold for adaptive sampling. */
   float work_adaptive_threshold() const;
@@ -423,6 +437,9 @@ class RenderScheduler {
      * noise floor. */
     float adaptive_sampling_threshold = 0.0f;
 
+    /* Number of rendered samples from which on the next denoised error check is scheduled. */
+    int next_denoised_check_sample = 0;
+
     bool last_work_tile_was_denoised = false;
     bool tile_result_was_written = false;
     bool postprocess_work_scheduled = false;
@@ -459,6 +476,7 @@ class RenderScheduler {
   TimeWithAverage display_update_time_;
   TimeWithAverage rebalance_time_;
   TimeWithAverage volume_guiding_denoise_time_;
+  TimeWithAverage denoised_check_time_;
 
   /* Whether cryptomatte-related work will be scheduled. */
   bool need_schedule_cryptomatte_ = false;

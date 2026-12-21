@@ -253,6 +253,7 @@ class PathTrace {
   void init_render_buffers(const RenderWork &render_work);
   void path_trace(RenderWork &render_work);
   void adaptive_sample(RenderWork &render_work);
+  void adaptive_sample_denoised(RenderWork &render_work);
   void denoise(const RenderWork &render_work);
   /* hdCycles: the DLSS Super Resolution upscaler of the denoised image. */
   void set_upscaler_params(const DenoiseParams &params);

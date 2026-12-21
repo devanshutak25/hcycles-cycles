@@ -164,6 +164,7 @@ void RenderScheduler::reset(const BufferParams &buffer_params)
   /* TODO(sergey): Choose better initial value. */
   /* NOTE: The adaptive sampling settings might not be available here yet. */
   state_.adaptive_sampling_threshold = 0.4f;
+  state_.next_denoised_check_sample = 0;
 
   state_.last_work_tile_was_denoised = false;
   state_.tile_result_was_written = false;
@@ -190,6 +191,7 @@ void RenderScheduler::reset(const BufferParams &buffer_params)
   display_update_time_.reset();
   rebalance_time_.reset();
   volume_guiding_denoise_time_.reset();
+  denoised_check_time_.reset();
 }
 
 void RenderScheduler::reset_for_next_tile()
@@ -215,6 +217,13 @@ bool RenderScheduler::render_work_reschedule_on_converge(RenderWork &render_work
     return true;
   }
 
+  render_work_reschedule_on_denoised_converge(render_work);
+
+  return false;
+}
+
+void RenderScheduler::render_work_reschedule_on_denoised_converge(RenderWork &render_work)
+{
   state_.path_trace_finished = true;
 
   bool denoiser_delayed;
@@ -223,8 +232,11 @@ bool RenderScheduler::render_work_reschedule_on_converge(RenderWork &render_work
 
   render_work.display.update = work_need_update_display(denoiser_delayed);
   render_work.display.use_denoised_result = denoiser_ready_to_display;
+}
 
-  return false;
+float RenderScheduler::get_adaptive_denoised_threshold() const
+{
+  return adaptive_sampling_.denoised_threshold;
 }
 
 bool RenderScheduler::render_work_reschedule_on_idle(RenderWork &render_work)
@@ -389,6 +401,7 @@ RenderWork RenderScheduler::get_render_work()
   render_work.adaptive_sampling.filter = work_need_adaptive_filter();
   render_work.adaptive_sampling.threshold = work_adaptive_threshold();
   render_work.adaptive_sampling.reset = false;
+  render_work.adaptive_sampling.denoised_check = work_need_denoised_check();
 
   /* Denoise volume guiding at power of two samples, but not needed when done. */
   render_work.volume_guiding_denoise = is_power_of_two(state_.num_rendered_samples) && !done();
@@ -594,6 +607,24 @@ void RenderScheduler::report_denoise_time(const RenderWork &render_work, const d
   LOG_DEBUG << "Average denoising time: " << denoise_time_.get_average() << " seconds.";
 }
 
+void RenderScheduler::report_denoised_check_time(const double time)
+{
+  denoised_check_time_.add_wall(time);
+  denoised_check_time_.add_average(time);
+
+  /* Check again after a quarter more samples, and after at least ten times the time of this check
+   * to keep its cost low. */
+  const double sample_time = path_trace_time_.get_average();
+  const int num_samples_for_time = (sample_time > 0.0) ? int(10.0 * time / sample_time) + 1 : 0;
+  state_.next_denoised_check_sample = state_.num_rendered_samples +
+                                      max(max(state_.num_rendered_samples / 4,
+                                              adaptive_sampling_.adaptive_step),
+                                          num_samples_for_time);
+
+  LOG_DEBUG << "Denoised error check took " << time << " seconds, next check at "
+            << state_.next_denoised_check_sample << " samples.";
+}
+
 void RenderScheduler::report_volume_guiding_denoise_time(const RenderWork &render_work,
                                                          const double time)
 {
@@ -687,6 +718,9 @@ string RenderScheduler::full_report() const
     result += "  Step: " + to_string(adaptive_sampling_.adaptive_step) + "\n";
     result += "  Min Samples: " + to_string(adaptive_sampling_.min_samples) + "\n";
     result += "  Threshold: " + to_string(adaptive_sampling_.threshold) + "\n";
+    if (adaptive_sampling_.denoised_threshold != 0.0f) {
+      result += "  Denoised Threshold: " + to_string(adaptive_sampling_.denoised_threshold) + "\n";
+    }
   }
 
   result += "\nDenoiser:\n";
@@ -751,6 +785,13 @@ string RenderScheduler::full_report() const
         "  %20s %20f %20f\n", "Denoiser", denoise_time_.get_wall(), denoise_time_.get_average());
   }
 
+  if (adaptive_sampling_.denoised_threshold != 0.0f) {
+    result += string_printf("  %20s %20f %20f\n",
+                            "Denoised Error Check",
+                            denoised_check_time_.get_wall(),
+                            denoised_check_time_.get_average());
+  }
+
   result += string_printf("  %20s %20f %20f\n",
                           "Display Update",
                           display_update_time_.get_wall(),
@@ -764,7 +805,8 @@ string RenderScheduler::full_report() const
   }
 
   const double total_time = path_trace_time_.get_wall() + adaptive_filter_time_.get_wall() +
-                            denoise_time_.get_wall() + display_update_time_.get_wall();
+                            denoise_time_.get_wall() + display_update_time_.get_wall() +
+                            denoised_check_time_.get_wall();
   result += "\n  Total: " + to_string(total_time) + "\n";
 
   result += string_printf(
@@ -1043,6 +1085,22 @@ int RenderScheduler::get_num_samples_during_navigation(const int resolution_divi
 bool RenderScheduler::work_need_adaptive_filter() const
 {
   return adaptive_sampling_.need_filter(get_rendered_sample());
+}
+
+bool RenderScheduler::work_need_denoised_check() const
+{
+  /* Final renders only: in the viewport the extra denoising would slow down every update. */
+  if (adaptive_sampling_.denoised_threshold == 0.0f || !denoiser_params_.use ||
+      !(background_ || headless_))
+  {
+    return false;
+  }
+
+  if (state_.resolution_divider != pixel_size_ || !work_need_adaptive_filter() || done()) {
+    return false;
+  }
+
+  return state_.num_rendered_samples >= state_.next_denoised_check_sample;
 }
 
 float RenderScheduler::work_adaptive_threshold() const

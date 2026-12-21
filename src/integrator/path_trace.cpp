@@ -11,6 +11,7 @@
 
 #include "integrator/denoiser_dlss.h"
 #include "integrator/pass_accessor.h"
+#include "integrator/pass_accessor_cpu.h"
 #include "integrator/path_trace_display.h"
 #include "integrator/path_trace_tile.h"
 #include "integrator/render_scheduler.h"
@@ -236,6 +237,11 @@ void PathTrace::render_pipeline(RenderWork render_work)
   }
 
   adaptive_sample(render_work);
+  if (render_cancel_.is_requested) {
+    return;
+  }
+
+  adaptive_sample_denoised(render_work);
   if (render_cancel_.is_requested) {
     return;
   }
@@ -593,6 +599,83 @@ void PathTrace::adaptive_sample(RenderWork &render_work)
     else {
       break;
     }
+  }
+}
+
+void PathTrace::adaptive_sample_denoised(RenderWork &render_work)
+{
+  if (!render_work.adaptive_sampling.denoised_check || !denoiser_ || render_scheduler_.done()) {
+    return;
+  }
+
+  const double start_time = time_dt();
+
+  /* Two buffers whose combined pass holds one half of the samples each: the adaptive sampling
+   * buffer holds twice the sum of half the samples. */
+  unique_ptr<RenderBuffers> halves[2] = {copy_render_tile_to_host(), copy_render_tile_to_host()};
+  if (!halves[0] || !halves[1]) {
+    return;
+  }
+  const BufferParams &params = halves[0]->params;
+  const int combined_offset = params.get_pass_offset(PASS_COMBINED);
+  const int aux_offset = params.get_pass_offset(PASS_ADAPTIVE_AUX_BUFFER);
+  const BufferPass *denoised_pass = params.find_pass(PASS_COMBINED, PassMode::DENOISED);
+  if (combined_offset == PASS_UNUSED || aux_offset == PASS_UNUSED || !denoised_pass) {
+    return;
+  }
+
+  const int64_t num_pixels = int64_t(params.width) * params.height;
+  float *buffer_a = halves[0]->buffer.data();
+  float *buffer_b = halves[1]->buffer.data();
+  parallel_for(int64_t(0), num_pixels, [&](const int64_t i) {
+    float *combined_a = buffer_a + i * params.pass_stride + combined_offset;
+    float *combined_b = buffer_b + i * params.pass_stride + combined_offset;
+    const float *aux = buffer_a + i * params.pass_stride + aux_offset;
+    for (int c = 0; c < 3; c++) {
+      combined_b[c] = 2.0f * combined_a[c] - aux[c];
+      combined_a[c] = aux[c];
+    }
+  });
+
+  /* Read the whole buffer, not only the display window. */
+  BufferParams read_params = params;
+  read_params.window_x = 0;
+  read_params.window_y = 0;
+  read_params.window_width = params.width;
+  read_params.window_height = params.height;
+
+  const int num_samples = get_num_samples_in_buffer();
+  const PassAccessorCPU pass_accessor(
+      PassAccessor::PassAccessInfo(*denoised_pass), 1.0f, num_samples);
+  vector<float> pixels[2];
+  for (int i = 0; i < 2; i++) {
+    halves[i]->copy_to_device();
+    if (!denoiser_->denoise_buffer(params,
+                                   params,
+                                   halves[i].get(),
+                                   num_samples,
+                                   true,
+                                   device_scene_->data.integrator.pixel_jitter))
+    {
+      return;
+    }
+    halves[i]->copy_from_device();
+    pixels[i].resize(num_pixels * 4);
+    pass_accessor.get_render_tile_pixels(
+        halves[i].get(), read_params, PassAccessor::Destination(pixels[i].data(), 4));
+  }
+
+  const float error = adaptive_sampling_denoised_error(
+      pixels[0].data(), pixels[1].data(), params.width, params.height);
+  const float threshold = render_scheduler_.get_adaptive_denoised_threshold();
+
+  render_scheduler_.report_denoised_check_time(time_dt() - start_time);
+
+  LOG_INFO << "Denoised error " << error << " at " << num_samples << " samples, threshold "
+           << threshold << ".";
+
+  if (error < threshold) {
+    render_scheduler_.render_work_reschedule_on_denoised_converge(render_work);
   }
 }
 

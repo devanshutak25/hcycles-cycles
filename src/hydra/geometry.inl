@@ -210,6 +210,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     /* Unlike Karma, off when not authored: the motion steps stay what they were. */
     motion.fromStage = VtValue::Cast<bool>(fromStage).GetWithDefault(false);
     motion.velocityBlur = VelocityBlurMode(ReadPrimvar(primvars, TfToken("karma:object:vblur")));
+    /* USD motion:blurScale (UsdGeomMotionAPI): UsdImaging resolves the inherited value. */
+    motion.blurScale = std::max(
+        0.0f,
+        VtValue::Cast<float>(ReadPrimvar(primvars, HdTokens->blurScale)).GetWithDefault(1.0f));
     if (useMotionBlur != _useMotionBlur || motion != _motion) {
       _useMotionBlur = useMotionBlur;
       _motion = motion;
@@ -1270,10 +1274,24 @@ std::vector<float> HdCyclesGeometry<Base, CyclesBase>::GetObjectMotionTimes(
                                           std::max(_motion.deformSamples, 2) :
                                           _motion.deformSamples;
   }
+  /* motion:blurScale samples the motion over a scaled shutter, about the frame time. Not the
+   * motion pass of renders without motion blur (the previous and next frame). */
+  const float blurScale = _session->session->scene->integrator->get_motion_blur() ?
+                              _motion.blurScale :
+                              1.0f;
+  if (blurScale == 0.0f) {
+    return {};
+  }
+  const auto scaled = [&](std::vector<float> times) {
+    for (float &time : times) {
+      time *= blurScale;
+    }
+    return times;
+  };
   /* Samples from the stage: enough for the time samples of the value inside the shutter. Cycles
    * needs evenly spaced ones, the time samples between them are interpolated. */
   if (_motion.fromStage && ds) {
-    const std::vector<float> times = _session->GetMotionTimes(_motion.steps);
+    const std::vector<float> times = scaled(_session->GetMotionTimes(_motion.steps));
     std::vector<float> stageTimes;
     if (!times.empty() &&
         ds->GetContributingSampleTimesForInterval(times.front(), times.back(), &stageTimes))
@@ -1283,7 +1301,7 @@ std::vector<float> HdCyclesGeometry<Base, CyclesBase>::GetObjectMotionTimes(
                 }));
     }
   }
-  return _session->GetMotionTimes(_motion.steps, samples);
+  return scaled(_session->GetMotionTimes(_motion.steps, samples));
 }
 
 template<typename Base, typename CyclesBase>

@@ -162,11 +162,14 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
     bool fromStage = false;
     // Karma's Velocity Blur: -1 not authored, 0 none, 1 velocity, 2 acceleration
     int velocityBlur = -1;
+    // USD motion:blurScale: scales the motion over the shutter, 0 is none
+    float blurScale = 1.0f;
     bool operator!=(const MotionSettings &other) const
     {
       return steps != other.steps || transformSamples != other.transformSamples ||
              deformSamples != other.deformSamples || instanceSamples != other.instanceSamples ||
-             fromStage != other.fromStage || velocityBlur != other.velocityBlur;
+             fromStage != other.fromStage || velocityBlur != other.velocityBlur ||
+             blurScale != other.blurScale;
     }
   };
   bool _useMotionBlur = true;

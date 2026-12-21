@@ -254,7 +254,8 @@ ccl_device_inline float3 openpbr_coat_darkening(const ccl_global SVMNodeOpenPBRB
   {
     const float F0 = F0_from_ior(specular.ior);
     const float3 E_glossy = F0 * specular.color;
-    const float3 E_glossy_diffuse = E_glossy + (1.0f - E_glossy) * base.color;
+    /* The diffuse is layered under the untinted specular albedo F0. */
+    const float3 E_glossy_diffuse = E_glossy + (1.0f - F0) * base.color;
     const float3 E_opaque = mix(E_glossy_diffuse, Spectrum(subsurface.color), subsurface.weight);
 
     const float3 E_translucent = E_glossy + (1.0f - F0) * transmission.color;

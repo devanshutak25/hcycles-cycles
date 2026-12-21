@@ -388,7 +388,8 @@ color openpbr_coat_darkening(
   {
     float F0 = F0_from_ior(specular.ior);
     color E_glossy = F0 * specular.tint;
-    color E_glossy_diffuse = E_glossy + (1.0 - E_glossy) * base.tint;
+    /* The diffuse is layered under the untinted specular albedo F0. */
+    color E_glossy_diffuse = E_glossy + (1.0 - F0) * base.tint;
     color E_opaque = mix(E_glossy_diffuse, sss.tint, sss.weight);
 
     color E_translucent = E_glossy + (1.0 - F0) * transmission.tint;

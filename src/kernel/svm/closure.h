@@ -971,7 +971,11 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
             bsdf_dielectric_tint_setup(
                 kg, bsdf, sd, fresnel, reflective_caustics, refractive_caustics);
 
+            /* The lower layers see the untinted albedo: specular_color absorbs instead of
+             * passing energy down (OpenPBR paper Sec. 3.1, MaterialX graph). */
+            fresnel->tint.reflectance = one_spectrum();
             albedo += closure_layer_albedo(kg, sd, (ccl_private ShaderClosure *)bsdf);
+            fresnel->tint.reflectance = specular.color;
           }
         }
 

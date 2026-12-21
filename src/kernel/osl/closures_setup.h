@@ -407,7 +407,12 @@ ccl_device void osl_closure_dielectric_bsdf_setup(KernelGlobals kg,
 
   if (layer_albedo != nullptr) {
     if (!(sd->runtime_flag & SR_BSDF_HAS_TRANSMISSION)) {
+      /* The lower layers see the untinted albedo, as MaterialX's dielectric_bsdf throughput:
+       * the reflection tint absorbs. Without reflective caustics nothing is reflected. */
+      const Spectrum reflection_tint = fresnel->tint.reflectance;
+      fresnel->tint.reflectance = make_spectrum(float(reflective_caustics));
       *layer_albedo = closure_layer_albedo(kg, sd, (ccl_private ShaderClosure *)bsdf);
+      fresnel->tint.reflectance = reflection_tint;
     }
     else {
       *layer_albedo = one_float3();

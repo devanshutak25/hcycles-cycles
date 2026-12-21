@@ -497,7 +497,7 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
     /* Target: unshadowed contribution, sum of absolute channels so that negative lights work. */
     BsdfEval bsdf_eval ccl_optional_struct_init;
     float avg_roughness_squared = 0.0f;
-    surface_shader_bsdf_eval(
+    const float bsdf_pdf = surface_shader_bsdf_eval(
         kg, state, sd, candidate.D, &bsdf_eval, candidate.shader, avg_roughness_squared);
     float target;
     if (candidate.type == LIGHT_BACKGROUND) {
@@ -527,6 +527,12 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
       }
       target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval) * rgb_to_spectrum(emission))) *
                fabsf(candidate.eval_fac);
+    }
+    /* The estimate carries the NEE MIS weight, so the target does too: lights that BSDF sampling
+     * covers better are worth less here. Not with forward sampling only, where the weight is 0
+     * for lights that a shadow color still makes visible. */
+    if (kernel_data.integrator.direct_light_sampling_type != DIRECT_LIGHT_SAMPLING_FORWARD) {
+      target *= light_sample_mis_weight_nee(kg, candidate.pdf, bsdf_pdf);
     }
     const float weight = target / candidate.pdf;
     if (!(weight > 0.0f) || !isfinite_safe(weight)) {

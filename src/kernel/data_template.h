@@ -286,6 +286,11 @@ KERNEL_STRUCT_MEMBER(integrator, float, gsplat_peel_transmittance_min)
 KERNEL_STRUCT_MEMBER(integrator, int, use_light_emission)
 /* Jackknife transmittance estimator for heterogeneous volumes (biased, fixed cost). */
 KERNEL_STRUCT_MEMBER(integrator, int, volume_jackknife)
+/* Light candidates of volume segments (1 = off), in their own 16 byte group. */
+KERNEL_STRUCT_MEMBER(integrator, int, volume_light_candidates)
+KERNEL_STRUCT_MEMBER(integrator, int, pad_volume_light_candidates1)
+KERNEL_STRUCT_MEMBER(integrator, int, pad_volume_light_candidates2)
+KERNEL_STRUCT_MEMBER(integrator, int, pad_volume_light_candidates3)
 /* hdCycles: sample the pixel filter around pixel_jitter, not a point at it (DLSS upscale of a
  * final render). Also keeps pixel_jitter 8 byte aligned. */
 KERNEL_STRUCT_MEMBER(integrator, int, pixel_jitter_filter)

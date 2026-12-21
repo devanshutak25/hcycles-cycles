@@ -2173,8 +2173,8 @@ ccl_device_forceinline bool integrate_volume_sample_direct_light(
 /* Whether the light for a volume segment is resampled from several candidates. */
 ccl_device_inline bool volume_use_light_candidates(KernelGlobals kg, const IntegratorState state)
 {
-  return kernel_data.integrator.light_candidates > 1 && kernel_data.integrator.use_light_tree &&
-         INTEGRATOR_STATE(state, path, bounce) == 0 &&
+  return kernel_data.integrator.volume_light_candidates > 1 &&
+         kernel_data.integrator.use_light_tree && INTEGRATOR_STATE(state, path, bounce) == 0 &&
          !(INTEGRATOR_STATE(state, path, flag) & PATH_RAY_SHADOW_CATCHER_PASS);
 }
 
@@ -2294,7 +2294,7 @@ ccl_device_inline bool volume_light_candidates_sample(
     return false;
   }
 
-  const int num_candidates = kernel_data.integrator.light_candidates;
+  const int num_candidates = kernel_data.integrator.volume_light_candidates;
   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
   const uint bounce = INTEGRATOR_STATE(state, path, bounce);
   const int object_receiver = light_link_receiver_nee(kg, sd);

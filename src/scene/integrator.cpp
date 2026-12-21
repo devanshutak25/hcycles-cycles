@@ -154,6 +154,7 @@ NODE_DEFINE(Integrator)
   SOCKET_BOOLEAN(use_light_tree_textured_emission, "Light Tree Textured Emission", true);
   /* Experimental: helps textured lights a little, costs time (film/light_cache.h). */
   SOCKET_BOOLEAN(use_light_candidates_cache, "Use Light Candidates Cache", false);
+  SOCKET_INT(volume_light_candidates, "Volume Light Candidates", 1);
 
   static NodeEnum sampling_pattern_enum;
   sampling_pattern_enum.insert("sobol_burley", SAMPLING_PATTERN_SOBOL_BURLEY);
@@ -387,6 +388,7 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
     kintegrator->light_inv_rr_threshold = 0.0f;
   }
   kintegrator->light_candidates = clamp(light_candidates, 1, 32);
+  kintegrator->volume_light_candidates = clamp(volume_light_candidates, 1, 32);
 
   /* Build pre-tabulated Sobol samples if needed. */
   const int sequence_size = clamp(

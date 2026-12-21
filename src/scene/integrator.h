@@ -121,6 +121,7 @@ class Integrator : public Node {
   NODE_SOCKET_API(bool, use_background_mis_compensation)
   NODE_SOCKET_API(bool, use_light_tree_textured_emission)
   NODE_SOCKET_API(bool, use_light_candidates_cache)
+  NODE_SOCKET_API(int, volume_light_candidates)
 
   NODE_SOCKET_API(bool, use_adaptive_sampling)
   NODE_SOCKET_API(int, adaptive_min_samples)

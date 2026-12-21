@@ -433,6 +433,19 @@ ccl_device_noinline float3 integrate_surface_light_candidate_emission(KernelGlob
       kernel_data_fetch(light_emission, int(average.w) + y * LIGHT_EMISSION_GRID + x));
 }
 
+/* Random numbers of light candidate `i`: the light tree dimension (z) is split into one stratum
+ * per candidate and the position on the light (x, y) is shifted by a fixed irrational step per
+ * candidate (R2 sequence). Candidates in index order are then in light tree order, and the
+ * candidates of all samples of a pixel stay stratified. */
+ccl_device_inline float3 light_candidate_rand(const float4 rand,
+                                              const int i,
+                                              const int num_candidates)
+{
+  return make_float3(fractf(rand.x + i * 0.7548776662f),
+                     fractf(rand.y + i * 0.5698402910f),
+                     min((i + rand.z) / num_candidates, 0.99999994f));
+}
+
 /* Resampled importance sampling of the light at a camera hit: draw several light tree
  * candidates and pick one in proportion to its unshadowed contribution. Writes the pick to `ls`
  * (its pdf stays the light tree pdf, which multiple importance sampling needs) and the inverse
@@ -441,27 +454,25 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
                                                           IntegratorState state,
                                                           ccl_private ShaderData *sd,
                                                           const ccl_private RNGState *rng_state,
-                                                          const float3 rand_light,
                                                           const uint bounce,
                                                           const uint32_t path_flag,
                                                           ccl_private LightSample *ls,
                                                           ccl_private float &r_inv_pdf)
 {
   const int num_candidates = kernel_data.integrator.light_candidates;
-  /* The pick reuses the light termination dimension, which is unused with the light tree. */
-  float rand_pick = path_state_rng_1D(kg, rng_state, PRNG_LIGHT_TERMINATE);
+  /* The fourth light dimension picks the candidate. It is stratified together with the other
+   * three, unlike a separate dimension. */
+  const float4 rand4 = path_rng_4D(
+      kg, rng_state->rng_pixel, rng_state->sample, rng_state->rng_offset + PRNG_LIGHT);
+  /* The scene clamps the number of candidates to 32. */
+  float weights[32];
   float weight_sum = 0.0f;
-  float pick_target = 0.0f;
 
   for (int i = 0; i < num_candidates; i++) {
-    /* Shift the light dimensions by a fixed irrational step per candidate (R3 sequence). Candidate
-     * 0 uses the same numbers as a render without candidates. */
-    const float3 rand = make_float3(fractf(rand_light.x + i * 0.8191725134f),
-                                    fractf(rand_light.y + i * 0.6710436067f),
-                                    fractf(rand_light.z + i * 0.5497004779f));
+    weights[i] = 0.0f;
     LightSample candidate ccl_optional_struct_init;
     if (!light_sample_from_position(kg,
-                                    rand,
+                                    light_candidate_rand(rand4, i, num_candidates),
                                     sd->time,
                                     sd->P,
                                     sd->N,
@@ -522,23 +533,44 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
       continue;
     }
 
-    /* Streaming selection with one random number, rescaled after each decision. */
+    weights[i] = weight;
     weight_sum += weight;
-    const float select = weight / weight_sum;
-    if (rand_pick < select) {
-      *ls = candidate;
-      pick_target = target;
-      rand_pick = min(rand_pick / select, 0.99999994f);
-    }
-    else {
-      rand_pick = min((rand_pick - select) / (1.0f - select), 0.99999994f);
+  }
+
+  if (!(weight_sum > 0.0f)) {
+    return false;
+  }
+
+  /* Pick by the inverse of the cumulative weights in candidate order, so that the stratification
+   * of the pick dimension carries over to the picked lights. */
+  float threshold = rand4.w * weight_sum;
+  int pick = 0;
+  for (int i = 0; i < num_candidates; i++) {
+    if (weights[i] > 0.0f) {
+      pick = i;
+      if (threshold < weights[i]) {
+        break;
+      }
+      threshold -= weights[i];
     }
   }
 
-  if (!(pick_target > 0.0f)) {
+  /* Sample the picked candidate again, which is cheaper than keeping every candidate. */
+  if (!light_sample_from_position(kg,
+                                  light_candidate_rand(rand4, pick, num_candidates),
+                                  sd->time,
+                                  sd->P,
+                                  sd->N,
+                                  light_link_receiver_nee(kg, sd),
+                                  sd->runtime_flag,
+                                  bounce,
+                                  path_flag,
+                                  ls))
+  {
     return false;
   }
-  r_inv_pdf = weight_sum / (num_candidates * pick_target);
+  /* The target of the pick is its weight times its pdf. */
+  r_inv_pdf = weight_sum / (num_candidates * weights[pick] * ls->pdf);
   return true;
 }
 
@@ -598,7 +630,7 @@ ccl_device
 
     if (integrate_surface_use_light_candidates(kg, sd, bounce, path_flag, subsurface_exit)) {
       if (!integrate_surface_light_candidates(
-              kg, state, sd, rng_state, rand_light, bounce, path_flag, &ls, inv_pdf))
+              kg, state, sd, rng_state, bounce, path_flag, &ls, inv_pdf))
       {
         return SHADER_EVAL_EMPTY;
       }

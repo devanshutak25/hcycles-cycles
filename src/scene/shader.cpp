@@ -148,9 +148,19 @@ static float3 output_estimate_emission(ShaderOutput *output, bool &is_constant)
                                                         "Strength");
 
     if (is_bsdf) {
-      /* Too many parameters (coat, sheen, alpha) influence Emission for the Principled and
-       * OpenPBR BSDFs. */
-      is_constant = false;
+      /* Transparency, sheen (fuzz) and coat attenuate the emission of the Principled and OpenPBR
+       * BSDFs. Without them it is the plain emission, as in the kernel's `*_bsdf_emission`. */
+      const auto is_unlinked_at = [node](const char *name, const float value) {
+        const ShaderInput *in = node->input(name);
+        return !in->link && node->get_float(in->socket_type) == value;
+      };
+      if (is_openpbr ? !(is_unlinked_at("Geometry Opacity", 1.0f) &&
+                         is_unlinked_at("Fuzz Weight", 0.0f) && is_unlinked_at("Coat Weight", 0.0f)) :
+                       !(is_unlinked_at("Alpha", 1.0f) && is_unlinked_at("Sheen Weight", 0.0f) &&
+                         is_unlinked_at("Coat Weight", 0.0f)))
+      {
+        is_constant = false;
+      }
     }
 
     float3 estimate = one_float3();
@@ -175,6 +185,13 @@ static float3 output_estimate_emission(ShaderOutput *output, bool &is_constant)
       ShaderInput *weight_in = node->input("Emission Weight");
       if (!weight_in->link) {
         estimate *= saturatef(node->get_float(weight_in->socket_type));
+      }
+      else {
+        is_constant = false;
+      }
+      /* The kernel clamps negative color and luminance to zero, the estimate does not. */
+      if (reduce_min(estimate) < 0.0f) {
+        is_constant = false;
       }
     }
 
@@ -256,15 +273,8 @@ static float3 output_estimate_emission(ShaderOutput *output, bool &is_constant)
 
 void Shader::estimate_emission()
 {
-  /* If the shader has AOVs, they need to be evaluated, so we can't skip the shader. */
+  /* AOV outputs are handled in #ShaderManager::device_update_common. */
   emission_is_constant = true;
-
-  for (ShaderNode *node : graph->nodes) {
-    if (node->special_type == SHADER_SPECIAL_TYPE_OUTPUT_AOV) {
-      emission_is_constant = false;
-      break;
-    }
-  }
 
   ShaderInput *surf = graph->output()->input("Surface");
   emission_estimate = output_estimate_emission(surf->link, emission_is_constant);
@@ -700,6 +710,7 @@ void ShaderManager::device_update_common(Device * /*device*/,
 
   KernelShader *kshader = dscene->shaders.alloc(scene->shaders.size());
   bool has_transparent_shadow = false;
+  const Shader *background_shader = scene->background->get_shader(scene);
 
   for (Shader *shader : scene->shaders) {
     uint flag = 0;
@@ -764,8 +775,12 @@ void ShaderManager::device_update_common(Device * /*device*/,
       flag |= SD_USE_BUMP_MAP_CORRECTION;
     }
 
-    /* constant emission check */
-    if (shader->emission_is_constant) {
+    /* Constant emission skips the shader evaluation. Only the background evaluation writes AOVs
+     * there: lights and the NEE of mesh lights evaluate without a render buffer, and a surface hit
+     * always evaluates the shader. */
+    if (shader->emission_is_constant &&
+        !(shader == background_shader && shader->has_aov_output_node))
+    {
       flag |= SD_HAS_CONSTANT_EMISSION;
     }
 

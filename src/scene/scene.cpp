@@ -212,6 +212,11 @@ void Scene::device_update(Device *device_, Progress &progress)
       integrator->tag_modified();
     }
 
+    /* The constant emission flag of a shader with AOVs depends on it being the background. */
+    if (background->shader_is_modified() || background->use_shader_is_modified()) {
+      shader_manager->tag_update(this, ShaderManager::SHADER_MODIFIED);
+    }
+
     /* Compile shaders and get information about features they used. */
     progress.set_status("Updating Shaders");
     osl_manager->device_update_pre(device, this);

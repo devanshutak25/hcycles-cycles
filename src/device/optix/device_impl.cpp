@@ -29,6 +29,8 @@
 #  include <atomic>
 #  include <cstdlib>
 
+#  include <optix.h> /* OPTIX_VERSION, for the version checks below. */
+
 #  define __KERNEL_OPTIX__
 #  include "kernel/device/optix/globals.h"
 
@@ -420,6 +422,10 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
   pipeline_options.numAttributeValues = 2; /* u, v */
   pipeline_options.exceptionFlags = OPTIX_EXCEPTION_FLAG_NONE;
   pipeline_options.pipelineLaunchParamsVariableName = "kernel_params"; /* See globals.h */
+#  if OPTIX_VERSION >= 90100
+  /* Optional since OptiX 9.1, required in the next major version: the compiler checks it. */
+  pipeline_options.pipelineLaunchParamsSizeInBytes = sizeof(KernelParamsOptiX);
+#  endif
 
   pipeline_options.usesPrimitiveTypeFlags = OPTIX_PRIMITIVE_TYPE_FLAGS_TRIANGLE;
   if (kernel_features & KERNEL_FEATURE_HAIR_THICK) {

@@ -1871,7 +1871,7 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
 
 /* The Principled and Classic Shader's displacement, a VEX shader on the "vex" context's
  * displacement terminal. The VOP adds the offsets of its enabled displacements: the texture (along
- * the normal, (channel + Offset) x Effect Scale in world units, or a vector displacement), the
+ * the normal, (channel + Offset) x Effect Scale in object units, or a vector displacement), the
  * noise along the normal and the input displacement (the Principled Shader's disp / vdisp
  * values). Without any the Displacement node stays unlinked. */
 class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
@@ -1937,12 +1937,13 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
   }
 
  private:
-  /* A world space Displacement node with midlevel 0 and scale 1, like the VOP's
-   * vop_displaceAlongNormal(). */
+  /* An object space Displacement node with midlevel 0 and scale 1, like the VOP's
+   * vop_displaceAlongNormal(): Karma 22 displaces in object space, so the offset scales with the
+   * object (a box scaled 3x, disp 0.2: 0.6 world units in Karma 22.0.429). */
   static DisplacementNode *alongNormal(ShaderGraph *graph)
   {
     DisplacementNode *displacement = graph->create_node<DisplacementNode>();
-    displacement->set_space(NODE_NORMAL_MAP_WORLD);
+    displacement->set_space(NODE_NORMAL_MAP_OBJECT);
     displacement->set_midlevel(0.0f);
     displacement->set_scale(1.0f);
     return displacement;

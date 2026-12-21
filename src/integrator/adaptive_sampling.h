@@ -40,4 +40,19 @@ class AdaptiveSampling {
   float threshold = 0.0f;
 };
 
+/* Estimate the relative error of a denoised image from the denoised images of two independent
+ * halves of its samples, given as RGBA pixels.
+ *
+ * Half the difference of the halves is the error estimate of the full image, as in the per-pixel
+ * convergence check. It is averaged over square blocks and divided by the block's mean intensity,
+ * normalized like the convergence check. Block averaging and taking a high percentile of the
+ * blocks instead of the maximum follow "Practical Error Estimation for Denoised Monte Carlo Image
+ * Synthesis" (Firmino et al. 2024).
+ *
+ * Returns the block error which 99.9 % of the blocks are below. */
+float adaptive_sampling_denoised_error(const float *half_a,
+                                       const float *half_b,
+                                       const int width,
+                                       const int height);
+
 CCL_NAMESPACE_END

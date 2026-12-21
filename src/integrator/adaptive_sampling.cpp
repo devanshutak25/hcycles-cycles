@@ -4,7 +4,9 @@
 
 #include "integrator/adaptive_sampling.h"
 
+#include "util/algorithm.h"
 #include "util/math.h"
+#include "util/vector.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -52,6 +54,48 @@ bool AdaptiveSampling::need_filter(const int sample) const
   }
 
   return (sample & (adaptive_step - 1)) == (adaptive_step - 1);
+}
+
+float adaptive_sampling_denoised_error(const float *half_a,
+                                       const float *half_b,
+                                       const int width,
+                                       const int height)
+{
+  constexpr int block_size = 8;
+  constexpr float percentile = 0.999f;
+
+  vector<float> block_errors;
+  for (int block_y = 0; block_y < height; block_y += block_size) {
+    for (int block_x = 0; block_x < width; block_x += block_size) {
+      float error_sum = 0.0f;
+      float intensity_sum = 0.0f;
+      const int num_x = min(block_size, width - block_x);
+      const int num_y = min(block_size, height - block_y);
+      for (int y = block_y; y < block_y + num_y; y++) {
+        for (int x = block_x; x < block_x + num_x; x++) {
+          const float *a = half_a + (size_t(y) * width + x) * 4;
+          const float *b = half_b + (size_t(y) * width + x) * 4;
+          for (int c = 0; c < 3; c++) {
+            error_sum += fabsf(a[c] - b[c]) * 0.5f;
+            intensity_sum += (a[c] + b[c]) * 0.5f;
+          }
+        }
+      }
+      const float num_pixels = float(num_x * num_y);
+      const float error = error_sum / num_pixels;
+      const float intensity = max(intensity_sum / num_pixels, 0.0f);
+      const float error_normalize = (intensity < 1.0f) ? sqrtf(intensity) : intensity;
+      block_errors.push_back(error / (0.0001f + error_normalize));
+    }
+  }
+
+  if (block_errors.empty()) {
+    return 0.0f;
+  }
+
+  const size_t index = min(block_errors.size() - 1, size_t(block_errors.size() * percentile));
+  std::nth_element(block_errors.begin(), block_errors.begin() + index, block_errors.end());
+  return block_errors[index];
 }
 
 CCL_NAMESPACE_END

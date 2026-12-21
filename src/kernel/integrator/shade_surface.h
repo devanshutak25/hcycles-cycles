@@ -541,7 +541,7 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
      * covers better are worth less here. Not with forward sampling only, where the weight is 0
      * for lights that a shadow color still makes visible. */
     if (kernel_data.integrator.direct_light_sampling_type != DIRECT_LIGHT_SAMPLING_FORWARD) {
-      target *= light_sample_mis_weight_nee(kg, candidate.pdf, bsdf_pdf);
+      target *= light_sample_mis_weight_nee(kg, num_candidates * candidate.pdf, bsdf_pdf);
     }
     const float weight = target / candidate.pdf;
     if (!(weight > 0.0f) || !isfinite_safe(weight)) {
@@ -598,6 +598,29 @@ ccl_device_inline bool integrate_surface_use_light_candidates(KernelGlobals kg,
   return kernel_data.integrator.light_candidates > 1 && kernel_data.integrator.use_light_tree &&
          bounce == 0 && !subsurface_exit && !(path_flag & PATH_RAY_SHADOW_CATCHER_PASS) &&
          !(sd->object_flag & SD_OBJECT_SHADOW_CATCHER);
+}
+
+/* Whether next event estimation at this hit resamples light candidates. */
+ccl_device_inline bool integrate_surface_nee_uses_light_candidates(KernelGlobals kg,
+                                                                   ConstIntegratorState state,
+                                                                   const ccl_private ShaderData *sd,
+                                                                   const bool subsurface_exit)
+{
+  if (!(kernel_data.integrator.use_direct_light && (sd->runtime_flag & SR_BSDF_HAS_EVAL))) {
+    return false;
+  }
+#ifdef __MNEE__
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_MNEE) &&
+      (INTEGRATOR_STATE(state, path, mnee) & PATH_MNEE_SAMPLED))
+  {
+    return false;
+  }
+#endif
+  return integrate_surface_use_light_candidates(kg,
+                                                sd,
+                                                INTEGRATOR_STATE(state, path, bounce),
+                                                INTEGRATOR_STATE(state, path, flag),
+                                                subsurface_exit);
 }
 
 /* Path tracing: sample point on light and evaluate light shader, then
@@ -730,7 +753,10 @@ ccl_device
   else
 #endif /* __MNEE__ */
   {
-    mis_weight = light_sample_mis_weight_nee(kg, ls.pdf, bsdf_pdf);
+    /* M light candidates count as M light samples in the MIS weights, on both sides (the forward
+     * side divides the BSDF pdf by M instead, which gives the same power heuristic). */
+    mis_weight = light_sample_mis_weight_nee(
+        kg, (inv_pdf != 0.0f) ? kernel_data.integrator.light_candidates * ls.pdf : ls.pdf, bsdf_pdf);
     bsdf_eval_mul(&bsdf_eval,
                   (inv_pdf != 0.0f) ? light_shader_eval * ls.eval_fac * inv_pdf * mis_weight :
                                       light_shader_eval * ls.eval_fac / ls.pdf * mis_weight);
@@ -973,7 +999,10 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
   /* Update path state */
   if (!(label & LABEL_TRANSPARENT)) {
     const float min_ray_pdf = INTEGRATOR_STATE(state, path, min_ray_pdf);
-    INTEGRATOR_STATE_WRITE(state, path, mis_ray_pdf) = mis_pdf;
+    INTEGRATOR_STATE_WRITE(state, path, mis_ray_pdf) =
+        integrate_surface_nee_uses_light_candidates(kg, state, sd, subsurface_exit) ?
+            mis_pdf / kernel_data.integrator.light_candidates :
+            mis_pdf;
     INTEGRATOR_STATE_WRITE(state, path, mis_origin_n) = sd->N;
     INTEGRATOR_STATE_WRITE(state, path, min_ray_pdf) = fminf(unguided_bsdf_pdf, min_ray_pdf);
 

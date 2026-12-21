@@ -68,6 +68,7 @@ class DiagSplit {
 
   /* Compute edge factors. */
   float3 to_world(const Patch *patch, const float2 uv);
+  float z_importance_length(const Camera *cam, const float3 P, const float3 Plast) const;
   std::pair<int, float> T(const Patch *patch,
                           const float2 uv_start,
                           const float2 uv_end,

@@ -163,6 +163,7 @@ class Mesh : public Geometry {
   /* Subdivisions parameters */
   NODE_SOCKET_API(SubdivisionAdaptiveSpace, subd_adaptive_space)
   NODE_SOCKET_API(float, subd_dicing_rate)
+  NODE_SOCKET_API(float, subd_z_importance)
   NODE_SOCKET_API(int, subd_max_level)
   NODE_SOCKET_API(Transform, subd_objecttoworld)
 

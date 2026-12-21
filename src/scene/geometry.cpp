@@ -973,6 +973,7 @@ void GeometryManager::device_update(Device *device,
 
         SubdParams subd_params(mesh, mesh->need_attribute(scene, ATTR_STD_PTEX_UV));
         subd_params.dicing_rate = mesh->get_subd_dicing_rate();
+        subd_params.z_importance = mesh->get_subd_z_importance();
         subd_params.max_level = mesh->get_subd_max_level();
         if (mesh->get_subd_adaptive_space() == Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL) {
           subd_params.objecttoworld = mesh->get_subd_objecttoworld();

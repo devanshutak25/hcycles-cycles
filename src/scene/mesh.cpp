@@ -324,6 +324,7 @@ NODE_DEFINE(Mesh)
               subd_adaptive_space_enum,
               SUBDIVISION_ADAPTIVE_SPACE_PIXEL);
   SOCKET_FLOAT(subd_dicing_rate, "Subdivision Dicing Rate", 1.0f)
+  SOCKET_FLOAT(subd_z_importance, "Subdivision Z Importance", 1.0f)
   SOCKET_INT(subd_max_level, "Max Subdivision Level", 1);
   SOCKET_TRANSFORM(subd_objecttoworld, "Subdivision Object Transform", transform_identity());
 
@@ -334,8 +335,8 @@ bool Mesh::need_tessellation()
 {
   return (subdivision_type != SUBDIVISION_NONE) &&
          (position_is_modified() || subd_dicing_rate_is_modified() ||
-          subd_adaptive_space_is_modified() || subd_objecttoworld_is_modified() ||
-          subd_max_level_is_modified());
+          subd_z_importance_is_modified() || subd_adaptive_space_is_modified() ||
+          subd_objecttoworld_is_modified() || subd_max_level_is_modified());
 }
 
 Mesh::Mesh(const NodeType *node_type, Type geom_type_)

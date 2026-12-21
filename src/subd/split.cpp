@@ -202,6 +202,18 @@ std::pair<int, float> DiagSplit::T(const Patch *patch,
   return compute_T(patch, uv_start, uv_end, depth, recursive_resolve);
 }
 
+/* Length of the edge with its extent along the view direction scaled by the Z importance. */
+float DiagSplit::z_importance_length(const Camera *cam, const float3 P, const float3 Plast) const
+{
+  const float3 origin = transform_get_column(&cam->cameratoworld, 3);
+  const float3 D = cam->get_camera_type() == CAMERA_ORTHOGRAPHIC ?
+                       normalize(transform_get_column(&cam->cameratoworld, 2)) :
+                       safe_normalize((P + Plast) * 0.5f - origin);
+  const float3 edge = P - Plast;
+  const float along = dot(edge, D);
+  return sqrtf(max(len_squared(edge) - along * along, 0.0f) + sqr(params.z_importance * along));
+}
+
 std::pair<int, float> DiagSplit::compute_T(const Patch *patch,
                                            float2 uv_start,
                                            float2 uv_end,
@@ -230,6 +242,9 @@ std::pair<int, float> DiagSplit::compute_T(const Patch *patch,
     if (params.camera) {
       Camera *cam = params.camera;
 
+      if (params.z_importance != 1.0f) {
+        L = z_importance_length(cam, P, Plast);
+      }
       const float pixel_width = cam->world_to_raster_size((P + Plast) * 0.5f);
       L /= pixel_width;
     }

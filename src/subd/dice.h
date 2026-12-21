@@ -29,6 +29,9 @@ struct SubdParams {
   int test_steps = 3;
   int split_threshold = 1;
   float dicing_rate = 1.0f;
+  /* Weight of an edge's extent along the view direction in its measured length: 1 measures the
+   * full 3D length, 0 only the length across the view (edge-on surfaces get long thin strips). */
+  float z_importance = 1.0f;
   int max_level = 12;
   Camera *camera = nullptr;
   Transform objecttoworld = transform_identity();

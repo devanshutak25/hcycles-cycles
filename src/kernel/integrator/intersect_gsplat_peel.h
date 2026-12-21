@@ -30,8 +30,11 @@ CCL_NAMESPACE_BEGIN
 
 #if defined(__POINTCLOUD__) && defined(__GSPLATS__)
 
-/* Peel queries per ray segment: up to 1024 splats on the GPU, 4096 on the CPU. */
+/* Peel queries per ray segment: up to 1536 splats on the GPU, 4096 on the CPU. */
 #  define GSPLAT_PEEL_MAX_ROUNDS 64
+/* Depth of a round after a full one, in depth spans of that round (see
+ * integrator_intersect_gsplat_peel). */
+#  define GSPLAT_PEEL_ROUND_SPAN 1.5f
 /* Transmittance at which the composite stops, as in [3dgs2023]. */
 #  define GSPLAT_PEEL_TRANSMITTANCE_MIN 1e-4f
 /* First-hit data passes peeled splats write (film_write_data_passes). */
@@ -391,9 +394,17 @@ ccl_device_inline bool integrator_intersect_gsplat_peel(KernelGlobals kg,
                                (path_flag & PATH_RAY_REFLECT)))) ||
                             gsplat_peel_write_ao(kg, state);
 
+  /* Depth span of the last full round. A round after a full one only traces to a multiple of it:
+   * the query then meets fewer splats behind the ones it keeps. */
+  float span = 0.0f;
   for (int round = 0; round < GSPLAT_PEEL_MAX_ROUNDS; round++) {
     buffer.num = 0;
-    peel_ray.tmin = buffer.last_t;
+    const float round_start = buffer.last_t;
+    const float round_end = (span > 0.0f) ?
+                                fminf(t_end, round_start + GSPLAT_PEEL_ROUND_SPAN * span) :
+                                t_end;
+    peel_ray.tmin = round_start;
+    peel_ray.tmax = round_end;
     scene_intersect_gsplat_peel(kg, &peel_ray, visibility, &buffer);
 
     for (int i = 0; i < buffer.num; i++) {
@@ -438,9 +449,21 @@ ccl_device_inline bool integrator_intersect_gsplat_peel(KernelGlobals kg,
       }
     }
 
-    if (transmittance < GSPLAT_PEEL_TRANSMITTANCE_MIN || buffer.num < GSPLAT_PEEL_SIZE) {
+    if (transmittance < GSPLAT_PEEL_TRANSMITTANCE_MIN) {
       break;
     }
+    if (buffer.num < GSPLAT_PEEL_SIZE) {
+      if (!(round_end < t_end)) {
+        break;
+      }
+      /* Every splat up to round_end is composited: go on behind it with a longer span. */
+      span *= 4.0f;
+      buffer.last_t = round_end;
+      buffer.last_object = 0x7fffffff;
+      buffer.last_prim = 0x7fffffff;
+      continue;
+    }
+    span = buffer.t[buffer.num - 1] - round_start;
     buffer.last_t = buffer.t[buffer.num - 1];
     buffer.last_object = buffer.object[buffer.num - 1];
     buffer.last_prim = buffer.prim[buffer.num - 1];

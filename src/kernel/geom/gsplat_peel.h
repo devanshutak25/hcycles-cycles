@@ -24,7 +24,7 @@ CCL_NAMESPACE_BEGIN
 /* Splats collected by one peel query. Small on the GPU, which keeps it in local memory; on the CPU
  * each query is a full Embree traversal, so fewer and larger rounds are faster. */
 #  ifdef __KERNEL_GPU__
-#    define GSPLAT_PEEL_SIZE 16
+#    define GSPLAT_PEEL_SIZE 24
 #  else
 #    define GSPLAT_PEEL_SIZE 64
 #  endif

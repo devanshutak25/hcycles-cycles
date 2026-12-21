@@ -2254,6 +2254,13 @@ void LightManager::device_update(Device *device,
     return;
   }
 
+  /* Before the shader evaluations below (world map, light and triangle emission estimates): their
+   * shaders can read IES textures. */
+  device_update_ies(dscene);
+  if (progress.get_cancel()) {
+    return;
+  }
+
   device_update_light_emission(device, dscene, scene, progress);
   if (progress.get_cancel()) {
     return;
@@ -2286,11 +2293,6 @@ void LightManager::device_update(Device *device,
   else {
     device_update_tree(device, dscene, scene, progress);
   }
-  if (progress.get_cancel()) {
-    return;
-  }
-
-  device_update_ies(dscene);
   if (progress.get_cancel()) {
     return;
   }

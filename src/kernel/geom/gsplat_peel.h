@@ -73,40 +73,31 @@ ccl_device_forceinline void gsplat_peel_insert(ccl_private GSplatPeelBuffer &buf
   {
     return;
   }
+  /* Place of the splat: after every splat that is not behind it. */
   int i = buffer.num;
-  if (i == GSPLAT_PEEL_SIZE) {
-    if (!gsplat_peel_key_less(t,
-                              object,
-                              prim,
-                              buffer.t[i - 1],
-                              buffer.object[i - 1],
-                              buffer.prim[i - 1]))
-    {
-      return;
-    }
+  while (i > 0 && gsplat_peel_key_less(
+                      t, object, prim, buffer.t[i - 1], buffer.object[i - 1], buffer.prim[i - 1]))
+  {
     i--;
   }
-  /* A primitive can be reported more than once in one traversal (OptiX). */
-  for (int j = 0; j < buffer.num; j++) {
-    if (buffer.t[j] == t && buffer.object[j] == object && buffer.prim[j] == prim) {
-      return;
-    }
+  if (i == GSPLAT_PEEL_SIZE) {
+    return;
+  }
+  /* A primitive can be reported more than once in one traversal (OptiX): it is then just before
+   * its place, as the key orders it. */
+  if (i > 0 && buffer.t[i - 1] == t && buffer.object[i - 1] == object &&
+      buffer.prim[i - 1] == prim)
+  {
+    return;
+  }
+  for (int j = min(buffer.num, GSPLAT_PEEL_SIZE - 1); j > i; j--) {
+    buffer.t[j] = buffer.t[j - 1];
+    buffer.alpha[j] = buffer.alpha[j - 1];
+    buffer.object[j] = buffer.object[j - 1];
+    buffer.prim[j] = buffer.prim[j - 1];
   }
   if (buffer.num < GSPLAT_PEEL_SIZE) {
     buffer.num++;
-  }
-  for (; i > 0 && gsplat_peel_key_less(t,
-                                        object,
-                                        prim,
-                                        buffer.t[i - 1],
-                                        buffer.object[i - 1],
-                                        buffer.prim[i - 1]);
-       i--)
-  {
-    buffer.t[i] = buffer.t[i - 1];
-    buffer.alpha[i] = buffer.alpha[i - 1];
-    buffer.object[i] = buffer.object[i - 1];
-    buffer.prim[i] = buffer.prim[i - 1];
   }
   buffer.t[i] = t;
   buffer.alpha[i] = alpha;

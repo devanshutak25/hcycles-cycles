@@ -463,6 +463,14 @@ void PathTraceWorkCPU::guiding_push_sample_data_to_global_storage(ThreadKernelGl
   size_t num_samples = 0;
   const openpgl::cpp::SampleData *samples = kg->opgl_path_segment_storage->GetSamples(num_samples);
   kg->opgl_sample_data_storage->AddSamples(samples, num_samples);
+#    ifdef OPENPGL_RADIANCE_CACHES
+  /* The radiance caches are Monte-Carlo estimates, so they need the paths that found no light as
+   * well. */
+  size_t num_zero_value_samples = 0;
+  const openpgl::cpp::ZeroValueSampleData *zero_value_samples =
+      kg->opgl_path_segment_storage->GetZeroValueSamples(num_zero_value_samples);
+  kg->opgl_sample_data_storage->AddZeroValueSamples(zero_value_samples, num_zero_value_samples);
+#    endif
 #  endif
 
   /* Clear storage for the current path, to be ready for the next path. */

@@ -584,6 +584,12 @@ ccl_device_forceinline void guiding_record_direct_light(
        * distance is set to GUIDING_MAX_LIGHT_DISTANCE.
        * NOTE: checking for FLT_MAX is not working.*/
       pgl_sample.distance = dist > GUIDING_FLT_LARGE ? GUIDING_MAX_LIGHT_DISTANCE : dist;
+#  ifdef OPENPGL_RADIANCE_CACHES
+      pgl_sample.radianceIn = guiding_vec3f(Lo_rgb);
+      pgl_sample.radianceInMISWeight = 1.0f;
+      pgl_sample.directionOut = state->shadow_path.path_segment->directionOut;
+      pgl_sample.radianceOut = guiding_vec3f(scattering_weight * Lo_rgb);
+#  endif
       kg->opgl_sample_data_storage->AddSample(pgl_sample);
     }
   }

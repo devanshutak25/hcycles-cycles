@@ -652,7 +652,11 @@ ccl_device_forceinline float guiding_continuation_probability(
   }
 
   const float3 throughput = spectrum_to_rgb(INTEGRATOR_STATE(state, path, throughput));
-  return openpgl::cpp::util::GuidedRussianRoulette(guiding_vec3f(throughput), adjoint, estimate);
+  /* At least half the classic probability: where the cache underestimates the incoming light, the
+   * weight window alone ends paths that carry it (outliers in dark rooms). */
+  return max(
+      openpgl::cpp::util::GuidedRussianRoulette(guiding_vec3f(throughput), adjoint, estimate),
+      0.5f * probability);
 #else
   return probability;
 #endif

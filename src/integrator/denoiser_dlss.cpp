@@ -301,6 +301,19 @@ bool DLSSDenoiser::is_ngx_available(Device *device)
   return ngx_users == 0 || ngx_context == static_cast<CUDADevice *>(device)->cuContext;
 }
 
+bool DLSSDenoiser::denoise_ensure(DenoiseContext &context)
+{
+  /* Below the feature's minimum size (a small viewport or Render Region) the image stays noisy.
+   * That is expected, so do not log the creation failure as an error on every frame. */
+  const BufferParams &params = context.denoised_buffer_params;
+  if (min(params.width, params.height) < MIN_DENOISED_SIZE) {
+    /* Still release the feature and textures of the previous, larger size. */
+    denoise_create_if_needed(context);
+    return false;
+  }
+  return DenoiserGPU::denoise_ensure(context);
+}
+
 bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
 {
   if (!ngx_initialized_) {

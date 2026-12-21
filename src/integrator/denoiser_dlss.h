@@ -33,6 +33,8 @@ class DLSSDenoiser : public DenoiserGPU {
   }
 
  private:
+  bool denoise_ensure(DenoiseContext &context) override;
+
   bool denoise_create_if_needed(DenoiseContext &context) override;
 
   bool denoise_configure_if_needed(DenoiseContext &context) override;

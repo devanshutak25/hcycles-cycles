@@ -60,6 +60,7 @@ class Integrator : public Node {
 
   NODE_SOCKET_API(bool, volume_ray_marching)
   NODE_SOCKET_API(int, volume_max_steps)
+  NODE_SOCKET_API(bool, volume_jackknife)
 
   /* Nested dielectric priority of dielectrics without one on their object or shader. */
   NODE_SOCKET_API(int, dielectric_default_priority)

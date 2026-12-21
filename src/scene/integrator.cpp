@@ -81,6 +81,7 @@ NODE_DEFINE(Integrator)
 
   SOCKET_BOOLEAN(volume_ray_marching, "Biased", false);
   SOCKET_INT(volume_max_steps, "Volume Max Steps", 1024);
+  SOCKET_BOOLEAN(volume_jackknife, "Jackknife Transmittance", false);
   SOCKET_INT(dielectric_default_priority, "Dielectric Default Priority", 0);
   SOCKET_BOOLEAN(thin_wall_at_transmission_limit, "Thin Wall at Transmission Limit", true);
   SOCKET_BOOLEAN(use_gsplat_peeling, "Depth Peel Gaussian Splats", true);
@@ -274,6 +275,7 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
 
   kintegrator->volume_ray_marching = volume_ray_marching;
   kintegrator->volume_max_steps = volume_max_steps;
+  kintegrator->volume_jackknife = volume_jackknife;
   kintegrator->dielectric_default_priority = max(dielectric_default_priority, 0);
   kintegrator->thin_wall_at_transmission_limit = thin_wall_at_transmission_limit;
 

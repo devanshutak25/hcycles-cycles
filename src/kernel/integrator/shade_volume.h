@@ -702,6 +702,43 @@ ccl_device_inline bool volume_octree_advance_shadow(KernelGlobals kg,
 
 /**
  * Compute transmittance along the ray using
+ * "Jackknife Transmittance and MIS Weight Estimation" by Peters 2025, Eq. (4):
+ *         T = cos(s) * exp(-(tau_0 + tau_1) / 2),  s = |tau_0 - tau_1| / 2
+ * where tau_0 and tau_1 are two independent stratified jittered estimates of the optical depth.
+ * It is unbiased if they are normal-distributed, else slightly biased, and its cost is fixed:
+ * no random debiasing order, so GPU threads stay in step.
+ *
+ * \param n: the number of samples per estimate
+ */
+template<const bool shadow, typename IntegratorGenericState>
+ccl_device Spectrum volume_transmittance_jackknife(KernelGlobals kg,
+                                                  IntegratorGenericState state,
+                                                  const ccl_private Ray *ray,
+                                                  ccl_private ShaderData *ccl_restrict sd,
+                                                  const int n,
+                                                  const Interval<float> t,
+                                                  const ccl_private RNGState *rng_state,
+                                                  const PathRayVisibility path_visibility,
+                                                  const uint32_t path_flag)
+{
+  const float step_size = t.length() / float(n);
+  const float offset[2] = {path_state_rng_1D(kg, rng_state, PRNG_VOLUME_SHADE_OFFSET),
+                           path_state_rng_1D(kg, rng_state, PRNG_VOLUME_EXPANSION_ORDER)};
+  Spectrum tau[2];
+  for (int e = 0; e < 2; e++) {
+    tau[e] = zero_spectrum();
+    for (int i = 0; i < n; i++) {
+      sd->P = ray->P + ray->D * min(t.max, t.min + (offset[e] + i) * step_size);
+      tau[e] += volume_shader_eval_extinction<shadow>(kg, state, sd, path_visibility, path_flag);
+    }
+    tau[e] *= step_size;
+  }
+  /* Not clamped: the paper finds negative values rare and clamping them adds bias. */
+  return cos(0.5f * (tau[0] - tau[1])) * exp(-0.5f * (tau[0] + tau[1]));
+}
+
+/**
+ * Compute transmittance along the ray using
  * "Unbiased and consistent rendering using biased estimators" by Misso et. al,
  * https://cs.dartmouth.edu/~wjarosz/publications/misso22unbiased.html
  *
@@ -734,6 +771,12 @@ ccl_device Spectrum volume_transmittance(KernelGlobals kg,
   const float expected_steps = sigma_c * ray_length;
   /* Number of samples for the biased estimator. */
   const int k = clamp(int(roundf(expected_steps)), 1, VOLUME_MAX_STEPS);
+
+  if (kernel_data.integrator.volume_jackknife) {
+    /* Two estimates of half the samples: about the cost of the biased estimator T_k below. */
+    return volume_transmittance_jackknife<shadow>(
+        kg, state, ray, sd, (k + 1) / 2, t, rng_state, path_visibility, path_flag);
+  }
 
   /* Sample the evaluation order of the debiasing term. */
   /* Use the same random number for all pixels to sync the workload on GPU. */

@@ -275,7 +275,8 @@ KERNEL_STRUCT_MEMBER(integrator, int, thin_wall_at_transmission_limit)
 KERNEL_STRUCT_MEMBER(integrator, int, light_candidates)
 KERNEL_STRUCT_MEMBER(integrator, int, pad_light_candidates1)
 KERNEL_STRUCT_MEMBER(integrator, int, pad_light_candidates2)
-KERNEL_STRUCT_MEMBER(integrator, int, pad_light_candidates3)
+/* Jackknife transmittance estimator for heterogeneous volumes (biased, fixed cost). */
+KERNEL_STRUCT_MEMBER(integrator, int, volume_jackknife)
 /* hdCycles: sample the pixel filter around pixel_jitter, not a point at it (DLSS upscale of a
  * final render). Also keeps pixel_jitter 8 byte aligned. */
 KERNEL_STRUCT_MEMBER(integrator, int, pixel_jitter_filter)

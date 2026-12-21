@@ -60,7 +60,8 @@ ccl_device_forceinline bool integrator_intersect_terminate(KernelGlobals kg,
    * surfaces in front of emission do we need to evaluate the shader, since we
    * perform MIS as part of indirect rays. */
   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
-  const float continuation_probability = path_state_continuation_probability(kg, state, path_flag);
+  const float continuation_probability = guiding_continuation_probability(
+      kg, state, path_flag, path_state_continuation_probability(kg, state, path_flag));
   INTEGRATOR_STATE_WRITE(state, path, continuation_probability) = continuation_probability;
 
   guiding_record_continuation_probability(kg, state, continuation_probability);

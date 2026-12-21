@@ -108,6 +108,7 @@ NODE_DEFINE(Integrator)
   SOCKET_INT(guiding_training_samples, "Training Samples", 128);
   SOCKET_BOOLEAN(use_guiding_direct_light, "Guide Direct Light", true);
   SOCKET_BOOLEAN(use_guiding_mis_weights, "Use MIS Weights", true);
+  SOCKET_BOOLEAN(use_guided_russian_roulette, "Guided Russian Roulette", false);
   SOCKET_ENUM(guiding_distribution_type,
               "Guiding Distribution Type",
               guiding_distribution_enum,
@@ -598,6 +599,8 @@ GuidingParams Integrator::get_guiding_params(const Device *device) const
   guiding_params.type = guiding_distribution_type;
   guiding_params.training_samples = guiding_training_samples;
   guiding_params.deterministic = deterministic_guiding;
+  guiding_params.use_russian_roulette = guiding_params.use_surface_guiding &&
+                                        use_guided_russian_roulette;
   guiding_params.sampling_type = guiding_directional_sampling_type;
   // In Blender/Cycles the user set roughness is squared to behave more linear.
   guiding_params.roughness_threshold = guiding_roughness_threshold * guiding_roughness_threshold;

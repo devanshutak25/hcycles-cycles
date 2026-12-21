@@ -61,6 +61,7 @@ class PathTraceWorkCPU : public PathTraceWork {
    * VolumeSamplingDistribution). */
   void guiding_init_kernel_globals(void *guiding_field,
                                    void *sample_data_storage,
+                                   void *image_buffer,
                                    const bool train) override;
 
   /* Pushes the collected training data/samples of a path to the global sample storage.

@@ -7,6 +7,11 @@
 #if defined(WITH_PATH_GUIDING)
 #  include <openpgl/cpp/OpenPGL.h>  // IWYU pragma: export
 #  include <openpgl/version.h>      // IWYU pragma: export
+/* Guided Russian roulette needs the radiance caches and the image-space guiding buffer, both
+ * experimental Open PGL build options. */
+#  if defined(OPENPGL_RADIANCE_CACHES) && defined(OPENPGL_IMAGE_SPACE_GUIDING_BUFFER)
+#    define WITH_GUIDED_RUSSIAN_ROULETTE
+#  endif
 #endif
 
 #include "util/system.h"  // IWYU pragma: keep

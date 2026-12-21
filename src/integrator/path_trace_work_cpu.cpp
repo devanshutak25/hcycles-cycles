@@ -374,6 +374,7 @@ void PathTraceWorkCPU::denoise_volume_guiding_buffers()
  * rendering. May be we find a way to call it only once per rendering. */
 void PathTraceWorkCPU::guiding_init_kernel_globals(void *guiding_field,
                                                    void *sample_data_storage,
+                                                   void *image_buffer,
                                                    const bool train)
 {
   /* Linking the global guiding structures (e.g., Field and SampleStorage) to the per-thread
@@ -399,6 +400,13 @@ void PathTraceWorkCPU::guiding_init_kernel_globals(void *guiding_field,
       kg.opgl_volume_sampling_distribution = make_unique<openpgl::cpp::VolumeSamplingDistribution>(
           field);
     }
+#  endif
+
+#  if defined(WITH_GUIDED_RUSSIAN_ROULETTE)
+    kg.opgl_image_buffer = (const openpgl::cpp::util::ImageSpaceGuidingBuffer *)image_buffer;
+    kg.opgl_image_buffer_width = buffers_->params.width;
+#  else
+    (void)image_buffer;
 #  endif
 
     /* Reserve storage for training. */

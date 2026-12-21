@@ -20,6 +20,7 @@ struct GuidingParams {
   float roughness_threshold = 0.05f;
   int training_samples = 128;
   bool deterministic = false;
+  bool use_russian_roulette = false;
 
   GuidingParams() = default;
 
@@ -30,7 +31,8 @@ struct GuidingParams {
              (sampling_type == other.sampling_type) &&
              (training_samples == other.training_samples) &&
              (roughness_threshold == other.roughness_threshold) &&
-             (deterministic == other.deterministic));
+             (deterministic == other.deterministic) &&
+             (use_russian_roulette == other.use_russian_roulette));
   }
 };
 

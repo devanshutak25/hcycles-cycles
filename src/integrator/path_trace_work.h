@@ -183,6 +183,7 @@ class PathTraceWork {
   /* Initializes the per-thread guiding kernel data. */
   virtual void guiding_init_kernel_globals(void * /*unused*/,
                                            void * /*unused*/,
+                                           void * /*unused*/,
                                            const bool /*unused*/)
   {
   }

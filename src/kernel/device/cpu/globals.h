@@ -87,6 +87,11 @@ struct ThreadKernelGlobalsCPU : public KernelGlobalsCPU {
   int opgl_path_segment_storage_size = 0;
   unique_ptr<openpgl::cpp::SurfaceSamplingDistribution> opgl_surface_sampling_distribution;
   unique_ptr<openpgl::cpp::VolumeSamplingDistribution> opgl_volume_sampling_distribution;
+#  if defined(WITH_GUIDED_RUSSIAN_ROULETTE)
+  /* Denoised pixel estimate for guided Russian roulette: nullptr when it is off or not ready. */
+  const openpgl::cpp::util::ImageSpaceGuidingBuffer *opgl_image_buffer = nullptr;
+  int opgl_image_buffer_width = 0;
+#  endif
 #endif
 
  protected:

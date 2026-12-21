@@ -273,6 +273,10 @@ class PathTrace {
    * pointers to the global Field and SegmentStorage)*/
   void guiding_prepare_structures();
 
+  /* Guided Russian roulette: rebuilds the denoised pixel estimate from the render buffer when the
+   * number of samples is a power of two. */
+  void guiding_update_image_buffer();
+
   /* Get number of samples in the current state of the render buffers. */
   int get_num_samples_in_buffer();
 
@@ -361,6 +365,11 @@ class PathTrace {
 
   /* The number of already performed training iterations for the guiding field. */
   int guiding_update_count = 0;
+
+#  if defined(WITH_GUIDED_RUSSIAN_ROULETTE)
+  /* Denoised pixel estimate for guided Russian roulette. */
+  unique_ptr<openpgl::cpp::util::ImageSpaceGuidingBuffer> guiding_image_buffer_;
+#  endif
 #endif
 
   /* State which is common for all the steps of the render work.

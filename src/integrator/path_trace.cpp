@@ -235,6 +235,9 @@ void PathTrace::render_pipeline(RenderWork render_work)
   if (use_guiding && train_guiding) {
     guiding_update_structures();
   }
+  if (use_guiding) {
+    guiding_update_image_buffer();
+  }
 
   adaptive_sample(render_work);
   if (render_cancel_.is_requested) {
@@ -1947,9 +1950,17 @@ void PathTrace::guiding_prepare_structures()
   const bool train = (guiding_params_.training_samples == 0) ||
                      (guiding_field_->GetIteration() < guiding_params_.training_samples);
 
+  void *image_buffer = nullptr;
+#  if defined(WITH_GUIDED_RUSSIAN_ROULETTE)
+  /* A new render or tile starts without a pixel estimate (the old one has other pixels). */
+  if (render_scheduler_.get_num_rendered_samples() == 0 || !guiding_params_.use_russian_roulette) {
+    guiding_image_buffer_.reset();
+  }
+  image_buffer = guiding_image_buffer_.get();
+#  endif
   for (auto &&path_trace_work : path_trace_works_) {
     path_trace_work->guiding_init_kernel_globals(
-        guiding_field_.get(), guiding_sample_data_storage_.get(), train);
+        guiding_field_.get(), guiding_sample_data_storage_.get(), image_buffer, train);
   }
 
   if (train) {
@@ -1962,6 +1973,13 @@ void PathTrace::guiding_prepare_structures()
   }
   else {
     render_scheduler_.set_limit_samples_per_update(0);
+  }
+
+  if (guiding_params_.use_russian_roulette) {
+    /* The pixel estimate is updated at powers of two, the same samples on every device. */
+    const uint num_rendered_samples = render_scheduler_.get_num_rendered_samples();
+    render_scheduler_.set_limit_samples_per_update(next_power_of_two(num_rendered_samples) -
+                                                   num_rendered_samples);
   }
 #endif
 }
@@ -1986,6 +2004,50 @@ void PathTrace::guiding_update_structures()
 
     guiding_sample_data_storage_->Clear();
   }
+#endif
+}
+
+void PathTrace::guiding_update_image_buffer()
+{
+#if defined(WITH_GUIDED_RUSSIAN_ROULETTE)
+  const uint num_samples = render_scheduler_.get_num_rendered_samples();
+  /* Guiding runs on one CPU device: one work holds the whole buffer. */
+  if (!guiding_params_.use_russian_roulette || num_samples == 0 || !is_power_of_two(num_samples) ||
+      path_trace_works_.size() != 1)
+  {
+    return;
+  }
+
+  RenderBuffers *buffers = path_trace_works_.front()->get_render_buffers();
+  const BufferParams &params = buffers->params;
+  const int pass_combined = params.get_pass_offset(PASS_COMBINED);
+  const int pass_sample_count = params.get_pass_offset(PASS_SAMPLE_COUNT);
+  const float *data = buffers->buffer.data();
+  if (data == nullptr || pass_combined == PASS_UNUSED) {
+    return;
+  }
+
+  guiding_image_buffer_ = make_unique<openpgl::cpp::util::ImageSpaceGuidingBuffer>(
+      openpgl::cpp::Point2i(params.width, params.height));
+  /* Its buffers start uninitialized. */
+  guiding_image_buffer_->Reset();
+  /* shortcut: constant albedo and normal for the denoiser, the passes may not exist; feed the
+   * denoising passes when they do if the estimate turns out too noisy. */
+  openpgl::cpp::util::ImageSpaceGuidingBuffer::Sample sample;
+  for (int y = 0; y < params.height; y++) {
+    for (int x = 0; x < params.width; x++) {
+      const float *pixel = data + (size_t(y) * params.width + x) * params.pass_stride;
+      const uint n = (pass_sample_count != PASS_UNUSED) ?
+                         __float_as_uint(pixel[pass_sample_count]) :
+                         num_samples;
+      const float inv_n = (n > 0) ? 1.0f / n : 0.0f;
+      sample.contribution = {pixel[pass_combined] * inv_n,
+                             pixel[pass_combined + 1] * inv_n,
+                             pixel[pass_combined + 2] * inv_n};
+      guiding_image_buffer_->AddSample(openpgl::cpp::Point2i(x, y), sample);
+    }
+  }
+  guiding_image_buffer_->Update();
 #endif
 }
 

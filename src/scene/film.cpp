@@ -120,6 +120,14 @@ NODE_DEFINE(Film)
 
   SOCKET_INT(cryptomatte_depth, "Cryptomatte Depth", 0);
 
+  SOCKET_ENUM(cryptomatte_refract_passes,
+              "Cryptomatte Refract Passes",
+              cryptomatte_passes_enum,
+              CRYPT_NONE);
+  SOCKET_INT(cryptomatte_refract_depth, "Cryptomatte Refract Depth", 0);
+  SOCKET_BOOLEAN(use_cryptomatte_refract_reflect, "Cryptomatte Refract Reflections", false);
+  SOCKET_BOOLEAN(use_cryptomatte_refract_weight, "Cryptomatte Refract Throughput Weight", true);
+
   SOCKET_FLOAT(deep_z_tolerance, "Deep Z Tolerance", 1e-3f);
   SOCKET_FLOAT(deep_z_bias, "Deep Z Bias", 0.0f);
   SOCKET_BOOLEAN(deep_exclude_holdouts, "Deep Exclude Holdouts", false);
@@ -208,6 +216,8 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
   kfilm->pass_lightgroup = PASS_UNUSED;
   kfilm->pass_bake_object = PASS_UNUSED;
   kfilm->pass_deep = PASS_UNUSED;
+  kfilm->pass_cryptomatte_refract = PASS_UNUSED;
+  kfilm->pass_cryptomatte_refract_weight = PASS_UNUSED;
   kfilm->deep_slots = 0;
 
   /* Mark passes as unused so that the kernel knows the pass is inaccessible. */
@@ -467,6 +477,15 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
       case PASS_INDIRECT_RAY_COUNT:
         kfilm->pass_indirect_ray_count = kfilm->pass_stride;
         break;
+      case PASS_CRYPTOMATTE_REFRACT:
+        kfilm->pass_cryptomatte_refract = kfilm->pass_cryptomatte_refract == PASS_UNUSED ?
+                                              kfilm->pass_stride :
+                                              min(kfilm->pass_cryptomatte_refract,
+                                                  kfilm->pass_stride);
+        break;
+      case PASS_CRYPTOMATTE_REFRACT_WEIGHT:
+        kfilm->pass_cryptomatte_refract_weight = kfilm->pass_stride;
+        break;
 
       case PASS_AOV_COLOR:
         if (!have_aov_color) {
@@ -512,6 +531,16 @@ void Film::device_update(Device *device, DeviceScene *dscene, Scene *scene)
 
   kfilm->cryptomatte_passes = cryptomatte_passes;
   kfilm->cryptomatte_depth = cryptomatte_depth;
+  /* The kernel writes the refracted Cryptomatte only with its passes. */
+  const bool cryptomatte_refract = kfilm->pass_cryptomatte_refract != PASS_UNUSED &&
+                                   cryptomatte_refract_depth > 0;
+  kfilm->cryptomatte_refract_passes =
+      cryptomatte_refract ?
+          (cryptomatte_refract_passes & (CRYPT_OBJECT | CRYPT_MATERIAL | CRYPT_ASSET)) |
+              (use_cryptomatte_refract_reflect ? CRYPT_REFRACT_REFLECT : 0) |
+              (use_cryptomatte_refract_weight ? 0 : CRYPT_REFRACT_FLAT_WEIGHT) :
+          CRYPT_NONE;
+  kfilm->cryptomatte_refract_depth = cryptomatte_refract ? cryptomatte_refract_depth : 0;
 
   kfilm->deep_slots /= 2;
   kfilm->deep_bucket_scale = deep_z_bias > 0.0f ?
@@ -972,6 +1001,10 @@ uint64_t Film::get_kernel_features(const Scene *scene) const
 
     if (pass_type == PASS_DEEP) {
       kernel_features |= KERNEL_FEATURE_DEEP;
+    }
+
+    if (pass_type == PASS_CRYPTOMATTE_REFRACT) {
+      kernel_features |= KERNEL_FEATURE_CRYPTOMATTE_REFRACT;
     }
 
     /* An expression that does not parse leaves its pass black: no LPE kernel code for it. */

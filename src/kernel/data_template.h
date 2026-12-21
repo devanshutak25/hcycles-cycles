@@ -128,6 +128,12 @@ KERNEL_STRUCT_MEMBER(film, int, pass_render_time)
 KERNEL_STRUCT_MEMBER(film, int, cryptomatte_passes)
 KERNEL_STRUCT_MEMBER(film, int, cryptomatte_depth)
 KERNEL_STRUCT_MEMBER(film, int, pass_cryptomatte)
+/* Refracted Cryptomatte: CryptomatteType bits with the CRYPT_REFRACT_* options, ranks per type,
+ * first slot pass and the pass of the sum of the sample weights (film/cryptomatte_refract.h). */
+KERNEL_STRUCT_MEMBER(film, int, cryptomatte_refract_passes)
+KERNEL_STRUCT_MEMBER(film, int, cryptomatte_refract_depth)
+KERNEL_STRUCT_MEMBER(film, int, pass_cryptomatte_refract)
+KERNEL_STRUCT_MEMBER(film, int, pass_cryptomatte_refract_weight)
 /* Deep output: first pass, number of slots, depth bucket scale 1 / log2(1 + tolerance) (or
  * -1 / bucket size for absolute buckets), and holdouts left out of the slots
  * (film/deep_passes.h). */

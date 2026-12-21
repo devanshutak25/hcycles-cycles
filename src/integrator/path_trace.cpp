@@ -195,8 +195,9 @@ void PathTrace::render_pipeline(RenderWork render_work)
   /* NOTE: Only check for "instant" cancel here. The user-requested cancel via progress is
    * checked in Session and the work in the event of cancel is to be finished here. */
 
-  render_scheduler_.set_need_schedule_cryptomatte(device_scene_->data.film.cryptomatte_passes !=
-                                                  0);
+  render_scheduler_.set_need_schedule_cryptomatte(
+      device_scene_->data.film.cryptomatte_passes != 0 ||
+      device_scene_->data.film.cryptomatte_refract_passes != 0);
 
   render_init_kernel_execution();
   SCOPED_DEFER(render_deinit_kernel_execution());

@@ -89,6 +89,14 @@ class Film : public Node {
   NODE_SOCKET_API(CryptomatteType, cryptomatte_passes)
   NODE_SOCKET_API(int, cryptomatte_depth)
 
+  /* Refracted Cryptomatte (PASS_CRYPTOMATTE_REFRACT): types and passes (two ranks each) like the
+   * ones above, whether external reflections of pass-through surfaces pass too, and whether
+   * samples weigh the luminance of their throughput (else 1). */
+  NODE_SOCKET_API(CryptomatteType, cryptomatte_refract_passes)
+  NODE_SOCKET_API(int, cryptomatte_refract_depth)
+  NODE_SOCKET_API(bool, use_cryptomatte_refract_reflect)
+  NODE_SOCKET_API(bool, use_cryptomatte_refract_weight)
+
   /* Deep output (PASS_DEEP): relative depth within which hits of an object share a deep sample,
    * or an absolute depth when deep_z_bias > 0 (Karma's DCM Z-Bias), holdouts left out of the
    * deep samples, and the depth range of world volumes (volumes with nothing behind) in mean free

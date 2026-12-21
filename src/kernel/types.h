@@ -475,6 +475,11 @@ enum PassType {
    * bounces after the camera ray (KERNEL_FEATURE_RAY_COUNT). */
   PASS_RAY_COUNT,
   PASS_INDIRECT_RAY_COUNT,
+  /* hdCycles: Cryptomatte of what is seen through refractive and transparent surfaces, with the
+   * slots of PASS_CRYPTOMATTE, divided by the per-pixel sum of the sample weights
+   * (film/cryptomatte_refract.h). */
+  PASS_CRYPTOMATTE_REFRACT,
+  PASS_CRYPTOMATTE_REFRACT_WEIGHT,
   PASS_CATEGORY_DATA_END = 63,
 
   /* Denoising passes */
@@ -566,6 +571,11 @@ enum CryptomatteType {
   CRYPT_MATERIAL = (1 << 1),
   CRYPT_ASSET = (1 << 2),
   CRYPT_ACCURATE = (1 << 3),
+  /* hdCycles: options of the refracted Cryptomatte, in KernelFilm::cryptomatte_refract_passes.
+   * External reflections of pass-through surfaces pass too; every sample weighs 1 instead of the
+   * luminance of its throughput. */
+  CRYPT_REFRACT_REFLECT = (1 << 4),
+  CRYPT_REFRACT_FLAT_WEIGHT = (1 << 5),
 };
 
 struct BsdfEval {
@@ -1954,7 +1964,8 @@ struct KernelShader {
   int flags;
   int pass_id;
   int volume_stack_priority;
-  int pad3;
+  /* Refracted Cryptomatte passes through this shader's transmission and transparency. */
+  int cryptomatte_pass_through;
 };
 static_assert_align(KernelShader, 16);
 

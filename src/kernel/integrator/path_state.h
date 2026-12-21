@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "kernel/film/cryptomatte_refract.h"
 #include "kernel/film/deep_passes.h"
 #include "kernel/integrator/state.h"
 
@@ -69,6 +70,7 @@ ccl_device_inline void path_state_init_integrator(KernelGlobals kg,
   if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
     INTEGRATOR_STATE_WRITE(state, path, deep_slot) = DEEP_SLOT_NONE;
   }
+  film_cryptomatte_refract_init(kg, state);
   if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
     /* The host folds the camera event into the start state. */
     INTEGRATOR_STATE_WRITE(state, path, lpe_state) = kernel_data.film.lpe_start;
@@ -201,6 +203,7 @@ ccl_device_inline void path_state_next(KernelGlobals kg,
     if (!(flag & PATH_RAY_ANY_PASS)) {
       flag |= PATH_RAY_VOLUME_PASS;
     }
+    film_cryptomatte_refract_stop(kg, state);
 
     const int volume_bounce = INTEGRATOR_STATE(state, path, volume_bounce) + 1;
     INTEGRATOR_STATE_WRITE(state, path, volume_bounce) = volume_bounce;

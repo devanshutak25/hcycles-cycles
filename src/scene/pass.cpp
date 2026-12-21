@@ -105,6 +105,8 @@ const NodeEnum *Pass::get_type_enum()
     pass_type_enum.insert("render_time", PASS_RENDER_TIME);
     pass_type_enum.insert("ray_count", PASS_RAY_COUNT);
     pass_type_enum.insert("indirect_ray_count", PASS_INDIRECT_RAY_COUNT);
+    pass_type_enum.insert("cryptomatte_refract", PASS_CRYPTOMATTE_REFRACT);
+    pass_type_enum.insert("cryptomatte_refract_weight", PASS_CRYPTOMATTE_REFRACT_WEIGHT);
 
     pass_type_enum.insert("shadow_catcher", PASS_SHADOW_CATCHER);
     pass_type_enum.insert("shadow_catcher_sample_count", PASS_SHADOW_CATCHER_SAMPLE_COUNT);
@@ -335,6 +337,16 @@ PassInfo Pass::get_info(const PassType type,
     case PASS_CRYPTOMATTE:
     case PASS_DEEP:
       pass_info.num_components = 4;
+      break;
+    case PASS_CRYPTOMATTE_REFRACT:
+      /* Slots divided by the sum of the sample weights, not by the samples. */
+      pass_info.num_components = 4;
+      pass_info.divide_type = PASS_CRYPTOMATTE_REFRACT_WEIGHT;
+      break;
+    case PASS_CRYPTOMATTE_REFRACT_WEIGHT:
+      pass_info.num_components = 1;
+      pass_info.use_exposure = false;
+      pass_info.use_filter = false;
       break;
 
     case PASS_DENOISING_ALBEDO:

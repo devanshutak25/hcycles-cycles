@@ -6,6 +6,9 @@
 
 #include "kernel/globals.h"
 
+/* __ATOMIC_PASS_WRITE__ on the GPU. */
+#include "kernel/film/write.h"
+
 CCL_NAMESPACE_BEGIN
 
 /* Element of ID pass stored in the render buffers.
@@ -91,6 +94,17 @@ ccl_device_inline void film_cryptomatte_post(KernelGlobals kg,
   ccl_global float *cryptomatte_buffer = render_buffer + render_buffer_offset +
                                          kernel_data.film.pass_cryptomatte;
   film_sort_cryptomatte_slots(cryptomatte_buffer, 2 * kernel_data.film.cryptomatte_depth);
+
+  /* Refracted Cryptomatte (film/cryptomatte_refract.h): the slots of each type. */
+  const int refract_slots = 2 * kernel_data.film.cryptomatte_refract_depth;
+  ccl_global float *refract_buffer = render_buffer + render_buffer_offset +
+                                     kernel_data.film.pass_cryptomatte_refract;
+  for (int type = CRYPT_OBJECT; type <= CRYPT_ASSET; type <<= 1) {
+    if (kernel_data.film.cryptomatte_refract_passes & type) {
+      film_sort_cryptomatte_slots(refract_buffer, refract_slots);
+      refract_buffer += 2 * refract_slots;
+    }
+  }
 }
 
 CCL_NAMESPACE_END

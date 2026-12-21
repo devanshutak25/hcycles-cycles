@@ -52,6 +52,7 @@ NODE_DEFINE(Shader)
 
   SOCKET_BOOLEAN(use_transparent_shadow, "Use Transparent Shadow", true);
   SOCKET_BOOLEAN(use_bump_map_correction, "Bump Map Correction", true);
+  SOCKET_BOOLEAN(use_cryptomatte_pass_through, "Cryptomatte Pass Through", true);
 
   static NodeEnum volume_sampling_method_enum;
   volume_sampling_method_enum.insert("distance", VOLUME_SAMPLING_DISTANCE);
@@ -782,6 +783,7 @@ void ShaderManager::device_update_common(Device * /*device*/,
     kshader->flags = flag;
     kshader->pass_id = shader->get_pass_id();
     kshader->volume_stack_priority = max(shader->get_volume_stack_priority(), 0);
+    kshader->cryptomatte_pass_through = shader->get_use_cryptomatte_pass_through();
     kshader->constant_emission[0] = shader->emission_estimate.x;
     kshader->constant_emission[1] = shader->emission_estimate.y;
     kshader->constant_emission[2] = shader->emission_estimate.z;

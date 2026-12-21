@@ -7,6 +7,7 @@
 #include "kernel/globals.h"
 #include "kernel/types.h"
 
+#include "kernel/film/cryptomatte_refract.h"
 #include "kernel/film/write.h"
 
 #include "kernel/integrator/state.h"
@@ -128,6 +129,7 @@ ccl_device_forceinline void integrator_path_terminate(KernelGlobals kg,
 {
   write_optical_depth(kg, state, render_buffer);
   write_ray_count(kg, state, render_buffer);
+  film_cryptomatte_refract_path_end(kg, state, render_buffer);
 
   atomic_fetch_and_sub_uint32(&kernel_integrator_state.queue_counter->num_queued[current_kernel],
                               1);
@@ -284,6 +286,7 @@ ccl_device_forceinline void integrator_path_terminate(KernelGlobals kg,
 {
   write_optical_depth(kg, state, render_buffer);
   write_ray_count(kg, state, render_buffer);
+  film_cryptomatte_refract_path_end(kg, state, render_buffer);
 
   INTEGRATOR_STATE_WRITE(state, path, queued_kernel) = 0;
   (void)current_kernel;

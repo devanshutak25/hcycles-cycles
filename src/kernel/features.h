@@ -119,6 +119,10 @@ CCL_NAMESPACE_BEGIN
  * film/deep_passes.h). hdCycles: bit 44, after the session 59 lanes (39-43). */
 #define KERNEL_FEATURE_DEEP (1ULL << 44ULL)
 
+/* hdCycles: Cryptomatte through refractive and transparent surfaces (PASS_CRYPTOMATTE_REFRACT,
+ * film/cryptomatte_refract.h). Bit 47, after the session 84 light cache (46). */
+#define KERNEL_FEATURE_CRYPTOMATTE_REFRACT (1ULL << 47ULL)
+
 /* Shader node feature mask, to specialize shader evaluation for kernels. */
 
 #define KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT \

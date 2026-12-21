@@ -1147,6 +1147,7 @@ ccl_device int integrate_surface(KernelGlobals kg,
 #ifdef __PASSES__
       PROFILING_EVENT(PROFILING_SHADE_SURFACE_PASSES);
       film_write_data_passes(kg, state, pass_path_flag, &sd, render_buffer);
+      film_cryptomatte_refract_surface(kg, state, &sd, render_buffer);
 #endif
 
 #ifdef __DENOISING_FEATURES__
@@ -1190,6 +1191,7 @@ ccl_device int integrate_surface(KernelGlobals kg,
     PROFILING_EVENT(PROFILING_SHADE_SURFACE_INDIRECT_LIGHT);
     continue_path_label = integrate_surface_bsdf_bssrdf_bounce(
         kg, state, &sd, &rng_state, subsurface_exit);
+    film_cryptomatte_refract_bounce(kg, state, &sd, continue_path_label, render_buffer);
 #ifdef __VOLUME__
   }
   else {

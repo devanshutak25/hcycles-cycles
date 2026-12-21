@@ -105,7 +105,9 @@ float *PathTraceTile::get_pass_pixels_on_device(const string_view pass_name,
 
 int PathTraceTile::get_min_channels(const PassType type)
 {
-  if (type == PASS_MOTION || type == PASS_CRYPTOMATTE || type == PASS_DEEP) {
+  if (type == PASS_MOTION || type == PASS_CRYPTOMATTE || type == PASS_CRYPTOMATTE_REFRACT ||
+      type == PASS_DEEP)
+  {
     return 4;
   }
   const bool scalar = Pass::get_info(type).num_components == 1 && !is_volume_guiding_pass(type);

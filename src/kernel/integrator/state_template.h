@@ -48,6 +48,13 @@ KERNEL_STRUCT_MEMBER(path, float, optical_depth, KERNEL_FEATURE_PATH_TRACING)
 /* Deep output slot the light of this path goes to, DEEP_SLOT_NONE for none
  * (film/deep_passes.h). */
 KERNEL_STRUCT_MEMBER(path, uint16_t, deep_slot, KERNEL_FEATURE_DEEP)
+/* Refracted Cryptomatte: CryptoRefractState, and the last pass-through surface hit (object,
+ * shader and sample weight there), which a path ending inside glass gives its sample to
+ * (film/cryptomatte_refract.h). */
+KERNEL_STRUCT_MEMBER(path, uint8_t, crypto_refract_state, KERNEL_FEATURE_CRYPTOMATTE_REFRACT)
+KERNEL_STRUCT_MEMBER(path, int, crypto_refract_object, KERNEL_FEATURE_CRYPTOMATTE_REFRACT)
+KERNEL_STRUCT_MEMBER(path, int, crypto_refract_shader, KERNEL_FEATURE_CRYPTOMATTE_REFRACT)
+KERNEL_STRUCT_MEMBER(path, float, crypto_refract_weight, KERNEL_FEATURE_CRYPTOMATTE_REFRACT)
 /* Multiple importance sampling
  * The PDF of BSDF sampling at the last scatter point, which is at ray distance
  * zero and distance. Note that transparency and volume attenuation increase

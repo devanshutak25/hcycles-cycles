@@ -186,6 +186,7 @@ set(SRC_KERNEL_FILM_HEADERS
   film/denoising_passes.h
   film/volume_guiding_denoise.h
   film/cryptomatte_passes.h
+  film/cryptomatte_refract.h
   film/light_passes.h
   film/lpe.h
   film/read.h

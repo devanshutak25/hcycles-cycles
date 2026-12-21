@@ -331,7 +331,15 @@ ccl_device_inline void film_get_pass_pixel_cryptomatte(
   kernel_assert(kfilm_convert->num_components == 4);
   kernel_assert(kfilm_convert->pass_offset != PASS_UNUSED);
 
-  const float scale = film_get_scale(kfilm_convert, buffer);
+  /* The refracted Cryptomatte divides by the sum of its sample weights. */
+  float scale;
+  if (kfilm_convert->pass_divide != PASS_UNUSED) {
+    const float weight = buffer[kfilm_convert->pass_divide];
+    scale = (weight > 0.0f) ? 1.0f / weight : 0.0f;
+  }
+  else {
+    scale = film_get_scale(kfilm_convert, buffer);
+  }
 
   const ccl_global float *in = buffer + kfilm_convert->pass_offset;
 

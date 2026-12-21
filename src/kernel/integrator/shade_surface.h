@@ -499,6 +499,15 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
     float avg_roughness_squared = 0.0f;
     const float bsdf_pdf = surface_shader_bsdf_eval(
         kg, state, sd, candidate.D, &bsdf_eval, candidate.shader, avg_roughness_squared);
+    /* The light's diffuse and glossy multipliers, as in the estimate. */
+    if ((kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_MULTIPLIERS) &&
+        candidate.type != LIGHT_TRIANGLE)
+    {
+      const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
+      if (klight->diffuse_fac != 1.0f || klight->glossy_fac != 1.0f) {
+        bsdf_eval_mul_diffuse_glossy(&bsdf_eval, klight->diffuse_fac, klight->glossy_fac);
+      }
+    }
     float target;
     if (candidate.type == LIGHT_BACKGROUND) {
       /* The background shader is unknown here, and its strength alone would undo the importance

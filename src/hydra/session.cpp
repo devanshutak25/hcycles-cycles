@@ -432,6 +432,24 @@ bool AovWantsDenoise(const HdRenderPassAovBinding &aovBinding,
   return false;
 }
 
+// Karma's "Create Separate Denoised AOVs": the denoise image filter names the `<name>_denoise`
+// copy of a render var, and the render var itself stays noisy.
+bool AovHasDenoisedCopy(const HdRenderPassAovBinding &aovBinding,
+                        const std::vector<string> &denoiseAovs)
+{
+  const string names[] = {aovBinding.aovName.GetString(),
+                          GetAovSetting(aovBinding, TfToken("driver:parameters:aov:husk:name")),
+                          GetAovSetting(aovBinding, TfToken("driver:parameters:aov:name"))};
+  for (const string &name : names) {
+    if (!name.empty() && std::find(denoiseAovs.begin(), denoiseAovs.end(), name + "_denoise") !=
+                             denoiseAovs.end())
+    {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 bool HdCyclesSession::IsPerSampleAov(const TfToken &sourceName)
@@ -2421,6 +2439,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 
   std::unordered_map<int, const Pass *> passOfType;
   std::unordered_map<int, const Pass *> denoisedPassOfType;
+  /* The noisy beauty of Karma's separate denoised AOVs. */
+  std::unordered_map<int, const Pass *> noisyPassOfType;
   /* Film gives each light group name one slot: AOVs of the same group read its first pass, a
    * noisy and a denoised one. */
   std::unordered_map<string, const Pass *> passOfLightgroup;
@@ -2513,9 +2533,13 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
     _syncedLightgroupWantsDenoise |= denoise && onRequest;
     const bool denoiseOnRequest = denoise && onRequest && lightgroupDenoise;
+    /* The beauty is always denoised, except the original of a `_denoise` copy. */
+    const bool noisyBeauty = useDenoise && !denoise && type == PASS_COMBINED &&
+                             AovHasDenoisedCopy(aovBinding, denoiseAovs);
     /* A noisy and a denoised render var of one light pass type get a pass each. */
     std::unordered_map<int, const Pass *> &passesOfType = denoiseOnRequest ? denoisedPassOfType :
-                                                                              passOfType;
+                                                          noisyBeauty      ? noisyPassOfType :
+                                                                             passOfType;
     const string lightgroupKey = denoiseOnRequest ? lightgroup + "\n(denoised)" : lightgroup;
     const string lpeKey = denoiseOnRequest ? lpe + "\n(denoised)" : lpe;
 
@@ -2568,7 +2592,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 
     // Light group and light passes are not denoised (like in Blender), unless the render var
     // asks for it
-    const PassMode mode = !onRequest || denoiseOnRequest ? PassMode::DENOISED : PassMode::NOISY;
+    const PassMode mode = (!onRequest && !noisyBeauty) || denoiseOnRequest ? PassMode::DENOISED :
+                                                                             PassMode::NOISY;
 
     /* Karma's `shadow;X`: the passes of X and of `unoccluded;X`, which the output driver turns
      * into the shadow (convert_lpe_shadow in output_driver.cpp). `holdout;shadow;X`: the passes

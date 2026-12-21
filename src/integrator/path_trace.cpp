@@ -610,18 +610,25 @@ void PathTrace::adaptive_sample_denoised(RenderWork &render_work)
 
   const double start_time = time_dt();
 
-  /* Two buffers whose combined pass holds one half of the samples each: the adaptive sampling
-   * buffer holds twice the sum of half the samples. */
-  unique_ptr<RenderBuffers> halves[2] = {copy_render_tile_to_host(), copy_render_tile_to_host()};
-  if (!halves[0] || !halves[1]) {
+  unique_ptr<RenderBuffers> buffers = copy_render_tile_to_host();
+  if (!buffers) {
     return;
   }
-  const BufferParams &params = halves[0]->params;
+  const BufferParams &params = buffers->params;
   const int combined_offset = params.get_pass_offset(PASS_COMBINED);
   const int aux_offset = params.get_pass_offset(PASS_ADAPTIVE_AUX_BUFFER);
   const BufferPass *denoised_pass = params.find_pass(PASS_COMBINED, PassMode::DENOISED);
   if (combined_offset == PASS_UNUSED || aux_offset == PASS_UNUSED || !denoised_pass) {
     return;
+  }
+
+  /* Two buffers whose combined pass holds one half of the samples each: the adaptive sampling
+   * buffer holds twice the sum of half the samples. */
+  unique_ptr<RenderBuffers> halves[2];
+  for (unique_ptr<RenderBuffers> &half : halves) {
+    half = make_unique<RenderBuffers>(cpu_device_.get());
+    half->reset(params);
+    memcpy(half->buffer.data(), buffers->buffer.data(), sizeof(float) * buffers->buffer.size());
   }
 
   const int64_t num_pixels = int64_t(params.width) * params.height;
@@ -665,8 +672,9 @@ void PathTrace::adaptive_sample_denoised(RenderWork &render_work)
         halves[i].get(), read_params, PassAccessor::Destination(pixels[i].data(), 4));
   }
 
+  vector<float> block_errors;
   const float error = adaptive_sampling_denoised_error(
-      pixels[0].data(), pixels[1].data(), params.width, params.height);
+      pixels[0].data(), pixels[1].data(), params.width, params.height, &block_errors);
   const float threshold = render_scheduler_.get_adaptive_denoised_threshold();
 
   render_scheduler_.report_denoised_check_time(time_dt() - start_time);
@@ -676,6 +684,34 @@ void PathTrace::adaptive_sample_denoised(RenderWork &render_work)
 
   if (error < threshold) {
     render_scheduler_.render_work_reschedule_on_denoised_converge(render_work);
+    return;
+  }
+
+  /* Stop sampling the pixels of blocks whose denoised error is below the threshold, through the
+   * convergence flag of adaptive sampling. The neighbours of active pixels become active again in
+   * the next adaptive filter. */
+  const int block_size = ADAPTIVE_SAMPLING_DENOISED_BLOCK_SIZE;
+  const int num_blocks_x = int(divide_up(params.width, block_size));
+  int num_converged_blocks = 0;
+  for (size_t block = 0; block < block_errors.size(); block++) {
+    if (block_errors[block] >= threshold) {
+      continue;
+    }
+    num_converged_blocks++;
+    const int block_x = int(block % num_blocks_x) * block_size;
+    const int block_y = int(block / num_blocks_x) * block_size;
+    for (int y = block_y; y < min(block_y + block_size, params.height); y++) {
+      for (int x = block_x; x < min(block_x + block_size, params.width); x++) {
+        float *aux = buffers->buffer.data() +
+                     (int64_t(y) * params.width + x) * params.pass_stride + aux_offset;
+        aux[3] = 1.0f;
+      }
+    }
+  }
+  LOG_INFO << num_converged_blocks << " of " << block_errors.size()
+           << " blocks of the denoised image converged.";
+  if (num_converged_blocks) {
+    copy_from_render_buffers(buffers.get());
   }
 }
 

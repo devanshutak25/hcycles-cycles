@@ -137,8 +137,17 @@ TEST(AdaptiveSampling, denoised_error)
               expected,
               1e-5f);
   set_block_noisy(1);
-  EXPECT_GT(adaptive_sampling_denoised_error(half_a.data(), half_b.data(), width, height),
-            10.0f * expected);
+  vector<float> block_errors;
+  EXPECT_GT(
+      adaptive_sampling_denoised_error(half_a.data(), half_b.data(), width, height, &block_errors),
+      10.0f * expected);
+
+  /* The error of each block, row by row. */
+  ASSERT_EQ(block_errors.size(), 80 * 25);
+  EXPECT_GT(block_errors[0], 10.0f * expected);
+  EXPECT_GT(block_errors[1], 10.0f * expected);
+  EXPECT_NEAR(block_errors[2], expected, 1e-5f);
+  EXPECT_NEAR(block_errors[80], expected, 1e-5f);
 }
 
 CCL_NAMESPACE_END

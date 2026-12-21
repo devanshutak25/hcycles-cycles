@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "util/vector.h"
+
 CCL_NAMESPACE_BEGIN
 
 class AdaptiveSampling {
@@ -52,10 +54,15 @@ class AdaptiveSampling {
  * blocks instead of the maximum follow "Practical Error Estimation for Denoised Monte Carlo Image
  * Synthesis" (Firmino et al. 2024).
  *
- * Returns the block error which 99.9 % of the blocks are below. */
+ * Returns the block error which 99.9 % of the blocks are below. The error of each block, row by
+ * row, goes to `block_errors` when given. */
 float adaptive_sampling_denoised_error(const float *half_a,
                                        const float *half_b,
                                        const int width,
-                                       const int height);
+                                       const int height,
+                                       vector<float> *block_errors = nullptr);
+
+/* Size of the square blocks of `adaptive_sampling_denoised_error()`. */
+constexpr int ADAPTIVE_SAMPLING_DENOISED_BLOCK_SIZE = 8;
 
 CCL_NAMESPACE_END

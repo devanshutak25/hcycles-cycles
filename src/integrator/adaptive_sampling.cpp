@@ -6,7 +6,6 @@
 
 #include "util/algorithm.h"
 #include "util/math.h"
-#include "util/vector.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -59,9 +58,10 @@ bool AdaptiveSampling::need_filter(const int sample) const
 float adaptive_sampling_denoised_error(const float *half_a,
                                        const float *half_b,
                                        const int width,
-                                       const int height)
+                                       const int height,
+                                       vector<float> *block_errors_out)
 {
-  constexpr int block_size = 8;
+  constexpr int block_size = ADAPTIVE_SAMPLING_DENOISED_BLOCK_SIZE;
   constexpr float percentile = 0.999f;
 
   vector<float> block_errors;
@@ -87,6 +87,10 @@ float adaptive_sampling_denoised_error(const float *half_a,
       const float error_normalize = (intensity < 1.0f) ? sqrtf(intensity) : intensity;
       block_errors.push_back(error / (0.0001f + error_normalize));
     }
+  }
+
+  if (block_errors_out) {
+    *block_errors_out = block_errors;
   }
 
   if (block_errors.empty()) {

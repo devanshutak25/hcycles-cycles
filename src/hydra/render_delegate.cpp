@@ -3610,7 +3610,8 @@ void HdCyclesDelegate::SetDenoiserSockets(Integrator *integrator)
                          !dlssSupported(device, true) ? "is not supported by this GPU or driver" :
                                                         nullptr;
     if (reason) {
-      if (!_dlssWarned) {
+      /* An outdated session may have another device: UpdateSession() comes here again. */
+      if (!_dlssWarned && !_sessionOutdated) {
         const std::string message = TfStringPrintf(
             "Cycles: DLSS Super Resolution %s, rendering at full resolution", reason);
         TF_WARN("%s", message.c_str());

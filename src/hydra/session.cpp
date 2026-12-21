@@ -1726,10 +1726,17 @@ Shader *HdCyclesSession::StencilShader(Shader *shader,
   copy->name = shader->name;
   _stencilOriginals[copy] = shader;
   /* A compiled graph was changed by the compilation: build the copy in the material's next sync
-   * (UpdateStencilShaders).
-   * shortcut: the default surface has no material sync, its copy stays transparent when a stencil
-   * is added to geometry without a material during a live render; restart the render then. */
+   * (UpdateStencilShaders). */
   if (shader->graph && (shader->graph->finalized || shader->graph->simplified)) {
+    if (shader == scene->default_surface && _ownCyclesSession) {
+      /* No material sync builds this one, except that of an override material. */
+      UpdateDefaultSurface();
+      const std::string materialOverride = GetMaterialOverride();
+      if (!materialOverride.empty() && materialOverride != "clay") {
+        RequestResync(true, false);
+      }
+      return copy;
+    }
     RequestMaterialResync(shader->name.string());
     unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
     graph->connect(graph->create_node<TransparentBsdfNode>()->output("BSDF"),
@@ -3158,6 +3165,7 @@ void HdCyclesSession::UpdateDefaultSurface(unique_ptr<ShaderGraph> graph)
   const AttributeRequestSet attributes = scene->default_surface->attributes;
   scene->default_surface->set_graph(std::move(graph));
   scene->default_surface->tag_update(scene);
+  UpdateStencilShaders(scene->default_surface);
 
   /* Geometry only exports the primvars that shaders read when it is synced. */
   if (scene->default_surface->attributes.modified(attributes)) {

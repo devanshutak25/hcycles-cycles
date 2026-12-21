@@ -513,8 +513,18 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
       /* The background shader is unknown here, and its strength alone would undo the importance
        * map. Estimate the radiance from the map pdf, which follows it, scaled by the average
        * radiance in the light tree energy (average radiance x pi):
-       * L ~= average x 4 pi x pdf in the light. */
-      const float energy = kernel_data_fetch(light_tree_emitters, candidate.emitter_id).energy;
+       * L ~= average x 4 pi x pdf in the light. The tree energy also holds the world shader's
+       * emission estimate, which the average radiance of the map already contains. */
+      float energy = kernel_data_fetch(light_tree_emitters, candidate.emitter_id).energy;
+      const ccl_global KernelShader *kshader = &kernel_data_fetch(shaders,
+                                                                  candidate.shader & SHADER_MASK);
+      const float estimate = (fabsf(kshader->constant_emission[0]) +
+                              fabsf(kshader->constant_emission[1]) +
+                              fabsf(kshader->constant_emission[2])) /
+                             3.0f;
+      if (estimate > 0.0f) {
+        energy /= estimate;
+      }
       target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval))) * 4.0f * energy * candidate.pdf /
                candidate.pdf_selection;
     }

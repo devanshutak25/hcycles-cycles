@@ -166,6 +166,7 @@ OSL_CLOSURE_STRUCT_BEGIN(MicrofacetF82Tint, microfacet_f82_tint)
       MicrofacetF82Tint, FLOAT, float, thinfilm_thickness, "thinfilm_thickness")
   OSL_CLOSURE_STRUCT_MEMBER(MicrofacetF82Tint, FLOAT, float, thinfilm_ior, "thinfilm_ior")
   OSL_CLOSURE_STRUCT_MEMBER(MicrofacetF82Tint, FLOAT, float, retroreflectivity, "retroreflectivity")
+  OSL_CLOSURE_STRUCT_MEMBER(MicrofacetF82Tint, FLOAT, float, scale, "scale")
 OSL_CLOSURE_STRUCT_END(MicrofacetF82Tint, microfacet)
 
 OSL_CLOSURE_STRUCT_BEGIN(MicrofacetMultiGGXGlass, microfacet_multi_ggx_glass)

@@ -108,6 +108,8 @@ struct FresnelGeneralizedSchlick {
  * plus a cosI*(1-cosI)^6 term that modulates reflectivity around acos(1/7) (~82°). */
 struct FresnelF82Tint {
   FresnelThinFilm thin_film;
+  /* Scale of the Fresnel before it is clamped to 1 (OpenPBR specular_weight above 1). */
+  float scale;
 
   /* Perpendicular reflectivity. */
   Spectrum f0;
@@ -557,10 +559,11 @@ ccl_device_forceinline FresnelCoeff microfacet_fresnel(KernelGlobals kg,
       ccl_private FresnelF82Tint *fresnel = (ccl_private FresnelF82Tint *)fresnel_;
 
       if (thin_film_valid) {
-        F_thinfilmed = fresnel_f82_thinfilm(kg, fresnel, cos_theta_i);
+        F_thinfilmed = min(fresnel->scale * fresnel_f82_thinfilm(kg, fresnel, cos_theta_i),
+                           one_spectrum());
       }
       if (need_base_fresnel) {
-        F = fresnel_f82(cos_theta_i, fresnel->f0, fresnel->b);
+        F = min(fresnel->scale * fresnel_f82(cos_theta_i, fresnel->f0, fresnel->b), one_spectrum());
       }
       break;
     }
@@ -774,7 +777,9 @@ ccl_device Spectrum bsdf_microfacet_estimate_albedo(KernelGlobals kg,
                                          GGX_GEN_SCHLICK_S_RES_MU,
                                          GGX_GEN_SCHLICK_S_RES_IOR);
     /* TODO: Precompute B factor term and account for it here. */
-    const Spectrum reflectance = mix(fresnel->f0, one_spectrum(), s) * float(eval_reflection);
+    const Spectrum reflectance = min(fresnel->scale * mix(fresnel->f0, one_spectrum(), s),
+                                     one_spectrum()) *
+                                 float(eval_reflection);
     return reflectance;
   }
   else if ((bsdf->fresnel_type == MicrofacetFresnel::DIELECTRIC ||
@@ -1283,8 +1288,10 @@ ccl_device void bsdf_microfacet_setup_fresnel_f82_tint(KernelGlobals kg,
                                                        const float3 wi,
                                                        ccl_private FresnelF82Tint *fresnel,
                                                        const Spectrum f82_tint,
-                                                       const bool preserve_energy)
+                                                       const bool preserve_energy,
+                                                       const float scale = 1.0f)
 {
+  fresnel->scale = scale;
   if (isequal(f82_tint, one_spectrum())) {
     fresnel->b = zero_spectrum();
   }
@@ -1297,7 +1304,8 @@ ccl_device void bsdf_microfacet_setup_fresnel_f82_tint(KernelGlobals kg,
   bsdf->sample_weight *= average(bsdf_microfacet_estimate_albedo(kg, wi, bsdf, true, true));
 
   if (preserve_energy) {
-    microfacet_ggx_preserve_energy(kg, bsdf, wi, fresnel_f82_Fss(fresnel->f0, fresnel->b));
+    microfacet_ggx_preserve_energy(
+        kg, bsdf, wi, min(scale * fresnel_f82_Fss(fresnel->f0, fresnel->b), one_spectrum()));
   }
 }
 

@@ -781,9 +781,8 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
       /* Metallic component */
       if (base.metalness > 0.0f) {
         if (reflective_caustics) {
-          /* NOTE: OpenPBR v1.1 mentioned that specular_weight can go above 1 for modulating the
-           * IOR, but it was not clear enough about the metal case. v1.2 explicitly said that this
-           * also applies to metal, but it's not very practical, so just clamp for now. */
+          /* specular_weight scales the metal Fresnel, which is then clamped to 1 (OpenPBR paper,
+           * arXiv 2512.23696, Eq. 66): below 1 as a lobe weight, above 1 in the Fresnel. */
           for (int lobe = 0; lobe < num_lobes; lobe++) {
             const float lobe_weight = (lobe == 0) ? 1.0f - haze : haze;
             const float2 alpha = (lobe == 0) ? specular_alpha : haze_alpha;
@@ -811,7 +810,7 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
               /* setup bsdf */
               sd->runtime_flag |= bsdf_microfacet_ggx_setup(bsdf, sd);
               bsdf_microfacet_setup_fresnel_f82_tint(
-                  kg, bsdf, sd->wi, fresnel, f82, is_multiggx);
+                  kg, bsdf, sd->wi, fresnel, f82, is_multiggx, fmaxf(specular.weight, 1.0f));
             }
           }
         }

@@ -841,8 +841,14 @@ ccl_device void osl_closure_microfacet_f82_tint_setup(
   fresnel->thin_film.ior = closure->thinfilm_ior;
   fresnel->thin_film.weight = 1.0f;
 
-  bsdf_microfacet_setup_fresnel_f82_tint(
-      kg, bsdf, sd->wi, fresnel, rgb_to_spectrum(closure->f82), preserve_energy);
+  /* "scale": Fresnel scale above 1, clamped after scaling (OpenPBR specular_weight). */
+  bsdf_microfacet_setup_fresnel_f82_tint(kg,
+                                         bsdf,
+                                         sd->wi,
+                                         fresnel,
+                                         rgb_to_spectrum(closure->f82),
+                                         preserve_energy,
+                                         fmaxf(closure->scale, 1.0f));
 }
 
 ccl_device void osl_closure_microfacet_multi_ggx_glass_setup(

@@ -191,7 +191,9 @@ BSDF_T openpbr_metal(color base_color,
                                             "thinfilm_ior",
                                             thin_film.ior,
                                             "retroreflectivity",
-                                            retroreflectivity);
+                                            retroreflectivity,
+                                            "scale",
+                                            specular_weight);
   BSDF_T F_metal = microfacet_f82_tint("multi_ggx",
                                        N,
                                        T,
@@ -200,8 +202,11 @@ BSDF_T openpbr_metal(color base_color,
                                        base_color,
                                        specular_color,
                                        "retroreflectivity",
-                                       retroreflectivity);
+                                       retroreflectivity,
+                                       "scale",
+                                       specular_weight);
 
+  /* Above 1 specular_weight scales the Fresnel ("scale"), which is clamped to 1. */
   return saturate(specular_weight) * mix(F_metal, F_metal_film, thin_film.weight);
 }
 
@@ -395,8 +400,8 @@ color openpbr_coat_darkening(
     color E_translucent = E_glossy + (1.0 - F0) * transmission.tint;
     color E_dielectric = mix(E_opaque, E_translucent, transmission.weight);
 
-    /* The metal lobe is scaled by the specular weight (clamped as there). */
-    color E_metal = base.tint * min(specular.weight, 1.0);
+    /* The metal lobe is scaled by the specular weight, clamped to 1. */
+    color E_metal = saturate(base.tint * specular.weight);
     E_b = mix(E_dielectric, E_metal, base.metalness);
   }
 

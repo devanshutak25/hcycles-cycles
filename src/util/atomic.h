@@ -53,6 +53,16 @@ ccl_device_inline T atomic_fetch_and_or_uint32(T *p, const std::type_identity_t<
   return std::atomic_ref(*p).fetch_or(x);
 }
 
+template<typename T>
+ccl_device_inline T atomic_fetch_and_max_uint32(T *p, const std::type_identity_t<T> x)
+{
+  std::atomic_ref ref(*p);
+  T prev = ref.load();
+  while (prev < x && !ref.compare_exchange_weak(prev, x)) {
+  }
+  return prev;
+}
+
 CCL_NAMESPACE_END
 
 #  define CCL_LOCAL_MEM_FENCE 0
@@ -73,6 +83,7 @@ CCL_NAMESPACE_END
 #    define atomic_fetch_and_inc_uint32(p) atomic_fetch_and_add_uint32((p), 1)
 #    define atomic_fetch_and_dec_uint32(p) atomic_fetch_and_sub_uint32((p), 1)
 #    define atomic_fetch_and_or_uint32(p, x) atomicOr((unsigned int *)(p), (unsigned int)(x))
+#    define atomic_fetch_and_max_uint32(p, x) atomicMax((unsigned int *)(p), (unsigned int)(x))
 
 ccl_device_inline float atomic_compare_and_swap_float(volatile float *dest,
                                                       const float old_val,
@@ -147,6 +158,12 @@ template<class T> ccl_device_inline uint32_t atomic_fetch_and_dec_uint32(device 
 template<class T> ccl_device_inline uint32_t atomic_fetch_and_or_uint32(device T *p, const int x)
 {
   return atomic_fetch_or_explicit((device metal::atomic_uint *)p, x, metal::memory_order_relaxed);
+}
+
+template<class T>
+ccl_device_inline uint32_t atomic_fetch_and_max_uint32(device T *p, const uint32_t x)
+{
+  return atomic_fetch_max_explicit((device metal::atomic_uint *)p, x, metal::memory_order_relaxed);
 }
 
 template<class T>
@@ -342,6 +359,17 @@ ccl_device_inline int atomic_fetch_and_or_uint32(ccl_global int *p, const int x)
                    CYCLES_SYCL_GLOBAL_ADDRESS_SPACE>
       atomic(*p);
   return atomic.fetch_or(x);
+}
+
+ccl_device_inline unsigned int atomic_fetch_and_max_uint32(ccl_global unsigned int *p,
+                                                           unsigned int x)
+{
+  sycl::atomic_ref<unsigned int,
+                   sycl::memory_order::relaxed,
+                   sycl::memory_scope::device,
+                   CYCLES_SYCL_GLOBAL_ADDRESS_SPACE>
+      atomic(*p);
+  return atomic.fetch_max(x);
 }
 
 ccl_device_inline void atomic_store_local(int *p, const int x)

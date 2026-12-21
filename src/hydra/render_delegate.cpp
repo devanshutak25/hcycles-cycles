@@ -2494,9 +2494,11 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
     renderStats["cyclesWarnings"] = VtValue(count > warnings.size() ? text + " | ..." : text);
   }
 
-  // Cryptomatte metadata of the specification, which husk writes into the image with the stats
+  // Cryptomatte metadata of the specification, which husk writes into the image with the stats.
+  // The refracted Cryptomatte has the same IDs, so the same manifests.
   const int cryptomatte = scene->film->get_cryptomatte_passes();
-  if (cryptomatte != CRYPT_NONE) {
+  const int cryptomatteRefract = scene->film->get_cryptomatte_refract_passes();
+  if ((cryptomatte | cryptomatteRefract) != CRYPT_NONE) {
     const std::lock_guard<std::mutex> cacheLock(_cryptomatteMutex);
     if (resets != _cryptomatteResets) {
       _cryptomatteStats.clear();
@@ -2509,14 +2511,22 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
         _cryptomatteStats[prefix + "conversion"] = VtValue(string("uint32_to_float32"));
         _cryptomatteStats[prefix + "manifest"] = VtValue(manifest);
       };
-      if (cryptomatte & CRYPT_OBJECT) {
-        addLayer("CryptoObject", scene->object_manager->get_cryptomatte_objects(scene));
-      }
-      if (cryptomatte & CRYPT_MATERIAL) {
-        addLayer("CryptoMaterial", scene->shader_manager->get_cryptomatte_materials(scene));
-      }
-      if (cryptomatte & CRYPT_ASSET) {
-        addLayer("CryptoAsset", scene->object_manager->get_cryptomatte_assets(scene));
+      for (const auto &[types, suffix] :
+           {std::pair<int, const char *>(cryptomatte, ""),
+            std::pair<int, const char *>(cryptomatteRefract, "Refract")})
+      {
+        if (types & CRYPT_OBJECT) {
+          addLayer(string("CryptoObject") + suffix,
+                   scene->object_manager->get_cryptomatte_objects(scene));
+        }
+        if (types & CRYPT_MATERIAL) {
+          addLayer(string("CryptoMaterial") + suffix,
+                   scene->shader_manager->get_cryptomatte_materials(scene));
+        }
+        if (types & CRYPT_ASSET) {
+          addLayer(string("CryptoAsset") + suffix,
+                   scene->object_manager->get_cryptomatte_assets(scene));
+        }
       }
       /* Before the first pixels the scene can still change without another reset. */
       if (firstPixelTime >= 0.0) {

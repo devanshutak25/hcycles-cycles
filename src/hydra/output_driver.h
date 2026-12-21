@@ -30,6 +30,10 @@ class HdCyclesOutputDriver final : public CCL_NS::OutputDriver {
   // The light mix into the shown beauty (`data`), keeping the passes read for WriteLightMix
   void update_light_mix(
       const Tile &tile, CCL_NS::int2 offset, bool final, float *data, size_t channels);
+  // Warns once when the last rank of a refracted Cryptomatte layer holds an ID somewhere
+  void warn_cryptomatte_refract_full(const std::string &passName,
+                                     const float *data,
+                                     size_t num_pixels) const;
   // The viewport depth with 0 for the background, Karma's pixel samples as a count
   void convert_units(const PXR_NS::HdRenderPassAovBinding &aovBinding,
                      const Tile &tile,

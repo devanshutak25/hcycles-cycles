@@ -310,21 +310,31 @@ TfToken GetSourceName(const HdRenderPassAovBinding &aovBinding)
 }
 
 // Cryptomatte render vars have Blender's layer names, "CryptoObject00", "CryptoMaterial01", ...
-// with two ranks per layer.
-const std::pair<const char *, CryptomatteType> kCryptomatteTypes[] = {
-    {"CryptoObject", CRYPT_OBJECT},
-    {"CryptoMaterial", CRYPT_MATERIAL},
-    {"CryptoAsset", CRYPT_ASSET},
+// with two ranks per layer. The refracted Cryptomatte (seen through glass) has "Refract" after
+// the type: "CryptoObjectRefract00", ...
+struct CryptomatteLayer {
+  const char *prefix;
+  CryptomatteType type;
+  bool refract;
+};
+const CryptomatteLayer kCryptomatteTypes[] = {
+    {"CryptoObject", CRYPT_OBJECT, false},
+    {"CryptoMaterial", CRYPT_MATERIAL, false},
+    {"CryptoAsset", CRYPT_ASSET, false},
+    {"CryptoObjectRefract", CRYPT_OBJECT, true},
+    {"CryptoMaterialRefract", CRYPT_MATERIAL, true},
+    {"CryptoAssetRefract", CRYPT_ASSET, true},
 };
 
-bool ParseCryptomatte(const string &name, CryptomatteType &type, int &index)
+bool ParseCryptomatte(const string &name, CryptomatteType &type, int &index, bool &refract)
 {
-  for (const auto &[prefix, cryptomatteType] : kCryptomatteTypes) {
-    const size_t length = strlen(prefix);
-    if (name.size() == length + 2 && TfStringStartsWith(name, prefix) && isdigit(name[length]) &&
-        isdigit(name[length + 1]))
+  for (const CryptomatteLayer &layer : kCryptomatteTypes) {
+    const size_t length = strlen(layer.prefix);
+    if (name.size() == length + 2 && TfStringStartsWith(name, layer.prefix) &&
+        isdigit(name[length]) && isdigit(name[length + 1]))
     {
-      type = cryptomatteType;
+      type = layer.type;
+      refract = layer.refract;
       index = std::stoi(name.substr(length));
       return true;
     }
@@ -496,7 +506,9 @@ PassType HdCyclesSession::GetPassType(const TfToken &aovName)
   if (passTypes->exists(ustring(aovName.GetString()))) {
     const PassType type = PassType((*passTypes)[aovName.GetText()]);
     // Shader AOV passes need a name of their own, and cryptomatte needs film settings
-    if (type != PASS_AOV_COLOR && type != PASS_AOV_VALUE && type != PASS_CRYPTOMATTE) {
+    if (type != PASS_AOV_COLOR && type != PASS_AOV_VALUE && type != PASS_CRYPTOMATTE &&
+        type != PASS_CRYPTOMATTE_REFRACT && type != PASS_CRYPTOMATTE_REFRACT_WEIGHT)
+    {
       return type;
     }
   }
@@ -2511,26 +2523,29 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   _lpeHoldoutCoverage.clear();
 
   // Cryptomatte: the kernel writes every rank of the enabled types, in this order, so create all
-  // those passes, also the ones no AOV reads.
-  int cryptomatteTypes = CRYPT_NONE;
-  int cryptomattePasses = 0;
+  // those passes, also the ones no AOV reads. The same for the refracted Cryptomatte.
+  int cryptomatteTypes[2] = {CRYPT_NONE, CRYPT_NONE};
+  int cryptomattePasses[2] = {0, 0};
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     CryptomatteType cryptomatteType;
     int index;
-    if (ParseCryptomatte(GetSourceName(aovBinding).GetString(), cryptomatteType, index)) {
-      cryptomatteTypes |= cryptomatteType;
-      cryptomattePasses = std::max(cryptomattePasses, index + 1);
+    bool refract;
+    if (ParseCryptomatte(GetSourceName(aovBinding).GetString(), cryptomatteType, index, refract)) {
+      cryptomatteTypes[refract] |= cryptomatteType;
+      cryptomattePasses[refract] = std::max(cryptomattePasses[refract], index + 1);
     }
   }
-  scene->film->set_cryptomatte_passes(CryptomatteType(cryptomatteTypes));
-  scene->film->set_cryptomatte_depth(cryptomattePasses);
-  for (const auto &[prefix, cryptomatteType] : kCryptomatteTypes) {
-    if (cryptomatteTypes & cryptomatteType) {
-      for (int index = 0; index < cryptomattePasses; index++) {
+  scene->film->set_cryptomatte_passes(CryptomatteType(cryptomatteTypes[0]));
+  scene->film->set_cryptomatte_depth(cryptomattePasses[0]);
+  scene->film->set_cryptomatte_refract_passes(CryptomatteType(cryptomatteTypes[1]));
+  scene->film->set_cryptomatte_refract_depth(cryptomattePasses[1]);
+  for (const CryptomatteLayer &layer : kCryptomatteTypes) {
+    if (cryptomatteTypes[layer.refract] & layer.type) {
+      for (int index = 0; index < cryptomattePasses[layer.refract]; index++) {
         Pass *pass = scene->create_node<Pass>();
-        pass->set_type(PASS_CRYPTOMATTE);
+        pass->set_type(layer.refract ? PASS_CRYPTOMATTE_REFRACT : PASS_CRYPTOMATTE);
         pass->set_mode(PassMode::NOISY);
-        pass->set_name(ustring(string_printf("%s%02d", prefix, index)));
+        pass->set_name(ustring(string_printf("%s%02d", layer.prefix, index)));
       }
     }
   }
@@ -2592,7 +2607,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
     CryptomatteType cryptomatteType;
     int index;
-    if (ParseCryptomatte(sourceName, cryptomatteType, index)) {
+    bool refract;
+    if (ParseCryptomatte(sourceName, cryptomatteType, index, refract)) {
       _passNames[aovBinding.aovName] = sourceName;
       continue;
     }

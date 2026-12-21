@@ -684,7 +684,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                        motionVector,
                        isId,
                        holdsIds,
-                       passType == PASS_CRYPTOMATTE,
+                       passType == PASS_CRYPTOMATTE || passType == PASS_CRYPTOMATTE_REFRACT,
                        direct,
                        direct ? static_cast<float *>(renderBuffer->Map()) : nullptr,
                        &aovBinding == &aovBindings.front() || aovBinding == displayAovBinding ||
@@ -803,6 +803,9 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                               camera.shutterClose);
       }
       convert_units(aovBinding, tile, data, tile.size.x * tile.size.y, channels);
+      if (final && read.isCryptomatte && channels == 4) {
+        warn_cryptomatte_refract_full(passName, data, size_t(tile.size.x) * tile.size.y);
+      }
       if (!holdsIds) {
         bakeNormals(aovBinding, data, channels);
         bakeMargin(aovBinding, data, channels, read.isCryptomatte);
@@ -824,6 +827,32 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
   if (batch && !skipOtherAovs) {
     _aovsUpdateTime = time_dt();
     _aovsUpdateCost = _aovsUpdateTime - updateStart;
+  }
+}
+
+/* The kernel adds the weight of IDs past the last rank to the last rank's ID
+ * (film/cryptomatte_passes.h), so an ID in the last rank of a pixel can mean more IDs than ranks
+ * there. The refracted Cryptomatte sees more objects per pixel (through glass) than the first-hit
+ * one. */
+void HdCyclesOutputDriver::warn_cryptomatte_refract_full(const string &passName,
+                                                         const float *data,
+                                                         const size_t num_pixels) const
+{
+  const int depth = _renderParam->session->scene->film->get_cryptomatte_refract_depth();
+  if (depth == 0 || !string_endswith(passName, string_printf("Refract%02d", depth - 1))) {
+    return;
+  }
+  for (size_t i = 0; i < num_pixels; i++) {
+    if (data[i * 4 + 3] > 0.0f) {
+      const string layer = passName.substr(0, passName.size() - 2);
+      const string message = layer + ": some pixels fill all " + std::to_string(depth * 2) +
+                             " ranks, IDs past them are merged into the last; raise the levels";
+      if (_renderParam->AddMaterialWarning("Cryptomatte", layer, message)) {
+        TF_WARN("%s", message.c_str());
+        LOG_WARNING << message;
+      }
+      return;
+    }
   }
 }
 

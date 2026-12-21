@@ -997,11 +997,11 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
             bssrdf->radius = subsurface.radius;
             bssrdf->albedo = subsurface.color;
             bssrdf->N = maybe_ensure_valid_specular_reflection(sd, N);
-            /* TODO (OpenPBR): We need to double check with the OpenPBR community
-             * how the BSSRDF slab is defined exactly. E.g., MaterialX defines it as a
-             * Lambertian transmissive surface with an interior volume. */
-            bssrdf->alpha = 1.0f;  // To match with the OSL code path
-            bssrdf->ior = 1.4f;    // To match with the OSL code path
+            /* The subsurface medium lies under the specular dielectric interface (OpenPBR
+             * Surface specification v1.1, Section 3.2.3): enter through its IOR and
+             * roughness, as the Principled BSDF does. IOR clamped in bssrdf_setup. */
+            bssrdf->alpha = sqr(specular.roughness);
+            bssrdf->ior = specular.ior;
             bssrdf->anisotropy = subsurface.anisotropy;
 
             /* setup bsdf */

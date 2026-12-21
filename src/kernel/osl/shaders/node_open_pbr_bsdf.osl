@@ -213,19 +213,26 @@ BSDF_T openpbr_metal(color base_color,
 }
 
 /* Subsurface. */
-BSDF_T openpbr_subsurface(Subsurface sss, int thin_walled, float roughness, normal N)
+BSDF_T openpbr_subsurface(
+    Subsurface sss, int thin_walled, float roughness, Specular specular, normal N)
 {
   if (thin_walled) {
     /* OpenPBR Surface Specification v1.1, Section 3.9. */
     return sss.tint * thin_subsurface(N, vector(0.0), sss.tint, sss.anisotropy, roughness);
   }
 
-  /* OpenPBR Surface Specification v1.1, Section 3.2.3. */
-#if OSL_VERSION >= 11401
-  return subsurface_bssrdf(N, sss.tint, sss.radius, sss.anisotropy);
-#else
-  return subsurface_bssrdf(N, sss.tint, 1.0, sss.radius, sss.anisotropy);
-#endif
+  /* OpenPBR Surface Specification v1.1, Section 3.2.3: the medium lies under the specular
+   * dielectric interface, entered through its IOR and roughness (as the Principled BSDF). */
+  return sss.tint * bssrdf("random_walk",
+                           N,
+                           sss.radius,
+                           sss.tint,
+                           "roughness",
+                           sqr(specular.roughness),
+                           "ior",
+                           specular.ior,
+                           "anisotropy",
+                           sss.anisotropy);
 }
 
 /* Thin glass with and without the thin film. */
@@ -603,7 +610,7 @@ shader node_open_pbr_spec_bsdf(float BaseWeight = 1.0,
                   specular.haze);
   }
   BSDF_T S_subsurface = openpbr_subsurface(
-      sss, thin_walled, base.diffuse_roughness, GeometryNormal);
+      sss, thin_walled, base.diffuse_roughness, specular, GeometryNormal);
   BSDF_T S_translucent_base = openpbr_translucent(
       specular, transmission, alpha, haze_alpha, thin_film, thin_walled, GeometryNormal, T);
   BSDF_T S_metal = openpbr_metal(base.tint,

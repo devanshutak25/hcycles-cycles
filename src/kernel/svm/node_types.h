@@ -1119,6 +1119,17 @@ struct SVMNodeGlossyBsdfData {
 static_assert(alignof(SVMNodeGlossyBsdfData) <= alignof(uint));
 static_assert(sizeof(SVMNodeGlossyBsdfData) % sizeof(uint) == 0);
 
+/* Glint BSDF: follows the Glossy BSDF data. */
+struct SVMNodeGlintBsdfData {
+  SVMInputFloat density;
+  SVMInputFloat glint_roughness;
+  SVMInputFloat randomness;
+  SVMStackOffset vector_offset;
+  uint8_t _pad[3];
+};
+static_assert(alignof(SVMNodeGlintBsdfData) <= alignof(uint));
+static_assert(sizeof(SVMNodeGlintBsdfData) % sizeof(uint) == 0);
+
 /* Refraction BSDF. */
 struct SVMNodeRefractionBsdfData {
   SVMInputFloat roughness;

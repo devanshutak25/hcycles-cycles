@@ -34,6 +34,17 @@ closure color microfacet_f82_tint(
  * otherwise could be replaced by microfacet() */
 closure color microfacet_multi_ggx_glass(normal N, float ag, float eta, color C) BUILTIN;
 closure color microfacet_multi_ggx_aniso(normal N, vector T, float ax, float ay, color C) BUILTIN;
+closure color microfacet_ggx_glint(normal N,
+                                   vector T,
+                                   float ax,
+                                   float ay,
+                                   color C,
+                                   vector uv,
+                                   vector duv_dx,
+                                   vector duv_dy,
+                                   float density,
+                                   float cell_size,
+                                   float randomness) BUILTIN;
 closure color thin_glass(normal N,
                          color reflection,
                          color transmission,

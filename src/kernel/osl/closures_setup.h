@@ -928,6 +928,56 @@ ccl_device void osl_closure_microfacet_multi_ggx_aniso_setup(
   }
 }
 
+/* GGX with glints, the closure of the Glint BSDF node. */
+
+ccl_device void osl_closure_microfacet_ggx_glint_setup(
+    KernelGlobals kg,
+    ccl_private ShaderData *sd,
+    const PathRayVisibility path_visibility,
+    const uint32_t /*path_flag*/,
+    const float3 weight,
+    const ccl_private MicrofacetGGXGlintClosure *closure,
+    float3 *layer_albedo)
+{
+  osl_zero_albedo(layer_albedo);
+
+  if (osl_closure_skip(kg, path_visibility, LABEL_GLOSSY | LABEL_REFLECT)) {
+    return;
+  }
+
+  ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
+      sd, sizeof(MicrofacetBsdf), rgb_to_spectrum(weight));
+  if (!bsdf) {
+    return;
+  }
+  ccl_private MicrofacetGlint *glint = (ccl_private MicrofacetGlint *)closure_alloc_extra(
+      sd, sizeof(MicrofacetGlint));
+  if (!glint) {
+    return;
+  }
+  glint->uv = make_float2(closure->uv.x, closure->uv.y);
+  glint->duv_dx = make_float2(closure->duv_dx.x, closure->duv_dx.y);
+  glint->duv_dy = make_float2(closure->duv_dy.x, closure->duv_dy.y);
+  glint->density = fmaxf(closure->density, 1.0f);
+  glint->cell_size = clamp(closure->cell_size, 1e-3f, 1.0f);
+  glint->randomness = saturatef(closure->randomness);
+
+  bsdf->N = maybe_ensure_valid_specular_reflection(sd, safe_normalize_fallback(closure->N, sd->N));
+  bsdf->alpha_x = closure->alpha_x;
+  bsdf->alpha_y = closure->alpha_y;
+  bsdf->ior = 1.0f;
+  bsdf->retroreflectivity = 0.0f;
+  bsdf->T = closure->T;
+
+  sd->runtime_flag |= bsdf_microfacet_ggx_setup(bsdf, sd);
+  bsdf_microfacet_glint_setup(bsdf, glint);
+  bsdf_microfacet_setup_fresnel_constant(kg, bsdf, sd->wi, rgb_to_spectrum(closure->color));
+
+  if (layer_albedo != nullptr) {
+    *layer_albedo = closure_layer_albedo(kg, sd, (ccl_private ShaderClosure *)bsdf);
+  }
+}
+
 /* Ashikhmin Velvet */
 
 ccl_device void osl_closure_ashikhmin_velvet_setup(

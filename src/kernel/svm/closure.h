@@ -61,6 +61,9 @@ ccl_device_inline int svm_node_closure_bsdf_skip(int offset, const uint type)
     case CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID:
       offset += sizeof(SVMNodeGlossyBsdfData) / sizeof(uint);
       break;
+    case CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID:
+      offset += (sizeof(SVMNodeGlossyBsdfData) + sizeof(SVMNodeGlintBsdfData)) / sizeof(uint);
+      break;
     case CLOSURE_BSDF_MICROFACET_GGX_REFRACTION_ID:
     case CLOSURE_BSDF_MICROFACET_BECKMANN_REFRACTION_ID:
       offset += sizeof(SVMNodeRefractionBsdfData) / sizeof(uint);
@@ -95,6 +98,24 @@ ccl_device_inline int svm_node_closure_bsdf_skip(int offset, const uint type)
       break;
   }
   return offset;
+}
+
+/* Glint parameters of the Glint BSDF. The texture coordinate input carries its screen space
+ * derivatives: the node asks for them (GlintBsdfNode::is_texture_node_and_needs_derivatives). */
+ccl_device_inline void svm_node_glint_data(const ccl_private ShaderData *sd,
+                                           const ccl_private float *ccl_restrict stack,
+                                           const ccl_global SVMNodeGlintBsdfData &data,
+                                           ccl_private MicrofacetGlint *glint)
+{
+  const dual3 co = stack_valid(data.vector_offset) ? stack_load<dual3>(stack, data.vector_offset) :
+                                                     dual3(make_float3(sd->u, sd->v, 0.0f));
+  glint->uv = make_float2(co.val.x, co.val.y);
+  glint->duv_dx = make_float2(co.dx.x, co.dx.y);
+  glint->duv_dy = make_float2(co.dy.x, co.dy.y);
+  /* Density is log10 of the microfacets per unit of texture area. */
+  glint->density = exp2f(3.3219281f * clamp(stack_load(stack, data.density), 0.0f, 16.0f));
+  glint->cell_size = fmaxf(sqr(saturatef(stack_load(stack, data.glint_roughness))), 1e-3f);
+  glint->randomness = saturatef(stack_load(stack, data.randomness));
 }
 
 /* Compute emission attenuated by coat and sheen for Principled BSDF, and return the weight of the
@@ -1168,9 +1189,14 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
     case CLOSURE_BSDF_MICROFACET_GGX_ID:
     case CLOSURE_BSDF_MICROFACET_BECKMANN_ID:
     case CLOSURE_BSDF_ASHIKHMIN_SHIRLEY_ID:
-    case CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID: {
+    case CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID:
+    case CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID: {
       const ccl_global SVMNodeGlossyBsdfData &bsdf_data = svm_node_get<SVMNodeGlossyBsdfData>(
           kg, &offset);
+      const ccl_global SVMNodeGlintBsdfData *glint_data = nullptr;
+      if (type == CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID) {
+        glint_data = &svm_node_get<SVMNodeGlintBsdfData>(kg, &offset);
+      }
 
 #ifdef __CAUSTICS_TRICKS__
       if (!kernel_data.integrator.caustics_reflective &&
@@ -1188,6 +1214,15 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
 
       if (!bsdf) {
         break;
+      }
+
+      ccl_private MicrofacetGlint *glint = nullptr;
+      if (glint_data) {
+        glint = (ccl_private MicrofacetGlint *)closure_alloc_extra(sd, sizeof(MicrofacetGlint));
+        if (!glint) {
+          break;
+        }
+        svm_node_glint_data(sd, stack, *glint_data, glint);
       }
 
       const float roughness = sqr(saturatef(stack_load(stack, bsdf_data.roughness)));
@@ -1233,7 +1268,10 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
       }
       else {
         sd->runtime_flag |= bsdf_microfacet_ggx_setup(bsdf, sd);
-        if (type == CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID) {
+        if (glint) {
+          bsdf_microfacet_glint_setup(bsdf, glint);
+        }
+        if (type == CLOSURE_BSDF_MICROFACET_MULTI_GGX_ID || glint) {
           const Spectrum color = max(rgb_to_spectrum(stack_load(stack, bsdf_data.color)), black);
           bsdf_microfacet_setup_fresnel_constant(kg, bsdf, sd->wi, color);
         }

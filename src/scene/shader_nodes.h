@@ -806,6 +806,34 @@ class GlossyBsdfNode : public BsdfNode {
   bool is_isotropic();
 };
 
+/* GGX with glints: the Glossy BSDF with the smooth distribution replaced by a finite number of
+ * microfacets in the pixel footprint, which sparkle. */
+class GlintBsdfNode : public BsdfNode {
+ public:
+  SHADER_NODE_CLASS(GlintBsdfNode)
+
+  /* The footprint of the glints comes from the derivatives of the texture coordinate. */
+  bool is_texture_node_and_needs_derivatives(const SVMCompiler & /*compiler*/) override
+  {
+    return true;
+  }
+
+  NODE_SOCKET_API(float3, tangent)
+  NODE_SOCKET_API(float, roughness)
+  NODE_SOCKET_API(float, anisotropy)
+  NODE_SOCKET_API(float, rotation)
+  NODE_SOCKET_API(float3, vector)
+  NODE_SOCKET_API(float, density)
+  NODE_SOCKET_API(float, glint_roughness)
+  NODE_SOCKET_API(float, randomness)
+
+  void attributes(Shader *shader, AttributeRequestSet *attributes) override;
+  bool has_attribute_dependency() override
+  {
+    return true;
+  }
+};
+
 class GlassBsdfNode : public BsdfNode {
  public:
   SHADER_NODE_CLASS(GlassBsdfNode)

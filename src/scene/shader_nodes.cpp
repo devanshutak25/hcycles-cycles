@@ -2574,6 +2574,78 @@ void GlossyBsdfNode::compile(OSLCompiler &compiler)
   compiler.add(this, "node_glossy_bsdf");
 }
 
+/* Glint BSDF Closure */
+
+NODE_DEFINE(GlintBsdfNode)
+{
+  NodeType *type = NodeType::add("glint_bsdf", create, NodeType::SHADER);
+
+  SOCKET_IN_COLOR(color, "Color", make_float3(0.8f, 0.8f, 0.8f));
+  SOCKET_IN_NORMAL(normal, "Normal", zero_float3(), SocketType::LINK_NORMAL);
+  SOCKET_IN_FLOAT(surface_mix_weight, "SurfaceMixWeight", 0.0f, SocketType::SVM_INTERNAL);
+  SOCKET_IN_VECTOR(tangent, "Tangent", zero_float3(), SocketType::LINK_TANGENT);
+
+  SOCKET_IN_FLOAT(roughness, "Roughness", 0.3f);
+  SOCKET_IN_FLOAT(anisotropy, "Anisotropy", 0.0f);
+  SOCKET_IN_FLOAT(rotation, "Rotation", 0.0f);
+
+  /* Texture space of the microfacets. */
+  SOCKET_IN_POINT(vector, "Vector", zero_float3(), SocketType::LINK_TEXTURE_UV);
+  /* log10 of the number of microfacets per unit of texture area. */
+  SOCKET_IN_FLOAT(density, "Density", 8.0f);
+  /* Angular size of one glint, as a roughness. */
+  SOCKET_IN_FLOAT(glint_roughness, "Glint Roughness", 0.2f);
+  /* Random variation of the density from place to place. */
+  SOCKET_IN_FLOAT(randomness, "Randomness", 0.0f);
+
+  SOCKET_OUT_CLOSURE(BSDF, "BSDF");
+
+  return type;
+}
+
+GlintBsdfNode::GlintBsdfNode() : BsdfNode(get_node_type())
+{
+  closure = CLOSURE_BSDF_MICROFACET_GGX_GLINT_ID;
+}
+
+void GlintBsdfNode::attributes(Shader *shader, AttributeRequestSet *attributes)
+{
+  if (shader->has_surface_link()) {
+    if (!input("Tangent")->link && (input("Anisotropy")->link || fabsf(anisotropy) > 1e-4f)) {
+      attributes->add(ATTR_STD_GENERATED);
+    }
+  }
+
+  ShaderNode::attributes(shader, attributes);
+}
+
+void GlintBsdfNode::compile(SVMCompiler &compiler)
+{
+  /* Resolve the inputs before the node is added: the glint data follows the Glossy data. */
+  const SVMNodeGlintBsdfData glint_data{
+      .density = compiler.input_float("Density"),
+      .glint_roughness = compiler.input_float("Glint Roughness"),
+      .randomness = compiler.input_float("Randomness"),
+      .vector_offset = compiler.input_link("Vector"),
+  };
+  BsdfNode::compile(compiler,
+                    SVMNodeGlossyBsdfData{
+                        .color = compiler.input_float3("Color"),
+                        .roughness = compiler.input_float("Roughness"),
+                        .anisotropy = compiler.input_float("Anisotropy"),
+                        .rotation = compiler.input_float("Rotation"),
+                        .retroreflectivity = SVMInputFloat{},
+                        .normal_offset = compiler.input_link("Normal"),
+                        .tangent_offset = compiler.input_link("Tangent"),
+                    });
+  compiler.add_node_data(glint_data);
+}
+
+void GlintBsdfNode::compile(OSLCompiler &compiler)
+{
+  compiler.add(this, "node_glint_bsdf");
+}
+
 /* Glass BSDF Closure */
 
 NODE_DEFINE(GlassBsdfNode)

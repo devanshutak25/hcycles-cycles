@@ -53,6 +53,7 @@ set(SRC_OSL
   node_invert.osl
   node_layer_weight.osl
   node_layered_bsdf.osl
+  node_glint_bsdf.osl
   node_light_falloff.osl
   node_light_path.osl
   node_magic_texture.osl

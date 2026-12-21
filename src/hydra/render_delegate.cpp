@@ -2523,9 +2523,20 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
   const int cryptomatteRefract = scene->film->get_cryptomatte_refract_passes();
   if ((cryptomatte | cryptomatteRefract) != CRYPT_NONE) {
     const std::lock_guard<std::mutex> cacheLock(_cryptomatteMutex);
+    thread_scoped_lock lock;
     if (resets != _cryptomatteResets) {
+      /* husk writes them into the image: wait. The viewport polls on Houdini's UI thread, which
+       * must not wait for a scene update: the last manifests until a poll after the first pixels
+       * finds the scene unlocked. */
+      if (session->params.background) {
+        lock = thread_scoped_lock(scene->mutex);
+      }
+      else if (firstPixelTime >= 0.0) {
+        lock = thread_scoped_lock(scene->mutex, std::try_to_lock);
+      }
+    }
+    if (lock.owns_lock()) {
       _cryptomatteStats.clear();
-      const thread_scoped_lock lock(scene->mutex);
       auto addLayer = [&](const string &name, const string &manifest) {
         const uint32_t hash = util_murmur_hash3(name.c_str(), name.length(), 0);
         const string prefix = string_printf("cryptomatte/%08x", hash).substr(0, 19) + "/";

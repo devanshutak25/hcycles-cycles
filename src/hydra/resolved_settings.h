@@ -32,6 +32,8 @@ struct ResolvedSettings {
 
   /* Houdini's viewport. It has settings of its own for the denoiser and for adaptive sampling. */
   bool viewport = false;
+  /* 0: all threads. */
+  int threads = 0;
 
   /* No value: one that cannot be converted, or none was ever set. The render keeps what it has. */
   std::optional<double> metersPerUnit;

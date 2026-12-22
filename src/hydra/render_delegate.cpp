@@ -245,6 +245,25 @@ Node *FindSettingNode(Scene *scene, const std::string &key, ustring &socketName)
   return nullptr;
 }
 
+/* Click-to-focus (Houdini's Render Region tool): the clicked pixel, none when unset.
+ * shortcut: the value type and pixel convention are unverified (GfVec2i of the render buffers, y
+ * up, assumed; other 2-vectors are rounded); check with HD_CYCLES_DEBUG_SETTINGS in the
+ * viewport. */
+void SetFocus(HdCyclesSession &renderParam, const VtValue &value)
+{
+  GfVec2d click(-1.0);
+  if (value.IsHolding<GfVec2i>()) {
+    click = GfVec2d(value.UncheckedGet<GfVec2i>());
+  }
+  else if (value.IsHolding<GfVec2f>()) {
+    click = GfVec2d(value.UncheckedGet<GfVec2f>());
+  }
+  else if (value.IsHolding<GfVec2d>()) {
+    click = value.UncheckedGet<GfVec2d>();
+  }
+  renderParam.SetFocus(make_int2(int(std::floor(click[0])), int(std::floor(click[1]))));
+}
+
 // Edit distance of two strings (Levenshtein)
 size_t EditDistance(const std::string &a, const std::string &b)
 {
@@ -266,9 +285,10 @@ size_t EditDistance(const std::string &a, const std::string &b)
 
 /* A "cycles:" render setting that nothing reads (a typo, a name of another tool) is ignored:
  * warn once per name, with the closest known name ("cycles:seed" -> "cycles:integrator:seed",
- * "cycles:max_bounces" -> "cycles:integrator:max_bounce"). */
-void WarnUnknownCyclesSetting(Scene *scene, const TfToken &key)
+ * "cycles:max_bounces" -> "cycles:integrator:max_bounce"). Karma's have warnings of their own. */
+void WarnUnusedSetting(Scene *scene, const TfToken &key, const VtValue &value)
 {
+  WarnUnsupportedKarmaSetting(key, value);
   const std::string &name = key.GetString();
   if (!TfStringStartsWith(name, "cycles:")) {
     return;
@@ -743,15 +763,12 @@ TfToken FindStageUpAxis(const HdSceneIndexBaseRefPtr &sceneIndex)
  * while the render holds every core (about 6 % less render speed). Only the render arena shrinks:
  * a session thread count would limit TBB in the whole Houdini process (see SetRenderSetting). An
  * authored Threads count is used instead. GPU devices and husk keep all threads. */
-void SetViewportCpuThreads(const HdCyclesSession &renderParam, const HdRenderSettingsMap &settings)
+void SetViewportCpuThreads(const HdCyclesSession &renderParam, const int authored)
 {
   DeviceInfo &info = renderParam.session->device->info;
   if (!renderParam.IsViewport() || info.type != DEVICE_CPU) {
     return;
   }
-  const auto it = settings.find(HdCyclesRenderSettingsTokens->threads);
-  const int authored = it != settings.end() ? VtValue::Cast<int>(it->second).GetWithDefault(0) :
-                                              0;
   /* All threads: the CPU device was created with them and made thread globals for that many.
    * Not the current count, so a setting sent again does not take two more. */
   const int all = TaskScheduler::max_concurrency();
@@ -799,8 +816,12 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
                                    const bool keep_nodes)
     : HdRenderDelegate()
 {
-  _settingsMap = settingsMap;
-  _resolved = ResolveRenderSettings(_settingsMap);
+  for (const auto &[key, value] : settingsMap) {
+    if (!value.IsEmpty()) {
+      _settingsMap[key] = value;
+    }
+  }
+  const ResolvedSettings settings = ResolveRenderSettings(_settingsMap);
   if (session_) {
     _renderParam = std::make_unique<HdCyclesSession>(session_, keep_nodes);
   }
@@ -808,8 +829,8 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
     /* Hosts send settings after this, Houdini's viewport the session ones too, which made a
      * second device (120-190 ms on OptiX). Start on a device that costs nothing: UpdateSession()
      * makes the real one from all settings at the first sync. */
-    SessionParams params = GetSessionParams(_resolved.values);
-    const SceneParams sceneParams = GetSceneParams(_resolved.values, params);
+    SessionParams params = GetSessionParams(settings.values);
+    const SceneParams sceneParams = GetSceneParams(settings.values, params);
     _firstDevice = DeviceDescription(params.device);
     _firstDeviceType = TfToken(Device::string_from_type(params.device.type));
     params.device = params.denoise_device = Device::dummy_device();
@@ -817,16 +838,17 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
     _sessionOutdated = true;
   }
 
-  const HdRenderSettingsMap settings = _resolved.values;
-  for (const auto &[key, value] : settings) {
-    // Skip over the settings known to be used for initialization only
-    if (!IsSessionSetting(key)) {
-      ApplyResolvedSetting(key, value);
-    }
+  for (const auto &[key, value] : _settingsMap) {
+    WarnUnusedSetting(_renderParam->session->scene.get(), key, value);
+  }
+  if (const auto click = _settingsMap.find(HdCyclesRenderSettingsTokens->viewerMouseClick);
+      click != _settingsMap.end())
+  {
+    SetFocus(*_renderParam, click->second);
   }
   /* What the Cycles session of a host is compared with. */
   _resolved = ResolveRenderSettings({});
-  ApplySettings(ResolveRenderSettings(_settingsMap), session_ ? Apply::HostSession : Apply::All);
+  ApplySettings(settings, session_ ? Apply::HostSession : Apply::All);
 
   const std::lock_guard<std::mutex> lock(LiveDelegatesMutex());
   LiveDelegates().insert(this);
@@ -2066,13 +2088,13 @@ HdRenderSettingDescriptorList HdCyclesDelegate::GetRenderSettingDescriptors() co
   return descriptors;
 }
 
-HdRenderSettingsMap HdCyclesDelegate::GetSessionSettings() const
+HdRenderSettingsMap HdCyclesDelegate::GetSessionSettings(const ResolvedSettings &settings) const
 {
   /* A thread count limits TBB in the whole process, which hangs Houdini with one thread: keep
    * the count the session was created with (all threads, unless husk set it). */
-  HdRenderSettingsMap settings = _resolved.values;
-  settings[HdCyclesRenderSettingsTokens->threads] = VtValue(_renderParam->session->params.threads);
-  return settings;
+  HdRenderSettingsMap values = settings.values;
+  values[HdCyclesRenderSettingsTokens->threads] = VtValue(_renderParam->session->params.threads);
+  return values;
 }
 
 void HdCyclesDelegate::UpdateSession(const bool sync)
@@ -2091,16 +2113,10 @@ void HdCyclesDelegate::UpdateSession(const bool sync)
     return;
   }
 
-  const HdRenderSettingsMap sessionSettings = GetSessionSettings();
+  const HdRenderSettingsMap sessionSettings = GetSessionSettings(_resolved);
   const SessionParams params = GetSessionParams(sessionSettings);
   _renderParam->RecreateSession(params, GetSceneParams(sessionSettings, params));
 
-  const HdRenderSettingsMap settings = _resolved.values;
-  for (const auto &[key, value] : settings) {
-    if (!IsSessionSetting(key)) {
-      ApplyResolvedSetting(key, value);
-    }
-  }
   ApplySettings(_resolved, Apply::NewSession);
   /* The new session has rendered nothing yet. */
   ++_settingsVersion;
@@ -2151,103 +2167,84 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
 
 void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &value)
 {
+  /* An event more than a setting: a second click on the same pixel focuses again. */
+  if (key == HdCyclesRenderSettingsTokens->viewerMouseClick) {
+    SetFocus(*_renderParam, value);
+  }
+
   /* Houdini sets the settings of a render settings prim that went away (display flag moved above
    * it) to empty values: they go back to their defaults, not to zero (zero film exposure renders
    * black). */
+  const auto it = _settingsMap.find(key);
+  const bool authored = it != _settingsMap.end();
+  if (value.IsEmpty() ? !authored : authored && it->second == value) {
+    /* A value sent again changes nothing. */
+    SendResync();
+    return;
+  }
   if (value.IsEmpty()) {
-    _settingsMap.erase(key);
+    _settingsMap.erase(it);
   }
   else {
     _settingsMap[key] = value;
+    WarnUnusedSetting(_renderParam->session->scene.get(), key, value);
   }
-  const ResolvedSettings resolved = ResolveRenderSettings(_settingsMap);
-  const auto find = [&](const TfToken &setting) {
-    const auto it = resolved.values.find(setting);
-    return it != resolved.values.end() ? it->second : VtValue();
-  };
-  ApplyResolvedSetting(key, find(key));
-  /* Karma settings only set the Cycles settings they are a fallback for. */
-  for (const KarmaFallback &fallback : GetKarmaFallbacks()) {
-    const VtValue cycles = find(fallback.cycles);
-    const auto last = _resolved.values.find(fallback.cycles);
-    if (last != _resolved.values.end() ? last->second != cycles : !cycles.IsEmpty()) {
-      ApplyResolvedSetting(fallback.cycles, cycles);
-    }
-  }
-  ApplySettings(resolved);
+
+  const ResolvedSettings settings = ResolveRenderSettings(_settingsMap);
+  ApplySettings(settings);
 }
 
-void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &value)
+void HdCyclesDelegate::OutdateSession(const ResolvedSettings &settings)
 {
-  Scene *const scene = _renderParam->session->scene.get();
-  Session *const session = _renderParam->session;
-  /* Houdini's viewport creates the render delegate without settings and sets them afterwards,
-   * also the ones it restarts the delegate for, one at a time. While nothing uses the session,
-   * UpdateSession() makes it again for all of them at once. */
-  {
-    /* Houdini sets some on its background thread while it polls the render stats, which read
-     * others (GetRenderSetting), on its main thread. */
-    const std::lock_guard<std::mutex> lock(_settingsMutex);
-    if (value.IsEmpty()) {
-      _resolved.values.erase(key);
-    }
-    else {
-      /* UpdateSession() sets the same values again during a sync, while the host can read them on
-       * another thread (GetRenderSetting): only write changes. */
-      const auto it = _resolved.values.find(key);
-      if (it == _resolved.values.end() || it->second != value) {
-        _resolved.values[key] = value;
+  /* A session setting that changed. Pixel Size and Simplify's Texture Resolution differ in the
+   * viewport. */
+  TfToken changed;
+  if (settings.viewport != _resolved.viewport) {
+    for (const TfToken &key :
+         {HdCyclesRenderSettingsTokens->pixelSize, HdCyclesRenderSettingsTokens->useSimplify})
+    {
+      if (settings.values.count(key)) {
+        changed = key;
       }
     }
   }
-  if (TfStringStartsWith(key.GetString(), "karma:")) {
-    WarnUnsupportedKarmaSetting(key, value);
-    return;
-  }
-  if (!value.IsEmpty()) {
-    WarnUnknownCyclesSetting(scene, key);
-  }
-  if (IsSessionSetting(key)) {
-    if (key == HdCyclesRenderSettingsTokens->threads) {
-      SetViewportCpuThreads(*_renderParam, _resolved.values);
+  const auto compare = [&](const HdRenderSettingsMap &from, const HdRenderSettingsMap &to) {
+    for (const auto &[key, value] : from) {
+      if (IsSessionSetting(key)) {
+        const auto other = to.find(key);
+        if (other == to.end() || other->second != value) {
+          changed = key;
+        }
+      }
     }
-    /* The first session, which has no device, is made at the first sync from all settings. */
-    if (session->device->info.type == DEVICE_DUMMY) {
-      _sessionOutdated = true;
-      return;
-    }
-    const HdRenderSettingsMap settings = GetSessionSettings();
-    const SessionParams params = GetSessionParams(settings);
-    const SceneParams sceneParams = GetSceneParams(settings, params);
-    if (!session->params.modified(params) && !scene->params.modified(sceneParams)) {
-      return;
-    }
-    if (_renderIndex || !_renderParam->IsSessionUnused()) {
-      TF_WARN("Cycles render setting %s only applies to a new render", key.GetText());
-      return;
-    }
-    _sessionOutdated = true;
+  };
+  compare(settings.values, _resolved.values);
+  compare(_resolved.values, settings.values);
+  if (changed.IsEmpty()) {
     return;
   }
 
-  if (key == HdCyclesRenderSettingsTokens->viewerMouseClick) {
-    /* Click-to-focus (Houdini's Render Region tool): the clicked pixel, none when unset.
-     * shortcut: the value type and pixel convention are unverified (GfVec2i of the render
-     * buffers, y up, assumed; other 2-vectors are rounded); check with HD_CYCLES_DEBUG_SETTINGS
-     * in the viewport. */
-    GfVec2d click(-1.0);
-    if (value.IsHolding<GfVec2i>()) {
-      click = GfVec2d(value.UncheckedGet<GfVec2i>());
-    }
-    else if (value.IsHolding<GfVec2f>()) {
-      click = GfVec2d(value.UncheckedGet<GfVec2f>());
-    }
-    else if (value.IsHolding<GfVec2d>()) {
-      click = value.UncheckedGet<GfVec2d>();
-    }
-    _renderParam->SetFocus(make_int2(int(std::floor(click[0])), int(std::floor(click[1]))));
+  Session *const session = _renderParam->session;
+  /* The first session, which has no device, is made at the first sync from all settings. Houdini's
+   * viewport creates the render delegate without settings and sets them afterwards, also the ones
+   * it restarts the delegate for, one at a time. While nothing uses the session, UpdateSession()
+   * makes it again for all of them at once. */
+  if (session->device->info.type == DEVICE_DUMMY) {
+    _sessionOutdated = true;
+    return;
   }
-  SendResync();
+  const HdRenderSettingsMap sessionSettings = GetSessionSettings(settings);
+  const SessionParams params = GetSessionParams(sessionSettings);
+  if (!session->params.modified(params) &&
+      !session->scene->params.modified(GetSceneParams(sessionSettings, params)))
+  {
+    return;
+  }
+  if (_renderIndex || !_renderParam->IsSessionUnused()) {
+    TF_WARN("Cycles render setting %s only applies to a new render", changed.GetText());
+    return;
+  }
+  _sessionOutdated = true;
 }
 
 void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const Apply apply)
@@ -2280,19 +2277,15 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
     session->device->use_gpu_concurrent_states_growth = growth;
     session->device->foreach_device(
         [&](Device *renderDevice) { renderDevice->use_gpu_concurrent_states_growth = growth; });
-    /* Runs again for each new session, which is created before this setting arrives. */
-    SetViewportCpuThreads(*_renderParam, settings.values);
-    /* Pixel Size and Simplify's Texture Resolution differ in the viewport: compare the session
-     * settings again, after the parameters above. */
-    for (const TfToken &key :
-         {HdCyclesRenderSettingsTokens->pixelSize, HdCyclesRenderSettingsTokens->useSimplify})
-    {
-      const auto it = settings.values.find(key);
-      if (it != settings.values.end()) {
-        ApplyResolvedSetting(key, VtValue(it->second));
-        break;
-      }
-    }
+  }
+  /* Again for each new session, which is created before the viewport setting arrives. */
+  if (differsInCycles(&ResolvedSettings::viewport) || differsInCycles(&ResolvedSettings::threads))
+  {
+    SetViewportCpuThreads(*_renderParam, settings.threads);
+  }
+  /* After the parameters of the viewport, which it compares. */
+  if (apply == Apply::Changes) {
+    OutdateSession(settings);
   }
 
   if (differs(&ResolvedSettings::metersPerUnit) && settings.metersPerUnit) {
@@ -2753,6 +2746,7 @@ std::string HdCyclesDelegate::GetCheckpointSettings() const
    * without a text form: VtValue prints their address, which changes too. Includes the frame.
    * shortcut: render settings only, a stage edit is not seen (Karma's limit too). */
   std::map<std::string, std::string> settings;
+  const std::lock_guard<std::mutex> lock(_settingsMutex);
   for (const auto &[key, value] : _resolved.values) {
     /* husk's per run values: a re-exported or moved USD file, or other husk arguments. */
     const std::string &name = key.GetString();

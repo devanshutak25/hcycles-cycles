@@ -288,8 +288,6 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
 
   /* SetRenderSetting() on the thread that syncs, or while there is no sync. */
   void ApplyRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value);
-  /* The same for one of the resolved values: a setting of the host, or one that Karma's set. */
-  void ApplyResolvedSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value);
   /* What _settingsMap, the settings as authored, resolves to. */
   ResolvedSettings _resolved;
 
@@ -297,7 +295,9 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   void CommitLocked(const SceneLock &lock);
 
   /* The settings a session of this delegate is created from. */
-  PXR_NS::HdRenderSettingsMap GetSessionSettings() const;
+  PXR_NS::HdRenderSettingsMap GetSessionSettings(const ResolvedSettings &settings) const;
+  /* Has the session made again, or warns when it is too late, if the settings change it. */
+  void OutdateSession(const ResolvedSettings &settings);
   /* Make the session again when session settings changed since it was created. A new session
    * creates its device again, so this is not done for each setting, but once when the host goes
    * on: it creates prims, the render pass or syncs. Houdini creates its render buffers first, on

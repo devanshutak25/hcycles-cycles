@@ -500,6 +500,7 @@ ResolvedSettings ResolveRenderSettings(const HdRenderSettingsMap &authored)
   const HdRenderSettingsMap &values = result.values;
 
   Read(result.viewport, values, HdCyclesRenderSettingsTokens->houdiniViewport);
+  Read(result.threads, values, HdCyclesRenderSettingsTokens->threads);
   Read(result.metersPerUnit, values, HdCyclesRenderSettingsTokens->stageMetersPerUnit);
   Read(result.upAxis, values, HdCyclesRenderSettingsTokens->stageUpAxis);
 

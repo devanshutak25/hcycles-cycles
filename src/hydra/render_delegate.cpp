@@ -2917,6 +2917,10 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
   {
     _renderParam->RequestResync(false, true);
   }
+  /* The camera only computes its shutter again when it is tagged, and does not change here. */
+  if (scene->integrator->motion_blur_is_modified()) {
+    scene->integrator->tag_update(scene, 0);
+  }
 
   if (TfStringStartsWith(key.GetString(), "cycles:integrator:denois") ||
       key == HdCyclesRenderSettingsTokens->denoisingInputPasses ||

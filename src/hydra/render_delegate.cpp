@@ -3217,8 +3217,10 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
   else if (key == HdCyclesRenderSettingsTokens->shutterOpen ||
            key == HdCyclesRenderSettingsTokens->shutterClose)
   {
-    _renderParam->SetShutterSetting(key == HdCyclesRenderSettingsTokens->shutterClose,
-                                    float(VtValue::Cast<double>(value).GetWithDefault(0.0)));
+    _renderParam->SetShutterSetting(
+        key == HdCyclesRenderSettingsTokens->shutterClose,
+        value.IsEmpty() ? std::nullopt :
+                          std::optional<float>(VtValue::Cast<double>(value).GetWithDefault(0.0)));
   }
   else if (key == _tokens->delegateRenderProducts) {
     /* Karma's checkpoint product, or ours (rm38d). Off unless one is authored. Karma's defaults

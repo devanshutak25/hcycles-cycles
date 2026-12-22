@@ -281,26 +281,27 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::optional<std::pair<float, float>> GetShutterSetting() const
   {
     const CCL_NS::thread_scoped_lock lock(_shutterMutex);
-    return _shutterFromSettings ? std::optional(std::pair(_shutterOpen, _shutterClose)) :
-                                  std::nullopt;
+    if (!_shutterOpenSetting && !_shutterCloseSetting) {
+      return std::nullopt;
+    }
+    return std::pair(_shutterOpenSetting.value_or(0.0f), _shutterCloseSetting.value_or(0.0f));
   }
 
   // Shutter interval in frames, relative to the current frame: from the shutter:open/close render
   // settings (the Houdini viewport and husk), else from the first camera with an open shutter,
   // since geometry is synced before the render pass knows its camera.
-  void SetShutterSetting(const bool close, const float value)
+  void SetShutterSetting(const bool close, const std::optional<float> value)
   {
     const CCL_NS::thread_scoped_lock lock(_shutterMutex);
-    (close ? _shutterClose : _shutterOpen) = value;
-    _shutterFromSettings = true;
+    (close ? _shutterCloseSetting : _shutterOpenSetting) = value;
   }
 
   void SetCameraShutter(const float open, const float close)
   {
     const CCL_NS::thread_scoped_lock lock(_shutterMutex);
-    if (!_shutterFromSettings && !(_shutterClose > _shutterOpen)) {
-      _shutterOpen = open;
-      _shutterClose = close;
+    if (!(_cameraShutterClose > _cameraShutterOpen)) {
+      _cameraShutterOpen = open;
+      _cameraShutterClose = close;
     }
   }
 
@@ -1286,8 +1287,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   std::pair<float, float> GetShutter() const
   {
+    if (const auto setting = GetShutterSetting()) {
+      return *setting;
+    }
     const CCL_NS::thread_scoped_lock lock(_shutterMutex);
-    return {_shutterOpen, _shutterClose};
+    return {_cameraShutterOpen, _cameraShutterClose};
   }
 
   std::unordered_map<std::string, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> _lightLinks;
@@ -1379,9 +1383,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   /* The shutter is set from render settings (the application's thread, also while a sync runs)
    * and from camera syncs, and read by syncs and the render pass. */
   mutable CCL_NS::thread_mutex _shutterMutex;
-  float _shutterOpen = 0.0f;
-  float _shutterClose = 0.0f;
-  bool _shutterFromSettings = false;
+  std::optional<float> _shutterOpenSetting;
+  std::optional<float> _shutterCloseSetting;
+  float _cameraShutterOpen = 0.0f;
+  float _cameraShutterClose = 0.0f;
   std::atomic<bool> _motionBlurDisabled = false;
   int _motionSteps = 1;
   DicingSettings _dicing;

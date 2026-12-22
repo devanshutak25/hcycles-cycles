@@ -375,30 +375,6 @@ bool CopyChangedSockets(HdCyclesSession *renderParam,
   return true;
 }
 
-/* The samples to render: cycles:sample_offset above 0, else the sample subset sockets, whatever
- * order they are set in. The session writes the sockets itself, so they are read as authored. */
-void SetSampleSubset(Session *session, const HdRenderSettingsMap &settings)
-{
-  const auto it = settings.find(HdCyclesRenderSettingsTokens->sampleOffset);
-  const int offset = it == settings.end() ? 0 : VtValue::Cast<int>(it->second).GetWithDefault(0);
-  if (offset > 0) {
-    session->set_sample_subset(true, offset, Integrator::MAX_SAMPLES);
-    return;
-  }
-  const NodeType *const type = Integrator::get_node_type();
-  const std::unique_ptr<Node> scratch = type->create(type);
-  for (const char *name : {"use_sample_subset", "sample_subset_offset", "sample_subset_length"}) {
-    const auto authored = settings.find(TfToken(std::string("cycles:integrator:") + name));
-    if (authored != settings.end()) {
-      SetNodeValue(scratch.get(), *type->find_input(ustring(name)), authored->second);
-    }
-  }
-  const Integrator &subset = static_cast<const Integrator &>(*scratch);
-  session->set_sample_subset(subset.get_use_sample_subset(),
-                             subset.get_sample_subset_offset(),
-                             subset.get_sample_subset_length());
-}
-
 // Settings fixed when the session is created
 bool IsSessionSetting(const TfToken &key)
 {
@@ -878,7 +854,9 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
   }
   /* The defaults of settings that are not authored (Automatic sampling pattern). */
   UpdateSampling();
-  ApplySettings(ResolveRenderSettings(_settingsMap), true);
+  /* What the Cycles session of a host is compared with. */
+  _resolved = ResolveRenderSettings({});
+  ApplySettings(ResolveRenderSettings(_settingsMap), session_ ? Apply::HostSession : Apply::All);
 
   const std::lock_guard<std::mutex> lock(LiveDelegatesMutex());
   LiveDelegates().insert(this);
@@ -2153,6 +2131,7 @@ void HdCyclesDelegate::UpdateSession(const bool sync)
       ApplyResolvedSetting(key, value);
     }
   }
+  ApplySettings(_resolved, Apply::NewSession);
   UpdateSampling();
   /* The new session has rendered nothing yet. */
   ++_settingsVersion;
@@ -2292,42 +2271,7 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
                               _resolved.values.count(HdCyclesRenderSettingsTokens->fastGiMethod) ||
                               _resolved.values.count(HdCyclesRenderSettingsTokens->aoBounces) ||
                               _resolved.values.count(HdCyclesRenderSettingsTokens->aoFactor);
-  if (key == HdCyclesRenderSettingsTokens->stageMetersPerUnit) {
-    _renderParam->SetStageMetersPerUnit(
-        VtValue::Cast<double>(value).GetWithDefault(_renderParam->GetStageMetersPerUnit()));
-  }
-  else if (key == HdCyclesRenderSettingsTokens->stageUpAxis) {
-    _renderParam->SetStageUpAxis(
-      VtValue::Cast<TfToken>(value).GetWithDefault(_renderParam->GetStageUpAxis()));
-  }
-  else if (key == HdCyclesRenderSettingsTokens->timeLimit) {
-    const double timeLimit = value.IsEmpty() ? SessionParams().time_limit :
-                                               VtValue::Cast<double>(value).GetWithDefault(
-                                                   session->params.time_limit);
-    /* Only a reset continues a render that stopped at the old limit. */
-    if (timeLimit != session->params.time_limit) {
-      session->set_time_limit(timeLimit);
-      ++_settingsVersion;
-    }
-  }
-  else if (key == HdCyclesRenderSettingsTokens->samples) {
-    static const int max_samples = Integrator::MAX_SAMPLES;
-    int samples = value.IsEmpty() ?
-                      SessionParams().samples :
-                      VtValue::Cast<int>(value).GetWithDefault(session->params.samples);
-    samples = std::min(std::max(1, samples), max_samples);
-    /* Only a reset continues a render that adaptive sampling finished, or shows the new samples
-     * of one that rendered all the old ones. */
-    if (samples != session->params.samples) {
-      session->set_samples(samples);
-      ++_settingsVersion;
-    }
-  }
-  else if (key == HdCyclesRenderSettingsTokens->sampleOffset) {
-    SetSampleSubset(session, _resolved.values);
-    _settingsVersion += changed;
-  }
-  else if (key == HdCyclesRenderSettingsTokens->viewerMouseClick) {
+  if (key == HdCyclesRenderSettingsTokens->viewerMouseClick) {
     /* Click-to-focus (Houdini's Render Region tool): the clicked pixel, none when unset.
      * shortcut: the value type and pixel convention are unverified (GfVec2i of the render
      * buffers, y up, assumed; other 2-vectors are rounded); check with HD_CYCLES_DEBUG_SETTINGS
@@ -2532,14 +2476,6 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
         if (node == scene->integrator && socketName == "dielectric_default_priority") {
           _renderParam->SetDielectricDefaultAuthored(!value.IsEmpty());
         }
-
-        /* The session overwrites the integrator sample subset with its own on every reset. */
-        if (node == scene->integrator &&
-            (socketName == "use_sample_subset" || socketName == "sample_subset_offset" ||
-             socketName == "sample_subset_length"))
-        {
-          SetSampleSubset(session, _resolved.values);
-        }
       }
     }
   }
@@ -2618,7 +2554,6 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
    * the viewport. The frame only matters with Animated Seed (Houdini sets it during playback). */
   const bool samplingInput =
       TfStringStartsWith(key.GetString(), "cycles:integrator:") ||
-      key == HdCyclesRenderSettingsTokens->samples ||
       key == HdCyclesRenderSettingsTokens->autoScramblingDistance ||
       key == HdCyclesRenderSettingsTokens->previewScramblingDistance ||
       key == HdCyclesRenderSettingsTokens->usePreviewAdaptiveSampling ||
@@ -2638,11 +2573,49 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
   SendResync();
 }
 
-void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const bool all)
+void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const Apply apply)
 {
+  /* What HdCyclesSession keeps for its next Cycles session. */
   const auto differs = [&](auto ResolvedSettings::*group) {
-    return all || !(settings.*group == _resolved.*group);
+    return apply == Apply::All || apply == Apply::HostSession ||
+           !(settings.*group == _resolved.*group);
   };
+  /* What is in the Cycles session. */
+  const auto differsInCycles = [&](auto ResolvedSettings::*group) {
+    return apply == Apply::All || apply == Apply::NewSession ||
+           !(settings.*group == _resolved.*group);
+  };
+  Session *const session = _renderParam->session;
+
+  if (differs(&ResolvedSettings::metersPerUnit) && settings.metersPerUnit) {
+    _renderParam->SetStageMetersPerUnit(*settings.metersPerUnit);
+  }
+  if (differs(&ResolvedSettings::upAxis) && settings.upAxis) {
+    _renderParam->SetStageUpAxis(*settings.upAxis);
+  }
+
+  /* Only a reset continues a render that adaptive sampling finished or that stopped at the old
+   * limit, or shows the new samples of one that rendered all the old ones. */
+  if (differsInCycles(&ResolvedSettings::samples) && settings.samples &&
+      *settings.samples != session->params.samples)
+  {
+    session->set_samples(*settings.samples);
+    ++_settingsVersion;
+    if (UpdateSampling()) {
+      ++_settingsVersion;
+    }
+  }
+  if (differsInCycles(&ResolvedSettings::timeLimit) && settings.timeLimit &&
+      *settings.timeLimit != session->params.time_limit)
+  {
+    session->set_time_limit(*settings.timeLimit);
+    ++_settingsVersion;
+  }
+  if (differsInCycles(&ResolvedSettings::sampleSubset)) {
+    session->set_sample_subset(
+        settings.sampleSubset.use, settings.sampleSubset.offset, settings.sampleSubset.length);
+    ++_settingsVersion;
+  }
 
   if (differs(&ResolvedSettings::dicing)) {
     _renderParam->SetDicing(settings.dicing);

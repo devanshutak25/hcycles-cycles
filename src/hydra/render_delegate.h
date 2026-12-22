@@ -330,9 +330,14 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   bool UpdateSampling();
 
   /* Give the session the groups of `settings` that differ from _resolved, which they become. Never
-   * compared with the session: the Light Mixer panel and the render pass change it too. With `all`
-   * every group, for a session without settings. */
-  void ApplySettings(const ResolvedSettings &settings, bool all = false);
+   * compared with the session: the Light Mixer panel and the render pass change it too. */
+  enum class Apply {
+    Changes,
+    NewSession,  /* Also all that is in the Cycles session, which was made again. */
+    HostSession, /* Also all that HdCyclesSession keeps. The host set up the Cycles session. */
+    All
+  };
+  void ApplySettings(const ResolvedSettings &settings, Apply apply = Apply::Changes);
 
   /* Farm aborts of GetRenderStats: the texture files last checked, the first of them missing,
    * and whether the abort was reported. */

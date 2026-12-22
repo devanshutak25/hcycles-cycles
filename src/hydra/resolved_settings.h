@@ -7,6 +7,7 @@
 #include "hydra/bake.h"
 #include "hydra/config.h"
 #include "hydra/session.h"
+#include "session/session.h"
 
 #include <pxr/imaging/hd/renderDelegate.h>
 
@@ -26,6 +27,22 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 struct ResolvedSettings {
   /* The authored settings, with Karma's for the Cycles settings nobody authored. */
   PXR_NS::HdRenderSettingsMap values;
+
+  /* No value: one that cannot be converted, or none was ever set. The render keeps what it has. */
+  std::optional<double> metersPerUnit;
+  std::optional<PXR_NS::TfToken> upAxis;
+
+  /* No value: one that cannot be converted, the render keeps what it has. */
+  std::optional<int> samples = CCL_NS::SessionParams().samples;
+  std::optional<double> timeLimit = CCL_NS::SessionParams().time_limit;
+  /* The samples to render: cycles:sample_offset above 0, else the sample subset sockets. */
+  struct SampleSubset {
+    bool use = false;
+    int offset = 0;
+    int length = CCL_NS::SessionParams().sample_subset_length;
+    bool operator==(const SampleSubset &other) const = default;
+  };
+  SampleSubset sampleSubset;
 
   HdCyclesSession::DicingSettings dicing;
   HdCyclesSession::CullSettings culling;

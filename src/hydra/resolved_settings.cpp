@@ -4,10 +4,13 @@
 
 #include "hydra/resolved_settings.h"
 #include "hydra/karma_settings.h"
+#include "hydra/node_util.h"
 #include "hydra/render_delegate.h"
+#include "scene/integrator.h"
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 #include <pxr/base/gf/vec3f.h>
 
@@ -30,6 +33,17 @@ template<typename T> void Read(T &member, const HdRenderSettingsMap &values, con
 void Read(std::string &member, const HdRenderSettingsMap &values, const TfToken &key)
 {
   member = GetStringSetting(Find(values, key), member);
+}
+
+/* The same, but no value for one that cannot be converted. */
+template<typename T>
+void Read(std::optional<T> &member, const HdRenderSettingsMap &values, const TfToken &key)
+{
+  const VtValue value = Find(values, key);
+  if (!value.IsEmpty()) {
+    const VtValue cast = VtValue::Cast<T>(value);
+    member = cast.IsEmpty() ? std::nullopt : std::optional<T>(cast.UncheckedGet<T>());
+  }
 }
 
 /* Blender's Subdivision panel and Simplify, with Blender's limits. */
@@ -183,6 +197,32 @@ HdCyclesSession::FakeCausticsSettings ResolveFakeCaustics(const HdRenderSettings
   return result;
 }
 
+ResolvedSettings::SampleSubset ResolveSampleSubset(const HdRenderSettingsMap &values)
+{
+  int offset = 0;
+  Read(offset, values, HdCyclesRenderSettingsTokens->sampleOffset);
+  if (offset > 0) {
+    return {true, offset, Integrator::MAX_SAMPLES};
+  }
+  const NodeType *const type = Integrator::get_node_type();
+  const std::unique_ptr<Node> scratch = type->create(type);
+  bool authored = values.count(HdCyclesRenderSettingsTokens->sampleOffset) != 0;
+  for (const char *name : {"use_sample_subset", "sample_subset_offset", "sample_subset_length"}) {
+    const VtValue value = Find(values, TfToken(std::string("cycles:integrator:") + name));
+    if (!value.IsEmpty()) {
+      authored = true;
+      SetNodeValue(scratch.get(), *type->find_input(ustring(name)), value);
+    }
+  }
+  if (!authored) {
+    return {};
+  }
+  const Integrator &subset = static_cast<const Integrator &>(*scratch);
+  return {subset.get_use_sample_subset(),
+          subset.get_sample_subset_offset(),
+          subset.get_sample_subset_length()};
+}
+
 /* Override Lighting, a menu token or the mode's index, as cycles:fake_caustics and Karma's int. */
 int ResolveOverrideLighting(const VtValue &value)
 {
@@ -231,6 +271,16 @@ ResolvedSettings ResolveRenderSettings(const HdRenderSettingsMap &authored)
   ResolvedSettings result;
   result.values = ResolveKarmaSettings(authored);
   const HdRenderSettingsMap &values = result.values;
+
+  Read(result.metersPerUnit, values, HdCyclesRenderSettingsTokens->stageMetersPerUnit);
+  Read(result.upAxis, values, HdCyclesRenderSettingsTokens->stageUpAxis);
+
+  Read(result.samples, values, HdCyclesRenderSettingsTokens->samples);
+  if (result.samples) {
+    result.samples = std::clamp(*result.samples, 1, int(Integrator::MAX_SAMPLES));
+  }
+  Read(result.timeLimit, values, HdCyclesRenderSettingsTokens->timeLimit);
+  result.sampleSubset = ResolveSampleSubset(values);
 
   result.dicing = ResolveDicing(values);
   result.culling = ResolveCulling(values);

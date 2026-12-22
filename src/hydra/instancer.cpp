@@ -116,6 +116,17 @@ bool HdCyclesInstancer::ReadVisibility() const
   return !visibility || visibility->GetTypedValue(0.0f);
 }
 
+bool HdCyclesInstancer::IsVisible() const
+{
+  if (!_visible) {
+    return false;
+  }
+  const HdSceneIndexBase *const sceneIndex = GetSceneIndex();
+  const HdCyclesInstancer *const parent = FindParentInstancer(
+      sceneIndex ? sceneIndex->GetPrim(GetId()) : HdSceneIndexPrim());
+  return !parent || parent->IsVisible();
+}
+
 bool HdCyclesInstancer::IsVisibilityModified() const
 {
   return ReadVisibility() != _visible;
@@ -425,7 +436,8 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
     const SdfPath &prototypeId,
     const std::vector<float> &times,
     std::vector<Primvar> *primvars,
-    const std::function<bool(const TfToken &)> &wanted)
+    const std::function<bool(const TfToken &)> &wanted,
+    const bool evenInvisible)
 {
   const SdfPath &id = GetId();
   const HdSceneIndexBase *const sceneIndex = GetSceneIndex();
@@ -433,7 +445,7 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
 
   /* An invisible instancer has no instances, like in Storm (HdStInstancer) and Karma: Hydra keeps
    * its visibility on the instancer, the prototypes do not inherit it. */
-  if (!_visible) {
+  if (!_visible && !evenInvisible) {
     return {VtMatrix4dArray()};
   }
 
@@ -549,7 +561,7 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
     std::vector<Primvar> parentPrimvars;
     const std::vector<VtMatrix4dArray> parentTransforms =
         parentInstancer->ComputeInstanceTransforms(
-            id, times, primvars ? &parentPrimvars : nullptr, wanted);
+            id, times, primvars ? &parentPrimvars : nullptr, wanted, evenInvisible);
     /* The inner (local) instance transform applies before the outer one. Either instancer can
      * have one step only, when it does not move. */
     std::vector<VtMatrix4dArray> resultTransforms(

@@ -56,12 +56,15 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
             PXR_NS::HdRenderParam *renderParam,
             PXR_NS::HdDirtyBits *dirtyBits) override;
 
+  /* Whether this and all parent instancers are visible. */
+  bool IsVisible() const;
+
   /* Whether the visibility in the scene index is no longer the one of the last Sync(). */
   bool IsVisibilityModified() const;
 
   /* Transforms of the instances of a prototype, through all parent instancers: at each of the
    * motion `times` when the instances move over the shutter, else only at the current frame.
-   * No instances when one of these instancers is invisible.
+   * No instances when one of these instancers is invisible, unless `evenInvisible`.
    * With `primvars`, also the per-instance primvars of all these instancers, in the same instance
    * order: values only of the names `wanted` accepts (all without it), read from the scene index
    * now, so unused primvars cost no memory. */
@@ -69,7 +72,8 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
       const PXR_NS::SdfPath &prototypeId,
       const std::vector<float> &times,
       std::vector<Primvar> *primvars = nullptr,
-      const std::function<bool(const PXR_NS::TfToken &)> &wanted = nullptr);
+      const std::function<bool(const PXR_NS::TfToken &)> &wanted = nullptr,
+      bool evenInvisible = false);
 
   /* Values of an object setting for the instances of a prototype, from the nearest instancer that
    * has it: one value of a constant setting, else one per instance. Empty without any. */

@@ -111,6 +111,8 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   /* _instances is one instance array object of all instances of the point instancer (rm64 M2d,
    * HdCyclesSession::UseInstanceArray), not one object per instance. */
   bool _instanceArray = false;
+  /* False while a bake keeps the instances of an invisible instancer. */
+  bool _instancerVisible = true;
   // Ray visibility of the instances from the prim, and whether its render tag is drawn
   unsigned int _visibility = ~0u;
   // Per instance when the instancer has per-instance ray visibility settings, else empty

@@ -292,13 +292,18 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                   _geom, lock.scene, [](const TfToken &) { return false; }, name, ATTR_STD_NONE)
                   .empty();
     };
+    /* Baking finds its target, cage and named sources by their objects, also hidden ones: those of
+     * an invisible instancer stay, hidden from all rays like a hidden mesh. */
+    const bool baking = !session->GetBakeObject().empty();
+    _instancerVisible = !baking || !instancer || instancer->IsVisible();
     const auto computeTransforms = [&] {
       if (instancer) {
         stepTransforms = instancer->ComputeInstanceTransforms(
             id,
             GetObjectMotionTimes(HdXformSchema::GetFromParent(primDs).GetMatrix()),
             instancePrimvarsDirty ? &instancePrimvars : nullptr,
-            wanted);
+            wanted,
+            baking);
       }
       else {
         // Default to a single instance with an identity transform
@@ -362,7 +367,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const bool useArray = instancer && numInstances > 0 && _instancePrimvarsAllowArray &&
                           stepTransforms.size() == 1 && _geomTransformMotion.empty() &&
                           !HdLightSchema::GetFromParent(primDs).GetContainer() &&
-                          session->GetBakeObject().empty() && !hasVolume() && !usesCulling() &&
+                          !baking && !hasVolume() && !usesCulling() &&
                           session->UseInstanceArray(numInstances);
     if (useArray != _instanceArray) {
       for (Object *instance : _instances) {
@@ -749,7 +754,9 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
     return socket;
   };
 
-  const uint visibleRays = Base::IsVisible() ? PATH_RAY_VISIBILITY_OBJECT_ALL : 0;
+  const uint visibleRays = Base::IsVisible() && _instancerVisible ?
+                               PATH_RAY_VISIBILITY_OBJECT_ALL :
+                               0;
   uint visibility = visibleRays;
   uint cyclesRays = 0; /* Ray types a Cycles setting decides. */
   std::vector<std::pair<const SocketType *, VtValue>> values;

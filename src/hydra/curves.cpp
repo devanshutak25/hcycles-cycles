@@ -510,6 +510,22 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
   if (auto ds = topoSchema.GetCurveIndices()) {
     curveIndices = ds->GetTypedValue(0.0f);
   }
+  size_t numIndices = 0;
+  for (const int count : std::as_const(curveVertexCounts)) {
+    numIndices += size_t(std::max(count, 0));
+  }
+  const bool indexed = !curveIndices.empty();
+  if (indexed && (numIndices > curveIndices.size() ||
+                  *std::ranges::min_element(std::as_const(curveIndices)) < 0))
+  {
+    TF_WARN("Invalid curve indices for %s", GetId().GetText());
+    curveVertexCounts = VtIntArray();
+  }
+  /* USD's bounds and origin draw modes send indexed segments: every two indices are a line of its
+   * own. shortcut: no uniform primvars on segments, split those too when a client sends them. */
+  else if (curveType == HdTokens->linear && curveWrap == HdTokens->segmented) {
+    curveVertexCounts = VtIntArray(numIndices / 2, 2);
+  }
   const HdBasisCurvesTopology topology(
       curveType, curveBasis, curveWrap, curveVertexCounts, curveIndices);
 
@@ -532,7 +548,7 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
                             HdTokens->bezier;
   /* A curve without control points gets one zero key from the key map: Cycles counts a segment
    * less than keys per curve. */
-  const bool identity = !cubic && !periodic &&
+  const bool identity = !cubic && !periodic && !indexed &&
                         std::ranges::all_of(vertCounts, [](const int count) { return count > 0; });
   _numControlPoints = 0;
   for (const int count : vertCounts) {
@@ -639,6 +655,21 @@ void HdCyclesCurves::PopulateTopology(HdSceneDelegate *sceneDelegate)
     }
     _vertexMap.sourceSize = _numControlPoints;
     _varyingMap.sourceSize = varyingOffset;
+    if (indexed && _numControlPoints > 0) {
+      /* The control points, and the varying values of linear curves, are in index order. */
+      const VtIntArray &indices = topology.GetCurveIndices();
+      _numControlPoints = size_t(*std::ranges::max_element(indices)) + 1;
+      const auto applyIndices = [&](HdCyclesCurveKeyMap &map) {
+        for (auto &term : map.terms) {
+          term.first = indices[term.first];
+        }
+        map.sourceSize = _numControlPoints;
+      };
+      applyIndices(_vertexMap);
+      if (!cubic) {
+        applyIndices(_varyingMap);
+      }
+    }
   }
 
   size_t numKeys = 0;

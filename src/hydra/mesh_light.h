@@ -11,6 +11,7 @@
 
 #include <pxr/usd/sdf/path.h>
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -89,8 +90,10 @@ class HdCyclesGeometryLight {
   std::vector<CCL_NS::Node *> _materialShaders;
   /* The emission of _shader: strength, multiple importance sampling. */
   float _key[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
-  /* The primvar and geometry AOVs _shader writes (HdCyclesSession::GetPrimvarAovs). */
+  /* The primvar and geometry AOVs _shader writes (HdCyclesSession::GetPrimvarAovs), and the AOV
+   * passes it was built for: its outputs hold offsets into them. */
   std::vector<std::pair<std::string, std::string>> _aovs;
+  std::optional<std::vector<std::pair<int, std::string>>> _aovPasses;
   bool _isLight = false;
   bool _lightGroup = false;
   /* Light filters are not supported: warned about once. */

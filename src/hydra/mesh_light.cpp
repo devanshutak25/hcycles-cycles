@@ -503,11 +503,13 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
     }
     /* shortcut: a light with filters rebuilds its shader on every sync (filters have no key). */
     if (!std::equal(std::begin(key), std::end(key), std::begin(_key)) ||
-        _aovs != session->GetPrimvarAovs() || !filters.empty() || _hadFilters)
+        _aovs != session->GetPrimvarAovs() || _aovPasses != session->GetAovPassLayout() ||
+        !filters.empty() || _hadFilters)
     {
       _hadFilters = !filters.empty();
       std::copy(std::begin(key), std::end(key), std::begin(_key));
       _aovs = session->GetPrimvarAovs();
+      _aovPasses = session->GetAovPassLayout();
       unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
       EmissionNode *emission = graph->create_node<EmissionNode>();
       emission->set_color(strength);

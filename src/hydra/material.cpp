@@ -3553,16 +3553,21 @@ bool HdCyclesMaterial::IsGeometryAOV(const string &sourceName)
          std::end(kGeometryAOVs);
 }
 
+string HdCyclesMaterial::GetPrimvarPassName(const string &aovName)
+{
+  return "__primvar " + aovName;
+}
+
 void HdCyclesMaterial::AddPrimvarAOVs(ShaderGraph *graph,
                                       const std::vector<std::pair<string, string>> &aovs,
                                       const bool world)
 {
-  for (const auto &[passName, primvar] : aovs) {
+  for (const auto &[aovName, primvar] : aovs) {
     if (world && IsGeometryAOV(primvar)) {
       continue;
     }
     OutputAOVNode *aovNode = graph->create_node<OutputAOVNode>();
-    aovNode->set_name(ustring(passName));
+    aovNode->set_name(ustring(GetPrimvarPassName(aovName)));
 
     if (IsGeometryAOV(primvar)) {
       AddGeometryAOV(graph, aovNode, primvar);

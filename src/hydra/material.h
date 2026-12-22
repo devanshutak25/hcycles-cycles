@@ -63,14 +63,17 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
     return _shader;
   }
 
-  // Write primvars to AOVs, given as (pass name, primvar name)
   /* AOV outputs of the instanceId and primId object attributes, which every shader writes. */
   static void AddIdAOVs(CCL_NS::ShaderGraph *graph);
 
   /* AOV output of Karma's AOV `name` (kma_aov), or nothing when the graph writes it already. */
   static CCL_NS::ShaderNode *AddKarmaAOV(CCL_NS::ShaderGraph *graph, const std::string &name);
 
-  /* The primvar can also be a Karma geometry value (IsGeometryAOV), computed by shader nodes.
+  /* The Cycles pass of a primvar AOV: not the AOV name, which a shader AOV can have too. */
+  static std::string GetPrimvarPassName(const std::string &aovName);
+
+  /* Write primvars to AOVs, given as (AOV name, primvar name).
+   * The primvar can also be a Karma geometry value (IsGeometryAOV), computed by shader nodes.
    * World graphs get none of those: background pixels would get the camera ray's values, Karma
    * writes 0 there. */
   static void AddPrimvarAOVs(CCL_NS::ShaderGraph *graph,

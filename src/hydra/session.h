@@ -915,7 +915,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
    * frame before. Warns once when that history cannot be used. Called with the scene locked. */
   bool UseDlssFinal() const;
 
-  // Primvar AOVs as (Cycles pass name, primvar name): every shader writes the primvar to the pass
+  // Primvar AOVs as (AOV name, primvar name): every shader writes the primvar to the AOV's pass
+  // (HdCyclesMaterial::GetPrimvarPassName)
   const std::vector<std::pair<std::string, std::string>> &GetPrimvarAovs() const
   {
     return _primvarAovs;

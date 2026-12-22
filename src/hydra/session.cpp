@@ -420,6 +420,24 @@ PassType AovToPassType(const HdRenderPassAovBinding &aovBinding,
   return HdGetComponentCount(format) == 1 ? PASS_AOV_VALUE : PASS_AOV_COLOR;
 }
 
+// The primvar (or geometry value) that every shader writes to the AOV, empty for others
+string GetAovPrimvar(const HdRenderPassAovBinding &aovBinding)
+{
+  return HdCyclesSession::GetPrimvar(GetSourceName(aovBinding).GetString(),
+                                     TfToken(GetAovSetting(aovBinding, TfToken("sourceType"))));
+}
+
+// Shader AOV passes are matched to AOV Output nodes by name, primvar AOVs get their own
+string GetShaderAovPassName(const HdRenderPassAovBinding &aovBinding)
+{
+  if (!GetAovPrimvar(aovBinding).empty()) {
+    return HdCyclesMaterial::GetPrimvarPassName(aovBinding.aovName.GetString());
+  }
+  // Karma's object ID is the primId AOV every shader writes
+  const TfToken sourceName = GetSourceName(aovBinding);
+  return sourceName == "ray:objectid" ? HdAovTokens->primId.GetString() : sourceName.GetString();
+}
+
 // Whether a render var asks to be denoised: its driver:parameters:aov:cycles:denoise setting, or
 // else Karma's denoise image filter names it (by render var or husk AOV name).
 bool AovWantsDenoise(const HdRenderPassAovBinding &aovBinding,
@@ -2615,6 +2633,19 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       break;
     }
   }
+  /* The pass names the kernel and shaders write to: the Cryptomatte passes made above, and the
+   * AOV Output nodes. Passes are found by name, so the pass of another render var with one of
+   * these names gets a name of its own. */
+  std::unordered_set<string> fixedPassNames;
+  for (const Pass *pass : scene->passes) {
+    fixedPassNames.insert(pass->get_name().string());
+  }
+  for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
+    const PassType type = AovToPassType(aovBinding, sceneLightgroups);
+    if (type == PASS_AOV_COLOR || type == PASS_AOV_VALUE) {
+      fixedPassNames.insert(GetShaderAovPassName(aovBinding));
+    }
+  }
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     const string sourceName = GetSourceName(aovBinding).GetString();
     // Karma's checkpoint product names a dummy render var: no pass, no warning
@@ -2769,28 +2800,24 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     Pass *pass = scene->create_node<Pass>();
     pass->set_type(type);
     pass->set_mode(mode);
-    pass->set_name(ustring(aovBinding.aovName.GetString()));
+    string passName = aovBinding.aovName.GetString();
+    if (type == PASS_AOV_COLOR || type == PASS_AOV_VALUE) {
+      passName = GetShaderAovPassName(aovBinding);
+    }
+    else if (fixedPassNames.count(passName)) {
+      passName = "__aov " + passName;
+    }
+    pass->set_name(ustring(passName));
+    _passNames[aovBinding.aovName] = passName;
     /* ustring("") is not the null ustring(): Film merges passes by light group pointer. */
     pass->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     if (type == PASS_LPE) {
       pass->set_lpe(ustring(lpe));
     }
-    // Shader AOV passes are matched to AOV Output nodes by name, primvar AOVs get their own
     if (type == PASS_AOV_COLOR || type == PASS_AOV_VALUE) {
-      const TfToken sourceName = GetSourceName(aovBinding);
-      const string primvar = GetPrimvar(sourceName.GetString(),
-                                        TfToken(GetAovSetting(aovBinding, TfToken("sourceType"))));
+      const string primvar = GetAovPrimvar(aovBinding);
       if (!primvar.empty()) {
         primvarAovs.emplace_back(aovBinding.aovName.GetString(), primvar);
-      }
-      else {
-        // Karma's object ID is the primId AOV every shader writes
-        const TfToken &passName = sourceName == TfToken("ray:objectid") ? HdAovTokens->primId :
-                                                                           sourceName;
-        if (passName != aovBinding.aovName) {
-          pass->set_name(ustring(passName.GetString()));
-          _passNames[aovBinding.aovName] = passName.GetString();
-        }
       }
     }
     if (type == PASS_LPE) {

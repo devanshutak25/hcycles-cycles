@@ -774,20 +774,16 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       ReadSky(lightDs, renderParam);
       material = GetTypedValue<std::string>(lightDs, _tokens->worldMaterial, "");
     }
-    std::string ignoredMaterial;
+    std::vector<std::string> ignoredMaterials(2);
     if (SdfPath::IsValidPathString(material) && SdfPath(material).IsPrimPath()) {
       /* Without a Cycles network the binding or the dome's own shader is the world. */
-      material = CyclesMaterial(sceneDelegate, SdfPath(material), ignoredMaterial);
+      material = CyclesMaterial(sceneDelegate, SdfPath(material), ignoredMaterials[0]);
     }
     if (material.empty()) {
-      std::string ignoredBinding;
-      material = BoundCyclesMaterial(sceneDelegate, primDs, ignoredBinding);
-      if (ignoredMaterial.empty()) {
-        ignoredMaterial = ignoredBinding;
-      }
+      material = BoundCyclesMaterial(sceneDelegate, primDs, ignoredMaterials[1]);
     }
     static_cast<HdCyclesSession *>(renderParam)
-        ->SetIgnoredMaterial(_light, ignoredMaterial, _lightType);
+        ->SetIgnoredMaterials(_light, ignoredMaterials, _lightType);
     if (!SdfPath::IsValidPathString(material)) {
       material.clear();
     }
@@ -2462,7 +2458,7 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
   static_cast<HdCyclesSession *>(renderParam)->RemoveLinking(_object->name.string());
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldMaterial(_light);
-  static_cast<HdCyclesSession *>(renderParam)->SetIgnoredMaterial(_light, "", _lightType);
+  static_cast<HdCyclesSession *>(renderParam)->SetIgnoredMaterials(_light, {}, _lightType);
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldSource(_shader);
   static_cast<HdCyclesSession *>(renderParam)->atmospheres.erase(this);
   static_cast<HdCyclesSession *>(renderParam)->RemoveSun(GetId());

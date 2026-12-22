@@ -1009,11 +1009,12 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   /* Sync again the lights using the material: once its shader exists (not the dome lights, which
    * find it in UpdateScene()) and when it loses its Cycles network. */
   void DeferSyncLightsOf(const std::string &material, bool domes);
-  /* The material bound to a light that renders its own shader because the material has no Cycles
-   * network ("" for none). The light syncs again once the network is there. Scene locked. */
-  void SetIgnoredMaterial(CCL_NS::Light *light,
-                          const std::string &material,
-                          const PXR_NS::TfToken &sprimType);
+  /* The materials of a light it does not use because they have no Cycles network (its World
+   * Material and the bound one, "" for none). The light syncs again once one has a network. Scene
+   * locked. */
+  void SetIgnoredMaterials(CCL_NS::Light *light,
+                           const std::vector<std::string> &materials,
+                           const PXR_NS::TfToken &sprimType);
   void DeferSyncLightsIgnoring(const std::string &material);
   // The shader of the material at a path, nullptr before its first sync. Scene locked.
   CCL_NS::Shader *FindMaterialShader(const std::string &material) const;
@@ -1321,8 +1322,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::set<PXR_NS::SdfPath> _karmaPriorityPrims;
   bool _dielectricDefaultAuthored = false;
   std::map<CCL_NS::Light *, WorldMaterial> _worldMaterials;
-  /* SetIgnoredMaterial(): the material's path and the light's sprim type. */
-  std::map<CCL_NS::Light *, std::pair<std::string, PXR_NS::TfToken>> _ignoredMaterials;
+  /* SetIgnoredMaterials(): the paths of the materials and the light's sprim type. */
+  std::map<CCL_NS::Light *, std::pair<std::set<std::string>, PXR_NS::TfToken>> _ignoredMaterials;
   CCL_NS::Shader *GetWorldShader(CCL_NS::Light *light) const;
   CCL_NS::Shader *UpdateCombinedWorld(const std::vector<CCL_NS::Light *> &domes);
   // Creates or deletes the Override Lighting headlight. Scene locked.

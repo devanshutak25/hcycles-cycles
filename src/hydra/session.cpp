@@ -1556,22 +1556,24 @@ void HdCyclesSession::DeferSyncLightsOf(const std::string &material, const bool 
   }
 }
 
-void HdCyclesSession::SetIgnoredMaterial(Light *light,
-                                         const std::string &material,
-                                         const TfToken &sprimType)
+void HdCyclesSession::SetIgnoredMaterials(Light *light,
+                                          const std::vector<std::string> &materials,
+                                          const TfToken &sprimType)
 {
-  if (material.empty()) {
+  std::set<std::string> paths(materials.begin(), materials.end());
+  paths.erase("");
+  if (paths.empty()) {
     _ignoredMaterials.erase(light);
   }
   else {
-    _ignoredMaterials[light] = {material, sprimType};
+    _ignoredMaterials[light] = {std::move(paths), sprimType};
   }
 }
 
 void HdCyclesSession::DeferSyncLightsIgnoring(const std::string &material)
 {
   for (const auto &[light, ignored] : _ignoredMaterials) {
-    if (ignored.first == material) {
+    if (ignored.first.count(material)) {
       DeferSync(SdfPath(light->name.string()), ignored.second);
     }
   }

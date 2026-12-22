@@ -382,8 +382,21 @@ std::optional<float> HdCyclesObjectSettings::FakeCaustics(const size_t instance)
   const VtValue enabled = enable ? At(*enable, instance) : VtValue();
   const Source *const caster = Find(_tokens->cyclesCaster);
   if (caster && IsOn(At(*caster, instance), false)) {
+    /* Prototypes below a point instancer inherit its constant primvars: a value of the prim that
+     * the instancer has too is the instancer's. */
+    const auto fromInstancer = [&](const VtValue &own, const VtValue &shared) {
+      return own.IsEmpty() || own == shared;
+    };
+    const auto shared = [&](const int index) {
+      return index >= 0 && _instances[index].constant ? _instances[index].Element(0) : VtValue();
+    };
+    const VtValue sharedEnable = enable ? shared(enable->instanceKarma) : VtValue();
     const bool samePrim = !enabled.IsEmpty() &&
-                          caster->own.IsEmpty() == enable->ownKarma.IsEmpty();
+                          fromInstancer(caster->own, shared(caster->instance)) ==
+                              fromInstancer(enable->ownKarma,
+                                            sharedEnable.IsEmpty() ?
+                                                VtValue() :
+                                                enable->row->convert(sharedEnable));
     if (!samePrim) {
       return 1.0f;
     }

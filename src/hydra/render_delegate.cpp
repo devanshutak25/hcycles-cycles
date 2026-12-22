@@ -22,6 +22,7 @@
 #include "hydra/pointcloud.h"
 #include "hydra/render_buffer.h"
 #include "hydra/render_pass.h"
+#include "hydra/render_products.h"
 #include "hydra/render_settings.h"
 #include "hydra/session.h"
 #include "hydra/si_observer.h"
@@ -108,21 +109,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (reloadTextures)
     ((houdiniCopTextureChanged, "houdini:cop_texture_changed"))
     (delegateRenderProducts)
-    (productName)
-    (productType)
-    (orderedVars)
-    ((aovSettings, "aovDescriptor.aovSettings"))
-    ((sourceColorspace, "source_colorspace"))
-    ((outputColorspace, "output_colorspace"))
-    (saveFrequency)
-    (resume)
-    ((deepSlots, "deep_slots"))
-    ((deepZTolerance, "deep_z_tolerance"))
-    ((deepExcludeHoldouts, "deep_exclude_holdouts"))
-    ((deepWorldDepth, "deep_world_depth"))
     ((karmaDcmExcludeHoldouts, "karma:global:dcm_excludeholdouts"))
-    (dcmzbias)
-    (dcmofsize)
     ((viewportLightMix, "cycles:viewport_light_mix"))
     ((viewportLightMixWeights, "cycles:viewport_light_mix_weights"))
 );
@@ -178,104 +165,6 @@ const TfTokenVector kSupportedBPrimTypes = {
     _tokens->houdiniFieldAsset,
 #endif
 };
-
-// Houdini sends menu values as tokens, while other clients may use strings
-std::string GetStringSetting(const VtValue &value, const std::string &defaultValue)
-{
-  if (value.IsHolding<TfToken>()) {
-    return value.UncheckedGet<TfToken>().GetString();
-  }
-  return VtValue::Cast<std::string>(value).GetWithDefault(defaultValue);
-}
-
-/* husk's delegateRenderProducts setting: the products it does not write itself, each a map of
- * the product's properties (productName with $F expanded, productType, orderedVars, then the
- * others). Logged at the Cycles debug log level.
- * shortcut: the layout is from Arnold's fixture (rm45 M0), not a husk dump; an array of
- * dictionaries is taken too. Drop that once a dump confirms the type. */
-std::vector<HdAovSettingsMap> GetDelegateRenderProducts(const VtValue &value)
-{
-  std::vector<HdAovSettingsMap> products;
-  if (value.IsHolding<VtArray<HdAovSettingsMap>>()) {
-    const auto &array = value.UncheckedGet<VtArray<HdAovSettingsMap>>();
-    products.assign(array.begin(), array.end());
-  }
-  else if (value.IsHolding<VtArray<VtDictionary>>()) {
-    for (const VtDictionary &dict : value.UncheckedGet<VtArray<VtDictionary>>()) {
-      HdAovSettingsMap &product = products.emplace_back();
-      for (const auto &[key, item] : dict) {
-        product[TfToken(key)] = item;
-      }
-    }
-  }
-  else if (!value.IsEmpty()) {
-    LOG_WARNING << "delegateRenderProducts of unknown type " << value.GetTypeName();
-  }
-  for (size_t i = 0; i < products.size(); ++i) {
-    for (const auto &[key, item] : products[i]) {
-      LOG_DEBUG << "delegateRenderProducts[" << i << "] " << key << " (" << item.GetTypeName()
-                << ") = " << TfStringify(item);
-      if (item.IsHolding<VtArray<HdAovSettingsMap>>()) {
-        const auto &vars = item.UncheckedGet<VtArray<HdAovSettingsMap>>();
-        for (size_t v = 0; v < vars.size(); ++v) {
-          for (const auto &[varKey, varItem] : vars[v]) {
-            LOG_DEBUG << "delegateRenderProducts[" << i << "] " << key << "[" << v << "] "
-                      << varKey << " (" << varItem.GetTypeName() << ") = " << TfStringify(varItem);
-          }
-        }
-      }
-    }
-  }
-  return products;
-}
-
-/* A product property as authored, else by its name without namespaces in any case. */
-VtValue GetProductValue(const HdAovSettingsMap &product, const TfToken &key)
-{
-  const auto it = product.find(key);
-  if (it != product.end()) {
-    return it->second;
-  }
-  for (const auto &[name, value] : product) {
-    const std::string &text = name.GetString();
-    if (TfStringToLower(text.substr(text.rfind(':') + 1)) == TfStringToLower(key.GetString())) {
-      return value;
-    }
-  }
-  return VtValue();
-}
-
-/* husk's colour space setting `key` (source_colorspace, output_colorspace, any namespace) of the
- * product's first render var (its driver:parameters:aov:* settings are in the var's
- * aovDescriptor.aovSettings), else of the product, else empty (husk's default). */
-std::string GetProductColorSpace(const HdAovSettingsMap &product, const TfToken &key)
-{
-  const VtValue vars = GetProductValue(product, _tokens->orderedVars);
-  if (vars.IsHolding<VtArray<HdAovSettingsMap>>() &&
-      !vars.UncheckedGet<VtArray<HdAovSettingsMap>>().empty())
-  {
-    const HdAovSettingsMap &var = vars.UncheckedGet<VtArray<HdAovSettingsMap>>()[0];
-    std::string space = GetStringSetting(GetProductValue(var, key), "");
-    const auto settings = var.find(_tokens->aovSettings);
-    if (space.empty() && settings != var.end()) {
-      if (settings->second.IsHolding<HdAovSettingsMap>()) {
-        space = GetStringSetting(
-            GetProductValue(settings->second.UncheckedGet<HdAovSettingsMap>(), key), "");
-      }
-      else if (settings->second.IsHolding<VtDictionary>()) {
-        HdAovSettingsMap map;
-        for (const auto &[name, value] : settings->second.UncheckedGet<VtDictionary>()) {
-          map[TfToken(name)] = value;
-        }
-        space = GetStringSetting(GetProductValue(map, key), "");
-      }
-    }
-    if (!space.empty()) {
-      return space;
-    }
-  }
-  return GetStringSetting(GetProductValue(product, key), "");
-}
 
 /* The cycles:override_lighting tokens, by HdCyclesSession::OverrideLighting mode, Karma's order. */
 const char *const OverrideLightingModes[] = {"off", "emissive", "headlight", "dome"};
@@ -3248,75 +3137,13 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
                           std::optional<float>(VtValue::Cast<double>(value).GetWithDefault(0.0)));
   }
   else if (key == _tokens->delegateRenderProducts) {
-    /* Karma's checkpoint product, or ours (rm38d). Off unless one is authored. Karma's defaults
-     * for missing properties; a save frequency <= 0 writes none but still resumes. */
-    HdCyclesSession::Checkpoint checkpoint;
-    const std::vector<HdAovSettingsMap> products = GetDelegateRenderProducts(value);
-    for (const HdAovSettingsMap &product : products) {
-      const std::string type = GetStringSetting(GetProductValue(product, _tokens->productType),
-                                                "");
-      if (type != "cycles:checkpoint" && type != "karma:checkpoint") {
-        continue;
-      }
-      if (!checkpoint.path.empty()) {
-        static std::once_flag warned;
-        std::call_once(warned, [] {
-          LOG_WARNING << "Several checkpoint render products, using the first one";
-        });
-        break;
-      }
-      checkpoint.path = GetStringSetting(GetProductValue(product, _tokens->productName), "");
-      checkpoint.interval = std::max(
-          0.0,
-          VtValue::Cast<double>(GetProductValue(product, _tokens->saveFrequency))
-              .GetWithDefault(60.0));
-      checkpoint.resume = VtValue::Cast<bool>(GetProductValue(product, _tokens->resume))
-                              .GetWithDefault(true);
-    }
-    _renderParam->SetCheckpoint(checkpoint);
-
-    /* A deep product: ours, Karma's Deep Camera Map or USD's deep raster. Off unless one is
-     * authored. Its deep_* properties in any namespace, else 8 slots, a relative depth tolerance
-     * of 1e-3, world volumes binned down to 3 mean free paths and holdouts in the deep samples
-     * unless Karma's render setting leaves them out. */
-    HdCyclesSession::DeepOutput deep;
-    for (const HdAovSettingsMap &product : products) {
-      const std::string type = GetStringSetting(GetProductValue(product, _tokens->productType),
-                                                "");
-      if (type != "cycles:deep" && type != "karma:deep" && type != "deepRaster") {
-        continue;
-      }
-      if (deep.slots > 0) {
-        static std::once_flag warned;
-        std::call_once(warned,
-                       [] { LOG_WARNING << "Several deep render products, using the first one"; });
-        break;
-      }
-      deep.path = GetStringSetting(GetProductValue(product, _tokens->productName), "");
-      deep.slots = std::clamp(
-          VtValue::Cast<int>(GetProductValue(product, _tokens->deepSlots)).GetWithDefault(8),
-          1,
-          64);
-      const VtValue tolerance = GetProductValue(product, _tokens->deepZTolerance);
-      deep.zTolerance = std::max(1e-6f, VtValue::Cast<float>(tolerance).GetWithDefault(1e-3f));
-      /* Karma's DCM Z-Bias merges samples within an absolute depth, unless a tolerance is set. */
-      if (tolerance.IsEmpty()) {
-        deep.zBias = std::max(
-            0.0f,
-            VtValue::Cast<float>(GetProductValue(product, _tokens->dcmzbias)).GetWithDefault(0.0f));
-      }
-      deep.colorOpacity =
-          VtValue::Cast<int>(GetProductValue(product, _tokens->dcmofsize)).GetWithDefault(1) == 3;
-      deep.worldDepth = VtValue::Cast<float>(GetProductValue(product, _tokens->deepWorldDepth))
-                            .GetWithDefault(3.0f);
-      deep.sourceColorSpace = GetProductColorSpace(product, _tokens->sourceColorspace);
-      deep.outputColorSpace = GetProductColorSpace(product, _tokens->outputColorspace);
-      const auto karmaExclude = _settingsMap.find(_tokens->karmaDcmExcludeHoldouts);
-      deep.excludeHoldouts =
-          VtValue::Cast<bool>(GetProductValue(product, _tokens->deepExcludeHoldouts))
-              .GetWithDefault(karmaExclude != _settingsMap.end() &&
-                              VtValue::Cast<bool>(karmaExclude->second).GetWithDefault(false));
-    }
+    const auto karmaExclude = _settingsMap.find(_tokens->karmaDcmExcludeHoldouts);
+    const DelegateRenderProducts products = ParseDelegateRenderProducts(
+        value,
+        karmaExclude != _settingsMap.end() &&
+            VtValue::Cast<bool>(karmaExclude->second).GetWithDefault(false));
+    _renderParam->SetCheckpoint(products.checkpoint);
+    const HdCyclesSession::DeepOutput &deep = products.deep;
     /* The output driver writes the file at the end of a render: a frame of a sequence in which
      * nothing else changes needs one too. */
     if (deep.slots > 0 && !_renderParam->IsViewport() &&

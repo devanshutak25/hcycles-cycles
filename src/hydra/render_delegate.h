@@ -116,6 +116,16 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 TF_DECLARE_PUBLIC_TOKENS(HdCyclesRenderSettingsTokens, HD_CYCLES_RENDER_SETTINGS_TOKENS);
 
+/* A render setting as text, `defaultValue` when it has none. Houdini sends menu values as tokens,
+ * while other clients may use strings. */
+inline std::string GetStringSetting(const PXR_NS::VtValue &value, const std::string &defaultValue)
+{
+  if (value.IsHolding<PXR_NS::TfToken>()) {
+    return value.UncheckedGet<PXR_NS::TfToken>().GetString();
+  }
+  return PXR_NS::VtValue::Cast<std::string>(value).GetWithDefault(defaultValue);
+}
+
 struct SceneLock;
 class HdCyclesSceneIndexObserver;
 

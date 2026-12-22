@@ -1113,8 +1113,12 @@ void HdCyclesSession::UpdateScene()
       const bool domeOverride = overrideLighting == 3;
       scene->background->set_transparent(_transparentBackground.value_or(true) || viewportDome ||
                                          baking);
-      scene->background->set_visibility(PATH_RAY_VISIBILITY_ALL);
-      scene->background->set_lightgroup(ustring());
+      /* The render settings of the background. Not for the world that replaces a dome light, and
+       * not for the viewport's lighting preview. */
+      const bool authored = domes.empty() && !viewportDome;
+      scene->background->set_visibility(authored ? _backgroundVisibility :
+                                                   PATH_RAY_VISIBILITY_ALL);
+      scene->background->set_lightgroup(authored ? _backgroundLightgroup : ustring());
 
       /* Set background color depending to non-zero value if there are no
        * lights in the scene, to match behavior of other renderers. Override Lighting: black but
@@ -2232,6 +2236,18 @@ void HdCyclesSession::SetTransparentBackground(const std::optional<bool> transpa
   session->scene->light_manager->tag_update(session->scene.get(), LightManager::UPDATE_ALL);
 }
 
+void HdCyclesSession::SetBackground(const uint visibility, const ustring lightgroup)
+{
+  /* As above: UpdateScene() applies them with the world they belong to. */
+  const SceneLock lock(this);
+  if (visibility == _backgroundVisibility && lightgroup == _backgroundLightgroup) {
+    return;
+  }
+  _backgroundVisibility = visibility;
+  _backgroundLightgroup = lightgroup;
+  lightsChanged = true;
+}
+
 bool HdCyclesSession::AovDenoiseChanged() const
 {
   const Integrator *const integrator = session->scene->integrator;
@@ -2357,8 +2373,12 @@ bool HdCyclesSession::ApplyLightMixScene(const Scene *scene)
       return false;
     }
   }
-  /* Groups that hold objects other than lights stay remixed: their emission has no strength. */
+  /* Groups that hold objects other than lights stay remixed: their emission has no strength. The
+   * default world too, which no light sync weights. */
   std::set<std::string> objectGroups;
+  if (scene->background->get_shader() == scene->default_background) {
+    objectGroups.insert(scene->background->get_lightgroup().string());
+  }
   for (const Object *object : scene->objects) {
     const Geometry *geom = object->get_geometry();
     if (!object->get_lightgroup().empty() && !(geom && geom->is_light())) {

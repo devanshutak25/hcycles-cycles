@@ -144,6 +144,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   // Override the automatic background transparency, which depends on presence of a dome light
   void SetTransparentBackground(const std::optional<bool> transparent);
+  // The ray visibility and light group of the default world. A dome light gives the world its own
+  void SetBackground(const unsigned int visibility, const CCL_NS::ustring lightgroup);
 
   // Light and shadow linking: the link categories of each light and the categories each object
   // belongs to (from HdsiLightLinkingSceneIndex), by object name. UpdateScene turns them into
@@ -1473,6 +1475,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   float _filmExposure = 1.0f;
   double _framesPerSecond = 0.0;
   std::optional<bool> _transparentBackground;
+  unsigned int _backgroundVisibility = CCL_NS::PATH_RAY_VISIBILITY_ALL;
+  CCL_NS::ustring _backgroundLightgroup;
   mutable std::recursive_mutex _aovBindingsMutex;
   // Guards _aovBindings, _displayAovBinding, _convergedResets and _firstPixelTime (see
   // LockAovBindings)

@@ -234,6 +234,9 @@ std::map<std::string, VtValue> ResolveSockets(const HdRenderSettingsMap &values)
       /* Set from the Shadow Catcher pass, like Blender (HdCyclesSession::SyncAovBindings). */
       TfToken("cycles:film:use_approximate_shadow_catcher"),
       HdCyclesRenderSettingsTokens->transparentBackground,
+      /* A dome light has its own (ResolveBackground). */
+      TfToken("cycles:background:visibility"),
+      TfToken("cycles:background:lightgroup"),
       HdCyclesRenderSettingsTokens->useAdaptiveSampling,
       HdCyclesRenderSettingsTokens->adaptiveThreshold,
       HdCyclesRenderSettingsTokens->adaptiveMinSamples,
@@ -263,6 +266,21 @@ std::map<std::string, VtValue> ResolveSockets(const HdRenderSettingsMap &values)
     }
   }
   return sockets;
+}
+
+void ResolveBackground(ResolvedSettings &result)
+{
+  const NodeType *const type = Background::get_node_type();
+  const std::unique_ptr<Node> scratch = type->create(type);
+  for (const char *name : {"visibility", "lightgroup"}) {
+    const VtValue value = Find(result.values, TfToken(std::string("cycles:background:") + name));
+    if (!value.IsEmpty()) {
+      SetNodeValue(scratch.get(), *type->find_input(ustring(name)), value);
+    }
+  }
+  const Background &background = static_cast<const Background &>(*scratch);
+  result.backgroundVisibility = background.get_visibility();
+  result.backgroundLightgroup = background.get_lightgroup();
 }
 
 /* Like Blender: Replace uses AO instead of indirect light after the bounces, Add adds AO to
@@ -543,6 +561,7 @@ ResolvedSettings ResolveRenderSettings(const HdRenderSettingsMap &authored)
   {
     result.transparentBackground = VtValue::Cast<bool>(value).GetWithDefault(false);
   }
+  ResolveBackground(result);
 
   Read(result.depthOfFieldDisabled, values, HdCyclesRenderSettingsTokens->disableDepthOfField);
   Read(result.instanceArrays, values, HdCyclesRenderSettingsTokens->instanceArrays);

@@ -138,6 +138,9 @@ struct ResolvedSettings {
   std::string lightMixWeights;
   /* No value: transparent without a dome light. */
   std::optional<bool> transparentBackground;
+  /* Only for a world without a dome light. */
+  unsigned int backgroundVisibility = CCL_NS::PATH_RAY_VISIBILITY_ALL;
+  CCL_NS::ustring backgroundLightgroup;
 
   bool depthOfFieldDisabled = false;
   bool instanceArrays = true;

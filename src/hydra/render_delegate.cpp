@@ -2444,6 +2444,12 @@ void HdCyclesDelegate::ApplyGroups(const ResolvedSettings &settings, const Apply
     _renderParam->SetTransparentBackground(settings.transparentBackground);
     restart = true;
   }
+  if (differs(&ResolvedSettings::backgroundVisibility) ||
+      differs(&ResolvedSettings::backgroundLightgroup))
+  {
+    _renderParam->SetBackground(settings.backgroundVisibility, settings.backgroundLightgroup);
+    restart = true;
+  }
 
   /* Camera only: restart the render, so a finished one gets it too. */
   if (differs(&ResolvedSettings::depthOfFieldDisabled)) {

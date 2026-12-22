@@ -37,13 +37,13 @@ const uint32_t kDeepKeyVolume = 0x00400000u;
 const uint32_t kDeepKeyCatcher = 0x00200000u;
 const uint32_t kDeepKeyBackground = 0x3F800000u;
 
-/* The coverage of a sample with light and none of its own (see GatherSlots). */
+/* The coverage of a sample with light and none of its own (see deep_samples_from_slots). */
 const float kDeepMinCoverage = 1e-6f;
 
 struct DeepSample {
-  float z, zBack, coverage, rgb[3], id;
-  // Shadow catchers: the depth weight their coverage is shared by, else 0
-  float catcherWeight;
+  float z, z_back, coverage, rgb[3], id;
+  /* Shadow catchers: the depth weight their coverage is shared by, else 0. */
+  float catcher_weight;
 };
 
 /* The slots of one pixel as deep samples (kernel/film/deep_passes.h). The Cryptomatte accessor
@@ -54,15 +54,15 @@ struct DeepSample {
  * Shadow catcher slots (DEEP_KEY_CATCHER) are black samples that cover what the beauty's alpha
  * `alpha` has beyond the other samples: the shadows Cycles composites into it (0 when it does
  * not, like Karma's Background holdouts). */
-void GatherSlots(const std::vector<std::vector<float>> &passes,
-                 const size_t pixel,
-                 const float samples,
-                 const float alpha,
-                 std::vector<DeepSample> &out)
+void deep_samples_from_slots(const std::vector<std::vector<float>> &passes,
+                             const size_t pixel,
+                             const float samples,
+                             const float alpha,
+                             std::vector<DeepSample> &out)
 {
   out.clear();
   float covered = 0.0f;
-  float catcherWeight = 0.0f;
+  float catcher_weight = 0.0f;
   for (size_t s = 0; s + 1 < passes.size(); s += 2) {
     const float *a = passes[s].data() + pixel * 4;
     const float *b = passes[s + 1].data() + pixel * 4;
@@ -78,7 +78,7 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
        * into the last slot. */
       out.push_back({a[3] / weight, a[3] / weight, a[1], {rgb[0], rgb[1], rgb[2]}, a[2], weight});
       covered += a[1];
-      catcherWeight += weight;
+      catcher_weight += weight;
       continue;
     }
     /* Nothing seen there (an empty volume bin, a black light): no sample. */
@@ -94,13 +94,13 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
     }
     const float z = a[3] / weight;
     const bool volume = (key & kDeepKeyVolume) != 0;
-    const float zBack = volume ? std::max(z, a[2] / (weight * samples)) : z;
-    out.push_back({z, zBack, a[1], {rgb[0], rgb[1], rgb[2]}, volume ? 0.0f : a[2], 0.0f});
+    const float z_back = volume ? std::max(z, a[2] / (weight * samples)) : z;
+    out.push_back({z, z_back, a[1], {rgb[0], rgb[1], rgb[2]}, volume ? 0.0f : a[2], 0.0f});
   }
   const float shadow = std::max(alpha - covered, 0.0f);
-  if (catcherWeight > 0.0f) {
+  if (catcher_weight > 0.0f) {
     for (DeepSample &sample : out) {
-      sample.coverage += sample.catcherWeight * shadow / catcherWeight;
+      sample.coverage += sample.catcher_weight * shadow / catcher_weight;
     }
   }
   else if (shadow > 1e-4f) {
@@ -169,9 +169,9 @@ void GatherSlots(const std::vector<std::vector<float>> &passes,
   for (size_t i = 1; i < out.size(); ++i) {
     if (!(out[i].z > out[i - 1].z)) {
       out[i].z = std::nextafter(out[i - 1].z, std::numeric_limits<float>::infinity());
-      out[i].zBack = std::max(out[i].zBack, out[i].z);
+      out[i].z_back = std::max(out[i].z_back, out[i].z);
     }
-    out[i - 1].zBack = std::min(out[i - 1].zBack, out[i].z);
+    out[i - 1].z_back = std::min(out[i - 1].z_back, out[i].z);
   }
 }
 
@@ -315,7 +315,7 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
       const size_t pixel = size_t(y) * width + x;
       const size_t filePixel = size_t(height - 1 - y) * width + x;
       if (samples[pixel] > 0.0f) {
-        GatherSlots(passes, pixel, samples[pixel], beauty[pixel * 4 + 3], gathered);
+        deep_samples_from_slots(passes, pixel, samples[pixel], beauty[pixel * 4 + 3], gathered);
         pixelSamples[filePixel] = gathered;
         counts[filePixel] = unsigned(gathered.size());
       }
@@ -342,7 +342,7 @@ bool WriteDeepOutput(const CCL_NS::OutputDriver::Tile &tile,
         deep.set_deep_value(pixel, c, index, alpha);
       }
       deep.set_deep_value(pixel, 4 + opacity, index, sample.z);
-      deep.set_deep_value(pixel, 5 + opacity, index, sample.zBack);
+      deep.set_deep_value(pixel, 5 + opacity, index, sample.z_back);
       deep.set_deep_value(pixel, 6 + opacity, index, sample.id);
       covered += sample.coverage;
       ++index;

@@ -10,7 +10,6 @@
 #include "scene/integrator.h"
 #include "scene/volume.h"
 
-#include <pxr/imaging/hd/sceneGlobalsSchema.h>
 #include <pxr/imaging/hd/volumeFieldBindingSchema.h>
 
 #include <unordered_map>
@@ -98,18 +97,8 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     velocityScale = VtValue::Cast<float>(GetObjectSetting(primvars, "volume_velocity_scale"))
                         .GetWithDefault(1.0f);
     if (GetMenuSetting(GetObjectSetting(primvars, "volume_velocity_unit")) != "frame") {
-      double fps = 24.0;
-      if (HdDoubleDataSourceHandle fpsDs =
-              HdSceneGlobalsSchema::GetFromSceneIndex(
-                  sceneDelegate->GetRenderIndex().GetTerminalSceneIndex())
-                  .GetTimeCodesPerSecond())
-      {
-        fps = fpsDs->GetTypedValue(0.0f);
-      }
-      if (!(fps > 0.0)) {
-        fps = 24.0;
-      }
-      velocityScale *= float((motionTimes.back() - motionTimes.front()) / fps);
+      velocityScale *= float((motionTimes.back() - motionTimes.front()) /
+                             GetFrameRate(sceneDelegate->GetRenderIndex()));
     }
   }
   /* Without motion blur or with a scale of 0, the velocity field is only loaded for shaders. */

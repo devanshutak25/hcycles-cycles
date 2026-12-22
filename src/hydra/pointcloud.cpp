@@ -17,7 +17,6 @@
 
 #include <pxr/base/gf/quatf.h>
 #include <pxr/base/gf/quath.h>
-#include <pxr/imaging/hd/sceneGlobalsSchema.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -290,17 +289,7 @@ void HdCyclesPoints::PopulateLifetime(HdSceneDelegate *sceneDelegate)
   const VtFloatArray &life = lifeValue.UncheckedGet<VtFloatArray>();
 
   /* Seconds to frames: Houdini's frame rate (houdini:fps) or the stage's, as for velocities. */
-  double fps = 0.0;
-  if (const HdDoubleDataSourceHandle fpsDs =
-          HdSceneGlobalsSchema::GetFromSceneIndex(
-              sceneDelegate->GetRenderIndex().GetTerminalSceneIndex())
-              .GetTimeCodesPerSecond())
-  {
-    fps = fpsDs->GetTypedValue(0.0f);
-  }
-  if (!(fps > 0.0)) {
-    fps = 24.0;
-  }
+  const double fps = GetFrameRate(sceneDelegate->GetRenderIndex());
 
   const double open = times.front();
   const double duration = times.back() - times.front();

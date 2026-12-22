@@ -23,6 +23,7 @@
 #include <vector>
 
 PXR_NAMESPACE_OPEN_SCOPE
+class HdRenderIndex;
 class HdSceneDelegate;
 class SdfPath;
 class TfToken;
@@ -124,6 +125,10 @@ void SampleTyped(const typename PXR_NS::HdTypedSampledDataSource<T>::Handle &ds,
     out->values[i] = ds->GetTypedValue(times[i]);
   }
 }
+
+/* Frames per second of the scene globals (Houdini's frame rate or the stage's time codes per
+ * second), which velocities and ages in seconds use. 24 when missing or not positive. */
+double GetFrameRate(const PXR_NS::HdRenderIndex &renderIndex);
 
 /* Read a primvar's value at shutter offset 0. */
 PXR_NS::VtValue ReadPrimvar(const PXR_NS::HdPrimvarsSchema &primvars, const PXR_NS::TfToken &name);

@@ -27,6 +27,7 @@
 #include <pxr/imaging/hd/primvarSchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
+#include <pxr/imaging/hd/sceneGlobalsSchema.h>
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/usd/ar/asset.h>
 #include <pxr/usd/ar/packageUtils.h>
@@ -67,6 +68,15 @@ HdSceneIndexPrim GetPrim(HdSceneDelegate *delegate, const SdfPath &id)
     return {};
   }
   return si->GetPrim(id);
+}
+
+double GetFrameRate(const HdRenderIndex &renderIndex)
+{
+  const HdDoubleDataSourceHandle ds = HdSceneGlobalsSchema::GetFromSceneIndex(
+                                          renderIndex.GetTerminalSceneIndex())
+                                          .GetTimeCodesPerSecond();
+  const double fps = ds ? ds->GetTypedValue(0.0f) : 0.0;
+  return fps > 0.0 ? fps : 24.0;
 }
 
 VtValue ReadPrimvar(const HdPrimvarsSchema &primvars, const TfToken &name)

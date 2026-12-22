@@ -794,6 +794,7 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
   static const TfToken karmaVisibility("karma:object:rendervisibility");
   static const TfToken karmaHoldout("karma:object:holdoutmode");
   static const TfToken karmaPriority("karma:object:dielectricpriority");
+  static const TfToken karmaSmoothP("karma:object:smoothp");
   const HdCyclesInstancer::Primvar *instanceLpeTags = nullptr;
   /* Karma's settings of native instances, converted per instance like the prim's below. */
   std::vector<const HdCyclesInstancer::Primvar *> karmaInstanceSettings;
@@ -857,7 +858,6 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
                         VtValue(true));
   }
   /* Karma's Fix Shadow Terminator off: no geometry offset. On is Cycles' default offset. */
-  static const TfToken karmaSmoothP("karma:object:smoothp");
   if (!VtValue::Cast<bool>(ReadPrimvar(primvars, karmaSmoothP)).GetWithDefault(true) &&
       !authored("shadow_terminator_geometry_offset"))
   {
@@ -1006,6 +1006,11 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
         if (!priority.IsEmpty()) {
           instance->set_dielectric_priority(KarmaDielectricPriority(priority.UncheckedGet<int>()));
         }
+      }
+      else if (pv->name == karmaSmoothP && !authored("shadow_terminator_geometry_offset") &&
+               !VtValue::Cast<bool>(value).GetWithDefault(true))
+      {
+        instance->set_shadow_terminator_geometry_offset(0.0f);
       }
     }
     for (const InstanceSetting &setting : instanceSettings) {

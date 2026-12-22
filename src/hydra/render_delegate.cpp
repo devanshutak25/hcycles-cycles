@@ -4034,7 +4034,11 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
     return VtValue(_fastGi);
   }
   if (key == HdCyclesRenderSettingsTokens->fastGiMethod) {
-    return VtValue(TfToken(_fastGiMethod));
+    /* Not _fastGiMethod, which another thread may be setting. */
+    const std::lock_guard<std::mutex> lock(_settingsMutex);
+    const auto it = _settingsMap.find(key);
+    return VtValue(
+        TfToken(it == _settingsMap.end() ? "replace" : GetStringSetting(it->second, "replace")));
   }
   if (key == HdCyclesRenderSettingsTokens->aoBounces) {
     return VtValue(_aoBounces);

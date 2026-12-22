@@ -9,7 +9,9 @@
 #include <pxr/imaging/hd/collectionExpressionEvaluator.h>
 #include <pxr/imaging/hd/filteringSceneIndex.h>
 
+#include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <shared_mutex>
 #include <unordered_map>
@@ -45,6 +47,16 @@ class HdCyclesRenderPassSceneIndex final : public HdSingleInputFilteringSceneInd
     std::optional<SdfPathExpression> expression; /* Unset: the pass has no such collection. */
     std::optional<HdCollectionExpressionEvaluator> evaluator;
   };
+  struct Collections {
+    Collection renderVisibility;
+    Collection cameraVisibility;
+    Collection matte;
+    /* Any of them needs evaluation. */
+    bool Evaluate() const
+    {
+      return renderVisibility.evaluator || cameraVisibility.evaluator || matte.evaluator;
+    }
+  };
 
   /* Reads the active pass and its collections again, and dirties all geometry and lights when
    * they changed. */
@@ -56,11 +68,17 @@ class HdCyclesRenderPassSceneIndex final : public HdSingleInputFilteringSceneInd
   void ClearMembership();
   mutable std::shared_mutex _membershipMutex;
   mutable std::unordered_map<SdfPath, uint8_t, SdfPath::Hash> _membership;
+  /* Raised when _membership is cleared: results evaluated before that are not cached. */
+  unsigned int _membershipVersion = 0;
 
+  /* Houdini's viewport syncs (GetPrim) on another thread than its scene notices, which replace
+   * the collections: guarded by _membershipMutex, but evaluated without it, as that asks the input
+   * scene index. Only the notices write them, so these read them without the lock. */
+  std::shared_ptr<const Collections> _collections = std::make_shared<Collections>();
+  /* _collections->Evaluate(), without the lock: most scenes have no pass. */
+  std::atomic<bool> _evaluate = false;
+  /* Notices only. */
   SdfPath _passPath;
-  Collection _renderVisibility;
-  Collection _cameraVisibility;
-  Collection _matte;
 };
 
 TF_DECLARE_WEAK_AND_REF_PTRS(HdCyclesTraceSetSceneIndex);
@@ -99,9 +117,17 @@ class HdCyclesTraceSetSceneIndex final : public HdSingleInputFilteringSceneIndex
 
   /* Trace sets of a prim from collections, cached per path like the render pass membership. */
   VtStringArray GetSets(const SdfPath &primPath) const;
+  /* Clears that cache, and gives GetSets() the collections when they changed. */
+  void ClearSets(bool changed);
   mutable std::shared_mutex _setsMutex;
   mutable std::unordered_map<SdfPath, VtStringArray, SdfPath::Hash> _sets;
+  unsigned int _setsVersion = 0;
+  /* Copy of _collections for GetSets(), guarded by _setsMutex but evaluated without it, like the
+   * collections of the render pass, and whether it has any. */
+  std::shared_ptr<const std::vector<Collection>> _evaluated;
+  std::atomic<bool> _evaluate = false;
 
+  /* Notices only. */
   std::vector<Collection> _collections;
 };
 

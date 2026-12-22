@@ -67,7 +67,7 @@ HdCyclesRenderPassSceneIndex::HdCyclesRenderPassSceneIndex(
 HdSceneIndexPrim HdCyclesRenderPassSceneIndex::GetPrim(const SdfPath &primPath) const
 {
   HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(primPath);
-  if (_passPath.IsEmpty() || !prim.dataSource) {
+  if (!_evaluate || !prim.dataSource) {
     return prim;
   }
   const bool geometry = IsGeometry(prim.primType);
@@ -79,9 +79,7 @@ HdSceneIndexPrim HdCyclesRenderPassSceneIndex::GetPrim(const SdfPath &primPath) 
    * shortcut: instances inside instanceable prims ignore the pass, match their instance locations
    * (HdInstancerTopologySchema) per instance if passes need them. */
   static const SdfPath prototypesRoot("/UsdNiPropagatedPrototypes");
-  if ((!_renderVisibility.evaluator && !_cameraVisibility.evaluator && !_matte.evaluator) ||
-      primPath.HasPrefix(prototypesRoot))
-  {
+  if (primPath.HasPrefix(prototypesRoot)) {
     return prim;
   }
   const uint8_t membership = GetMembership(primPath);
@@ -128,28 +126,34 @@ HdSceneIndexPrim HdCyclesRenderPassSceneIndex::GetPrim(const SdfPath &primPath) 
 
 uint8_t HdCyclesRenderPassSceneIndex::GetMembership(const SdfPath &primPath) const
 {
+  std::shared_ptr<const Collections> collections;
+  unsigned int version;
   {
     const std::shared_lock<std::shared_mutex> lock(_membershipMutex);
     const auto it = _membership.find(primPath);
     if (it != _membership.end()) {
       return it->second;
     }
+    collections = _collections;
+    version = _membershipVersion;
   }
   const auto matches = [&](const Collection &collection) {
     return collection.evaluator->Match(primPath).GetValue();
   };
   uint8_t membership = 0;
-  if (!_renderVisibility.evaluator || matches(_renderVisibility)) {
+  if (!collections->renderVisibility.evaluator || matches(collections->renderVisibility)) {
     membership |= RenderVisible;
   }
-  if (!_cameraVisibility.evaluator || matches(_cameraVisibility)) {
+  if (!collections->cameraVisibility.evaluator || matches(collections->cameraVisibility)) {
     membership |= CameraVisible;
   }
-  if (_matte.evaluator && matches(_matte)) {
+  if (collections->matte.evaluator && matches(collections->matte)) {
     membership |= Matte;
   }
   const std::unique_lock<std::shared_mutex> lock(_membershipMutex);
-  _membership.emplace(primPath, membership);
+  if (version == _membershipVersion) {
+    _membership.emplace(primPath, membership);
+  }
   return membership;
 }
 
@@ -157,6 +161,7 @@ void HdCyclesRenderPassSceneIndex::ClearMembership()
 {
   const std::unique_lock<std::shared_mutex> lock(_membershipMutex);
   _membership.clear();
+  ++_membershipVersion;
 }
 
 SdfPathVector HdCyclesRenderPassSceneIndex::GetChildPrimPaths(const SdfPath &primPath) const
@@ -187,8 +192,9 @@ void HdCyclesRenderPassSceneIndex::UpdatePass()
   const std::optional<SdfPathExpression> cameraVisibility = expression(cameraVisibilityToken);
   const std::optional<SdfPathExpression> matte = expression(matteToken);
 
-  if (passPath == _passPath && renderVisibility == _renderVisibility.expression &&
-      cameraVisibility == _cameraVisibility.expression && matte == _matte.expression)
+  if (passPath == _passPath && renderVisibility == _collections->renderVisibility.expression &&
+      cameraVisibility == _collections->cameraVisibility.expression &&
+      matte == _collections->matte.expression)
   {
     return;
   }
@@ -197,23 +203,29 @@ void HdCyclesRenderPassSceneIndex::UpdatePass()
 
   /* Visibility collections hide what they leave out, an empty one everything; a missing or
    * everything collection needs no evaluation, nor a missing or empty matte collection. */
+  const auto next = std::make_shared<Collections>();
   const auto update = [&](Collection &collection,
                           const std::optional<SdfPathExpression> &expr,
                           const bool needed) {
     collection.expression = expr;
-    collection.evaluator.reset();
     if (needed) {
       collection.evaluator.emplace(input, *expr);
     }
   };
-  update(_renderVisibility,
+  update(next->renderVisibility,
          renderVisibility,
          renderVisibility && *renderVisibility != SdfPathExpression::Everything());
-  update(_cameraVisibility,
+  update(next->cameraVisibility,
          cameraVisibility,
          cameraVisibility && *cameraVisibility != SdfPathExpression::Everything());
-  update(_matte, matte, matte && !matte->IsEmpty());
-  ClearMembership();
+  update(next->matte, matte, matte && !matte->IsEmpty());
+  {
+    const std::unique_lock<std::shared_mutex> lock(_membershipMutex);
+    _collections = next;
+    _evaluate = next->Evaluate();
+    _membership.clear();
+    ++_membershipVersion;
+  }
 
   if (!hadPass && _passPath.IsEmpty()) {
     return;
@@ -300,12 +312,13 @@ HdCyclesTraceSetSceneIndex::HdCyclesTraceSetSceneIndex(
   for (const SdfPath &path : HdSceneIndexPrimView(inputSceneIndex)) {
     UpdateCollections(path);
   }
+  ClearSets(true);
 }
 
 HdSceneIndexPrim HdCyclesTraceSetSceneIndex::GetPrim(const SdfPath &primPath) const
 {
   HdSceneIndexPrim prim = _GetInputSceneIndex()->GetPrim(primPath);
-  if (_collections.empty() || !prim.dataSource || !IsGeometry(prim.primType)) {
+  if (!_evaluate || !prim.dataSource || !IsGeometry(prim.primType)) {
     return prim;
   }
   const VtStringArray sets = GetSets(primPath);
@@ -329,22 +342,42 @@ HdSceneIndexPrim HdCyclesTraceSetSceneIndex::GetPrim(const SdfPath &primPath) co
 
 VtStringArray HdCyclesTraceSetSceneIndex::GetSets(const SdfPath &primPath) const
 {
+  std::shared_ptr<const std::vector<Collection>> collections;
+  unsigned int version;
   {
     const std::shared_lock<std::shared_mutex> lock(_setsMutex);
     const auto it = _sets.find(primPath);
     if (it != _sets.end()) {
       return it->second;
     }
+    collections = _evaluated;
+    version = _setsVersion;
   }
   VtStringArray sets;
-  for (const Collection &collection : _collections) {
+  for (const Collection &collection : *collections) {
     if (collection.evaluator.Match(primPath).GetValue()) {
       sets.push_back(collection.set);
     }
   }
   const std::unique_lock<std::shared_mutex> lock(_setsMutex);
-  _sets.emplace(primPath, sets);
+  if (version == _setsVersion) {
+    _sets.emplace(primPath, sets);
+  }
   return sets;
+}
+
+void HdCyclesTraceSetSceneIndex::ClearSets(const bool changed)
+{
+  if (!changed && _collections.empty()) {
+    return;
+  }
+  const std::unique_lock<std::shared_mutex> lock(_setsMutex);
+  if (changed) {
+    _evaluated = std::make_shared<const std::vector<Collection>>(_collections);
+    _evaluate = !_collections.empty();
+  }
+  _sets.clear();
+  ++_setsVersion;
 }
 
 SdfPathVector HdCyclesTraceSetSceneIndex::GetChildPrimPaths(const SdfPath &primPath) const
@@ -411,10 +444,7 @@ void HdCyclesTraceSetSceneIndex::_PrimsAdded(
     changed |= UpdateCollections(entry.primPath);
   }
   /* Expressions can match prim data (predicates), and paths change meaning. */
-  if (changed || !_collections.empty()) {
-    const std::unique_lock<std::shared_mutex> lock(_setsMutex);
-    _sets.clear();
-  }
+  ClearSets(changed);
   _SendPrimsAdded(entries);
   if (changed) {
     DirtyGeometry();
@@ -433,10 +463,7 @@ void HdCyclesTraceSetSceneIndex::_PrimsRemoved(
         _collections.end());
   }
   const bool changed = _collections.size() != count;
-  if (changed || !_collections.empty()) {
-    const std::unique_lock<std::shared_mutex> lock(_setsMutex);
-    _sets.clear();
-  }
+  ClearSets(changed);
   _SendPrimsRemoved(entries);
   if (changed) {
     DirtyGeometry();
@@ -452,10 +479,7 @@ void HdCyclesTraceSetSceneIndex::_PrimsDirtied(
       changed |= UpdateCollections(entry.primPath);
     }
   }
-  if (changed || !_collections.empty()) {
-    const std::unique_lock<std::shared_mutex> lock(_setsMutex);
-    _sets.clear();
-  }
+  ClearSets(changed);
   _SendPrimsDirtied(entries);
   if (changed) {
     DirtyGeometry();

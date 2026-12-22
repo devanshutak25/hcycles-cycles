@@ -83,7 +83,8 @@ static string lpe_osl_unsafe(const string &expr)
       }
     }
     else if (expr[i] == ')' || expr[i] == ']') {
-      nested--;
+      /* A stray one inside `<...>` is a symbol. */
+      nested = max(nested - 1, 0);
     }
     if (expr.compare(i, 2, "()") == 0) {
       return "the group () is empty";

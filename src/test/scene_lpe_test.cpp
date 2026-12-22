@@ -208,6 +208,7 @@ TEST(scene_lpe, unusable)
                          "!!CDL",
                          "C" + string(20000, '(') + "L" + string(20000, ')'),
                          string(20000, '['),
+                         "C<" + string(20000, ')') + string(20000, '('),
                          "C" + string(20000, '[')};
   /* Prefixes with nothing after them. */
   for (const char *a : {"", "unoccluded;", "holdout;", "holdouts;", "shadow;", "foo;"}) {

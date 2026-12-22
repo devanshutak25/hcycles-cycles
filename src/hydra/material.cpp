@@ -3677,12 +3677,35 @@ void HdCyclesMaterial::ResolveTextures(ShaderGraph *graph)
   }
 }
 
+/* AOV outputs with only a value write it as a gray color too, for render vars with more than one
+ * channel. */
+static void FillAovColors(ShaderGraph *graph)
+{
+  /* connect() can add a conversion node. */
+  const vector<ShaderNode *> nodes(graph->nodes.begin(), graph->nodes.end());
+  for (ShaderNode *node : nodes) {
+    if (node->type != OutputAOVNode::get_node_type()) {
+      continue;
+    }
+    OutputAOVNode *aov = static_cast<OutputAOVNode *>(node);
+    ShaderInput *color = aov->input("Color");
+    if (color->link || !is_zero(aov->get_color())) {
+      continue;
+    }
+    aov->set_color(make_float3(aov->get_value()));
+    if (ShaderOutput *value = aov->input("Value")->link) {
+      graph->connect(value, color);
+    }
+  }
+}
+
 void HdCyclesMaterial::FinishGraph(ShaderGraph *graph,
                                    const HdCyclesSession &session,
                                    const GraphRole role,
                                    const KarmaFakeCaustics &fakeCaustics)
 {
   ResolveTextures(graph);
+  FillAovColors(graph);
   AddIdAOVs(graph);
   AddPrimvarAOVs(graph, session.GetPrimvarAovs(), role == GraphRole::WORLD);
   if (role == GraphRole::WORLD) {

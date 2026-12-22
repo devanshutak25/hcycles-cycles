@@ -2500,8 +2500,10 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   }
   /* The pass names the kernel and shaders write to: the Cryptomatte passes made above, and the
    * AOV Output nodes. Passes are found by name, so the pass of another render var with one of
-   * these names gets a name of its own. */
+   * these names gets a name of its own. A shader AOV has one pass, a color as soon as one of its
+   * render vars has more than one channel: the shaders write only one of two. */
   std::unordered_set<string> fixedPassNames;
+  std::unordered_set<string> colorAovNames;
   for (const Pass *pass : scene->passes) {
     fixedPassNames.insert(pass->get_name().string());
   }
@@ -2509,6 +2511,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     const PassType type = AovToPassType(aovBinding, sceneLightgroups);
     if (type == PASS_AOV_COLOR || type == PASS_AOV_VALUE) {
       fixedPassNames.insert(GetShaderAovPassName(aovBinding));
+    }
+    if (type == PASS_AOV_COLOR) {
+      colorAovNames.insert(GetShaderAovPassName(aovBinding));
     }
   }
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
@@ -2528,7 +2533,10 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       continue;
     }
 
-    const PassType type = AovToPassType(aovBinding, sceneLightgroups);
+    PassType type = AovToPassType(aovBinding, sceneLightgroups);
+    if (type == PASS_AOV_VALUE && colorAovNames.count(GetShaderAovPassName(aovBinding))) {
+      type = PASS_AOV_COLOR;
+    }
     if (type == PASS_NONE) {
       TF_WARN("Unknown pass %s", aovBinding.aovName.GetText());
       continue;

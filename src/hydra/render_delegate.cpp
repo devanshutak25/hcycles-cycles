@@ -612,6 +612,30 @@ bool CopyChangedSockets(HdCyclesSession *renderParam,
   return true;
 }
 
+/* The samples to render: cycles:sample_offset above 0, else the sample subset sockets, whatever
+ * order they are set in. The session writes the sockets itself, so they are read as authored. */
+void SetSampleSubset(Session *session, const HdRenderSettingsMap &settings)
+{
+  const auto it = settings.find(HdCyclesRenderSettingsTokens->sampleOffset);
+  const int offset = it == settings.end() ? 0 : VtValue::Cast<int>(it->second).GetWithDefault(0);
+  if (offset > 0) {
+    session->set_sample_subset(true, offset, Integrator::MAX_SAMPLES);
+    return;
+  }
+  const NodeType *const type = Integrator::get_node_type();
+  const std::unique_ptr<Node> scratch = type->create(type);
+  for (const char *name : {"use_sample_subset", "sample_subset_offset", "sample_subset_length"}) {
+    const auto authored = settings.find(TfToken(std::string("cycles:integrator:") + name));
+    if (authored != settings.end()) {
+      SetNodeValue(scratch.get(), *type->find_input(ustring(name)), authored->second);
+    }
+  }
+  const Integrator &subset = static_cast<const Integrator &>(*scratch);
+  session->set_sample_subset(subset.get_use_sample_subset(),
+                             subset.get_sample_subset_offset(),
+                             subset.get_sample_subset_length());
+}
+
 // Settings fixed when the session is created
 bool IsSessionSetting(const TfToken &key)
 {
@@ -2960,10 +2984,7 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
     }
   }
   else if (key == HdCyclesRenderSettingsTokens->sampleOffset) {
-    const int offset = value.IsEmpty() ? 0 :
-                                         VtValue::Cast<int>(value).GetWithDefault(
-                                             session->params.sample_subset_offset);
-    session->set_sample_subset(offset > 0, offset, Integrator::MAX_SAMPLES);
+    SetSampleSubset(session, _settingsMap);
     _settingsVersion += changed;
   }
   else if (key == HdCyclesRenderSettingsTokens->dataWindowNDC) {
@@ -3427,9 +3448,7 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
             (socketName == "use_sample_subset" || socketName == "sample_subset_offset" ||
              socketName == "sample_subset_length"))
         {
-          session->set_sample_subset(scene->integrator->get_use_sample_subset(),
-                                     scene->integrator->get_sample_subset_offset(),
-                                     scene->integrator->get_sample_subset_length());
+          SetSampleSubset(session, _settingsMap);
         }
       }
     }

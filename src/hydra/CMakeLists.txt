@@ -32,6 +32,7 @@ set(SRC_HD_CYCLES_HEADERS
   graph_util.h
   implicit_mesh.h
   instancer.h
+  int_pixel.h
   bake.h
   cylinder_light.h
   dome_texture.h

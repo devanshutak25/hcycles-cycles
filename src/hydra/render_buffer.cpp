@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/render_buffer.h"
+#include "hydra/int_pixel.h"
 #include "hydra/session.h"
 #include "util/half.h"
 #include "util/math_base.h"
@@ -153,17 +154,15 @@ struct SimpleConversion {
   }
 };
 struct Int32Conversion {
-  /* Truncated, as Karma does. The depth of the background is above the range of the integers. */
   static int32_t convert(const float value)
   {
-    return isnan_safe(value) ? 0 :
-                               static_cast<int32_t>(clamp(value, -2147483648.0f, 2147483520.0f));
+    return int_pixel_from_float(value);
   }
 };
 struct IdConversion {
   static int32_t convert(const float value)
   {
-    return Int32Conversion::convert(value) - 1;
+    return int_pixel_from_float(value) - 1;
   }
 };
 struct UInt8Conversion {

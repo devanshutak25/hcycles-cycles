@@ -34,6 +34,7 @@ set(SRC
   device_gpu_memory_test.cpp
   device_multi_test.cpp
   hydra_deep_samples_test.cpp
+  hydra_int_pixel_test.cpp
   hydra_mesh_attributes_test.cpp
   kernel_camera_projection_test.cpp
   kernel_light_candidate_test.cpp

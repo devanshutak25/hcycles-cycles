@@ -1,0 +1,67 @@
+/* SPDX-FileCopyrightText: 2026 hdCycles contributors
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include <gtest/gtest.h>
+
+#include "hydra/int_pixel.h"
+
+CCL_NAMESPACE_BEGIN
+
+/* The kernel sums the samples of a pass, the host reads sum * (1 / samples). */
+TEST(hydra_int_pixel, average)
+{
+  std::vector<int> values;
+  for (int i = 0; i <= 1000; i++) {
+    values.push_back(i);
+  }
+  for (const int i : {4095, 9999, 12345, 30001, 65535, 65537, 99999}) {
+    values.push_back(i);
+  }
+  for (const int value : values) {
+    float sum = 0.0f;
+    int wrong = 0;
+    for (int samples = 1; samples <= 3000; samples++) {
+      sum += float(value);
+      /* The sum of a large value is not exact enough at more samples. */
+      if (samples <= 300 || value <= 1000) {
+        const float average = sum * (1.0f / float(samples));
+        wrong += int_pixel_from_float(average) != value;
+        wrong += int_pixel_from_float(-average) != -value;
+      }
+    }
+    EXPECT_EQ(wrong, 0) << value;
+  }
+}
+
+/* Above about 100000 the sum itself is off by more than half: one too many or too few. */
+TEST(hydra_int_pixel, average_large)
+{
+  for (const int value : {123457, 500001, 1000000, 8388609}) {
+    float sum = 0.0f;
+    for (int samples = 1; samples <= 300; samples++) {
+      sum += float(value);
+      EXPECT_NEAR(int_pixel_from_float(sum * (1.0f / float(samples))), value, 1) << samples;
+    }
+  }
+}
+
+TEST(hydra_int_pixel, truncate)
+{
+  EXPECT_EQ(int_pixel_from_float(4.468f), 4);
+  EXPECT_EQ(int_pixel_from_float(4.999f), 4);
+  EXPECT_EQ(int_pixel_from_float(-0.34f), 0);
+  EXPECT_EQ(int_pixel_from_float(-4.8f), -4);
+  EXPECT_EQ(int_pixel_from_float(999.9f), 999);
+  EXPECT_EQ(int_pixel_from_float(6.9999995f), 7);
+}
+
+TEST(hydra_int_pixel, range)
+{
+  EXPECT_EQ(int_pixel_from_float(1e10f), 2147483520);
+  EXPECT_EQ(int_pixel_from_float(-1e10f), std::numeric_limits<int32_t>::min());
+  EXPECT_EQ(int_pixel_from_float(std::numeric_limits<float>::infinity()), 2147483520);
+  EXPECT_EQ(int_pixel_from_float(std::numeric_limits<float>::quiet_NaN()), 0);
+}
+
+CCL_NAMESPACE_END

@@ -33,6 +33,7 @@ set(SRC
   device_cuda_kernel_test.cpp
   device_gpu_memory_test.cpp
   device_multi_test.cpp
+  hydra_mesh_attributes_test.cpp
   kernel_camera_projection_test.cpp
   kernel_microfacet_glint_test.cpp
   kernel_shadow_catcher_split_test.cpp

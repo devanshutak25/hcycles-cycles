@@ -479,6 +479,18 @@ bool AovHasDenoisedCopy(const HdRenderPassAovBinding &aovBinding,
   return false;
 }
 
+Pass *AddPass(Scene *const scene,
+              const PassType type,
+              const string &name,
+              const PassMode mode = PassMode::NOISY)
+{
+  Pass *pass = scene->create_node<Pass>();
+  pass->set_type(type);
+  pass->set_mode(mode);
+  pass->set_name(ustring(name));
+  return pass;
+}
+
 }  // namespace
 
 bool HdCyclesSession::IsPerSampleAov(const TfToken &sourceName)
@@ -2613,10 +2625,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     ClearMaterialWarnings(layer.prefix);
     if (cryptomatteTypes[layer.refract] & layer.type) {
       for (int index = 0; index < cryptomattePasses[layer.refract]; index++) {
-        Pass *pass = scene->create_node<Pass>();
-        pass->set_type(layer.refract ? PASS_CRYPTOMATTE_REFRACT : PASS_CRYPTOMATTE);
-        pass->set_mode(PassMode::NOISY);
-        pass->set_name(ustring(string_printf("%s%02d", layer.prefix, index)));
+        AddPass(scene,
+                layer.refract ? PASS_CRYPTOMATTE_REFRACT : PASS_CRYPTOMATTE,
+                string_printf("%s%02d", layer.prefix, index));
       }
     }
   }
@@ -2791,10 +2802,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     {
       const Pass *&coverage = passOfLpe[kLpeHoldoutCoverage];
       if (!coverage) {
-        Pass *pass = scene->create_node<Pass>();
-        pass->set_type(PASS_LPE);
-        pass->set_mode(PassMode::NOISY);
-        pass->set_name(ustring(string("__lpe ") + kLpeHoldoutCoverage));
+        Pass *pass = AddPass(scene, PASS_LPE, string("__lpe ") + kLpeHoldoutCoverage);
         pass->set_lpe(ustring(kLpeHoldoutCoverage));
         coverage = pass;
       }
@@ -2822,10 +2830,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       const auto lpePass = [&](const string &expr) {
         const Pass *&existing = passOfLpe[denoiseOnRequest ? expr + "\n(denoised)" : expr];
         if (!existing) {
-          Pass *pass = scene->create_node<Pass>();
-          pass->set_type(PASS_LPE);
-          pass->set_mode(mode);
-          pass->set_name(ustring("__lpe " + expr + (denoiseOnRequest ? " (denoised)" : "")));
+          Pass *pass = AddPass(
+              scene, PASS_LPE, "__lpe " + expr + (denoiseOnRequest ? " (denoised)" : ""), mode);
           pass->set_lpe(ustring(expr));
           existing = pass;
         }
@@ -2836,9 +2842,6 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       continue;
     }
 
-    Pass *pass = scene->create_node<Pass>();
-    pass->set_type(type);
-    pass->set_mode(mode);
     string passName = aovBinding.aovName.GetString();
     if (type == PASS_AOV_COLOR || type == PASS_AOV_VALUE) {
       passName = GetShaderAovPassName(aovBinding);
@@ -2855,7 +2858,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     else if (fixedPassNames.count(passName)) {
       passName = "__aov " + passName;
     }
-    pass->set_name(ustring(passName));
+    Pass *pass = AddPass(scene, type, passName, mode);
     source.pass = passName;
     /* ustring("") is not the null ustring(): Film merges passes by light group pointer. */
     pass->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
@@ -2971,20 +2974,14 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   _deepBeautyPass.clear();
   if (deepSlots > 0) {
     for (int index = 0; index < 2 * deepSlots; index++) {
-      Pass *pass = scene->create_node<Pass>();
-      pass->set_type(PASS_DEEP);
-      pass->set_mode(PassMode::NOISY);
-      pass->set_name(ustring(string_printf("%s%02d", kDeepPassPrefix, index)));
+      AddPass(scene, PASS_DEEP, string_printf("%s%02d", kDeepPassPrefix, index));
     }
     const auto sampleCount = passOfType.find(PASS_SAMPLE_COUNT);
     if (sampleCount != passOfType.end()) {
       _deepSampleCountPass = sampleCount->second->get_name().string();
     }
     else {
-      Pass *pass = scene->create_node<Pass>();
-      pass->set_type(PASS_SAMPLE_COUNT);
-      pass->set_mode(PassMode::NOISY);
-      pass->set_name(ustring(kDeepSampleCountPass));
+      AddPass(scene, PASS_SAMPLE_COUNT, kDeepSampleCountPass);
       _deepSampleCountPass = kDeepSampleCountPass;
     }
     /* The beauty's alpha (with the shadows of shadow catchers): the bound beauty, else a pass of
@@ -2994,10 +2991,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       _deepBeautyPass = beauty->second->get_name().string();
     }
     else {
-      Pass *pass = scene->create_node<Pass>();
-      pass->set_type(PASS_COMBINED);
-      pass->set_mode(PassMode::NOISY);
-      pass->set_name(ustring(kDeepBeautyPass));
+      AddPass(scene, PASS_COMBINED, kDeepBeautyPass);
       _deepBeautyPass = kDeepBeautyPass;
     }
   }
@@ -3007,10 +3001,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   if (lpeEmissionBound && !passOfType.count(PASS_VISIBLE_LIGHTS) &&
       !denoisedPassOfType.count(PASS_VISIBLE_LIGHTS))
   {
-    Pass *pass = scene->create_node<Pass>();
-    pass->set_type(PASS_VISIBLE_LIGHTS);
-    pass->set_mode(PassMode::NOISY);
-    pass->set_name(ustring("__visible_lights"));
+    AddPass(scene, PASS_VISIBLE_LIGHTS, "__visible_lights");
   }
 
   /* Like Blender (sync.cpp sync_film): the viewport, and renders without a Shadow Catcher pass
@@ -3038,10 +3029,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       {
         continue;
       }
-      Pass *pass = scene->create_node<Pass>();
-      pass->set_type(type);
-      pass->set_mode(PassMode::NOISY);
-      pass->set_name(ustring(name));
+      AddPass(scene, type, name);
     }
   }
 
@@ -3061,11 +3049,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       }
     }
     if (!sampleCount) {
-      Pass *pass = scene->create_node<Pass>();
-      pass->set_type(PASS_SAMPLE_COUNT);
-      pass->set_mode(PassMode::NOISY);
-      pass->set_name(ustring("__per_sample_count"));
-      sampleCount = pass;
+      sampleCount = AddPass(scene, PASS_SAMPLE_COUNT, "__per_sample_count");
     }
     _perSampleCountPass = sampleCount->get_name().string();
   }
@@ -3080,10 +3064,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   /* The flow of the temporal denoiser: a motion pass, also when no render var binds one. */
   _syncedTemporalDenoise = UseTemporalDenoise();
   if (_syncedTemporalDenoise && !motionPassBound) {
-    Pass *pass = scene->create_node<Pass>();
-    pass->set_type(PASS_MOTION);
-    pass->set_mode(PassMode::NOISY);
-    pass->set_name(ustring("__temporal_denoise_motion"));
+    AddPass(scene, PASS_MOTION, "__temporal_denoise_motion");
     motionPassBound = true;
   }
   /* DLSS in final renders: its motion guides (denoiser passes) need the motion samples. */

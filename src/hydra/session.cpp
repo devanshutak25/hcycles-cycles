@@ -1387,38 +1387,6 @@ bool HdCyclesSession::IsLightMaterial(const std::string &material) const
   return false;
 }
 
-void HdCyclesSession::DeferSyncLightsOf(const std::string &material, const bool domes)
-{
-  for (const auto &[light, world] : _worldMaterials) {
-    if ((domes || !world.world) && world.material == material) {
-      DeferSync(SdfPath(light->name.string()), world.sprimType);
-    }
-  }
-}
-
-void HdCyclesSession::SetIgnoredMaterials(Light *light,
-                                          const std::vector<std::string> &materials,
-                                          const TfToken &sprimType)
-{
-  std::set<std::string> paths(materials.begin(), materials.end());
-  paths.erase("");
-  if (paths.empty()) {
-    _ignoredMaterials.erase(light);
-  }
-  else {
-    _ignoredMaterials[light] = {std::move(paths), sprimType};
-  }
-}
-
-void HdCyclesSession::DeferSyncLightsIgnoring(const std::string &material)
-{
-  for (const auto &[light, ignored] : _ignoredMaterials) {
-    if (ignored.first.count(material)) {
-      DeferSync(SdfPath(light->name.string()), ignored.second);
-    }
-  }
-}
-
 Shader *HdCyclesSession::FindMaterialShader(const std::string &material) const
 {
   for (Shader *shader : session->scene->shaders) {

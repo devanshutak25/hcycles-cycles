@@ -3887,15 +3887,8 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       graph->connect(bsdf->output("BSDF"), graph->output()->input("Surface"));
     }
 
-    /* Lights bound to the material before it had a Cycles network take it in their next sync. */
-    if (matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles)) {
-      session->DeferSyncLightsIgnoring(id.GetString());
-    }
-    /* Lights and worlds that used the network go back to their own shader when it is gone, and
-     * dome lights that waited for the material when it comes without one. */
-    else {
-      session->DeferSyncLightsOf(id.GetString(), true);
-    }
+    /* Not that of an override material, which replaces matSchema below. */
+    const bool hasCyclesNetwork = bool(matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles));
 
     const auto worlds = session->GetWorldsOf(id.GetString());
     const HdCyclesSession::WorldMaterial *const world = worlds.empty() ? nullptr :
@@ -3993,11 +3986,10 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       if (worldRotation) {
         static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
       }
-      /* Other lights take the shader in their sync. */
-      session->DeferSyncLightsOf(id.GetString(), false);
       /* Geometry that lost a material at this path (an undo of its removal). */
       session->RequestRebind(id.GetString());
     }
+    session->materialUsers.MaterialSynced(id, hasCyclesNetwork);
 
     const AttributeRequestSet attributes = _shader->attributes;
     /* What makes a static BVH (final renders) skip applying the transform of the geometry. */
@@ -4753,6 +4745,7 @@ void HdCyclesMaterial::Finalize(HdRenderParam *renderParam)
   session->ReleaseWorldShader(_shader);
   session->RemoveStencilShaders(_shader, keep_nodes);
   session->SetKarmaDielectricPriority(GetId(), false);
+  session->materialUsers.MaterialRemoved(GetId());
   /* Materials rendered as this override material go back to their own. */
   if (session->GetMaterialOverride() == GetId().GetString()) {
     session->RequestResync(true, false);

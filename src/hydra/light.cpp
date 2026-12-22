@@ -113,7 +113,7 @@ static std::string LightTextureColorSpace(const HdContainerDataSourceHandle &pri
 
 /* The material if it has a Cycles network, else "" and the material in ignored. A missing material
  * (deactivated, not loaded yet) is kept: the light then renders its own shader, and the
- * material's first sync finds the light again (DeferSyncLightsOf). */
+ * material's first sync finds the light again (HdCyclesMaterialUsers). */
 static std::string CyclesMaterial(HdSceneDelegate *sceneDelegate,
                                   const SdfPath &path,
                                   std::string &ignored)
@@ -273,7 +273,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
 
   /* A material bound to the light with a Cycles network, like in Blender: the world of a dome
    * light (the World Material setting wins), the shader of the other lights. Its shader is
-   * nullptr until the material's first sync, which syncs the light again (DeferSyncLightsOf). */
+   * nullptr until the material's first sync, which syncs the light again
+   * (HdCyclesMaterialUsers). */
   std::string material;
   Shader *materialShader = nullptr;
 
@@ -293,14 +294,27 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     if (material.empty()) {
       material = BoundCyclesMaterial(sceneDelegate, primDs, ignoredMaterials[1]);
     }
-    static_cast<HdCyclesSession *>(renderParam)
-        ->SetIgnoredMaterials(_light, ignoredMaterials, _lightType);
+    HdCyclesMaterialUsers &users = static_cast<HdCyclesSession *>(renderParam)->materialUsers;
+    users.Remove(id);
+    for (const std::string &path : ignoredMaterials) {
+      if (!path.empty()) {
+        users.Set(id, _lightType, SdfPath(path), HdCyclesMaterialUsers::MATERIAL_SKIPPED);
+      }
+    }
     if (!SdfPath::IsValidPathString(material)) {
       material.clear();
     }
     if (_lightType != HdPrimTypeTokens->domeLight && !material.empty()) {
       materialShader = static_cast<HdCyclesSession *>(renderParam)->FindMaterialShader(material);
       WarnMaterialReplacesShading(lightDs, _filters, id);
+    }
+    if (!material.empty()) {
+      users.Set(id,
+                _lightType,
+                SdfPath(material),
+                materialShader || _lightType == HdPrimTypeTokens->domeLight ?
+                    HdCyclesMaterialUsers::MATERIAL_USED :
+                    HdCyclesMaterialUsers::MATERIAL_MISSING);
     }
 
     /* The light's own shader has the color temperature as a Blackbody node, a material does not:
@@ -1196,7 +1210,7 @@ void HdCyclesLight::Finalize(HdRenderParam *renderParam)
   const bool keep_nodes = static_cast<const HdCyclesSession *>(renderParam)->keep_nodes;
   static_cast<HdCyclesSession *>(renderParam)->RemoveLinking(_object->name.string());
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldMaterial(_light);
-  static_cast<HdCyclesSession *>(renderParam)->SetIgnoredMaterials(_light, {}, _lightType);
+  static_cast<HdCyclesSession *>(renderParam)->materialUsers.Remove(GetId());
   static_cast<HdCyclesSession *>(renderParam)->RemoveWorldSource(_shader);
   static_cast<HdCyclesSession *>(renderParam)->atmospheres.erase(this);
   static_cast<HdCyclesSession *>(renderParam)->RemoveSun(GetId());

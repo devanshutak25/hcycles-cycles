@@ -7,6 +7,7 @@
 
 #include "hydra/bake.h"
 #include "hydra/config.h"
+#include "hydra/material_users.h"
 #include "device/denoise.h"
 #include "scene/pass.h"
 #include "session/buffers.h"
@@ -996,7 +997,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     float saturation = 1.0f;
     // False for the material bound to another light: its shader, not a world
     bool world = true;
-    // The light's sprim type, to sync it again when the material's shader is created
+    // The light's sprim type, to sync it again when the material's shader is deleted
     PXR_NS::TfToken sprimType;
     // Whether the light is on: its own world is that of the material's shader
     bool visible = true;
@@ -1015,16 +1016,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
       const std::string &material) const;
   // Whether a non-dome light uses the material as its shader
   bool IsLightMaterial(const std::string &material) const;
-  /* Sync again the lights using the material: once its shader exists (not the dome lights, which
-   * find it in UpdateScene()) and when it loses its Cycles network. */
-  void DeferSyncLightsOf(const std::string &material, bool domes);
-  /* The materials of a light it does not use because they have no Cycles network (its World
-   * Material and the bound one, "" for none). The light syncs again once one has a network. Scene
-   * locked. */
-  void SetIgnoredMaterials(CCL_NS::Light *light,
-                           const std::vector<std::string> &materials,
-                           const PXR_NS::TfToken &sprimType);
-  void DeferSyncLightsIgnoring(const std::string &material);
+  /* The lights that sync again when a material changes. Scene locked. */
+  HdCyclesMaterialUsers materialUsers{
+      [this](const PXR_NS::SdfPath &user, const PXR_NS::TfToken &sprimType) {
+        DeferSync(user, sprimType);
+      }};
   // The shader of the material at a path, nullptr before its first sync. Scene locked.
   CCL_NS::Shader *FindMaterialShader(const std::string &material) const;
   /* Karma's stencil maps (HdCyclesGeometry): a copy of a shader whose surface is transparent where
@@ -1331,8 +1327,6 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::set<PXR_NS::SdfPath> _karmaPriorityPrims;
   bool _dielectricDefaultAuthored = false;
   std::map<CCL_NS::Light *, WorldMaterial> _worldMaterials;
-  /* SetIgnoredMaterials(): the paths of the materials and the light's sprim type. */
-  std::map<CCL_NS::Light *, std::pair<std::set<std::string>, PXR_NS::TfToken>> _ignoredMaterials;
   CCL_NS::Shader *GetWorldShader(CCL_NS::Light *light) const;
   CCL_NS::Shader *UpdateCombinedWorld(const std::vector<CCL_NS::Light *> &domes);
   // Creates or deletes the Override Lighting headlight. Scene locked.

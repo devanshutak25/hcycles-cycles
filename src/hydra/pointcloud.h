@@ -48,6 +48,9 @@ class HdCyclesPoints final : public HdCyclesGeometry<PXR_NS::HdPoints, CCL_NS::P
    * radiance times _relightEmission as emission. Kept when relighting is turned off. */
   bool _relight = false;
   float _relightEmission = 0.0f;
+  /* The primvar AOVs _relitShader writes and the AOV passes it was built for. */
+  std::vector<std::pair<std::string, std::string>> _relightAovs;
+  std::optional<std::vector<std::pair<int, std::string>>> _relightAovPasses;
   CCL_NS::Shader *_relitShader = nullptr;
   /* Karma's Width Scale of the radii. */
   float _widthScale = 1.0f;

@@ -924,6 +924,13 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     return _primvarAovs;
   }
 
+  /* The AOV passes (type, name) whose offsets the shaders resolve when they are built, unset
+   * before the first sync of the AOV bindings. */
+  const std::optional<std::vector<std::pair<int, std::string>>> &GetAovPassLayout() const
+  {
+    return _aovPassLayout;
+  }
+
   // Primvar AOVs of a render settings prim, synced before shaders are built, with the scene
   // locked. The active render settings are used, or all of them when none is active (husk).
   void SetRenderSettingsPrimvarAovs(

@@ -5,6 +5,7 @@
 
 #include "hydra/pointcloud.h"
 #include "hydra/geometry.inl"
+#include "hydra/material.h"
 #include "hydra/util.h"
 #include "scene/pointcloud.h"
 #include "scene/shader_graph.h"
@@ -503,7 +504,10 @@ void HdCyclesPoints::UpdateRelightShader(HdSceneDelegate *sceneDelegate)
   const float emission = std::max(
       VtValue::Cast<float>(ReadPrimvar(primvars, _tokens->gsplatEmission)).GetWithDefault(0.0f),
       0.0f);
-  if (relight == _relight && (!relight || emission == _relightEmission)) {
+  if (relight == _relight &&
+      (!relight || (emission == _relightEmission && _relightAovs == _session->GetPrimvarAovs() &&
+                    _relightAovPasses == _session->GetAovPassLayout())))
+  {
     return;
   }
 
@@ -532,6 +536,12 @@ void HdCyclesPoints::UpdateRelightShader(HdSceneDelegate *sceneDelegate)
       surface = add->output("Closure");
     }
     graph->connect(surface, graph->output()->input("Surface"));
+    /* Like every material. The default splat shader writes none: peeled splats are composited
+     * without evaluating it. */
+    _relightAovs = _session->GetPrimvarAovs();
+    _relightAovPasses = _session->GetAovPassLayout();
+    HdCyclesMaterial::AddIdAOVs(graph.get());
+    HdCyclesMaterial::AddPrimvarAOVs(graph.get(), _relightAovs);
     _relitShader->set_graph(std::move(graph));
     _relitShader->tag_update(scene);
   }

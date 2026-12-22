@@ -434,7 +434,7 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
                            GetTypedValue<TfToken>(lightDs, HdTokens->shadowLink, TfToken()));
     filters = ReadLightFilters(sceneDelegate, lightDs, id, HdPrimTypeTokens->meshLight);
   }
-  LinkLightFilters(session, id.GetString(), filters);
+  LinkLightFilters(session, id.GetString(), TfToken(), filters);
 
   /* The materials of the geometry, as set before the light shader replaced them. */
   array<Node *> shaders = geom->get_used_shaders();

@@ -83,9 +83,11 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(PXR_NS::HdSceneDelegate *scene
                                                   const PXR_NS::HdContainerDataSourceHandle &lightDs,
                                                   const PXR_NS::SdfPath &id,
                                                   const PXR_NS::TfToken &lightType);
-/* The bits of the light filters linked to objects (HdCyclesSession::SetFilterLinks). */
+/* The bits of the light filters linked to objects (HdCyclesSession::SetFilterLinks). `sprimType`
+ * is empty for a geometry light. */
 void LinkLightFilters(HdCyclesSession *session,
                       const std::string &light,
+                      const PXR_NS::TfToken &sprimType,
                       std::vector<HdCyclesLightFilter> &filters);
 /* The light color (in USD units) through the constant parts of the light filters not linked to
  * objects; sets the linkFactor of the linked ones. */

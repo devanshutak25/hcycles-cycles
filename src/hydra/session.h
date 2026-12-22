@@ -157,8 +157,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
                              const std::vector<PXR_NS::VtValue> *categories);
   // Light filter linking: the link categories of a light's filters (empty for unlinked ones).
   // Returns the bit of Object::filter_link_bits of each, kept while a light uses its category,
-  // -1 for unlinked filters and when all 32 bits are taken. Called with the scene locked.
+  // -1 for unlinked filters and when all 32 bits are taken: a light waiting for a bit syncs again
+  // (DeferSync with its sprim type) when one gets free. Called with the scene locked.
   std::vector<int> SetFilterLinks(const std::string &light,
+                                  const PXR_NS::TfToken &sprimType,
                                   const std::vector<PXR_NS::TfToken> &categories);
   void RemoveLinking(const std::string &name);
   // Objects were added: they need their sets
@@ -1278,8 +1280,10 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   std::unordered_map<std::string, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> _lightLinks;
   std::unordered_map<std::string, PXR_NS::VtArray<PXR_NS::TfToken>> _categories;
-  // Link categories of the filters of each light, and the filter_link_bits bit of each category
-  std::unordered_map<std::string, std::vector<PXR_NS::TfToken>> _filterLinks;
+  // Sprim type (empty for rprims) and link categories of the filters of each light, and the
+  // filter_link_bits bit of each category
+  std::unordered_map<std::string, std::pair<PXR_NS::TfToken, std::vector<PXR_NS::TfToken>>>
+      _filterLinks;
   std::map<PXR_NS::TfToken, int> _filterLinkBits;
   /* Stencil copies by original shader, map and threshold, and the original of each copy. */
   std::map<CCL_NS::Shader *, std::map<std::pair<std::string, float>, CCL_NS::Shader *>> _stencils;

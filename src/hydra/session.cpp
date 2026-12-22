@@ -2126,14 +2126,17 @@ void HdCyclesSession::UpdateDielectricDefault()
 }
 
 std::vector<int> HdCyclesSession::SetFilterLinks(const std::string &light,
+                                                 const TfToken &sprimType,
                                                  const std::vector<TfToken> &categories)
 {
   const bool linked = std::any_of(
       categories.begin(), categories.end(), [](const TfToken &c) { return !c.IsEmpty(); });
   const auto it = _filterLinks.find(light);
-  if (linked ? it == _filterLinks.end() || it->second != categories : it != _filterLinks.end()) {
+  if (linked ? it == _filterLinks.end() || it->second.second != categories :
+               it != _filterLinks.end())
+  {
     if (linked) {
-      _filterLinks[light] = categories;
+      _filterLinks[light] = {sprimType, categories};
     }
     else {
       _filterLinks.erase(it);
@@ -2142,8 +2145,8 @@ std::vector<int> HdCyclesSession::SetFilterLinks(const std::string &light,
     /* Free the bits of categories no light uses anymore, then give new categories the lowest
      * free bits: the bits of the other lights' categories stay, their shaders keep them. */
     std::set<TfToken> used;
-    for (const auto &[name, list] : _filterLinks) {
-      for (const TfToken &category : list) {
+    for (const auto &[name, links] : _filterLinks) {
+      for (const TfToken &category : links.second) {
         if (!category.IsEmpty()) {
           used.insert(category);
         }
@@ -2168,6 +2171,14 @@ std::vector<int> HdCyclesSession::SetFilterLinks(const std::string &light,
       const int bit = int(count_trailing_zeros(~taken));
       _filterLinkBits[category] = bit;
       taken |= 1u << bit;
+      /* Other lights with this category waited for a bit. */
+      for (const auto &[name, links] : _filterLinks) {
+        if (name != light &&
+            std::find(links.second.begin(), links.second.end(), category) != links.second.end())
+        {
+          DeferSync(SdfPath(name), links.first);
+        }
+      }
     }
   }
 
@@ -2185,7 +2196,7 @@ void HdCyclesSession::RemoveLinking(const std::string &name)
                         _instanceCategories.erase(name);
   _lightLinkingDirty |= erased != 0;
   if (_filterLinks.count(name)) {
-    SetFilterLinks(name, {});
+    SetFilterLinks(name, TfToken(), {});
   }
 }
 

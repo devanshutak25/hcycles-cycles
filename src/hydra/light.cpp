@@ -481,13 +481,14 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
 
 void LinkLightFilters(HdCyclesSession *session,
                       const std::string &light,
+                      const TfToken &sprimType,
                       std::vector<HdCyclesLightFilter> &filters)
 {
   std::vector<TfToken> categories;
   for (const HdCyclesLightFilter &filter : filters) {
     categories.push_back(filter.linkCategory);
   }
-  const std::vector<int> bits = session->SetFilterLinks(light, categories);
+  const std::vector<int> bits = session->SetFilterLinks(light, sprimType, categories);
   for (size_t i = 0; i < filters.size(); ++i) {
     filters[i].linkBit = bits[i];
   }
@@ -767,7 +768,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
   /* Normalization depends on the light size in world space. */
   if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyTransform)) {
     _filters = ReadLightFilters(sceneDelegate, lightDs, id, _lightType);
-    LinkLightFilters(static_cast<HdCyclesSession *>(renderParam), _object->name.string(), _filters);
+    LinkLightFilters(
+        static_cast<HdCyclesSession *>(renderParam), _object->name.string(), _lightType, _filters);
     if (_lightType == HdPrimTypeTokens->domeLight) {
       ReadSky(lightDs, renderParam);
       material = GetTypedValue<std::string>(lightDs, _tokens->worldMaterial, "");

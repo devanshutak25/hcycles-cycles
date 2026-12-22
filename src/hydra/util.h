@@ -194,6 +194,13 @@ void ApplyPrimvars(CCL_NS::AttributeSet &attributes,
                    CCL_NS::AttributeStandard std,
                    bool dropExtraValues = false);
 
+/* Radiance of a light before its filters, its size and its shape: color times 2^exposure times
+ * intensity. With `temperature`, also times the color temperature, for lights that have no
+ * Blackbody node for it. The defaults for a null container. Called with the scene locked. */
+CCL_NS::float3 LightRadiance(const PXR_NS::HdContainerDataSourceHandle &light,
+                             CCL_NS::Scene *scene,
+                             bool temperature = true);
+
 /* Ray visibility of a light from USD's diffuse and specular multipliers: a multiplier of 0 turns
  * off the diffuse or glossy rays. Used by cylinder lights (emissive meshes, no multipliers);
  * Cycles lights also scale by other values (HdCyclesLight::Sync). */

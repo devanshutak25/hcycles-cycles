@@ -8,10 +8,13 @@
 #  include "hydra/houdini_image.h"
 #endif
 #include "hydra/material.h"
+#include "kernel/svm/math_util.h"
 #include "kernel/types.h"
 #include "scene/attribute.h"
 #include "scene/geometry.h"
 #include "scene/object.h"
+#include "scene/scene.h"
+#include "scene/shader.h"
 #include "util/colorspace.h"
 #include "util/md5.h"
 
@@ -407,6 +410,24 @@ void ApplyPrimvars(AttributeSet &attributes,
 
   assert(size == attr->data_sizeof() * attr->size);
   std::memcpy(attr->data_for_write(), data, size);
+}
+
+float3 LightRadiance(const HdContainerDataSourceHandle &light,
+                     Scene *scene,
+                     const bool temperature)
+{
+  const GfVec3f color = GetTypedValue<GfVec3f>(light, HdLightTokens->color, GfVec3f(1.0f));
+  float3 radiance = make_float3(color[0], color[1], color[2]);
+  radiance *= exp2f(GetTypedValue<float>(light, HdLightTokens->exposure, 0.0f));
+  radiance *= GetTypedValue<float>(light, HdLightTokens->intensity, 1.0f);
+  if (temperature && GetTypedValue<bool>(light, HdLightTokens->enableColorTemperature, false)) {
+    const float kelvin = GetTypedValue<float>(light, HdLightTokens->colorTemperature, 6500.0f);
+    /* As BlackbodyNode::constant_fold. */
+    radiance *= max(
+        scene->shader_manager->rec709_to_scene_linear(svm_math_blackbody_color_rec709(kelvin)),
+        zero_float3());
+  }
+  return radiance;
 }
 
 unsigned int LightMultiplierVisibility(const HdContainerDataSourceHandle &light)

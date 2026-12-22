@@ -7,7 +7,6 @@
 #include "hydra/material.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
-#include "kernel/svm/math_util.h"
 #include "kernel/types.h"
 #include "scene/geometry.h"
 #include "scene/mesh.h"
@@ -466,18 +465,7 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
 
   if (emit) {
     /* Radiance like the other USD lights. */
-    const GfVec3f color = GetTypedValue<GfVec3f>(lightDs, HdLightTokens->color, GfVec3f(1.0f));
-    float3 strength = make_float3(color[0], color[1], color[2]) *
-                      exp2f(GetTypedValue<float>(lightDs, HdLightTokens->exposure, 0.0f)) *
-                      GetTypedValue<float>(lightDs, HdLightTokens->intensity, 1.0f);
-    if (GetTypedValue<bool>(lightDs, HdLightTokens->enableColorTemperature, false)) {
-      const float temperature = GetTypedValue<float>(
-          lightDs, HdLightTokens->colorTemperature, 6500.0f);
-      /* As BlackbodyNode::constant_fold. */
-      strength *= max(scene->shader_manager->rec709_to_scene_linear(
-                          svm_math_blackbody_color_rec709(temperature)),
-                      zero_float3());
-    }
+    float3 strength = LightRadiance(lightDs, scene);
     if (GetTypedValue<bool>(lightDs, HdLightTokens->normalize, false)) {
       /* shortcut: all instances are normalized by the area of the first one (the shader is
        * shared), give scaled instances shaders of their own if needed. Curves and points are not

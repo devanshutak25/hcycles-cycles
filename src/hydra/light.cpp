@@ -13,7 +13,6 @@
 #include "hydra/session.h"
 #include "hydra/si_observer.h"
 #include "hydra/util.h"
-#include "kernel/svm/math_util.h"
 #include "kernel/types.h"
 #include "scene/background.h"
 #include "scene/light.h"
@@ -789,30 +788,14 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       WarnMaterialReplacesShading(lightDs, _filters, id);
     }
 
-    float3 strength = make_float3(1.0f, 1.0f, 1.0f);
-
-    {
-      const GfVec3f color = GetTypedValue<GfVec3f>(
-          lightDs, HdLightTokens->color, GfVec3f(1.0f, 1.0f, 1.0f));
-      strength = make_float3(color[0], color[1], color[2]);
-    }
-
-    strength *= exp2(GetTypedValue<float>(lightDs, HdLightTokens->exposure, 0.0f));
-    strength *= GetTypedValue<float>(lightDs, HdLightTokens->intensity, 1.0f);
     /* The light's own shader has the color temperature as a Blackbody node, a material does not:
      * in the strength, like Blender's light temperature with a node tree. Also with light filters:
      * a gel's gamma, contrast and brightness work on the color with its temperature, as in Karma
      * (PopulateShaderGraph then adds no node). */
-    if ((materialShader || !_filters.empty()) && !_sky.dome && !_sky.atmosphere &&
-        GetTypedValue<bool>(lightDs, HdLightTokens->enableColorTemperature, false))
-    {
-      const float temperature = GetTypedValue<float>(
-          lightDs, HdLightTokens->colorTemperature, 6500.0f);
-      /* As BlackbodyNode::constant_fold. */
-      strength *= max(lock.scene->shader_manager->rec709_to_scene_linear(
-                          svm_math_blackbody_color_rec709(temperature)),
-                      zero_float3());
-    }
+    float3 strength = LightRadiance(lightDs,
+                                    lock.scene,
+                                    (materialShader || !_filters.empty()) && !_sky.dome &&
+                                        !_sky.atmosphere);
     strength = ApplyLightFilterColor(strength, _filters);
 
     if (_lightType != HdPrimTypeTokens->domeLight && _lightType != HdPrimTypeTokens->distantLight)

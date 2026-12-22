@@ -374,6 +374,24 @@ VtValue HdCyclesObjectSettings::Get(const TfToken &setting, const size_t instanc
   return source ? At(*source, instance) : VtValue();
 }
 
+std::optional<float> HdCyclesObjectSettings::FakeCaustics(const size_t instance) const
+{
+  const Source *const enable = Find(_tokens->karmaCaustics);
+  const VtValue enabled = enable ? At(*enable, instance) : VtValue();
+  const Source *const caster = Find(_tokens->cyclesCaster);
+  if (caster && IsOn(At(*caster, instance), false)) {
+    const bool samePrim = !enabled.IsEmpty() &&
+                          caster->own.IsEmpty() == enable->ownKarma.IsEmpty();
+    if (!samePrim) {
+      return 1.0f;
+    }
+  }
+  if (!enabled.IsEmpty()) {
+    return IsOn(enabled, false) ? 1.0f : 0.0f;
+  }
+  return _fakeCaustics ? std::optional(-1.0f) : std::nullopt;
+}
+
 bool HdCyclesObjectSettings::Varies(const TfToken &setting) const
 {
   const Source *const source = Find(setting);
@@ -505,19 +523,6 @@ void ApplyObjectSettings(HdCyclesSession *session,
    * karma:object:* primvars, and whether it has them from KarmaFakeCaustics::objectAttribute. A
    * Cycles MNEE caustics caster has none unless causticsenable is authored (rm41 Q5): MNEE
    * already casts its shadow caustics, fake caustics would add the light again. */
-  const HdCyclesObjectSettings::Source *const causticsEnable = settings.Find(
-      _tokens->karmaCaustics);
-  const HdCyclesObjectSettings::Source *const caster = settings.Find(_tokens->cyclesCaster);
-  const auto fakeCaustics = [&](const size_t i) -> std::optional<float> {
-    const VtValue enable = causticsEnable ? settings.At(*causticsEnable, i) : VtValue();
-    if (!enable.IsEmpty()) {
-      return IsOn(enable, false) ? 1.0f : 0.0f;
-    }
-    if (caster && IsOn(settings.At(*caster, i), false)) {
-      return 1.0f;
-    }
-    return settings._fakeCaustics ? std::optional(-1.0f) : std::nullopt;
-  };
 
   /* Like Blender, the Shadow bake makes the baked instance a shadow catcher. */
   const BakeSettings bake = session->GetBake();
@@ -544,7 +549,7 @@ void ApplyObjectSettings(HdCyclesSession *session,
     object->set_trace_set_membership(settings._traceSets);
     object->set_sss_trace_set(settings._sssTraceSet);
 
-    SetFakeCausticsAttribute(scene, object, fakeCaustics(i));
+    SetFakeCausticsAttribute(scene, object, settings.FakeCaustics(i));
     if (int(i) == bakeCatcher) {
       object->set_is_shadow_catcher(true);
     }

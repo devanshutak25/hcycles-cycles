@@ -12,6 +12,7 @@
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/usd/sdf/path.h>
 
+#include <optional>
 #include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -45,6 +46,13 @@ class HdCyclesObjectSettings {
    * has no Cycles name. Settings that the geometry reads itself (subdivision, volume, curve shape,
    * motion blur) are not known here. */
   PXR_NS::VtValue Get(const PXR_NS::TfToken &setting, size_t instance = 0) const;
+
+  /* The value of KarmaFakeCaustics::objectAttribute for an instance: 0 fake caustics, 1 none, -1
+   * as the material, empty when nothing about them is authored. Karma's Caustics Enable decides,
+   * and a Cycles caustics caster has none, because its light would be added twice. When both are
+   * authored, Caustics Enable wins on the same prim, but by the rule above the caster wins when
+   * one is on the geometry and the other on its instances. */
+  std::optional<float> FakeCaustics(size_t instance) const;
 
   /* False when all instances have the same value. */
   bool Varies(const PXR_NS::TfToken &setting) const;

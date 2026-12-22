@@ -15,8 +15,9 @@ CCL_NAMESPACE_BEGIN
 
 /* Truncated, as Karma does, but not where only the averaging missed an integer: the mean of 82
  * samples of 7 is 6.9999995. The error grows with the samples and the value, from 5e-6 of the
- * value at 300 samples to 5e-5 at 3000. The depth of the background is above the range of the
- * integers. */
+ * value at 300 samples to 5e-5 at 3000. So from 10000 on, where the error can reach half an
+ * integer, every value goes to the nearest one. The depth of the background is above the range of
+ * the integers. */
 inline int32_t int_pixel_from_float(float value)
 {
   if (isnan_safe(value)) {

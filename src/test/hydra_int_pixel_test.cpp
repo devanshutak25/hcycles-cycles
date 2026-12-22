@@ -54,6 +54,8 @@ TEST(hydra_int_pixel, truncate)
   EXPECT_EQ(int_pixel_from_float(-4.8f), -4);
   EXPECT_EQ(int_pixel_from_float(999.9f), 999);
   EXPECT_EQ(int_pixel_from_float(6.9999995f), 7);
+  /* Too large to tell an error of the average from a fraction: the nearest. */
+  EXPECT_EQ(int_pixel_from_float(12345.7f), 12346);
 }
 
 TEST(hydra_int_pixel, karma_ids)

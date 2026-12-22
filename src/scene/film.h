@@ -57,8 +57,8 @@ struct LpeTables {
 
 /* An expression as authored (Karma's syntax) and the passes that render it. */
 struct LpeReading {
-  /* PASS_LPE, or the pass that holds the light of the expression exactly. */
-  PassType type = PASS_LPE;
+  /* PASS_LPE, or the pass that holds the light of the expression exactly. NONE: not read. */
+  PassType type = PASS_NONE;
   /* PASS_LPE: the expression of its pass. A bad one stays here, lpe_errors() says what is wrong.
    */
   string lpe;

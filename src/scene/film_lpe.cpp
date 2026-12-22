@@ -108,7 +108,7 @@ static string lpe_osl_unsafe(const string &expr)
 }
 
 /* Split the prefixes off. Only `unoccluded;` and `holdout;` (Karma's alias `holdouts;`) are known
- * to the kernel. `shadow;` is bound by the caller as an X and unoccluded;X pass pair. */
+ * to the kernel. lpe_read() turns `shadow;X` into X and `unoccluded;X`. */
 static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string &error)
 {
   bool unoccluded = false;
@@ -226,6 +226,7 @@ LpeReading lpe_read(const string &authored)
     return reading;
   }
 
+  reading.type = PASS_LPE;
   reading.lpe = lpe;
   /* `shadow;X`, `holdout;shadow;X` or `holdouts;shadow;X`. */
   const string shadow = "shadow;";

@@ -429,15 +429,13 @@ void ApplyPrimvars(AttributeSet &attributes,
   std::memcpy(attr->data_for_write(), data, size);
 }
 
-float3 LightRadiance(const HdContainerDataSourceHandle &light,
-                     Scene *scene,
-                     const bool temperature)
+float3 LightRadiance(const HdContainerDataSourceHandle &light, Scene *scene)
 {
   const GfVec3f color = GetTypedValue<GfVec3f>(light, HdLightTokens->color, GfVec3f(1.0f));
   float3 radiance = make_float3(color[0], color[1], color[2]);
   radiance *= exp2f(GetTypedValue<float>(light, HdLightTokens->exposure, 0.0f));
   radiance *= GetTypedValue<float>(light, HdLightTokens->intensity, 1.0f);
-  if (temperature && GetTypedValue<bool>(light, HdLightTokens->enableColorTemperature, false)) {
+  if (GetTypedValue<bool>(light, HdLightTokens->enableColorTemperature, false)) {
     const float kelvin = GetTypedValue<float>(light, HdLightTokens->colorTemperature, 6500.0f);
     /* As BlackbodyNode::constant_fold. */
     radiance *= max(

@@ -202,12 +202,11 @@ void ApplyPrimvars(CCL_NS::AttributeSet &attributes,
                    CCL_NS::AttributeStandard std,
                    bool dropExtraValues = false);
 
-/* Radiance of a light before its filters, its size and its shape: color times 2^exposure times
- * intensity. With `temperature`, also times the color temperature, for lights that have no
- * Blackbody node for it. The defaults for a null container. Called with the scene locked. */
+/* Radiance of a cylinder or geometry light before its filters and its size: color times
+ * 2^exposure times intensity times color temperature (Cycles lights: HdCyclesLight::Sync). The
+ * defaults for a null container. Called with the scene locked. */
 CCL_NS::float3 LightRadiance(const PXR_NS::HdContainerDataSourceHandle &light,
-                             CCL_NS::Scene *scene,
-                             bool temperature = true);
+                             CCL_NS::Scene *scene);
 
 /* Ray visibility of a light: Cycles' ray settings of the light ("inputs:cycles:light:visible_*"),
  * else Karma's light Contributions for diffuse, glossy, transmission and volume scatter rays, and

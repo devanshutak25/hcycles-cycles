@@ -23,17 +23,6 @@ HdCyclesRenderBuffer::HdCyclesRenderBuffer(const SdfPath &bprimId) : HdRenderBuf
 
 HdCyclesRenderBuffer::~HdCyclesRenderBuffer() = default;
 
-void HdCyclesRenderBuffer::Sync(HdSceneDelegate *sceneDelegate,
-                                HdRenderParam *renderParam,
-                                HdDirtyBits *dirtyBits)
-{
-  // husk writes integer render vars ("primid", ...) as zero, but reads float buffers. Outside the
-  // viewport (which needs integer IDs for selection), IDs are floats: object pass index, 0 = none.
-  _floatIds = !static_cast<const HdCyclesSession *>(renderParam)->IsViewport();
-
-  HdRenderBuffer::Sync(sceneDelegate, renderParam, dirtyBits);
-}
-
 void HdCyclesRenderBuffer::Finalize(HdRenderParam *renderParam)
 {
   // Remove this render buffer from AOV bindings
@@ -50,10 +39,6 @@ bool HdCyclesRenderBuffer::Allocate(const GfVec3i &dimensions,
   if (dimensions[2] != 1) {
     TF_RUNTIME_ERROR("HdCyclesRenderBuffer::Allocate called with dimensions that are not 2D.");
     return false;
-  }
-
-  if (format == HdFormatInt32 && _floatIds) {
-    format = HdFormatFloat32;
   }
 
   const auto lock = LockData();
@@ -167,12 +152,18 @@ struct SimpleConversion {
     return value;
   }
 };
-struct IdConversion {
-  /* Rounded: the ID AOVs are averaged over the samples, which can leave them just below the
-   * ID (large polygon indices, adaptive sampling). */
+struct Int32Conversion {
+  /* Truncated, as Karma does. The depth of the background is above the range of the integers. */
   static int32_t convert(const float value)
   {
-    return static_cast<int32_t>(std::lround(value)) - 1;
+    return isnan_safe(value) ? 0 :
+                               static_cast<int32_t>(clamp(value, -2147483648.0f, 2147483520.0f));
+  }
+};
+struct IdConversion {
+  static int32_t convert(const float value)
+  {
+    return Int32Conversion::convert(value) - 1;
   }
 };
 struct UInt8Conversion {
@@ -330,7 +321,8 @@ void HdCyclesRenderBuffer::WritePixels(const float *srcPixels,
                     srcChannels,
                     reinterpret_cast<int *>(dstPixels),
                     GfVec2i(_width, _height),
-                    1);
+                    1,
+                    Int32Conversion());
       }
       break;
     case HdFormatInt32Vec2:
@@ -341,7 +333,8 @@ void HdCyclesRenderBuffer::WritePixels(const float *srcPixels,
                   srcChannels,
                   reinterpret_cast<int *>(dstPixels),
                   GfVec2i(_width, _height),
-                  1 + (_format - HdFormatInt32));
+                  1 + (_format - HdFormatInt32),
+                  Int32Conversion());
       break;
 
     default:

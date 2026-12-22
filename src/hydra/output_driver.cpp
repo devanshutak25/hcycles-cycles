@@ -660,16 +660,17 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       const size_t channels = pass_read_channels(pass, bufferChannels);
       const TfToken source = HdCyclesSession::GetAovSourceName(aovBinding);
       const bool motionVector = source == kMotionVector;
-      // Integer buffers hold IDs (Hydra's primId/instanceId/elementId, Karma's primid)
-      const bool isId = format == HdFormatInt32 && source != kPixelSamples &&
-                        source != kKarmaElement;
-      /* The bake margin and shifts would average or offset IDs, also in float images (husk's
-       * Hydra IDs are Float32, HdCyclesRenderBuffer::Allocate). */
-      const bool holdsIds = isId || source == kKarmaElement || source == kKarmaPrimId ||
-                            source == kKarmaObjectId || source == HdAovTokens->primId ||
-                            source == HdAovTokens->instanceId ||
-                            source == HdAovTokens->elementId || passType == PASS_OBJECT_ID ||
-                            passType == PASS_MATERIAL_ID;
+      const bool karmaId = source == kKarmaPrimId || source == kKarmaObjectId;
+      const bool hydraId = source == HdAovTokens->primId || source == HdAovTokens->instanceId ||
+                           source == HdAovTokens->elementId;
+      /* Passes hold an ID as ID + 1, 0 for none. Integer buffers get the ID itself and -1, for
+       * the selection in the viewport and in Karma's IDs. Hydra's IDs in husk's images stay as
+       * in its float images. */
+      const bool isId = format == HdFormatInt32 &&
+                        (karmaId || (hydraId && _renderParam->IsViewport()));
+      /* The bake margin and shifts would average or offset IDs, also in float images. */
+      const bool holdsIds = karmaId || hydraId || source == kKarmaElement ||
+                            passType == PASS_OBJECT_ID || passType == PASS_MATERIAL_ID;
       // Avoid extra copy by mapping render buffer directly when dimensions/format match the tile
       const bool direct = channels == bufferChannels && !motionVector && offset.x == 0 &&
                           offset.y == 0 && tile.size.x == renderBuffer->GetWidth() &&
@@ -805,6 +806,14 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       convert_units(aovBinding, tile, data, tile.size.x * tile.size.y, channels);
       if (final && read.isCryptomatte && channels == 4) {
         warn_cryptomatte_refract_full(passName, data, size_t(tile.size.x) * tile.size.y);
+      }
+      const HdFormat format = renderBuffer->GetFormat();
+      if (holdsIds && format >= HdFormatInt32 && format <= HdFormatInt32Vec4) {
+        /* Averaged over the samples, which can leave them just below the ID (large polygon
+         * indices, adaptive sampling). */
+        for (size_t i = 0; i < size_t(tile.size.x) * tile.size.y * channels; ++i) {
+          data[i] = std::round(data[i]);
+        }
       }
       if (!holdsIds) {
         bakeNormals(aovBinding, data, channels);

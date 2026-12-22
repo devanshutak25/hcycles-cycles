@@ -460,14 +460,11 @@ void ApplyObjectVisibility(HdCyclesSession *session,
       visibility &= ~source.row->ray;
     }
   }
-  /* Blender's object Culling settings (HdCyclesSession::CullObjects).
-   * shortcut: per-instance values of native instances are not read, only the prim's. */
-  const auto ownCull = [&](const TfToken &name) {
-    const HdCyclesObjectSettings::Source *const source = settings.Find(name);
-    return source && IsOn(source->own, false);
-  };
-  const bool cameraCull = ownCull(_tokens->cyclesCameraCull);
-  const bool distanceCull = ownCull(_tokens->cyclesDistanceCull);
+  /* Blender's object Culling settings (HdCyclesSession::CullObjects). */
+  const HdCyclesObjectSettings::Source *const cameraCull = settings.Find(
+      _tokens->cyclesCameraCull);
+  const HdCyclesObjectSettings::Source *const distanceCull = settings.Find(
+      _tokens->cyclesDistanceCull);
 
   for (size_t i = 0; i < objects.size(); ++i) {
     uint rays = int(i) == bakeHidden ? 0 : visibility;
@@ -476,7 +473,10 @@ void ApplyObjectVisibility(HdCyclesSession *session,
         rays &= ~source->row->ray;
       }
     }
-    session->SetObjectVisibility(objects[i], rays, cameraCull, distanceCull);
+    session->SetObjectVisibility(objects[i],
+                                 rays,
+                                 cameraCull && IsOn(settings.At(*cameraCull, i), false),
+                                 distanceCull && IsOn(settings.At(*distanceCull, i), false));
   }
 }
 

@@ -338,6 +338,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                                pv.elements.end(),
                                [&](const VtValue &value) { return value == pv.elements.front(); });
           });
+      _settings = HdCyclesObjectSettings(
+          id, HdPrimvarsSchema::GetFromParent(primDs), instancePrimvars);
     }
     const auto hasVolume = [&] {
       if (_geom->is_volume()) {
@@ -353,16 +355,15 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       return false;
     };
     /* Simplify culls objects, not the instances of an array (SetObjectVisibility), in final
-     * renders only. */
+     * renders only. Instances that differ in these settings are no array already. */
     const auto usesCulling = [&] {
       if (!session->session->params.background) {
         return false;
       }
-      const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(primDs);
-      return VtValue::Cast<bool>(GetObjectSetting(primvars, "use_camera_cull"))
-                 .GetWithDefault(false) ||
-             VtValue::Cast<bool>(GetObjectSetting(primvars, "use_distance_cull"))
-                 .GetWithDefault(false);
+      static const TfToken cameraCull("cycles:object:use_camera_cull");
+      static const TfToken distanceCull("cycles:object:use_distance_cull");
+      return VtValue::Cast<bool>(_settings.Get(cameraCull)).GetWithDefault(false) ||
+             VtValue::Cast<bool>(_settings.Get(distanceCull)).GetWithDefault(false);
     };
     const bool useArray = instancer && numInstances > 0 && _instancePrimvarsAllowArray &&
                           stepTransforms.size() == 1 && _geomTransformMotion.empty() &&
@@ -496,9 +497,6 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       }
       /* Kept per prototype, without light linking only a removal. */
       session->SetInstanceCategories(id.GetString(), _instances, categories);
-
-      _settings = HdCyclesObjectSettings(
-          id, HdPrimvarsSchema::GetFromParent(primDs), instancePrimvars);
     }
   }
 

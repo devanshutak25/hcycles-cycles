@@ -385,7 +385,7 @@ HdCyclesSession::StudioLight GetStudioLight(const HdRenderSettingsMap &settings)
   HdCyclesSession::StudioLight light;
   const std::string name = GetStringSetting(find("light"), "forest");
   if (name == "file") {
-    light.file = GetStringSetting(find("file"), "");
+    light.file = ResolvePackagedFile(GetStringSetting(find("file"), ""));
 #ifdef WITH_HOUDINI_IMAGES
     light.file = HdCycles::ResolveHoudiniImage(light.file);
 #endif

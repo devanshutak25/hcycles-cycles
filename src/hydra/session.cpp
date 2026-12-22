@@ -2589,10 +2589,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     const std::lock_guard<std::mutex> readLock(_aovBindingsReadMutex);
     _aovBindings = aovBindings;
   }
-  _passNames.clear();
-  _lpeShadowUnoccluded.clear();
-  _lpeNegated.clear();
-  _lpeHoldoutCoverage.clear();
+  _aovSources.clear();
 
   // Cryptomatte: the kernel writes every rank of the enabled types, in this order, so create all
   // those passes, also the ones no AOV reads. The same for the refracted Cryptomatte.
@@ -2688,23 +2685,24 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   }
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     const string sourceName = GetSourceName(aovBinding).GetString();
+    /* Without a pass until one is found: the AOV stays black. */
+    AovSource &source = _aovSources[aovBinding.aovName];
+    source.pass.clear();
     // Karma's checkpoint product names a dummy render var: no pass, no warning
     if (sourceName == "ignored_checkpoint") {
-      _passNames[aovBinding.aovName] = string();
       continue;
     }
     CryptomatteType cryptomatteType;
     int index;
     bool refract;
     if (ParseCryptomatte(sourceName, cryptomatteType, index, refract)) {
-      _passNames[aovBinding.aovName] = sourceName;
+      source.pass = sourceName;
       continue;
     }
 
     const PassType type = AovToPassType(aovBinding, sceneLightgroups);
     if (type == PASS_NONE) {
       TF_WARN("Unknown pass %s", aovBinding.aovName.GetText());
-      _passNames[aovBinding.aovName] = string();
       continue;
     }
     shadowCatcherBound |= type == PASS_SHADOW_CATCHER;
@@ -2718,7 +2716,6 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
                                   4;
       if (channels != 4 && !(channels == 3 && sourceName == "ray:motionvector")) {
         TF_WARN("Motion pass %s needs a 4 channel format", aovBinding.aovName.GetText());
-        _passNames[aovBinding.aovName] = string();
         continue;
       }
       motionPassBound = true;
@@ -2771,7 +2768,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     {
       const auto existing = passesOfType.find(type);
       if (existing != passesOfType.end()) {
-        _passNames[aovBinding.aovName] = existing->second->get_name().string();
+        source.pass = existing->second->get_name().string();
         continue;
       }
     }
@@ -2779,13 +2776,13 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     if (!lightgroup.empty()) {
       const auto existing = passOfLightgroup.find(lightgroupKey);
       if (existing != passOfLightgroup.end()) {
-        _passNames[aovBinding.aovName] = existing->second->get_name().string();
+        source.pass = existing->second->get_name().string();
         continue;
       }
     }
     /* Karma's `!X`: a pass of `!X`, which the film accumulates as X. */
     if (type == PASS_LPE && IsNegatedLpe(lpe)) {
-      _lpeNegated.insert(aovBinding.aovName);
+      source.negated = true;
     }
     /* Karma's `holdout;X` in 4 channels: the alpha is the holdout coverage, a pass of its own. */
     if (type == PASS_LPE && IsHoldoutLpe(lpe) &&
@@ -2801,12 +2798,12 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         pass->set_lpe(ustring(kLpeHoldoutCoverage));
         coverage = pass;
       }
-      _lpeHoldoutCoverage[aovBinding.aovName] = coverage->get_name().string();
+      source.holdoutCoverage = coverage->get_name().string();
     }
     if (type == PASS_LPE) {
       const auto existing = passOfLpe.find(lpeKey);
       if (existing != passOfLpe.end()) {
-        _passNames[aovBinding.aovName] = existing->second->get_name().string();
+        source.pass = existing->second->get_name().string();
         continue;
       }
     }
@@ -2834,9 +2831,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         }
         return existing->get_name().string();
       };
-      _passNames[aovBinding.aovName] = lpePass(shadowPrefix + shadowExpr);
-      _lpeShadowUnoccluded[aovBinding.aovName] = lpePass(shadowPrefix + "unoccluded;" +
-                                                         shadowExpr);
+      source.pass = lpePass(shadowPrefix + shadowExpr);
+      source.unoccluded = lpePass(shadowPrefix + "unoccluded;" + shadowExpr);
       continue;
     }
 
@@ -2852,7 +2848,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
             return pass->get_type() == type && pass->get_name() == passName;
           }))
       {
-        _passNames[aovBinding.aovName] = passName;
+        source.pass = passName;
         continue;
       }
     }
@@ -2860,7 +2856,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       passName = "__aov " + passName;
     }
     pass->set_name(ustring(passName));
-    _passNames[aovBinding.aovName] = passName;
+    source.pass = passName;
     /* ustring("") is not the null ustring(): Film merges passes by light group pointer. */
     pass->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     if (type == PASS_LPE) {
@@ -2899,12 +2895,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     const std::vector<string> lpes(lpeSet.begin(), lpeSet.end());
     const std::vector<string> errors = LpeErrors(lpes);
     for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
-      const auto passName = _passNames.find(aovBinding.aovName);
-      const auto unoccluded = _lpeShadowUnoccluded.find(aovBinding.aovName);
-      for (const string &name :
-           {passName != _passNames.end() ? passName->second : aovBinding.aovName.GetString(),
-            unoccluded != _lpeShadowUnoccluded.end() ? unoccluded->second : string()})
-      {
+      AovSource &source = _aovSources[aovBinding.aovName];
+      for (const string &name : {source.pass, source.unoccluded}) {
         const auto lpe = lpeOfPass.find(name);
         if (lpe == lpeOfPass.end()) {
           continue;
@@ -2914,8 +2906,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         if (!error.empty()) {
           aovWarning(string("AOV ") + aovBinding.aovName.GetText() + " (light path expression " +
                      *GetLpe(aovBinding) + ") is black: " + error);
-          _passNames[aovBinding.aovName] = string();
-          _lpeShadowUnoccluded.erase(aovBinding.aovName);
+          source.pass.clear();
+          source.unoccluded.clear();
           break;
         }
         // Rendered as OSL reads it, which is not as written: warned, the pass stays
@@ -3261,31 +3253,11 @@ void HdCyclesSession::UpdateDefaultSurface(unique_ptr<ShaderGraph> graph,
   }
 }
 
-string HdCyclesSession::GetPassName(const TfToken &aovName) const
+const HdCyclesSession::AovSource &HdCyclesSession::GetAovSource(const TfToken &aovName) const
 {
-  const auto lock = LockAovBindings();
-  const auto it = _passNames.find(aovName);
-  return it != _passNames.end() ? it->second : aovName.GetString();
-}
-
-string HdCyclesSession::GetLpeShadowUnoccludedPass(const TfToken &aovName) const
-{
-  const auto lock = LockAovBindings();
-  const auto it = _lpeShadowUnoccluded.find(aovName);
-  return it != _lpeShadowUnoccluded.end() ? it->second : string();
-}
-
-string HdCyclesSession::GetLpeHoldoutCoveragePass(const TfToken &aovName) const
-{
-  const auto lock = LockAovBindings();
-  const auto it = _lpeHoldoutCoverage.find(aovName);
-  return it != _lpeHoldoutCoverage.end() ? it->second : string();
-}
-
-bool HdCyclesSession::IsLpeNegated(const TfToken &aovName) const
-{
-  const auto lock = LockAovBindings();
-  return _lpeNegated.count(aovName) != 0;
+  static const AovSource black;
+  const auto it = _aovSources.find(aovName);
+  return it != _aovSources.end() ? it->second : black;
 }
 
 /* The short lock is enough to use the bound buffers: RemoveAovBinding() takes it too before a

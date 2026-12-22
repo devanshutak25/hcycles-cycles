@@ -963,16 +963,20 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     return _perSampleCountPass;
   }
 
-  // Name of the Cycles pass holding an AOV, which can be shared with other AOVs
-  std::string GetPassName(const PXR_NS::TfToken &aovName) const;
-  // For Karma's `shadow;X` AOVs (whose GetPassName() is X's pass): the pass of `unoccluded;X`.
-  // Empty for other AOVs.
-  std::string GetLpeShadowUnoccludedPass(const PXR_NS::TfToken &aovName) const;
-  // Karma's `!X` AOVs, which the output driver writes as 1 - X
-  bool IsLpeNegated(const PXR_NS::TfToken &aovName) const;
-  // For Karma's `holdout;` AOVs in 4 channels: the pass of the holdout coverage, their alpha.
-  // Empty for other AOVs.
-  std::string GetLpeHoldoutCoveragePass(const PXR_NS::TfToken &aovName) const;
+  /* Where the pixels of a bound AOV come from. The passes can be shared with other AOVs. */
+  struct AovSource {
+    /* The Cycles pass to read. Empty: none, the AOV stays black. */
+    std::string pass;
+    /* Karma's `shadow;X`, whose `pass` is X's: the pass of `unoccluded;X`, else empty. */
+    std::string unoccluded;
+    /* Karma's `holdout;X` in 4 channels: the pass of its alpha, else empty. */
+    std::string holdoutCoverage;
+    /* Karma's `!X`: written as 1 - X. */
+    bool negated = false;
+  };
+  /* Every AOV of GetAovBindings() has one. Valid while LockAovBindings() is held, which guards it.
+   */
+  const AovSource &GetAovSource(const PXR_NS::TfToken &aovName) const;
 
   // World material of a dome light ("inputs:cycles:light:world_material", empty for none), the
   // light's own shader and its rotation. UpdateScene() uses the material's shader as background
@@ -1475,12 +1479,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   unsigned int _convergedResets = 0;
   double _firstPixelTime = -1.0;
   PXR_NS::HdRenderPassAovBindingVector _aovBindings;
-  std::unordered_map<PXR_NS::TfToken, std::string, PXR_NS::TfToken::HashFunctor> _passNames;
-  std::unordered_map<PXR_NS::TfToken, std::string, PXR_NS::TfToken::HashFunctor>
-      _lpeShadowUnoccluded;
-  std::unordered_set<PXR_NS::TfToken, PXR_NS::TfToken::HashFunctor> _lpeNegated;
-  std::unordered_map<PXR_NS::TfToken, std::string, PXR_NS::TfToken::HashFunctor>
-      _lpeHoldoutCoverage;
+  std::unordered_map<PXR_NS::TfToken, AovSource, PXR_NS::TfToken::HashFunctor> _aovSources;
   std::vector<std::pair<std::string, std::string>> _primvarAovs;
   /* The AOV passes (type, name) the shaders were last built for, none before the first sync. */
   std::optional<std::vector<std::pair<int, std::string>>> _aovPassLayout;

@@ -512,7 +512,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                                   source == "Nt" ? BakeNormalSpace::TangentSigned :
                                                    setting;
     Scene *const scene = _renderParam->session->scene.get();
-    const string passName = _renderParam->GetPassName(aovBinding.aovName);
+    const string &passName = _renderParam->GetAovSource(aovBinding.aovName).pass;
     for (const Pass *pass : scene->passes) {
       if (pass->get_type() == PASS_NORMAL && pass->get_name() == passName) {
         const std::lock_guard<std::mutex> lock(_bakeMeshMutex);
@@ -607,12 +607,12 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
   bool readOnDevice = pathTraceTile && !final && !batch && !lightMix && bake.object.empty();
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
     if (readOnDevice && aovBinding.renderBuffer && !skipped(aovBinding)) {
+      const HdCyclesSession::AovSource &aovSource = _renderParam->GetAovSource(aovBinding.aovName);
       readOnDevice = (aovBinding.aovName == HdAovTokens->color ||
                       aovBinding.aovName == HdAovTokens->depth) &&
                      !HdCyclesSession::IsPerSampleAov(
                          HdCyclesSession::GetAovSourceName(aovBinding)) &&
-                     _renderParam->GetLpeShadowUnoccludedPass(aovBinding.aovName).empty() &&
-                     _renderParam->GetLpeHoldoutCoveragePass(aovBinding.aovName).empty();
+                     aovSource.unoccluded.empty() && aovSource.holdoutCoverage.empty();
     }
   }
   /* Several devices and the CPU read the copied render buffers. */
@@ -629,7 +629,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       }
       /* A render var SyncAovBindings made no pass for, such as one whose light path expression the
        * engine cannot write: it stays black (HdCyclesSession::SyncAovBindings warned). */
-      const string passName = _renderParam->GetPassName(aovBinding.aovName);
+      const string &passName = _renderParam->GetAovSource(aovBinding.aovName).pass;
       if (passName.empty()) {
         continue;
       }
@@ -778,21 +778,20 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                            size_t(tile.size.x) * tile.size.y,
                            channels);
       }
-      const string unoccludedPass = _renderParam->GetLpeShadowUnoccludedPass(aovBinding.aovName);
-      if (!unoccludedPass.empty()) {
+      const HdCyclesSession::AovSource &aovSource = _renderParam->GetAovSource(aovBinding.aovName);
+      if (!aovSource.unoccluded.empty()) {
         std::vector<float> unoccluded(channels * tile.size.x * tile.size.y);
-        if (tile.get_pass_pixels(unoccludedPass, channels, unoccluded.data())) {
+        if (tile.get_pass_pixels(aovSource.unoccluded, channels, unoccluded.data())) {
           convert_lpe_shadow(data, unoccluded.data(), tile.size.x * tile.size.y, channels);
         }
       }
-      const string coveragePass = _renderParam->GetLpeHoldoutCoveragePass(aovBinding.aovName);
-      if (!coveragePass.empty() && channels == 4) {
+      if (!aovSource.holdoutCoverage.empty() && channels == 4) {
         std::vector<float> coverage(3 * tile.size.x * tile.size.y);
-        if (tile.get_pass_pixels(coveragePass, 3, coverage.data())) {
+        if (tile.get_pass_pixels(aovSource.holdoutCoverage, 3, coverage.data())) {
           convert_lpe_holdout_alpha(data, coverage.data(), tile.size.x * tile.size.y);
         }
       }
-      if (_renderParam->IsLpeNegated(aovBinding.aovName)) {
+      if (aovSource.negated) {
         convert_lpe_negate(data, tile.size.x * tile.size.y, channels);
       }
       if (motionVector) {

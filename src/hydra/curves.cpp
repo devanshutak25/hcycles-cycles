@@ -258,6 +258,7 @@ void HdCyclesCurves::PopulatePoints(HdSceneDelegate *sceneDelegate)
     /* The keys are already allocated and not initialized: collapse the curves, with radius 0 from
      * PopulateWidths, as round curves of any radius would still show. */
     attr_P->remove_motion();
+    _positionTimes.clear();
     std::fill_n(
         attr_P->data_for_write<packed_float3>(), _geom->num_keys(), packed_float3(zero_float3()));
     _geom->tag_position_modified();
@@ -356,15 +357,13 @@ void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
   /* Motion blur: radii at the motion steps of the points, when the widths are animated. Cycles
    * reads the radius steps with the position steps, so they need the same number. */
   const Attribute *attr_P = _geom->attributes.find(ATTR_STD_POSITION);
-  const std::vector<float> motionTimes = GetObjectMotionTimes(
-      primvars.GetPrimvar(HdTokens->points).GetPrimvarValue(), true);
   const HdSampledDataSourceHandle widthsDs =
       primvars.GetPrimvar(HdTokens->widths).GetFlattenedPrimvarValue();
   std::vector<float> sampleTimes;
   const int numSteps = int(_geom->get_motion_steps());
-  if (!attr_P || !attr_P->has_motion() || int(motionTimes.size()) != numSteps || !widthsDs ||
+  if (!attr_P || !attr_P->has_motion() || !widthsDs ||
       !widthsDs->GetContributingSampleTimesForInterval(
-          motionTimes.front(), motionTimes.back(), &sampleTimes))
+          _positionTimes.front(), _positionTimes.back(), &sampleTimes))
   {
     attr_R->remove_motion();
     return;
@@ -372,8 +371,8 @@ void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
   attr_R->add_motion(_geom);
   for (int step = 0; step < numSteps; ++step) {
     const int attrStep = attr_R->time_step_to_attr_step(step, numSteps);
-    if (attrStep != 0 &&
-        !setRadius(widthsDs->GetValue(motionTimes[step]), attr_R->data_for_write<float>(attrStep)))
+    if (attrStep != 0 && !setRadius(widthsDs->GetValue(_positionTimes[step]),
+                                    attr_R->data_for_write<float>(attrStep)))
     {
       attr_R->remove_motion(); /* Changing topology. */
       break;

@@ -1258,14 +1258,14 @@ void HdCyclesGeometry<Base, CyclesBase>::SetPositions(
   /* Motion blur: positions at the motion steps, from time samples of the points (the scene index
    * resolves velocities into those). Rendered at the center step. */
   const HdSampledDataSourceHandle pointsDs = primvars.GetPrimvar(pointsPrimvar).GetPrimvarValue();
-  const std::vector<float> motionTimes = GetObjectMotionTimes(pointsDs, true);
+  _positionTimes = GetObjectMotionTimes(pointsDs, true);
   std::vector<VtVec3fArray> motionPoints;
   std::vector<float> sampleTimes;
-  if (!motionTimes.empty() && pointsDs &&
+  if (!_positionTimes.empty() && pointsDs &&
       pointsDs->GetContributingSampleTimesForInterval(
-          motionTimes.front(), motionTimes.back(), &sampleTimes))
+          _positionTimes.front(), _positionTimes.back(), &sampleTimes))
   {
-    for (const float time : motionTimes) {
+    for (const float time : _positionTimes) {
       const VtValue stepValue = pointsDs->GetValue(time);
       if (!stepValue.IsHolding<VtVec3fArray>() || stepValue.GetArraySize() != points.size()) {
         motionPoints.clear(); /* Changing topology. */

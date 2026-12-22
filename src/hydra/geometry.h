@@ -101,6 +101,11 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   static PXR_NS::VtValue GetObjectSetting(const PXR_NS::HdPrimvarsSchema &primvars,
                                           const std::string &setting);
 
+  /* The motion times of the last SetPositions(), also when the positions do not move. Empty: no
+   * motion. Values that move with the points are sampled at these, so that they have the same
+   * steps. */
+  std::vector<float> _positionTimes;
+
   CyclesBase *_geom = nullptr;
   std::vector<CCL_NS::Object *> _instances;
   /* _instances is one instance array object of all instances of the point instancer (rm64 M2d,

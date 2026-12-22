@@ -333,6 +333,9 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * way, except by TryLockSync(), which does not wait. Recursive: a thread that waits for TBB
    * meanwhile can take up another task of the host. */
   void SetSyncThread(std::thread::id thread);
+  /* Whether another thread syncs now. With _syncMutex held, a sync that starts later waits for it
+   * in SetSyncThread(). */
+  bool SyncsElsewhere() const;
   std::recursive_mutex _syncMutex;
   std::atomic<std::thread::id> _syncThread = std::thread::id();
   std::vector<std::pair<PXR_NS::TfToken, PXR_NS::VtValue>> _syncSettings;

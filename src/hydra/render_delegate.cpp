@@ -1499,11 +1499,16 @@ void HdCyclesDelegate::ResyncLights()
   }
 }
 
+bool HdCyclesDelegate::SyncsElsewhere() const
+{
+  const std::thread::id syncThread = _syncThread;
+  return syncThread != std::thread::id() && syncThread != std::this_thread::get_id();
+}
+
 std::unique_lock<std::recursive_mutex> HdCyclesDelegate::TryLockSync()
 {
   std::unique_lock<std::recursive_mutex> lock(_syncMutex, std::try_to_lock);
-  const std::thread::id syncThread = _syncThread;
-  if (lock && syncThread != std::thread::id() && syncThread != std::this_thread::get_id()) {
+  if (lock && SyncsElsewhere()) {
     lock.unlock();
   }
   return lock;
@@ -2313,8 +2318,7 @@ void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS
    * it, in CommitResources() or the next Update() (Houdini syncs again on its main thread, and
    * commits that sync only). A sync that starts meanwhile waits for this in Update(). */
   const std::lock_guard<std::recursive_mutex> lock(_syncMutex);
-  const std::thread::id syncThread = _syncThread;
-  if (syncThread != std::thread::id() && syncThread != std::this_thread::get_id()) {
+  if (SyncsElsewhere()) {
     /* Only the last value: a long sync can see many. */
     const auto it = std::find_if(_syncSettings.begin(),
                                  _syncSettings.end(),
@@ -3496,8 +3500,7 @@ bool HdCyclesDelegate::InvokeCommand(const TfToken &command, const HdCommandArgs
 
   /* After a sync that runs on another thread, like SetRenderSetting(). */
   const std::lock_guard<std::recursive_mutex> syncLock(_syncMutex);
-  const std::thread::id syncThread = _syncThread;
-  if (syncThread != std::thread::id() && syncThread != std::this_thread::get_id()) {
+  if (SyncsElsewhere()) {
     _syncReload = true;
     return true;
   }

@@ -173,32 +173,29 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     /* The Cycles setting of the prim or else of its instancer (on a point instancer, or one value
      * per instance on native instances: UsdImaging moves those of instanceable prims to their
      * instancer), then Karma's Enable Motion Blur (Render Geometry Settings LOP) in the same
-     * order, like in UpdateObjectSettings. Values per instance: off when off for all.
+     * order, like in UpdateObjectSettings. Values per instance: off when off for all of the prim.
      * shortcut: instances that differ all keep their blur; the instances share the deformation,
      * so an instance without blur would need its own geometry. */
     static const TfToken motionBlurSettings[] = {TfToken("cycles:object:use_motion_blur"),
                                                  TfToken("karma:object:mblur")};
-    const HdPrimvarsSchema instancerPrimvars =
-        Base::GetInstancerId().IsEmpty() ?
-            HdPrimvarsSchema(nullptr) :
-            HdPrimvarsSchema::GetFromParent(
-                GetPrim(sceneDelegate, Base::GetInstancerId()).dataSource);
-    VtValue useMotionBlurValue;
+    const HdCyclesInstancer *const instancer = FindInstancer(&sceneDelegate->GetRenderIndex(),
+                                                             Base::GetInstancerId());
+    bool useMotionBlur = true;
     for (const TfToken &name : motionBlurSettings) {
-      useMotionBlurValue = ReadPrimvar(primvars, name);
-      if (useMotionBlurValue.IsEmpty()) {
-        useMotionBlurValue = ReadPrimvar(instancerPrimvars, name);
+      std::vector<VtValue> values;
+      if (const VtValue value = ReadPrimvar(primvars, name); !value.IsEmpty()) {
+        values.push_back(value);
       }
-      if (!useMotionBlurValue.IsEmpty()) {
+      else if (instancer) {
+        values = instancer->ReadInstanceSetting(id, name);
+      }
+      if (!values.empty()) {
+        useMotionBlur = std::ranges::any_of(values, [](const VtValue &value) {
+          return VtValue::Cast<bool>(value).GetWithDefault(true);
+        });
         break;
       }
     }
-    if (useMotionBlurValue.IsHolding<VtBoolArray>()) {
-      const VtBoolArray &values = useMotionBlurValue.UncheckedGet<VtBoolArray>();
-      useMotionBlurValue = VtValue(values.empty() ||
-                                   std::find(values.begin(), values.end(), true) != values.end());
-    }
-    const bool useMotionBlur = VtValue::Cast<bool>(useMotionBlurValue).GetWithDefault(true);
     /* Number of samples from the Cycles setting, else Karma's (0: not authored). */
     const auto samples = [&](const char *setting, const char *karma) {
       VtValue value = GetObjectSetting(primvars, setting);
@@ -237,18 +234,16 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   {
     /* Karma's Instance Motion Samples of the instancer. */
     _motion.instanceSamples = 0;
-    if (!Base::GetInstancerId().IsEmpty()) {
-      const HdPrimvarsSchema instancerPrimvars = HdPrimvarsSchema::GetFromParent(
-          GetPrim(sceneDelegate, Base::GetInstancerId()).dataSource);
-      const VtValue samples = ReadPrimvar(instancerPrimvars,
-                                          TfToken("karma:object:instance_samples"));
-      _motion.instanceSamples = std::max(0, VtValue::Cast<int>(samples).GetWithDefault(0));
+    if (const HdCyclesInstancer *const instancer = FindInstancer(&sceneDelegate->GetRenderIndex(),
+                                                                 Base::GetInstancerId()))
+    {
       /* One value per instance on native instances: the instances move at the same motion
        * steps, so the most any of them asks for. */
-      if (samples.IsHolding<VtIntArray>()) {
-        for (const int value : samples.UncheckedGet<VtIntArray>()) {
-          _motion.instanceSamples = std::max(_motion.instanceSamples, value);
-        }
+      for (const VtValue &value :
+           instancer->ReadInstanceSetting(id, TfToken("karma:object:instance_samples")))
+      {
+        _motion.instanceSamples = std::max(_motion.instanceSamples,
+                                           VtValue::Cast<int>(value).GetWithDefault(0));
       }
     }
 

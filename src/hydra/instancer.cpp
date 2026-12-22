@@ -54,6 +54,57 @@ HdCyclesInstancer *HdCyclesInstancer::FindInstancer(const SdfPath &id) const
              static_cast<HdCyclesInstancer *>(GetDelegate()->GetRenderIndex().GetInstancer(id));
 }
 
+HdCyclesInstancer *HdCyclesInstancer::FindParentInstancer(const HdSceneIndexPrim &prim) const
+{
+  HdInstancedBySchema instancedBy = HdInstancedBySchema::GetFromParent(prim.dataSource);
+  SdfPath parentId;
+  if (auto pathsDs = instancedBy.GetPaths()) {
+    const VtArray<SdfPath> parentPaths = pathsDs->GetTypedValue(0.0f);
+    if (!parentPaths.empty()) {
+      parentId = parentPaths.front();
+    }
+  }
+  if (parentId.IsEmpty()) {
+    parentId = GetParentId();
+  }
+  return parentId.IsEmpty() ? nullptr : FindInstancer(parentId);
+}
+
+std::vector<VtValue> HdCyclesInstancer::ReadInstanceSetting(const SdfPath &prototypeId,
+                                                            const TfToken &name) const
+{
+  const HdSceneIndexBase *const sceneIndex = GetSceneIndex();
+  const HdSceneIndexPrim prim = sceneIndex ? sceneIndex->GetPrim(GetId()) : HdSceneIndexPrim();
+  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+  const VtValue value = ReadPrimvar(primvars, name);
+  std::vector<VtValue> values;
+  if (!value.IsEmpty()) {
+    VtVisitValue(value, [&](const auto &held) {
+      if constexpr (!VtIsArray<std::decay_t<decltype(held)>>::value) {
+        values.emplace_back(held);
+      }
+      else if (ReadPrimvarInterpolation(primvars, name) != HdInterpolationInstance) {
+        values.assign(held.begin(), held.end());
+      }
+      else if (HdInstancerTopologySchema topology = HdInstancerTopologySchema::GetFromParent(
+                   prim.dataSource))
+      {
+        for (const int index : topology.ComputeInstanceIndicesForProto(prototypeId)) {
+          if (size_t(index) < held.size()) {
+            values.emplace_back(held[index]);
+          }
+        }
+      }
+    });
+  }
+  if (values.empty()) {
+    if (const HdCyclesInstancer *const parent = FindParentInstancer(prim)) {
+      return parent->ReadInstanceSetting(GetId(), name);
+    }
+  }
+  return values;
+}
+
 const TfToken &HdCyclesInstancer::CategoriesPrimvar()
 {
   static const TfToken name("__categories");
@@ -471,46 +522,32 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
   }
 
   /* Recurse into the parent instancer. */
-  HdInstancedBySchema instancedBy = HdInstancedBySchema::GetFromParent(prim.dataSource);
-  SdfPath parentId;
-  if (auto pathsDs = instancedBy.GetPaths()) {
-    const VtArray<SdfPath> parentPaths = pathsDs->GetTypedValue(0.0f);
-    if (!parentPaths.empty()) {
-      parentId = parentPaths.front();
-    }
-  }
-  if (parentId.IsEmpty()) {
-    parentId = GetParentId();
-  }
-
-  if (!parentId.IsEmpty()) {
-    if (HdCyclesInstancer *const parentInstancer = FindInstancer(parentId)) {
-      std::vector<Primvar> parentPrimvars;
-      const std::vector<VtMatrix4dArray> parentTransforms =
-          parentInstancer->ComputeInstanceTransforms(
-              id, times, primvars ? &parentPrimvars : nullptr, wanted);
-      /* The inner (local) instance transform applies before the outer one. Either instancer can
-       * have one step only, when it does not move. */
-      std::vector<VtMatrix4dArray> resultTransforms(
-          std::max(transforms.size(), parentTransforms.size()));
-      for (size_t step = 0; step < resultTransforms.size(); ++step) {
-        const VtMatrix4dArray &local = transforms[std::min(step, transforms.size() - 1)];
-        for (const GfMatrix4d &parentTransform :
-             parentTransforms[std::min(step, parentTransforms.size() - 1)])
-        {
-          for (const GfMatrix4d &localTransform : local) {
-            resultTransforms[step].push_back(localTransform * parentTransform);
-          }
+  if (HdCyclesInstancer *const parentInstancer = FindParentInstancer(prim)) {
+    std::vector<Primvar> parentPrimvars;
+    const std::vector<VtMatrix4dArray> parentTransforms =
+        parentInstancer->ComputeInstanceTransforms(
+            id, times, primvars ? &parentPrimvars : nullptr, wanted);
+    /* The inner (local) instance transform applies before the outer one. Either instancer can
+     * have one step only, when it does not move. */
+    std::vector<VtMatrix4dArray> resultTransforms(
+        std::max(transforms.size(), parentTransforms.size()));
+    for (size_t step = 0; step < resultTransforms.size(); ++step) {
+      const VtMatrix4dArray &local = transforms[std::min(step, transforms.size() - 1)];
+      for (const GfMatrix4d &parentTransform :
+           parentTransforms[std::min(step, parentTransforms.size() - 1)])
+      {
+        for (const GfMatrix4d &localTransform : local) {
+          resultTransforms[step].push_back(localTransform * parentTransform);
         }
       }
-      if (primvars) {
-        *primvars = ComposeNested(std::move(localPrimvars),
-                                  parentPrimvars,
-                                  parentTransforms.front().size(),
-                                  instanceIndices.size());
-      }
-      return resultTransforms;
     }
+    if (primvars) {
+      *primvars = ComposeNested(std::move(localPrimvars),
+                                parentPrimvars,
+                                parentTransforms.front().size(),
+                                instanceIndices.size());
+    }
+    return resultTransforms;
   }
 
   if (primvars) {

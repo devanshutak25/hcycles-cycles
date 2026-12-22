@@ -67,6 +67,11 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
       std::vector<Primvar> *primvars = nullptr,
       const std::function<bool(const PXR_NS::TfToken &)> &wanted = nullptr);
 
+  /* Values of an object setting for the instances of a prototype, from the nearest instancer that
+   * has it: one value of a constant setting, else one per instance. Empty without any. */
+  std::vector<PXR_NS::VtValue> ReadInstanceSetting(const PXR_NS::SdfPath &prototypeId,
+                                                   const PXR_NS::TfToken &name) const;
+
  private:
   /* Instancer transform and instance transform primvars at one time. */
   struct Sample {
@@ -83,6 +88,8 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
   const PXR_NS::HdSceneIndexBase *GetSceneIndex() const;
   /* The instancer `id` of the same owner (render index or observer). */
   HdCyclesInstancer *FindInstancer(const PXR_NS::SdfPath &id) const;
+  /* The instancer that instances this one. */
+  HdCyclesInstancer *FindParentInstancer(const PXR_NS::HdSceneIndexPrim &prim) const;
 
   /* Samples at the motion times when anything moves over the shutter, else at the current
    * frame. Sampled when first needed after a sync, or for other motion times or frame rate. */

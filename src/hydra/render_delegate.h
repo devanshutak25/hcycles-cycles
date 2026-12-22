@@ -6,6 +6,7 @@
 #pragma once
 
 #include "hydra/config.h"
+#include "hydra/resolved_settings.h"
 #include "hydra/resync_scene_index.h"
 
 #include <pxr/imaging/hd/renderDelegate.h>
@@ -287,6 +288,10 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
 
   /* SetRenderSetting() on the thread that syncs, or while there is no sync. */
   void ApplyRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value);
+  /* The same for one of the resolved values: a setting of the host, or one that Karma's set. */
+  void ApplyResolvedSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value);
+  /* What _settingsMap, the settings as authored, resolves to. */
+  ResolvedSettings _resolved;
 
   /* The part of CommitResources that needs the scene lock: COP images, UpdateScene. */
   void CommitLocked(const SceneLock &lock);
@@ -328,15 +333,10 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * and its Simplify culling settings from the settings. */
   void UpdateDicing();
 
-  /* Set the Cycles settings that have a Karma fallback (GetKarmaFallbacks) using the Karma or
-   * Cycles setting `key`, from Karma's settings while the Cycles setting is not authored. */
-  void ApplyKarmaFallbacks(const PXR_NS::TfToken &key);
   /* Set the session's Karma Render Curves As and Render Points As render settings, the default
    * of curves and points without their own. An authored Cycles Curve Shape wins over Karma's
    * Render Curves As, as for the scene's shape. */
   void UpdateKarmaObjectStyles();
-  /* Cycles settings in the settings map that were set from Karma's. */
-  PXR_NS::TfToken::Set _karmaFallbacks;
 
   /* Farm aborts of GetRenderStats: the texture files last checked, the first of them missing,
    * and whether the abort was reported. */
@@ -373,7 +373,7 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   std::vector<std::pair<PXR_NS::TfToken, PXR_NS::VtValue>> _syncSettings;
   /* Reload Textures arrived meanwhile. */
   bool _syncReload = false;
-  /* The settings map between SetRenderSetting() and GetRenderSetting(), nothing else is locked
+  /* The resolved values between SetRenderSetting() and GetRenderSetting(), nothing else is locked
    * meanwhile. */
   mutable std::mutex _settingsMutex;
 

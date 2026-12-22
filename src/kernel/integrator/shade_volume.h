@@ -2210,16 +2210,22 @@ ccl_device_inline float volume_light_candidate_target(KernelGlobals kg,
   const float length = min(t_range.length(), 1e4f);
 
   /* Emission estimate, as integrate_surface_light_candidates. */
+  const ccl_global KernelShader *kshader = &kernel_data_fetch(shaders,
+                                                              candidate.shader & SHADER_MASK);
+  float3 rgb = make_float3(kshader->constant_emission[0],
+                           kshader->constant_emission[1],
+                           kshader->constant_emission[2]);
   float emission;
   if (candidate.type == LIGHT_BACKGROUND) {
+    /* The tree energy also holds the world shader's emission estimate, which the average radiance
+     * of the map already contains. */
     emission = 4.0f * kernel_data_fetch(light_tree_emitters, candidate.emitter_id).energy;
+    const float estimate = reduce_add(fabs(rgb)) / 3.0f;
+    if (estimate > 0.0f) {
+      emission /= estimate;
+    }
   }
   else {
-    const ccl_global KernelShader *kshader = &kernel_data_fetch(shaders,
-                                                                candidate.shader & SHADER_MASK);
-    float3 rgb = make_float3(kshader->constant_emission[0],
-                             kshader->constant_emission[1],
-                             kshader->constant_emission[2]);
     if (candidate.type != LIGHT_TRIANGLE) {
       const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
       rgb *= make_float3(klight->strength[0], klight->strength[1], klight->strength[2]);

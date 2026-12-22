@@ -2386,7 +2386,9 @@ void HdCyclesSession::SetTransparentBackground(const std::optional<bool> transpa
   }
   _transparentBackground = transparent;
 
-  // Re-evaluate the automatic transparency on the next scene update
+  // Re-evaluate the automatic transparency on the next scene update, also when the session thread
+  // clears the tag of the light manager before
+  lightsChanged = true;
   session->scene->light_manager->tag_update(session->scene.get(), LightManager::UPDATE_ALL);
 }
 

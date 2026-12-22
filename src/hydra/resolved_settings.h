@@ -4,9 +4,14 @@
 
 #pragma once
 
+#include "hydra/bake.h"
 #include "hydra/config.h"
+#include "hydra/session.h"
 
 #include <pxr/imaging/hd/renderDelegate.h>
+
+#include <array>
+#include <string>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -19,6 +24,19 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 struct ResolvedSettings {
   /* The authored settings, with Karma's for the Cycles settings nobody authored. */
   PXR_NS::HdRenderSettingsMap values;
+
+  HdCyclesSession::DicingSettings dicing;
+  HdCyclesSession::CullSettings culling;
+
+  BakeSettings bake;
+  int bakeMargin = 16;
+  /* HdCyclesSession::bakeNormalSpace and bakeNormalSwizzle. */
+  int bakeNormalSpace = 2;
+  std::array<int, 3> bakeNormalSwizzle = {0, 1, 2};
+
+  std::string materialOverride;
+  HdCyclesSession::FakeCausticsSettings fakeCaustics;
+  OutlineSettings outlines;
 };
 
 /* The settings with a Cycles value for each of Karma's (GetKarmaFallbacks). An authored Cycles

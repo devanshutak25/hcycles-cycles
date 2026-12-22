@@ -175,47 +175,6 @@ int ViewportLightingMode(const VtValue &value)
   return lighting >= 0 && lighting < 5 ? modes[lighting] : 0;
 }
 
-/* The cycles:fake_caustics tokens, by HdCyclesSession::FakeCausticsSettings mode. */
-const char *const FakeCausticsModes[] = {"off", "karma", "on"};
-
-/* The cycles:outline:* render settings (rm40 M2), unset ones at their defaults. Values from
- * Karma's outline settings come as Karma authors them (bools, ints, floats, a color). */
-OutlineSettings GetOutlineSettings(const HdRenderSettingsMap &settings)
-{
-  const auto find = [&](const TfToken &key) {
-    const auto it = settings.find(key);
-    return it == settings.end() ? VtValue() : it->second;
-  };
-  const auto read = [&](auto &member, const TfToken &key) {
-    member = VtValue::Cast<std::decay_t<decltype(member)>>(find(key)).GetWithDefault(member);
-  };
-  OutlineSettings s;
-  read(s.enable, HdCyclesOutlineSettingsTokens->enable);
-  read(s.apply, HdCyclesOutlineSettingsTokens->apply);
-  read(s.linesAovs, HdCyclesOutlineSettingsTokens->linesAovs);
-  read(s.radius, HdCyclesOutlineSettingsTokens->radius);
-  read(s.primary, HdCyclesOutlineSettingsTokens->primary);
-  read(s.primarySamples, HdCyclesOutlineSettingsTokens->primarySamples);
-  read(s.primaryStencils, HdCyclesOutlineSettingsTokens->primaryStencils);
-  read(s.secondary, HdCyclesOutlineSettingsTokens->secondary);
-  read(s.secondarySamples, HdCyclesOutlineSettingsTokens->secondarySamples);
-  read(s.secondaryStencils, HdCyclesOutlineSettingsTokens->secondaryStencils);
-  read(s.intensity, HdCyclesOutlineSettingsTokens->intensity);
-  read(s.fitMin, HdCyclesOutlineSettingsTokens->fitMin);
-  read(s.fitMax, HdCyclesOutlineSettingsTokens->fitMax);
-  read(s.depthBlend, HdCyclesOutlineSettingsTokens->depthBlend);
-  read(s.depthThreshold, HdCyclesOutlineSettingsTokens->depthThreshold);
-  read(s.debug, HdCyclesOutlineSettingsTokens->debug);
-  /* The menu token, or Karma's index (0 Determined, 1 Random). */
-  const VtValue mode = find(HdCyclesOutlineSettingsTokens->mode);
-  s.random = GetStringSetting(mode, "") == "random" ||
-             VtValue::Cast<int>(mode).GetWithDefault(0) == 1;
-  GfVec3f color(0.0f);
-  read(color, HdCyclesOutlineSettingsTokens->color);
-  s.color = make_float3(color[0], color[1], color[2]);
-  return s;
-}
-
 /* The delegates alive, for SetViewportLightMix(). */
 std::mutex &LiveDelegatesMutex()
 {
@@ -288,60 +247,6 @@ HdCyclesSession::StudioLight GetStudioLight(const HdRenderSettingsMap &settings)
   read(degrees, HdCyclesRenderSettingsTokens->viewportStudioRotation);
   light.rotation = degrees * (M_PI_F / 180.0f);
   return light;
-}
-
-/* Karma's fake caustics properties of the render settings (KarmaRenderSettingsAPI). */
-bool IsKarmaFakeCausticsSetting(const TfToken &key)
-{
-  return key.GetString() == "karma:object:causticsenable" ||
-         TfStringStartsWith(key.GetString(), "karma:object:fakecaustics");
-}
-
-/* The fake caustics mode and Karma's fake caustics properties of the render settings, each unset
- * unless authored with a usable value. */
-HdCyclesSession::FakeCausticsSettings GetFakeCausticsSettings(const HdRenderSettingsMap &settings)
-{
-  const auto find = [&](const char *name) {
-    const auto it = settings.find(TfToken(name));
-    return it == settings.end() ? VtValue() : it->second;
-  };
-  HdCyclesSession::FakeCausticsSettings result;
-  /* The menu token, or its index (0 Off, 1 Karma Properties Only, 2 On). */
-  const VtValue modeValue = find("cycles:fake_caustics");
-  const auto mode = std::find(std::begin(FakeCausticsModes),
-                              std::end(FakeCausticsModes),
-                              GetStringSetting(modeValue, ""));
-  const int index = mode != std::end(FakeCausticsModes) ?
-                        int(mode - std::begin(FakeCausticsModes)) :
-                        VtValue::Cast<int>(modeValue).GetWithDefault(1);
-  result.mode = index >= 0 && index <= 2 ? index : 1;
-  KarmaFakeCaustics &global = result.global;
-  for (const auto &[name, flag] : {std::pair("karma:object:causticsenable", &global.caustics),
-                                   std::pair("karma:object:fakecausticsbsdfenable", &global.bsdf)})
-  {
-    const VtValue value = VtValue::Cast<int>(find(name));
-    if (!value.IsEmpty()) {
-      *flag = value.UncheckedGet<int>() != 0;
-    }
-  }
-  for (const auto &[name, color] :
-       {std::pair("karma:object:fakecausticscolor", &global.color),
-        std::pair("karma:object:fakecausticsopacity", &global.opacity)})
-  {
-    const VtValue value = find(name);
-    if (value.CanCast<GfVec3f>()) {
-      const GfVec3f v = VtValue::Cast<GfVec3f>(value).UncheckedGet<GfVec3f>();
-      *color = make_float3(v[0], v[1], v[2]);
-    }
-    else if (value.CanCast<float>()) {
-      *color = make_float3(VtValue::Cast<float>(value).UncheckedGet<float>());
-    }
-  }
-  const VtValue darken = VtValue::Cast<float>(find("karma:object:fakecausticsfresneldarken"));
-  if (!darken.IsEmpty()) {
-    global.fresnelDarken = darken.UncheckedGet<float>();
-  }
-  return result;
 }
 
 /* An image of a true displacement shader read again (Reload Textures, a changed COP): sync its
@@ -998,10 +903,9 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
     }
   }
   UpdateKarmaObjectStyles();
-  /* The defaults of settings that are not authored (Automatic sampling pattern), and Simplify,
-   * a session setting skipped above. */
+  /* The defaults of settings that are not authored (Automatic sampling pattern). */
   UpdateSampling();
-  UpdateDicing();
+  ApplySettings(ResolveRenderSettings(_settingsMap), true);
   /* The default studio HDRI (forest), unless set above. */
   _renderParam->SetStudioLight(GetStudioLight(_resolved.values));
 
@@ -2351,8 +2255,8 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
       ApplyResolvedSetting(fallback.cycles, cycles);
     }
   }
-  /* After the fallbacks: whether the Cycles Curve Shape comes from Karma's. */
   UpdateKarmaObjectStyles();
+  ApplySettings(resolved);
 }
 
 void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &value)
@@ -2409,18 +2313,10 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
         ApplyResolvedSetting(_tokens->delegateRenderProducts, VtValue(products->second));
       }
     }
-    if (IsKarmaFakeCausticsSetting(key)) {
-      _renderParam->SetFakeCaustics(GetFakeCausticsSettings(_resolved.values));
-      SendResync();
-    }
     return;
   }
   if (!value.IsEmpty()) {
     WarnUnknownCyclesSetting(scene, key);
-  }
-  /* Simplify also gates the Max Subdivision of meshes, which needs no new session. */
-  if (key == HdCyclesRenderSettingsTokens->useSimplify) {
-    UpdateDicing();
   }
   if (IsSessionSetting(key)) {
     if (key == HdCyclesRenderSettingsTokens->threads) {
@@ -2568,21 +2464,6 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
   else if (key == HdCyclesRenderSettingsTokens->motionSteps) {
     _renderParam->SetMotionSteps(VtValue::Cast<int>(value).GetWithDefault(1));
   }
-  else if (key == HdCyclesRenderSettingsTokens->dicingRate ||
-           key == HdCyclesRenderSettingsTokens->previewDicingRate ||
-           key == HdCyclesRenderSettingsTokens->maxSubdivisions ||
-           key == HdCyclesRenderSettingsTokens->offscreenDicingScale ||
-           key == HdCyclesRenderSettingsTokens->dicingCamera ||
-           key == HdCyclesRenderSettingsTokens->simplifySubdivision ||
-           key == HdCyclesRenderSettingsTokens->simplifySubdivisionRender ||
-           key == HdCyclesRenderSettingsTokens->volumeResolution ||
-           key == HdCyclesRenderSettingsTokens->useCameraCull ||
-           key == HdCyclesRenderSettingsTokens->useDistanceCull ||
-           key == HdCyclesRenderSettingsTokens->cameraCullMargin ||
-           key == HdCyclesRenderSettingsTokens->distanceCullMargin)
-  {
-    UpdateDicing();
-  }
   else if (key == HdCyclesRenderSettingsTokens->instanceArrays ||
            key == HdCyclesRenderSettingsTokens->instanceArrayMin)
   {
@@ -2625,15 +2506,6 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
   else if (key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscaleFilter) {
     /* Read by HdCyclesRenderPass with the jitter of each frame. */
   }
-  else if (key == HdCyclesRenderSettingsTokens->materialOverride) {
-    _renderParam->SetMaterialOverride(GetStringSetting(value, ""));
-  }
-  else if (key == HdCyclesRenderSettingsTokens->fakeCaustics) {
-    _renderParam->SetFakeCaustics(GetFakeCausticsSettings(_resolved.values));
-  }
-  else if (TfStringStartsWith(key.GetString(), "cycles:outline:")) {
-    _renderParam->SetOutlines(GetOutlineSettings(_resolved.values));
-  }
   else if (key == HdCyclesRenderSettingsTokens->viewportLightMix) {
     /* On or off makes or removes the light group passes: one restart. */
     if (_renderParam->SetLightMix(VtValue::Cast<bool>(value).GetWithDefault(false))) {
@@ -2672,71 +2544,6 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
     /* The lights read the mode in their sync (zero strength while overridden). */
     if (wasOff != (_renderParam->GetOverrideLighting() == 0)) {
       ResyncLights();
-    }
-  }
-  else if (key == HdCyclesRenderSettingsTokens->bakeObject ||
-           key == HdCyclesRenderSettingsTokens->bakeInstance ||
-           key == HdCyclesRenderSettingsTokens->bakeUVMap ||
-           key == HdCyclesRenderSettingsTokens->bakeSelectedToActive ||
-           key == HdCyclesRenderSettingsTokens->bakeSource ||
-           key == HdCyclesRenderSettingsTokens->bakeCageObject ||
-           key == HdCyclesRenderSettingsTokens->bakeCageExtrusion ||
-           key == HdCyclesRenderSettingsTokens->bakeMaxRayDistance ||
-           key == HdCyclesRenderSettingsTokens->bakeUdim)
-  {
-    const auto get = [&](const TfToken &setting) {
-      const auto it = _resolved.values.find(setting);
-      return it == _resolved.values.end() ? VtValue() : it->second;
-    };
-    const auto getFloat = [&](const TfToken &setting) {
-      return std::max(0.0f, VtValue::Cast<float>(get(setting)).GetWithDefault(0.0f));
-    };
-    BakeSettings bake;
-    bake.object = GetStringSetting(get(HdCyclesRenderSettingsTokens->bakeObject), "");
-    bake.instance = std::max(
-        0, VtValue::Cast<int>(get(HdCyclesRenderSettingsTokens->bakeInstance)).GetWithDefault(0));
-    bake.uvMap = GetStringSetting(get(HdCyclesRenderSettingsTokens->bakeUVMap), "");
-    bake.selectedToActive =
-        VtValue::Cast<bool>(get(HdCyclesRenderSettingsTokens->bakeSelectedToActive))
-            .GetWithDefault(false);
-    bake.sources = GetStringSetting(get(HdCyclesRenderSettingsTokens->bakeSource), "");
-    bake.cage = GetStringSetting(get(HdCyclesRenderSettingsTokens->bakeCageObject), "");
-    bake.cageExtrusion = getFloat(HdCyclesRenderSettingsTokens->bakeCageExtrusion);
-    bake.maxRayDistance = getFloat(HdCyclesRenderSettingsTokens->bakeMaxRayDistance);
-    bake.udim = std::max(
-        1001,
-        VtValue::Cast<int>(get(HdCyclesRenderSettingsTokens->bakeUdim)).GetWithDefault(1001));
-    _renderParam->SetBake(bake);
-  }
-  else if (key == HdCyclesRenderSettingsTokens->bakeNormalSpace) {
-    const std::string space = GetStringSetting(value, "tangent");
-    const int bakeNormalSpace = space == "world" ? 0 : space == "object" ? 1 : 2;
-    /* Output only: restart the render, so a finished one gets it too. */
-    if (_renderParam->bakeNormalSpace.exchange(bakeNormalSpace) != bakeNormalSpace) {
-      ++_settingsVersion;
-    }
-  }
-  else if (key == HdCyclesRenderSettingsTokens->bakeNormalR ||
-           key == HdCyclesRenderSettingsTokens->bakeNormalG ||
-           key == HdCyclesRenderSettingsTokens->bakeNormalB)
-  {
-    static const std::string axes[] = {"pos_x", "pos_y", "pos_z", "neg_x", "neg_y", "neg_z"};
-    const int channel = key == HdCyclesRenderSettingsTokens->bakeNormalR ? 0 :
-                        key == HdCyclesRenderSettingsTokens->bakeNormalG ? 1 :
-                                                                           2;
-    const std::string axis = GetStringSetting(value, axes[channel]);
-    const auto found = std::find(std::begin(axes), std::end(axes), axis);
-    const int index = found != std::end(axes) ? int(found - std::begin(axes)) : channel;
-    /* Output only: restart the render, so a finished one gets it too. */
-    if (_renderParam->bakeNormalSwizzle[channel].exchange(index) != index) {
-      ++_settingsVersion;
-    }
-  }
-  else if (key == HdCyclesRenderSettingsTokens->bakeMargin) {
-    const int bakeMargin = std::max(0, VtValue::Cast<int>(value).GetWithDefault(16));
-    /* Output only: restart the render, so a finished one gets it too. */
-    if (_renderParam->bakeMargin.exchange(bakeMargin) != bakeMargin) {
-      ++_settingsVersion;
     }
   }
   else if (key == HdCyclesRenderSettingsTokens->shutterOpen ||
@@ -3026,45 +2833,49 @@ void HdCyclesDelegate::UpdateKarmaObjectStyles()
   }
 }
 
-void HdCyclesDelegate::UpdateDicing()
+void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const bool all)
 {
-  // Blender's Subdivision panel and Simplify, with Blender's defaults and limits
-  const auto get = [&](const TfToken &setting, const auto fallback) {
-    const auto it = _resolved.values.find(setting);
-    return it == _resolved.values.end() ?
-               fallback :
-               VtValue::Cast<decltype(fallback)>(it->second).GetWithDefault(fallback);
+  const auto differs = [&](auto ResolvedSettings::*group) {
+    return all || !(settings.*group == _resolved.*group);
   };
-  HdCyclesSession::DicingSettings dicing;
-  dicing.rate = std::max(0.1f, get(HdCyclesRenderSettingsTokens->dicingRate, 1.0f));
-  dicing.previewRate = std::max(0.1f, get(HdCyclesRenderSettingsTokens->previewDicingRate, 8.0f));
-  dicing.maxLevel = std::clamp(get(HdCyclesRenderSettingsTokens->maxSubdivisions, 12), 0, 16);
-  dicing.offscreenScale = std::max(1.0f,
-                                   get(HdCyclesRenderSettingsTokens->offscreenDicingScale, 4.0f));
-  if (const auto it = _resolved.values.find(HdCyclesRenderSettingsTokens->dicingCamera);
-      it != _resolved.values.end())
-  {
-    dicing.camera = GetStringSetting(it->second, "");
-  }
-  dicing.simplify = get(HdCyclesRenderSettingsTokens->useSimplify, false);
-  dicing.simplifyLevel = std::max(
-      0, get(HdCyclesRenderSettingsTokens->simplifySubdivisionRender, 6));
-  dicing.previewSimplifyLevel = std::max(
-      0, get(HdCyclesRenderSettingsTokens->simplifySubdivision, 6));
-  dicing.previewVolumeResolution = std::clamp(
-      get(HdCyclesRenderSettingsTokens->volumeResolution, 1.0f), 0.0f, 1.0f);
-  _renderParam->SetDicing(dicing);
 
-  // Blender's Simplify > Culling, with Blender's defaults
-  HdCyclesSession::CullSettings culling;
-  culling.simplify = dicing.simplify;
-  culling.useCameraCull = get(HdCyclesRenderSettingsTokens->useCameraCull, false);
-  culling.useDistanceCull = get(HdCyclesRenderSettingsTokens->useDistanceCull, false);
-  culling.cameraCullMargin = std::max(
-      0.0f, get(HdCyclesRenderSettingsTokens->cameraCullMargin, 0.1f));
-  culling.distanceCullMargin = std::max(
-      0.0f, get(HdCyclesRenderSettingsTokens->distanceCullMargin, 50.0f));
-  _renderParam->SetCulling(culling);
+  if (differs(&ResolvedSettings::dicing)) {
+    _renderParam->SetDicing(settings.dicing);
+  }
+  if (differs(&ResolvedSettings::culling)) {
+    _renderParam->SetCulling(settings.culling);
+  }
+
+  if (differs(&ResolvedSettings::bake)) {
+    _renderParam->SetBake(settings.bake);
+  }
+  /* Output only: restart the render, so a finished one gets them too. */
+  if (differs(&ResolvedSettings::bakeMargin) || differs(&ResolvedSettings::bakeNormalSpace) ||
+      differs(&ResolvedSettings::bakeNormalSwizzle))
+  {
+    _renderParam->bakeMargin = settings.bakeMargin;
+    _renderParam->bakeNormalSpace = settings.bakeNormalSpace;
+    for (int i = 0; i < 3; i++) {
+      _renderParam->bakeNormalSwizzle[i] = settings.bakeNormalSwizzle[i];
+    }
+    ++_settingsVersion;
+  }
+
+  if (differs(&ResolvedSettings::materialOverride)) {
+    _renderParam->SetMaterialOverride(settings.materialOverride);
+  }
+  if (differs(&ResolvedSettings::fakeCaustics)) {
+    _renderParam->SetFakeCaustics(settings.fakeCaustics);
+  }
+  if (differs(&ResolvedSettings::outlines)) {
+    _renderParam->SetOutlines(settings.outlines);
+  }
+
+  SendResync();
+
+  /* The host can read the values on another thread (GetRenderSetting). */
+  const std::lock_guard<std::mutex> lock(_settingsMutex);
+  _resolved = settings;
 }
 
 bool HdCyclesDelegate::UpdateDenoiser()

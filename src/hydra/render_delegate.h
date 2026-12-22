@@ -329,9 +329,10 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * UpdateDenoiser (DLSS turns scrambling off). */
   bool UpdateSampling();
 
-  /* Set the session's dicing settings (Blender's Subdivision panel and Simplify Max Subdivision)
-   * and its Simplify culling settings from the settings. */
-  void UpdateDicing();
+  /* Give the session the groups of `settings` that differ from _resolved, which they become. Never
+   * compared with the session: the Light Mixer panel and the render pass change it too. With `all`
+   * every group, for a session without settings. */
+  void ApplySettings(const ResolvedSettings &settings, bool all = false);
 
   /* Set the session's Karma Render Curves As and Render Points As render settings, the default
    * of curves and points without their own. An authored Cycles Curve Shape wins over Karma's

@@ -118,11 +118,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
 
   /* A material that gains or loses a volume resyncs the primvars of the rprims
    * (HdCyclesMaterial::Sync), not their binding. */
-  if ((*dirtyBits & HdChangeTracker::DirtyMaterialId) ||
-      (_geom->is_volume() && (*dirtyBits & HdChangeTracker::DirtyPrimvar)))
-  {
+  const bool syncMaterial = (*dirtyBits & HdChangeTracker::DirtyMaterialId) ||
+                            (_geom->is_volume() && (*dirtyBits & HdChangeTracker::DirtyPrimvar));
+  if (syncMaterial) {
     Base::SetMaterialId(GetMaterialBindingPath(primDs));
-    session->materialUsers.Remove(id);
 
     const HdCyclesMaterial *const material = FindMaterial(sceneDelegate->GetRenderIndex(),
                                                           Base::GetMaterialId());
@@ -137,10 +136,6 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
     else {
       usedShaders[0] = GetDefaultShader(lock.scene);
-      if (!material && !Base::GetMaterialId().IsEmpty()) {
-        session->materialUsers.Set(
-            id, TfToken(), Base::GetMaterialId(), HdCyclesMaterialUsers::MATERIAL_MISSING);
-      }
     }
 
     for (Node *shader : usedShaders) {
@@ -148,6 +143,16 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
 
     _geom->set_used_shaders(usedShaders);
+  }
+  /* The missing materials, with those of the subsets, whose edits dirty the topology only. */
+  if (syncMaterial || HdChangeTracker::IsTopologyDirty(*dirtyBits, id)) {
+    session->materialUsers.Remove(id);
+    if (!Base::GetMaterialId().IsEmpty() &&
+        !FindMaterial(sceneDelegate->GetRenderIndex(), Base::GetMaterialId()))
+    {
+      session->materialUsers.Set(
+          id, TfToken(), Base::GetMaterialId(), HdCyclesMaterialUsers::MATERIAL_MISSING);
+    }
   }
   PopulateSubsets(sceneDelegate, *dirtyBits);
 

@@ -277,6 +277,12 @@ const HdCyclesResyncSceneIndex::EntriesMap &HdCyclesResyncSceneIndex::Users()
     for (const auto &[light, filters] : _lightFilters) {
       for (const SdfPath &filter : filters) {
         _users[filter].emplace_back(light, HdLightSchema::GetDefaultLocator());
+        /* The light of a geometry light has no sync of its own: the material of its gprim
+         * (HdCyclesGeometryLight). */
+        if (light.GetNameToken() == GeometryLightChildName()) {
+          _users[filter].emplace_back(light.GetParentPath(),
+                                      HdMaterialBindingsSchema::GetDefaultLocator());
+        }
       }
     }
     for (const auto &[volume, fields] : _volumeFields) {

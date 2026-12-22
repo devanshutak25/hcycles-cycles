@@ -23,6 +23,7 @@
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 class HdCyclesSession;
+struct KarmaFakeCaustics;
 struct OutlineSettings;
 
 /* A material translation warning (MaterialX, Karma, UsdPreviewSurface, light filters, value
@@ -62,6 +63,25 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
   {
     return _shader;
   }
+
+  /* What a finished graph is used for, which decides its steps. */
+  enum class GraphRole {
+    SURFACE,
+    /* Shaders of lights and relit splats. */
+    SURFACE_WITHOUT_OUTLINE,
+    /* The world: only its files and AOVs, without geometry values. */
+    WORLD,
+  };
+
+  /* Everything a translated graph still needs before Shader::set_graph(): the files of its
+   * textures, the ID and primvar AOVs, fake caustics (`fakeCaustics`: the material's properties)
+   * and outlines of the render settings. Once per graph, which was not compiled yet, with the
+   * scene locked. A shader that is not rebuilt in every sync must be built again when
+   * HdCyclesSession::GetPrimvarAovs() or GetAovPassLayout() change. */
+  static void FinishGraph(CCL_NS::ShaderGraph *graph,
+                          const HdCyclesSession &session,
+                          GraphRole role,
+                          const KarmaFakeCaustics &fakeCaustics);
 
   /* AOV outputs of the instanceId and primId object attributes, which every shader writes. */
   static void AddIdAOVs(CCL_NS::ShaderGraph *graph);

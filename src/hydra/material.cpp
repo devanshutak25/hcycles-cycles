@@ -3677,6 +3677,24 @@ void HdCyclesMaterial::ResolveTextures(ShaderGraph *graph)
   }
 }
 
+void HdCyclesMaterial::FinishGraph(ShaderGraph *graph,
+                                   const HdCyclesSession &session,
+                                   const GraphRole role,
+                                   const KarmaFakeCaustics &fakeCaustics)
+{
+  ResolveTextures(graph);
+  AddIdAOVs(graph);
+  AddPrimvarAOVs(graph, session.GetPrimvarAovs(), role == GraphRole::WORLD);
+  if (role == GraphRole::WORLD) {
+    return;
+  }
+  /* Before the outline, which goes over the surface and hides its refractive closures. */
+  AddFakeCaustics(graph, session.GetFakeCaustics(), fakeCaustics);
+  if (role == GraphRole::SURFACE) {
+    AddOutline(graph, session.GetOutlines(), session.session->scene.get());
+  }
+}
+
 HdCyclesMaterial::HdCyclesMaterial(const SdfPath &sprimId) : HdMaterial(sprimId) {}
 
 HdCyclesMaterial::~HdCyclesMaterial() = default;
@@ -3945,7 +3963,6 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
 
-    ResolveTextures(graph.get());
     if (worldRotation) {
       adjustWorld(graph.get(), *world);
       session->RemoveWorldSource(worlds[0].first);
@@ -3959,19 +3976,15 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
         session->SetWorldSource(worlds[i].first, *domeGraph);
       }
     }
-    AddIdAOVs(graph.get());
-    AddPrimvarAOVs(graph.get(),
-                   static_cast<HdCyclesSession *>(renderParam)->GetPrimvarAovs(),
-                   worldRotation != nullptr);
     KarmaFakeCaustics fakeCaustics;
     const std::map<std::string, VtValue> karma = GetKarmaMaterialSettings(
         id, network, fakeCaustics);
-    if (!worldRotation) {
-      AddFakeCaustics(graph.get(), session->GetFakeCaustics(), fakeCaustics);
-      if (!session->IsLightMaterial(id.GetString())) {
-        AddOutline(graph.get(), session->GetOutlines(), lock.scene);
-      }
-    }
+    FinishGraph(graph.get(),
+                *session,
+                worldRotation                            ? GraphRole::WORLD :
+                session->IsLightMaterial(id.GetString()) ? GraphRole::SURFACE_WITHOUT_OUTLINE :
+                                                           GraphRole::SURFACE,
+                fakeCaustics);
 
     const bool existed = _shader != nullptr;
     if (!_shader) {

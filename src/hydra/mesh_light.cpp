@@ -516,9 +516,10 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
       emission->set_strength(1.0f);
       BuildCylinderLightFilterNodes(graph.get(), filters, emission);
       graph->connect(emission->output("Emission"), graph->output()->input("Surface"));
-      /* The ID, primvar and geometry AOVs, like every material writes them. */
-      HdCyclesMaterial::AddIdAOVs(graph.get());
-      HdCyclesMaterial::AddPrimvarAOVs(graph.get(), _aovs);
+      HdCyclesMaterial::FinishGraph(graph.get(),
+                                    *session,
+                                    HdCyclesMaterial::GraphRole::SURFACE_WITHOUT_OUTLINE,
+                                    KarmaFakeCaustics());
       _shader->set_emission_sampling_method(useMis ? EMISSION_SAMPLING_AUTO :
                                                      EMISSION_SAMPLING_NONE);
       _shader->set_graph(std::move(graph));

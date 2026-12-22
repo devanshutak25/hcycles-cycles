@@ -536,12 +536,14 @@ void HdCyclesPoints::UpdateRelightShader(HdSceneDelegate *sceneDelegate)
       surface = add->output("Closure");
     }
     graph->connect(surface, graph->output()->input("Surface"));
-    /* Like every material. The default splat shader writes none: peeled splats are composited
+    /* Like every material. The default splat shader writes no AOVs: peeled splats are composited
      * without evaluating it. */
     _relightAovs = _session->GetPrimvarAovs();
     _relightAovPasses = _session->GetAovPassLayout();
-    HdCyclesMaterial::AddIdAOVs(graph.get());
-    HdCyclesMaterial::AddPrimvarAOVs(graph.get(), _relightAovs);
+    HdCyclesMaterial::FinishGraph(graph.get(),
+                                  *_session,
+                                  HdCyclesMaterial::GraphRole::SURFACE_WITHOUT_OUTLINE,
+                                  KarmaFakeCaustics());
     _relitShader->set_graph(std::move(graph));
     _relitShader->tag_update(scene);
   }

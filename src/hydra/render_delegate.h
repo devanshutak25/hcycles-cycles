@@ -126,6 +126,9 @@ inline std::string GetStringSetting(const PXR_NS::VtValue &value, const std::str
   return PXR_NS::VtValue::Cast<std::string>(value).GetWithDefault(defaultValue);
 }
 
+/* The cycles:override_lighting tokens, by HdCyclesSession::OverrideLighting mode, Karma's order. */
+inline constexpr const char *OverrideLightingModes[] = {"off", "emissive", "headlight", "dome"};
+
 struct SceneLock;
 class HdCyclesSceneIndexObserver;
 

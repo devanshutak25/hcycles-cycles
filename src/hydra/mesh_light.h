@@ -87,8 +87,8 @@ class HdCyclesGeometryLight {
   CCL_NS::Shader *_shader = nullptr;
   /* Shaders of the geometry without the light shader, by used shader index. */
   std::vector<CCL_NS::Node *> _materialShaders;
-  /* The emission of _shader: strength, temperature (0 none), multiple importance sampling. */
-  float _key[5] = {-1.0f, -1.0f, -1.0f, -1.0f, -1.0f};
+  /* The emission of _shader: strength, multiple importance sampling. */
+  float _key[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
   /* The primvar and geometry AOVs _shader writes (HdCyclesSession::GetPrimvarAovs). */
   std::vector<std::pair<std::string, std::string>> _aovs;
   bool _isLight = false;

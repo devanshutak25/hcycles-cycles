@@ -7,6 +7,7 @@
 #include "hydra/material.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
+#include "kernel/svm/math_util.h"
 #include "kernel/types.h"
 #include "scene/geometry.h"
 #include "scene/mesh.h"
@@ -469,6 +470,14 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
     float3 strength = make_float3(color[0], color[1], color[2]) *
                       exp2f(GetTypedValue<float>(lightDs, HdLightTokens->exposure, 0.0f)) *
                       GetTypedValue<float>(lightDs, HdLightTokens->intensity, 1.0f);
+    if (GetTypedValue<bool>(lightDs, HdLightTokens->enableColorTemperature, false)) {
+      const float temperature = GetTypedValue<float>(
+          lightDs, HdLightTokens->colorTemperature, 6500.0f);
+      /* As BlackbodyNode::constant_fold. */
+      strength *= max(scene->shader_manager->rec709_to_scene_linear(
+                          svm_math_blackbody_color_rec709(temperature)),
+                      zero_float3());
+    }
     if (GetTypedValue<bool>(lightDs, HdLightTokens->normalize, false)) {
       /* shortcut: all instances are normalized by the area of the first one (the shader is
        * shared), give scaled instances shaders of their own if needed. Curves and points are not
@@ -483,13 +492,10 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
         strength /= area;
       }
     }
+    /* After the normalization, unlike the other lights: as Karma does for geometry lights. */
     strength = ApplyLightFilterColor(strength, filters);
-    const float temperature =
-        GetTypedValue<bool>(lightDs, HdLightTokens->enableColorTemperature, false) ?
-            GetTypedValue<float>(lightDs, HdLightTokens->colorTemperature, 6500.0f) :
-            0.0f;
     const bool useMis = GetTypedValue<bool>(lightDs, _tokens->useMis, true);
-    const float key[5] = {strength.x, strength.y, strength.z, temperature, useMis ? 1.0f : 0.0f};
+    const float key[4] = {strength.x, strength.y, strength.z, useMis ? 1.0f : 0.0f};
 
     if (!_shader) {
       _shader = scene->create_node<Shader>();
@@ -506,16 +512,6 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
       EmissionNode *emission = graph->create_node<EmissionNode>();
       emission->set_color(strength);
       emission->set_strength(1.0f);
-      if (temperature > 0.0f) {
-        /* Color Temperature multiplies the color, like the other lights. */
-        BlackbodyNode *blackbody = graph->create_node<BlackbodyNode>();
-        blackbody->set_temperature(temperature);
-        VectorMathNode *multiply = graph->create_node<VectorMathNode>();
-        multiply->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
-        multiply->set_vector2(strength);
-        graph->connect(blackbody->output("Color"), multiply->input("Vector1"));
-        graph->connect(multiply->output("Vector"), emission->input("Color"));
-      }
       BuildCylinderLightFilterNodes(graph.get(), filters, emission);
       graph->connect(emission->output("Emission"), graph->output()->input("Surface"));
       /* The ID, primvar and geometry AOVs, like every material writes them. */

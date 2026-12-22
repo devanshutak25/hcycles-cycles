@@ -807,8 +807,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     strength *= exp2(GetTypedValue<float>(lightDs, HdLightTokens->exposure, 0.0f));
     strength *= GetTypedValue<float>(lightDs, HdLightTokens->intensity, 1.0f);
     /* The light's own shader has the color temperature as a Blackbody node, a material does not:
-     * in the strength, like Blender's light temperature with a node tree. */
-    if (materialShader &&
+     * in the strength, like Blender's light temperature with a node tree. Also with light filters:
+     * a gel's gamma, contrast and brightness work on the color with its temperature, as in Karma
+     * (PopulateShaderGraph then adds no node). */
+    if ((materialShader || !_filters.empty()) && !_sky.dome && !_sky.atmosphere &&
         GetTypedValue<bool>(lightDs, HdLightTokens->enableColorTemperature, false))
     {
       const float temperature = GetTypedValue<float>(
@@ -2100,8 +2102,8 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
   bool hasColorTemperature = false;
 
   if (lightContainer) {
-    /* Not on a Karma sky (ReadSky warns). */
-    const bool enableColorTemperature = !_sky.dome && !_sky.atmosphere &&
+    /* Not on a Karma sky (ReadSky warns), and with light filters it is in the strength (Sync). */
+    const bool enableColorTemperature = !_sky.dome && !_sky.atmosphere && _filters.empty() &&
                                         GetTypedValue<bool>(lightContainer,
                                                             HdLightTokens->enableColorTemperature,
                                                             false);

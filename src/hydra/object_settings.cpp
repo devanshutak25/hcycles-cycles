@@ -531,13 +531,15 @@ void ApplyObjectSettings(HdCyclesSession *session,
                               -1;
 
   Scene *const scene = session->session->scene.get();
+  const Object defaults;
   for (size_t i = 0; i < objects.size(); ++i) {
     Object *const object = objects[i];
     for (const SocketValue &socket : sockets) {
       const VtValue own = socket.perInstance ? settings.At(*socket.perInstance, i) : VtValue();
       const VtValue &value = socket.perInstance ? own : socket.value;
       if (value.IsEmpty()) {
-        object->set_default_value(*socket.socket);
+        /* Not set_default_value(), which does not mark a change. */
+        object->set_value(*socket.socket, defaults, *socket.socket);
       }
       else {
         SetNodeValue(object, *socket.socket, value);

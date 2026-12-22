@@ -20,7 +20,6 @@
 #include "util/math.h"
 #include "util/tbb.h"
 #include "util/types.h"
-#include "util/vector.h"
 
 #include <algorithm>
 #include <atomic>
@@ -292,43 +291,68 @@ inline Attribute *add_normal_attribute(Mesh *geom,
   return attr;
 }
 
-/* Store authored normals, one per corner of the triangles read through `normal_at(corner, step)`,
- * turned to the side their triangles wind towards at the shutter center. On a backface the kernel
- * flips the shading normal along with the geometric one, so a normal pointing against the winding
- * would end up facing away from the viewer and shade black. */
-template<typename NormalAt>
-inline void add_corner_normals_towards_winding(Mesh *geom, NormalAt normal_at)
+/* Store authored normals per corner of the triangles, turned to the side their triangles wind
+ * towards at the shutter center. On a backface the kernel flips the shading normal along with the
+ * geometric one, so a normal pointing against the winding would end up facing away from the viewer
+ * and shade black.
+ *
+ * `step_normals(step)` returns the normals of an attribute step, one per corner or `per_vertex`,
+ * and null when they are the same as at the center. It is called once per step from 0 upwards, and
+ * its array is only read until the next call: only one step has to be in memory. */
+template<typename StepNormals>
+inline void add_corner_normals_towards_winding(Mesh *geom,
+                                               StepNormals step_normals,
+                                               const bool per_vertex = false)
 {
   const array<int> &tris = geom->get_triangles();
   const Attribute *attr_P = geom->attributes.find(ATTR_STD_POSITION);
   const packed_float3 *verts = attr_P ? attr_P->data<packed_float3>() : nullptr;
   const int num_steps = mesh_normal_steps(*geom);
   Attribute *attr_N = add_normal_attribute(geom, ATTR_STD_CORNER_NORMAL, num_steps);
+  const packed_normal *center_N = attr_N->data<packed_normal>();
+  array<bool> flip(tris.size());
 
   for (int step = 0; step < num_steps; ++step) {
+    const packed_float3 *normals = step_normals(step);
     packed_normal *const N = attr_N->data_for_write<packed_normal>(step);
-    for (size_t t = 0; t + 2 < tris.size(); t += 3) {
-      const float3 P0 = verts ? float3(verts[tris[t]]) : zero_float3();
-      const float3 ng = verts ? cross(float3(verts[tris[t + 1]]) - P0,
-                                      float3(verts[tris[t + 2]]) - P0) :
-                                zero_float3();
-      for (size_t corner = t; corner < t + 3; ++corner) {
-        const float3 n = normal_at(corner, step);
-        N[corner] = packed_normal(dot(normal_at(corner, 0), ng) < 0.0f ? -n : n);
-      }
+    if (!normals) {
+      std::copy_n(center_N, tris.size(), N);
+      continue;
     }
+    /* Isolated: the waiting thread must not start another task that wants the scene lock. */
+    const blocked_range<size_t> all_tris(0, tris.size() / 3, 4096);
+    isolate_task([&] {
+      parallel_for(all_tris, [&](const blocked_range<size_t> &range) {
+        for (size_t t = range.begin() * 3; t != range.end() * 3; t += 3) {
+          const float3 P0 = verts ? float3(verts[tris[t]]) : zero_float3();
+          const float3 ng = verts ? cross(float3(verts[tris[t + 1]]) - P0,
+                                          float3(verts[tris[t + 2]]) - P0) :
+                                    zero_float3();
+          for (size_t corner = t; corner < t + 3; ++corner) {
+            const float3 n = float3(normals[per_vertex ? tris[corner] : corner]);
+            if (step == 0) {
+              flip[corner] = dot(n, ng) < 0.0f;
+            }
+            N[corner] = packed_normal(flip[corner] ? -n : n);
+          }
+        }
+      });
+    });
   }
 }
 
-/* The same for one normal per vertex, read through `normal_at(vertex, step)`.
+/* The same for one normal per vertex, also in `step_normals`, which returns those of step 0 a
+ * second time when asked.
  *
  * Where triangles of both windings share a vertex no single normal fits all of them, and the
  * normals are stored per corner instead. */
-template<typename NormalAt> inline void add_normals_towards_winding(Mesh *geom, NormalAt normal_at)
+template<typename StepNormals>
+inline void add_normals_towards_winding(Mesh *geom, StepNormals step_normals)
 {
   const array<int> &tris = geom->get_triangles();
   const Attribute *attr_P = geom->attributes.find(ATTR_STD_POSITION);
   const packed_float3 *verts = attr_P ? attr_P->data<packed_float3>() : nullptr;
+  const packed_float3 *normals = step_normals(0);
 
   enum { KEPT = 1, FLIPPED = 2 };
   std::vector<uint8_t> vert_sides(geom->num_verts(), 0);
@@ -338,10 +362,9 @@ template<typename NormalAt> inline void add_normals_towards_winding(Mesh *geom, 
     const float3 ng = cross(float3(verts[tris[t + 1]]) - P0, float3(verts[tris[t + 2]]) - P0);
     for (size_t corner = t; corner < t + 3; corner++) {
       const int vert = tris[corner];
-      vert_sides[vert] |= dot(normal_at(vert, 0), ng) < 0.0f ? FLIPPED : KEPT;
+      vert_sides[vert] |= dot(float3(normals[vert]), ng) < 0.0f ? FLIPPED : KEPT;
       if (vert_sides[vert] == (KEPT | FLIPPED)) {
-        add_corner_normals_towards_winding(
-            geom, [&](const size_t c, const int step) { return normal_at(tris[c], step); });
+        add_corner_normals_towards_winding(geom, step_normals, true);
         return;
       }
     }
@@ -349,10 +372,18 @@ template<typename NormalAt> inline void add_normals_towards_winding(Mesh *geom, 
 
   const int num_steps = mesh_normal_steps(*geom);
   Attribute *attr_N = add_normal_attribute(geom, ATTR_STD_VERTEX_NORMAL, num_steps);
+  const packed_normal *center_N = attr_N->data<packed_normal>();
   for (int step = 0; step < num_steps; ++step) {
+    if (step > 0) {
+      normals = step_normals(step);
+    }
     packed_normal *const N = attr_N->data_for_write<packed_normal>(step);
+    if (!normals) {
+      std::copy_n(center_N, geom->num_verts(), N);
+      continue;
+    }
     for (size_t i = 0; i < geom->num_verts(); ++i) {
-      const float3 n = normal_at(i, step);
+      const float3 n = float3(normals[i]);
       N[i] = packed_normal(vert_sides[i] == FLIPPED ? -n : n);
     }
   }
@@ -384,22 +415,28 @@ inline bool add_cusped_normals(Mesh *geom,
   const blocked_range<size_t> all_tris(0, num_tris, 4096);
   const blocked_range<size_t> all_corners(0, tris.size(), 4096);
 
-  /* Not std::vector, whose zero fill on one thread lets the worker threads go to sleep. */
-  vector<array<float3>> step_tri_N(num_steps);
-  for (int step = 0; step < num_steps; ++step) {
+  const auto triangle_normal = [&](const int step, const size_t t) {
     const packed_float3 *verts = attr_P->data<packed_float3>(step);
-    array<float3> &tri_N = step_tri_N[step];
-    tri_N.resize(num_tris);
-    parallel_for(all_tris, [&](const blocked_range<size_t> &range) {
-      for (size_t t = range.begin(); t != range.end(); ++t) {
-        const float3 P0 = float3(verts[tris[t * 3]]);
-        const float3 n = cross(float3(verts[tris[t * 3 + 1]]) - P0,
-                               float3(verts[tris[t * 3 + 2]]) - P0);
-        /* Degenerate triangles neither cusp nor contribute. */
-        tri_N[t] = len_squared(n) > 1e-24f ? normalize(n) : zero_float3();
-      }
-    });
-  }
+    const float3 P0 = float3(verts[tris[t * 3]]);
+    const float3 n = cross(float3(verts[tris[t * 3 + 1]]) - P0,
+                           float3(verts[tris[t * 3 + 2]]) - P0);
+    /* Degenerate triangles neither cusp nor contribute. */
+    return len_squared(n) > 1e-24f ? normalize(n) : zero_float3();
+  };
+  /* The triangle normals of one step, made again when needed: all steps take too much memory. Not
+   * std::vector, whose zero fill on one thread lets the worker threads go to sleep. */
+  array<float3> tri_N(num_tris);
+  int tri_N_step = -1;
+  const auto use_step = [&](const int step) {
+    if (tri_N_step != step) {
+      parallel_for(all_tris, [&](const blocked_range<size_t> &range) {
+        for (size_t t = range.begin(); t != range.end(); ++t) {
+          tri_N[t] = triangle_normal(step, t);
+        }
+      });
+      tri_N_step = step;
+    }
+  };
 
   /* The corners of each vertex. */
   if (start.empty()) {
@@ -422,7 +459,8 @@ inline bool add_cusped_normals(Mesh *geom,
     return is_zero(a) || is_zero(b) || dot(a, b) >= cos_cusp;
   };
   std::atomic<bool> cusped = false;
-  for (const array<float3> &tri_N : step_tri_N) {
+  for (int step = 0; step < num_steps && !cusped; ++step) {
+    use_step(step);
     parallel_for(all_corners, [&](const blocked_range<size_t> &range) {
       for (size_t c = range.begin(); c != range.end() && !cusped; ++c) {
         const int v = tris[c];
@@ -441,9 +479,10 @@ inline bool add_cusped_normals(Mesh *geom,
 
   Attribute *attr_N = add_normal_attribute(geom, ATTR_STD_CORNER_NORMAL, num_steps);
   array<float> corner_angle(tris.size());
-  for (int step = 0; step < num_steps; ++step) {
+  for (int time_step = 0; time_step < num_steps; ++time_step) {
+    const int step = attr_P->time_step_to_attr_step(time_step, num_steps);
     const packed_float3 *verts = attr_P->data<packed_float3>(step);
-    const array<float3> &tri_N = step_tri_N[step];
+    use_step(step);
     /* The angle of each corner, the weight of its triangle's normal at the vertex. */
     parallel_for(all_corners, [&](const blocked_range<size_t> &range) {
       for (size_t c = range.begin(); c != range.end(); ++c) {

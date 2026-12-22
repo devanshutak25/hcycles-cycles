@@ -607,28 +607,6 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
   }
 
   const auto &normals = value.UncheckedGet<VtVec3fArray>();
-  /* With motion blur, the normals at the times of the positions' steps. */
-  std::vector<VtVec3fArray> stepNormals(mesh_normal_steps(*_geom), normals);
-  if (stepNormals.size() > 1) {
-    const Attribute *const attr_P = _geom->attributes.find(ATTR_STD_POSITION);
-    const std::vector<float> motionTimes = GetObjectMotionTimes(
-        primvars.GetPrimvar(HdTokens->points).GetPrimvarValue(), true);
-    const HdSampledDataSourceHandle normalsDs =
-        primvars.GetPrimvar(HdTokens->normals).GetFlattenedPrimvarValue();
-    for (size_t step = 0; motionTimes.size() == stepNormals.size() && step < motionTimes.size();
-         ++step)
-    {
-      const VtValue stepValue = normalsDs->GetValue(motionTimes[step]);
-      if (stepValue.IsHolding<VtVec3fArray>() && stepValue.GetArraySize() == normals.size()) {
-        stepNormals[attr_P->time_step_to_attr_step(int(step), int(motionTimes.size()))] =
-            stepValue.UncheckedGet<VtVec3fArray>();
-      }
-    }
-  }
-  const auto normalAt = [](const VtVec3fArray &values, const size_t i) {
-    return make_float3(values[i][0], values[i][1], values[i][2]);
-  };
-
   /* A value USD could not read arrives as an empty array of the right type. */
   size_t expected = 0;
   if (interpolation == HdInterpolationConstant) {
@@ -642,36 +620,70 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
     return;
   }
 
-  if (interpolation == HdInterpolationConstant) {
-    add_normals_towards_winding(
-        _geom, [&](const size_t, const int step) { return normalAt(stepNormals[step], 0); });
-  }
-  else if (interpolation == HdInterpolationUniform) {
+  if (interpolation == HdInterpolationUniform) {
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumFaces()));
     /* Nothing more to do, face normals are computed on demand in the kernel. */
+    return;
   }
-  else if (interpolation == HdInterpolationVertex || interpolation == HdInterpolationVarying) {
-    add_normals_towards_winding(_geom, [&](const size_t vert, const int step) {
-      return normalAt(stepNormals[step], vert);
-    });
-  }
-  else if (interpolation == HdInterpolationFaceVarying) {
+  if (interpolation == HdInterpolationFaceVarying) {
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumFaceVaryings()));
+  }
 
-    for (VtVec3fArray &values : stepNormals) {
-      const VtValue triangulated = ComputeTriangulatedFaceVaryingPrimvar(
-          VtValue(values), HdTypeFloatVec3, _util);
-      if (!triangulated.IsHolding<VtVec3fArray>() ||
-          triangulated.GetArraySize() != _geom->num_triangles() * 3)
-      {
-        return;
-      }
-      values = triangulated.UncheckedGet<VtVec3fArray>();
+  /* Normals as the triangles need them: per vertex, or per corner in the order of the triangles.
+   * Empty when they do not fit. */
+  const auto expand = [&](const VtValue &value) -> VtVec3fArray {
+    if (interpolation == HdInterpolationConstant) {
+      return VtVec3fArray(_geom->num_verts(), value.UncheckedGet<VtVec3fArray>().AsConst()[0]);
     }
-    /* The triangulation keeps the corners in the order of the triangles. */
-    add_corner_normals_towards_winding(_geom, [&](const size_t corner, const int step) {
-      return normalAt(stepNormals[step], corner);
-    });
+    if (interpolation != HdInterpolationFaceVarying) {
+      return value.UncheckedGet<VtVec3fArray>();
+    }
+    const VtValue triangulated = ComputeTriangulatedFaceVaryingPrimvar(
+        value, HdTypeFloatVec3, _util);
+    return triangulated.IsHolding<VtVec3fArray>() &&
+                   triangulated.GetArraySize() == _geom->num_triangles() * 3 ?
+               triangulated.UncheckedGet<VtVec3fArray>() :
+               VtVec3fArray();
+  };
+
+  /* With motion blur, animated normals are read at the times of the positions' steps. */
+  const HdSampledDataSourceHandle normalsDs =
+      primvars.GetPrimvar(HdTokens->normals).GetFlattenedPrimvarValue();
+  const int numSteps = int(_positionTimes.size());
+  const bool animated = mesh_normal_steps(*_geom) == numSteps &&
+                        MovesOver(normalsDs, _positionTimes);
+  const auto readStep = [&](const int step) {
+    const int center = (numSteps - 1) / 2;
+    const int time = step == 0 ? center : step <= center ? step - 1 : step;
+    const VtValue stepValue = animated ? normalsDs->GetValue(_positionTimes[time]) : value;
+    return expand(stepValue.IsHolding<VtVec3fArray>() &&
+                          stepValue.GetArraySize() == normals.size() ?
+                      stepValue :
+                      value);
+  };
+
+  static_assert(sizeof(GfVec3f) == sizeof(packed_float3));
+  VtVec3fArray current = readStep(0);
+  int currentStep = 0;
+  if (current.empty()) {
+    return;
+  }
+  const auto stepNormals = [&](const int step) -> const packed_float3 * {
+    if (step != currentStep) {
+      if (!animated) {
+        return nullptr;
+      }
+      current = VtVec3fArray(); /* Before the next one is made. */
+      current = readStep(step);
+      currentStep = step;
+    }
+    return reinterpret_cast<const packed_float3 *>(current.cdata());
+  };
+  if (interpolation == HdInterpolationFaceVarying) {
+    add_corner_normals_towards_winding(_geom, stepNormals);
+  }
+  else {
+    add_normals_towards_winding(_geom, stepNormals);
   }
 }
 

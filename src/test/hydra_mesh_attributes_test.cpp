@@ -156,6 +156,16 @@ float3 hinge_normal(const float degrees)
   return make_float3(sinf(angle), 0.0f, cosf(angle));
 }
 
+/* Authored normals per step, null for the steps after them. */
+struct StepNormals {
+  std::vector<std::vector<packed_float3>> steps;
+
+  const packed_float3 *operator()(const int step) const
+  {
+    return step < int(steps.size()) ? steps[step].data() : nullptr;
+  }
+};
+
 /* The stored normals, empty without the attribute. */
 std::vector<float3> stored_normals(const Mesh &mesh,
                                    const AttributeStandard std,
@@ -370,8 +380,7 @@ TEST(HydraMeshAttributes, normals_towards_winding)
   set_hinge(mesh, {0.0f, 20.0f});
   /* Vertex 3 points against its triangle. */
   const float3 tilted = normalize(make_float3(0.1f, 0.2f, 1.0f));
-  add_normals_towards_winding(&mesh,
-                              [&](const size_t i, int) { return i == 3 ? -tilted : tilted; });
+  add_normals_towards_winding(&mesh, StepNormals{{{tilted, tilted, tilted, -tilted}}});
 
   EXPECT_TRUE(corner_normals(mesh).empty());
   const std::vector<float3> N = vertex_normals(mesh);
@@ -406,33 +415,42 @@ TEST(HydraMeshAttributes, cusped_normals_motion)
 /* Authored normals stay in every step, also when they are animated. */
 TEST(HydraMeshAttributes, authored_normals_motion)
 {
-  const float3 steps[3] = {normalize(make_float3(0.1f, 0.2f, 1.0f)),
-                           normalize(make_float3(0.3f, 0.2f, 1.0f)),
-                           normalize(make_float3(0.1f, 0.5f, 1.0f))};
-  Mesh mesh;
-  set_moving_hinge(mesh);
-  add_normals_towards_winding(&mesh, [&](const size_t, const int step) { return -steps[step]; });
-  mesh.add_vertex_normals();
-  for (int step = 0; step < 3; step++) {
-    const std::vector<float3> N = vertex_normals(mesh, step);
-    ASSERT_EQ(N.size(), 4);
-    for (const float3 normal : N) {
-      expect_normal(normal, steps[step]);
+  const float3 a = normalize(make_float3(0.1f, 0.2f, 1.0f));
+  const float3 b = normalize(make_float3(0.3f, 0.2f, 1.0f));
+  const float3 c = normalize(make_float3(0.1f, 0.5f, 1.0f));
+  const float3 animated[3] = {a, b, c};
+  for (const bool animate : {false, true}) {
+    StepNormals verts{{{-a, -a, -a, -a}}};
+    StepNormals per_corner{{{-a, -a, -a, a, a, a}}};
+    if (animate) {
+      verts.steps.push_back({-b, -b, -b, -b});
+      verts.steps.push_back({-c, -c, -c, -c});
+      per_corner.steps.push_back({-b, -b, -b, a, a, a});
+      per_corner.steps.push_back({-c, -c, -c, a, a, a});
     }
-  }
 
-  Mesh corner_mesh;
-  set_moving_hinge(corner_mesh);
-  add_corner_normals_towards_winding(&corner_mesh, [&](const size_t corner, const int step) {
-    return corner < 3 ? -steps[step] : steps[0];
-  });
-  corner_mesh.add_vertex_normals();
-  for (int step = 0; step < 3; step++) {
-    const std::vector<float3> N = corner_normals(corner_mesh, step);
-    ASSERT_EQ(N.size(), 6);
-    for (int corner = 0; corner < 3; corner++) {
-      expect_normal(N[corner], steps[step]);
-      expect_normal(N[3 + corner], steps[0]);
+    Mesh mesh;
+    set_moving_hinge(mesh);
+    add_normals_towards_winding(&mesh, verts);
+    mesh.add_vertex_normals();
+    Mesh corner_mesh;
+    set_moving_hinge(corner_mesh);
+    add_corner_normals_towards_winding(&corner_mesh, per_corner);
+    corner_mesh.add_vertex_normals();
+
+    for (int step = 0; step < 3; step++) {
+      const float3 expected = animate ? animated[step] : a;
+      const std::vector<float3> vert_N = vertex_normals(mesh, step);
+      ASSERT_EQ(vert_N.size(), 4);
+      for (const float3 normal : vert_N) {
+        expect_normal(normal, expected);
+      }
+      const std::vector<float3> corner_N = corner_normals(corner_mesh, step);
+      ASSERT_EQ(corner_N.size(), 6);
+      for (int corner = 0; corner < 3; corner++) {
+        expect_normal(corner_N[corner], expected);
+        expect_normal(corner_N[3 + corner], a);
+      }
     }
   }
 }
@@ -442,7 +460,8 @@ TEST(HydraMeshAttributes, normals_towards_both_windings)
 {
   Mesh mesh;
   set_hinge(mesh, {0.0f, 180.0f});
-  add_normals_towards_winding(&mesh, [](size_t, int) { return make_float3(0.0f, 0.0f, 1.0f); });
+  const packed_float3 up = make_float3(0.0f, 0.0f, 1.0f);
+  add_normals_towards_winding(&mesh, StepNormals{{{up, up, up, up}}});
 
   EXPECT_TRUE(vertex_normals(mesh).empty());
   const std::vector<float3> N = corner_normals(mesh);

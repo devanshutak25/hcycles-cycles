@@ -110,11 +110,43 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((fakeCaustics, "cycles:fake_caustics")) \
     ((overrideLighting, "cycles:override_lighting")) \
     ((lightingMode, "lighting_mode")) \
+    ((viewportStudioLight, "cycles:viewport_studio_light")) \
+    ((viewportStudioFile, "cycles:viewport_studio_file")) \
+    ((viewportStudioStrength, "cycles:viewport_studio_strength")) \
+    ((viewportStudioRotation, "cycles:viewport_studio_rotation")) \
+    ((viewportStudioOpacity, "cycles:viewport_studio_opacity")) \
+    ((viewportLightMix, "cycles:viewport_light_mix")) \
+    ((viewportLightMixWeights, "cycles:viewport_light_mix_weights")) \
+    ((instanceArrays, "cycles:instance_arrays")) \
+    ((instanceArrayMin, "cycles:instance_array_min")) \
     ((shutterOpen, "shutter:open")) \
     ((shutterClose, "shutter:close"))
+
+/* Karma's Outlines as Cycles settings. A list of their own: with them the one above would nest more
+ * macros than MSVC allows. */
+#define HD_CYCLES_OUTLINE_SETTINGS_TOKENS \
+    ((enable, "cycles:outline:enable")) \
+    ((apply, "cycles:outline:apply")) \
+    ((linesAovs, "cycles:outline:lines_aovs")) \
+    ((radius, "cycles:outline:radius")) \
+    ((primary, "cycles:outline:primary")) \
+    ((primarySamples, "cycles:outline:primary_samples")) \
+    ((primaryStencils, "cycles:outline:primary_stencils")) \
+    ((secondary, "cycles:outline:secondary")) \
+    ((secondarySamples, "cycles:outline:secondary_samples")) \
+    ((secondaryStencils, "cycles:outline:secondary_stencils")) \
+    ((mode, "cycles:outline:mode")) \
+    ((intensity, "cycles:outline:intensity")) \
+    ((fitMin, "cycles:outline:fit_min")) \
+    ((fitMax, "cycles:outline:fit_max")) \
+    ((depthBlend, "cycles:outline:depth_blend")) \
+    ((depthThreshold, "cycles:outline:depth_threshold")) \
+    ((color, "cycles:outline:color")) \
+    ((debug, "cycles:outline:debug"))
 // clang-format on
 
 TF_DECLARE_PUBLIC_TOKENS(HdCyclesRenderSettingsTokens, HD_CYCLES_RENDER_SETTINGS_TOKENS);
+TF_DECLARE_PUBLIC_TOKENS(HdCyclesOutlineSettingsTokens, HD_CYCLES_OUTLINE_SETTINGS_TOKENS);
 
 /* A render setting as text, `defaultValue` when it has none. Houdini sends menu values as tokens,
  * while other clients may use strings. */

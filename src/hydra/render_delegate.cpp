@@ -99,6 +99,7 @@
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 TF_DEFINE_PUBLIC_TOKENS(HdCyclesRenderSettingsTokens, HD_CYCLES_RENDER_SETTINGS_TOKENS);
+TF_DEFINE_PUBLIC_TOKENS(HdCyclesOutlineSettingsTokens, HD_CYCLES_OUTLINE_SETTINGS_TOKENS);
 
 // clang-format off
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
@@ -109,8 +110,6 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((houdiniCopTextureChanged, "houdini:cop_texture_changed"))
     (delegateRenderProducts)
     ((karmaDcmExcludeHoldouts, "karma:global:dcm_excludeholdouts"))
-    ((viewportLightMix, "cycles:viewport_light_mix"))
-    ((viewportLightMixWeights, "cycles:viewport_light_mix_weights"))
 );
 // clang-format on
 
@@ -183,35 +182,36 @@ const char *const FakeCausticsModes[] = {"off", "karma", "on"};
  * Karma's outline settings come as Karma authors them (bools, ints, floats, a color). */
 OutlineSettings GetOutlineSettings(const HdRenderSettingsMap &settings)
 {
-  const auto find = [&](const char *name) {
-    const auto it = settings.find(TfToken(std::string("cycles:outline:") + name));
+  const auto find = [&](const TfToken &key) {
+    const auto it = settings.find(key);
     return it == settings.end() ? VtValue() : it->second;
   };
-  const auto get = [&](const char *name, const auto fallback) {
-    return VtValue::Cast<decltype(fallback)>(find(name)).GetWithDefault(fallback);
+  const auto read = [&](auto &member, const TfToken &key) {
+    member = VtValue::Cast<std::decay_t<decltype(member)>>(find(key)).GetWithDefault(member);
   };
   OutlineSettings s;
-  s.enable = get("enable", s.enable);
-  s.apply = get("apply", s.apply);
-  s.linesAovs = get("lines_aovs", s.linesAovs);
-  s.radius = get("radius", s.radius);
-  s.primary = get("primary", s.primary);
-  s.primarySamples = get("primary_samples", s.primarySamples);
-  s.primaryStencils = get("primary_stencils", s.primaryStencils);
-  s.secondary = get("secondary", s.secondary);
-  s.secondarySamples = get("secondary_samples", s.secondarySamples);
-  s.secondaryStencils = get("secondary_stencils", s.secondaryStencils);
-  s.intensity = get("intensity", s.intensity);
-  s.fitMin = get("fit_min", s.fitMin);
-  s.fitMax = get("fit_max", s.fitMax);
-  s.depthBlend = get("depth_blend", s.depthBlend);
-  s.depthThreshold = get("depth_threshold", s.depthThreshold);
-  s.debug = get("debug", s.debug);
+  read(s.enable, HdCyclesOutlineSettingsTokens->enable);
+  read(s.apply, HdCyclesOutlineSettingsTokens->apply);
+  read(s.linesAovs, HdCyclesOutlineSettingsTokens->linesAovs);
+  read(s.radius, HdCyclesOutlineSettingsTokens->radius);
+  read(s.primary, HdCyclesOutlineSettingsTokens->primary);
+  read(s.primarySamples, HdCyclesOutlineSettingsTokens->primarySamples);
+  read(s.primaryStencils, HdCyclesOutlineSettingsTokens->primaryStencils);
+  read(s.secondary, HdCyclesOutlineSettingsTokens->secondary);
+  read(s.secondarySamples, HdCyclesOutlineSettingsTokens->secondarySamples);
+  read(s.secondaryStencils, HdCyclesOutlineSettingsTokens->secondaryStencils);
+  read(s.intensity, HdCyclesOutlineSettingsTokens->intensity);
+  read(s.fitMin, HdCyclesOutlineSettingsTokens->fitMin);
+  read(s.fitMax, HdCyclesOutlineSettingsTokens->fitMax);
+  read(s.depthBlend, HdCyclesOutlineSettingsTokens->depthBlend);
+  read(s.depthThreshold, HdCyclesOutlineSettingsTokens->depthThreshold);
+  read(s.debug, HdCyclesOutlineSettingsTokens->debug);
   /* The menu token, or Karma's index (0 Determined, 1 Random). */
-  const VtValue mode = find("mode");
+  const VtValue mode = find(HdCyclesOutlineSettingsTokens->mode);
   s.random = GetStringSetting(mode, "") == "random" ||
              VtValue::Cast<int>(mode).GetWithDefault(0) == 1;
-  const GfVec3f color = get("color", GfVec3f(0.0f));
+  GfVec3f color(0.0f);
+  read(color, HdCyclesOutlineSettingsTokens->color);
   s.color = make_float3(color[0], color[1], color[2]);
   return s;
 }
@@ -261,16 +261,18 @@ std::map<std::string, float> ParseLightMixWeights(const std::string &text)
  * studiolights/world), a file, or white (no file). Unset ones at their defaults. */
 HdCyclesSession::StudioLight GetStudioLight(const HdRenderSettingsMap &settings)
 {
-  const auto find = [&](const char *name) {
-    const auto it = settings.find(TfToken(std::string("cycles:viewport_studio_") + name));
+  const auto find = [&](const TfToken &key) {
+    const auto it = settings.find(key);
     return it == settings.end() ? VtValue() : it->second;
   };
   static const char *const studioLights[] = {
       "city", "courtyard", "forest", "interior", "night", "studio", "sunrise", "sunset"};
   HdCyclesSession::StudioLight light;
-  const std::string name = GetStringSetting(find("light"), "forest");
+  const std::string name = GetStringSetting(
+      find(HdCyclesRenderSettingsTokens->viewportStudioLight), "forest");
   if (name == "file") {
-    light.file = ResolvePackagedFile(GetStringSetting(find("file"), ""));
+    light.file = ResolvePackagedFile(
+        GetStringSetting(find(HdCyclesRenderSettingsTokens->viewportStudioFile), ""));
 #ifdef WITH_HOUDINI_IMAGES
     light.file = HdCycles::ResolveHoudiniImage(light.file);
 #endif
@@ -280,10 +282,14 @@ HdCyclesSession::StudioLight GetStudioLight(const HdRenderSettingsMap &settings)
   {
     light.file = path_get("studiolights/world/" + name + ".exr");
   }
-  light.strength = VtValue::Cast<float>(find("strength")).GetWithDefault(light.strength);
-  light.rotation = VtValue::Cast<float>(find("rotation")).GetWithDefault(0.0f) *
-                   (M_PI_F / 180.0f);
-  light.opacity = VtValue::Cast<float>(find("opacity")).GetWithDefault(light.opacity);
+  const auto read = [&](float &member, const TfToken &key) {
+    member = VtValue::Cast<float>(find(key)).GetWithDefault(member);
+  };
+  read(light.strength, HdCyclesRenderSettingsTokens->viewportStudioStrength);
+  read(light.opacity, HdCyclesRenderSettingsTokens->viewportStudioOpacity);
+  float degrees = 0.0f;
+  read(degrees, HdCyclesRenderSettingsTokens->viewportStudioRotation);
+  light.rotation = degrees * (M_PI_F / 180.0f);
   return light;
 }
 
@@ -398,20 +404,16 @@ size_t EditDistance(const std::string &a, const std::string &b)
 void WarnUnknownCyclesSetting(Scene *scene, const TfToken &key)
 {
   const std::string &name = key.GetString();
-  if (!TfStringStartsWith(name, "cycles:") || TfStringStartsWith(name, "cycles:outline:") ||
-      TfStringStartsWith(name, "cycles:viewport_studio_"))
-  {
+  if (!TfStringStartsWith(name, "cycles:")) {
     return;
   }
-  /* The settings read outside HdCyclesRenderSettingsTokens and the scene node sockets. */
-  static const char *const kOtherSettings[] = {"cycles:checkpoint",
-                                               "cycles:instance_arrays",
-                                               "cycles:instance_array_min",
-                                               "cycles:viewport_light_mix",
-                                               "cycles:viewport_light_mix_weights"};
-  std::vector<std::string> known(std::begin(kOtherSettings), std::end(kOtherSettings));
-  for (const TfToken &token : HdCyclesRenderSettingsTokens->allTokens) {
-    known.push_back(token.GetString());
+  std::vector<std::string> known;
+  for (const TfTokenVector &tokens :
+       {HdCyclesRenderSettingsTokens->allTokens, HdCyclesOutlineSettingsTokens->allTokens})
+  {
+    for (const TfToken &token : tokens) {
+      known.push_back(token.GetString());
+    }
   }
 #ifdef WITH_DLSS
   for (const TfToken &token : _dlssTokens->allTokens) {
@@ -2340,8 +2342,6 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
   Session *const session = _renderParam->session;
   const std::vector<float> motionTimes = _renderParam->GetMotionTimes();
   const bool motionBlur = scene->integrator->get_motion_blur();
-  static const TfToken instanceArraysSetting("cycles:instance_arrays");
-  static const TfToken instanceArrayMinSetting("cycles:instance_array_min");
 
   /* Houdini's viewport creates the render delegate without settings and sets them afterwards,
    * also the ones it restarts the delegate for, one at a time. While nothing uses the session,
@@ -2574,7 +2574,9 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
   {
     UpdateDicing();
   }
-  else if (key == instanceArraysSetting || key == instanceArrayMinSetting) {
+  else if (key == HdCyclesRenderSettingsTokens->instanceArrays ||
+           key == HdCyclesRenderSettingsTokens->instanceArrayMin)
+  {
     const auto get = [&](const TfToken &setting, const auto fallback) {
       const auto it = _settingsMap.find(setting);
       return it == _settingsMap.end() ?
@@ -2582,8 +2584,9 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
                  VtValue::Cast<decltype(fallback)>(it->second).GetWithDefault(fallback);
     };
     /* The prototypes build their objects again in the other kind. */
-    if (_renderParam->SetInstanceArrays(get(instanceArraysSetting, true),
-                                        std::max(1, get(instanceArrayMinSetting, 1024))))
+    if (_renderParam->SetInstanceArrays(
+            get(HdCyclesRenderSettingsTokens->instanceArrays, true),
+            std::max(1, get(HdCyclesRenderSettingsTokens->instanceArrayMin, 1024))))
     {
       _renderParam->RequestResync(false, true);
     }
@@ -2622,13 +2625,13 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
   else if (TfStringStartsWith(key.GetString(), "cycles:outline:")) {
     _renderParam->SetOutlines(GetOutlineSettings(_settingsMap));
   }
-  else if (key == _tokens->viewportLightMix) {
+  else if (key == HdCyclesRenderSettingsTokens->viewportLightMix) {
     /* On or off makes or removes the light group passes: one restart. */
     if (_renderParam->SetLightMix(VtValue::Cast<bool>(value).GetWithDefault(false))) {
       ++_settingsVersion;
     }
   }
-  else if (key == _tokens->viewportLightMixWeights) {
+  else if (key == HdCyclesRenderSettingsTokens->viewportLightMixWeights) {
     /* No restart now: the render pass shows them (HdCyclesSession::LightMixPending), and gives
      * them to the lights once the edits settle (one restart, ApplyLightMixScene). */
     _renderParam->SetLightMixWeights(ParseLightMixWeights(GetStringSetting(value, "")));

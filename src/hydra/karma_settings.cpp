@@ -218,33 +218,33 @@ const std::vector<KarmaFallback> &GetKarmaFallbacks()
     return filters.substr(begin, filters.find('"', begin) - begin);
   };
 
-  /* Karma's Outlines, karma:global:outline_<karma> for cycles:outline:<cycles>, as authored
-   * (GetOutlineSettings converts them). */
-  const auto outline = [](const char *cycles, const char *karma) {
-    return KarmaFallback{TfToken(std::string("cycles:outline:") + cycles),
+  /* Karma's Outlines, karma:global:outline_<karma>, as authored (GetOutlineSettings converts
+   * them). */
+  const auto outline = [](const TfToken &cycles, const char *karma) {
+    return KarmaFallback{cycles,
                          {TfToken(std::string("karma:global:outline_") + karma)},
                          [](const Settings &, const VtValue &first) { return first; }};
   };
 
   static const std::vector<KarmaFallback> fallbacks = {
-      outline("enable", "enable"),
-      outline("apply", "apply"),
-      outline("lines_aovs", "linesaovs"),
-      outline("radius", "radius"),
-      outline("primary", "primary"),
-      outline("primary_samples", "primary_samples"),
-      outline("primary_stencils", "primary_stencils"),
-      outline("secondary", "secondary"),
-      outline("secondary_samples", "secondary_samples"),
-      outline("secondary_stencils", "secondary_stencils"),
-      outline("mode", "mode"),
-      outline("intensity", "intensity"),
-      outline("fit_min", "fitmin"),
-      outline("fit_max", "fitmax"),
-      outline("depth_blend", "depthblend"),
-      outline("depth_threshold", "depththreshold"),
-      outline("color", "color"),
-      outline("debug", "debug"),
+      outline(HdCyclesOutlineSettingsTokens->enable, "enable"),
+      outline(HdCyclesOutlineSettingsTokens->apply, "apply"),
+      outline(HdCyclesOutlineSettingsTokens->linesAovs, "linesaovs"),
+      outline(HdCyclesOutlineSettingsTokens->radius, "radius"),
+      outline(HdCyclesOutlineSettingsTokens->primary, "primary"),
+      outline(HdCyclesOutlineSettingsTokens->primarySamples, "primary_samples"),
+      outline(HdCyclesOutlineSettingsTokens->primaryStencils, "primary_stencils"),
+      outline(HdCyclesOutlineSettingsTokens->secondary, "secondary"),
+      outline(HdCyclesOutlineSettingsTokens->secondarySamples, "secondary_samples"),
+      outline(HdCyclesOutlineSettingsTokens->secondaryStencils, "secondary_stencils"),
+      outline(HdCyclesOutlineSettingsTokens->mode, "mode"),
+      outline(HdCyclesOutlineSettingsTokens->intensity, "intensity"),
+      outline(HdCyclesOutlineSettingsTokens->fitMin, "fitmin"),
+      outline(HdCyclesOutlineSettingsTokens->fitMax, "fitmax"),
+      outline(HdCyclesOutlineSettingsTokens->depthBlend, "depthblend"),
+      outline(HdCyclesOutlineSettingsTokens->depthThreshold, "depththreshold"),
+      outline(HdCyclesOutlineSettingsTokens->color, "color"),
+      outline(HdCyclesOutlineSettingsTokens->debug, "debug"),
       /* Path Traced Samples: Cycles is a path tracer (one indirect ray per bounce). */
       {HdCyclesRenderSettingsTokens->samples,
        {TfToken("karma:global:pathtracedsamples")},

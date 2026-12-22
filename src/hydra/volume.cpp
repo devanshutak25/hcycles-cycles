@@ -106,6 +106,9 @@ void HdCyclesVolume::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
       {
         fps = fpsDs->GetTypedValue(0.0f);
       }
+      if (!(fps > 0.0)) {
+        fps = 24.0;
+      }
       velocityScale *= float((motionTimes.back() - motionTimes.front()) / fps);
     }
   }

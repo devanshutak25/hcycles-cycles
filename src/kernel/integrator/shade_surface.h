@@ -12,6 +12,7 @@
 #include "kernel/film/light_cache.h"
 #include "kernel/film/light_passes.h"
 
+#include "kernel/light/candidate.h"
 #include "kernel/light/sample.h"
 
 #include "kernel/geom/motion_triangle.h"
@@ -407,33 +408,6 @@ integrate_direct_light_shadow_init_common(KernelGlobals kg,
   return shadow_state;
 }
 
-/* The light candidates' emission estimate of a lamp from the light manager, without its strength:
- * the light's average, or for a textured area light the average of the cell of its grid that
- * holds the sample point `P`. Not inlined: inlined into the candidate loop, OptiX renders of
- * textured area lights came out biased (about -4 %) while the CPU and a build with a printf in the
- * loop were right. */
-ccl_device_noinline float3 integrate_surface_light_candidate_emission(KernelGlobals kg,
-                                                                      const int lamp,
-                                                                      const float3 P)
-{
-  const float4 average = kernel_data_fetch(light_emission, lamp);
-  if (!(average.w > 0.0f)) {
-    return make_float3(average);
-  }
-  const ccl_global KernelLight *klight = &kernel_data_fetch(lights, lamp);
-  const float3 inplane = P - klight->co;
-  const int x = clamp(int((dot(inplane, klight->area.axis_u) / klight->area.len_u + 0.5f) *
-                          LIGHT_EMISSION_GRID),
-                      0,
-                      LIGHT_EMISSION_GRID - 1);
-  const int y = clamp(int((dot(inplane, klight->area.axis_v) / klight->area.len_v + 0.5f) *
-                          LIGHT_EMISSION_GRID),
-                      0,
-                      LIGHT_EMISSION_GRID - 1);
-  return make_float3(
-      kernel_data_fetch(light_emission, int(average.w) + y * LIGHT_EMISSION_GRID + x));
-}
-
 /* Random numbers of light candidate `i`: the light tree dimension (z) is split into one stratum
  * per candidate and the position on the light (x, y) is shifted by a fixed irrational step per
  * candidate (R2 sequence). Candidates in index order are then in light tree order, and the
@@ -513,45 +487,9 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
         bsdf_eval_mul_diffuse_glossy(&bsdf_eval, klight->diffuse_fac, klight->glossy_fac);
       }
     }
-    float target;
-    if (candidate.type == LIGHT_BACKGROUND) {
-      /* The background shader is unknown here, and its strength alone would undo the importance
-       * map. Estimate the radiance from the map pdf, which follows it, scaled by the average
-       * radiance in the light tree energy (average radiance x pi):
-       * L ~= average x 4 pi x pdf in the light. The tree energy also holds the world shader's
-       * emission estimate, which the average radiance of the map already contains. */
-      float energy = kernel_data_fetch(light_tree_emitters, candidate.emitter_id).energy;
-      const ccl_global KernelShader *kshader = &kernel_data_fetch(shaders,
-                                                                  candidate.shader & SHADER_MASK);
-      const float estimate = (fabsf(kshader->constant_emission[0]) +
-                              fabsf(kshader->constant_emission[1]) +
-                              fabsf(kshader->constant_emission[2])) /
-                             3.0f;
-      if (estimate > 0.0f) {
-        energy /= estimate;
-      }
-      target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval))) * 4.0f * energy * candidate.pdf /
-               candidate.pdf_selection;
-    }
-    else {
-      /* The shader's emission estimate, exact for constant emission. Textured emission has only
-       * the estimate here, which `light_sample_shader_eval_nee_constant` would replace by 1. A
-       * light's estimate is the average of its shader over the light (LightManager). */
-      const ccl_global KernelShader *kshader = &kernel_data_fetch(shaders,
-                                                                  candidate.shader & SHADER_MASK);
-      float3 emission = make_float3(kshader->constant_emission[0],
-                                    kshader->constant_emission[1],
-                                    kshader->constant_emission[2]);
-      if (candidate.type != LIGHT_TRIANGLE) {
-        if (kernel_data.integrator.use_light_emission) {
-          emission = integrate_surface_light_candidate_emission(kg, candidate.prim, candidate.P);
-        }
-        const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
-        emission *= make_float3(klight->strength[0], klight->strength[1], klight->strength[2]);
-      }
-      target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval) * rgb_to_spectrum(emission))) *
-               fabsf(candidate.eval_fac);
-    }
+    const Spectrum emission = rgb_to_spectrum(light_candidate_emission(kg, &candidate, true));
+    float target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval) * emission)) *
+                   fabsf(candidate.eval_fac);
     /* The estimate carries the NEE MIS weight, so the target does too: lights that BSDF sampling
      * covers better are worth less here. Not with forward sampling only, where the weight is 0
      * for lights that a shadow color still makes visible. */

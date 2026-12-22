@@ -12,13 +12,13 @@
 #include "kernel/integrator/guiding.h"
 #include "kernel/integrator/intersect_closest.h"
 #include "kernel/integrator/path_state.h"
-#include "kernel/integrator/shade_surface.h"
 #include "kernel/integrator/shadow_linking.h"
 #include "kernel/integrator/state.h"
 #include "kernel/integrator/state_flow.h"
 #include "kernel/integrator/volume_shader.h"
 #include "kernel/integrator/volume_stack.h"
 
+#include "kernel/light/candidate.h"
 #include "kernel/light/light.h"
 #include "kernel/light/sample.h"
 
@@ -2210,33 +2210,7 @@ ccl_device_inline float volume_light_candidate_target(KernelGlobals kg,
    * lights there; use the medium's attenuation if that matters. */
   const float length = min(t_range.length(), 1e4f);
 
-  /* Emission estimate, as integrate_surface_light_candidates. */
-  const ccl_global KernelShader *kshader = &kernel_data_fetch(shaders,
-                                                              candidate.shader & SHADER_MASK);
-  float3 rgb = make_float3(kshader->constant_emission[0],
-                           kshader->constant_emission[1],
-                           kshader->constant_emission[2]);
-  float emission;
-  if (candidate.type == LIGHT_BACKGROUND) {
-    /* The tree energy also holds the world shader's emission estimate, which the average radiance
-     * of the map already contains. It is an average of the channels, the other lights use the
-     * sum. */
-    emission = 3.0f * 4.0f * kernel_data_fetch(light_tree_emitters, candidate.emitter_id).energy;
-    const float estimate = reduce_add(fabs(rgb)) / 3.0f;
-    if (estimate > 0.0f) {
-      emission /= estimate;
-    }
-  }
-  else {
-    if (candidate.type != LIGHT_TRIANGLE) {
-      if (kernel_data.integrator.use_light_emission) {
-        rgb = make_float3(kernel_data_fetch(light_emission, candidate.prim));
-      }
-      const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
-      rgb *= make_float3(klight->strength[0], klight->strength[1], klight->strength[2]);
-    }
-    emission = reduce_add(fabs(rgb));
-  }
+  const float emission = reduce_add(fabs(light_candidate_emission(kg, &candidate, false)));
   /* Local light: the equiangular median of the part, away from its ends, where one-sided lights
    * have no light. */
   const float delta = dot(candidate.P - ray->P, ray->D);
@@ -2270,27 +2244,15 @@ ccl_device_inline float volume_light_candidate_target(KernelGlobals kg,
     return floor;
   }
 
-  /* The part of a textured area light around that point. Not for the floor: the light can be
-   * brighter where the scatter position sees it. */
-  if (candidate.type == LIGHT_AREA && kernel_data.integrator.use_light_emission) {
-    const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
-    emission = reduce_add(
-        fabs(integrate_surface_light_candidate_emission(kg, candidate.prim, ls.P) *
-             make_float3(klight->strength[0], klight->strength[1], klight->strength[2])));
-  }
-
-  float target;
-  if (candidate.type == LIGHT_BACKGROUND) {
-    /* Radiance estimate from the importance map, see integrate_surface_light_candidates. */
-    target = emission / ls.pdf_selection * extent;
-  }
-  else if (is_distant) {
-    target = emission * fabsf(ls.eval_fac) / ls.pdf * extent;
-  }
-  else {
+  /* The emission around that point. Not for the floor: the light can be brighter where the scatter
+   * position sees it. */
+  float target = reduce_add(fabs(light_candidate_emission(kg, &ls, true))) * fabsf(ls.eval_fac) /
+                 ls.pdf;
+  if (!is_distant) {
     /* Light at that point times r^2: intensity toward the segment. */
-    target = emission * fabsf(ls.eval_fac) / ls.pdf * sqr(ls.t) * extent;
+    target *= sqr(ls.t);
   }
+  target *= extent;
   return isfinite_safe(target) ? max(target, floor) : floor;
 }
 

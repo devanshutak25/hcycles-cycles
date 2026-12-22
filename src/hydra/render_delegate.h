@@ -200,7 +200,8 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * weights. Only a request for SendResync(): the render pass calls it with the scene locked. */
   void ResyncLights();
   /* Holds back syncs of other threads, which change the prims of the scene index observer. Not
-   * owned while one runs. Never waits: the scene may be locked, which the sync waits for. */
+   * owned while one runs or sets a setting. Never waits: the scene may be locked, which the sync
+   * waits for. */
   std::unique_lock<std::recursive_mutex> TryLockSync();
   /* The light mix of every viewport delegate, from any thread: on / off (enable 1 / 0, -1 keeps
    * it) and the weights string (nullptr keeps them), like the display options set them. For the

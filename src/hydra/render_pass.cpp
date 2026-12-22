@@ -276,21 +276,27 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     // Cycles objects (a prim whose purpose became guide, the viewer's purpose toggles). An empty
     // list draws every tag.
     HdRenderIndex *const renderIndex = GetRenderIndex();
-    const unsigned int renderTagVersion = renderIndex->GetChangeTracker().GetRenderTagVersion();
+    const HdChangeTracker &tracker = renderIndex->GetChangeTracker();
+    const unsigned int renderTagVersion = tracker.GetRenderTagVersion();
     if (syncLock && (renderTags != _lastRenderTags || renderTagVersion != _lastRenderTagVersion)) {
-      _lastRenderTags = renderTags;
-      _lastRenderTagVersion = renderTagVersion;
+      bool tagsDirty = false;
       for (const SdfPath &id : renderIndex->GetRprimIds()) {
         // The render index hands out const prims, the Cycles objects are this delegate's
         if (auto *const prim = dynamic_cast<HdCyclesRenderTagVisibility *>(
                 const_cast<HdRprim *>(renderIndex->GetRprim(id))))
         {
           const TfToken tag = renderIndex->GetRenderTag(id);
+          tagsDirty |= (tracker.GetRprimDirtyBits(id) & HdChangeTracker::DirtyRenderTag) != 0;
           prim->SetRenderTagVisible(
               scene,
               renderTags.empty() ||
                   std::find(renderTags.begin(), renderTags.end(), tag) != renderTags.end());
         }
+      }
+      _lastRenderTags = renderTags;
+      /* The version rises with the edit, but the next sync reads the new tags: again after it. */
+      if (!tagsDirty) {
+        _lastRenderTagVersion = renderTagVersion;
       }
       /* The default world is grey or black by the visible emissive objects. No commit follows. */
       _renderParam->UpdateScene();

@@ -325,8 +325,9 @@ HdCyclesObjectSettings::HdCyclesObjectSettings(const SdfPath &id,
   }
   _fakeCaustics |= Find(_tokens->karmaCaustics) != nullptr;
   const VtValue *const ownPriority = findOwn(_tokens->karmaPriority);
-  _karmaPriority = ownPriority ? !VtValue::Cast<int>(*ownPriority).IsEmpty() :
-                                 findInstance(_tokens->karmaPriority) >= 0;
+  _karmaPriority = ownPriority && !ownPriority->IsEmpty() ?
+                       !VtValue::Cast<int>(*ownPriority).IsEmpty() :
+                       findInstance(_tokens->karmaPriority) >= 0;
 }
 
 const HdCyclesObjectSettings::Source *HdCyclesObjectSettings::Find(const Row &row) const

@@ -23,7 +23,8 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
  * its instancer, then the outer instancers. Without any of them, the default.
  *
  * A setting without a value (blocked, or not for this instance) is not authored. One with a value
- * that means "off" is, and hides those after it.
+ * that means "off" is, and hides those after it. Of two instancers that have the same setting,
+ * the outer one is not read at all (ComposeNested in instancer.cpp).
  *
  * The values are read once, in the constructor. Everything here runs with the scene locked. */
 class HdCyclesObjectSettings {
@@ -115,7 +116,8 @@ void ApplyObjectSettings(HdCyclesSession *session,
                          const HdCyclesObjectSettings &settings,
                          const std::vector<CCL_NS::Object *> &objects);
 
-/* The same, only for the ray visibility and culling. */
+/* The same, only for the ray visibility and culling. The caller calls tag_update() of the objects
+ * after either. */
 void ApplyObjectVisibility(HdCyclesSession *session,
                            const PXR_NS::SdfPath &id,
                            bool visible,

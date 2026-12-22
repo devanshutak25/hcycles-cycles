@@ -45,6 +45,7 @@ set(SRC_HD_CYCLES_HEADERS
   outline.h
   output_driver.h
   deep_output.h
+  deep_samples.h
   parallax_occlusion.h
   pointcloud.h
   render_buffer.h

@@ -53,19 +53,6 @@ VtValue ReadSplatPrimvar(const HdPrimvarsSchema &primvars, const TfToken &name, 
   return ds ? ds->GetValue(time) : VtValue();
 }
 
-bool SplatPrimvarIsAnimated(const HdPrimvarsSchema &primvars,
-                            const TfToken &name,
-                            const std::vector<float> &motionTimes)
-{
-  const HdSampledDataSourceHandle ds = primvars ?
-                                           primvars.GetPrimvar(name).GetFlattenedPrimvarValue() :
-                                           nullptr;
-  std::vector<float> sampleTimes;
-  return !motionTimes.empty() && ds &&
-         ds->GetContributingSampleTimesForInterval(
-             motionTimes.front(), motionTimes.back(), &sampleTimes);
-}
-
 VtVec3fArray ReadSplatFloat3(const HdPrimvarsSchema &primvars,
                              const TfToken &name,
                              const float time = 0.0f)
@@ -568,11 +555,12 @@ void HdCyclesPoints::PopulateGaussianSplats(HdSceneDelegate *sceneDelegate)
 
   /* Motion blur of the scales, orientations and opacities like Karma, at the motion steps of the
    * positions (static positions get steps when only the other splat data are animated). */
-  const bool scalesMotion = SplatPrimvarIsAnimated(primvars, _tokens->scales, _positionTimes);
-  const bool orientationsMotion = SplatPrimvarIsAnimated(
-      primvars, _tokens->orientations, _positionTimes);
-  const bool opacitiesMotion = SplatPrimvarIsAnimated(
-      primvars, _tokens->opacities, _positionTimes);
+  const auto moves = [&](const TfToken &name) {
+    return MovesOver(primvars.GetPrimvar(name).GetFlattenedPrimvarValue(), _positionTimes);
+  };
+  const bool scalesMotion = moves(_tokens->scales);
+  const bool orientationsMotion = moves(_tokens->orientations);
+  const bool opacitiesMotion = moves(_tokens->opacities);
   if (!attr_P->has_motion() && (scalesMotion || orientationsMotion || opacitiesMotion)) {
     _geom->set_use_motion_blur(_session->session->scene->integrator->get_motion_blur());
     _geom->set_motion_steps(uint(_positionTimes.size()));

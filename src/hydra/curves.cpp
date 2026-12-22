@@ -359,12 +359,8 @@ void HdCyclesCurves::PopulateWidths(HdSceneDelegate *sceneDelegate)
   const Attribute *attr_P = _geom->attributes.find(ATTR_STD_POSITION);
   const HdSampledDataSourceHandle widthsDs =
       primvars.GetPrimvar(HdTokens->widths).GetFlattenedPrimvarValue();
-  std::vector<float> sampleTimes;
   const int numSteps = int(_geom->get_motion_steps());
-  if (!attr_P || !attr_P->has_motion() || !widthsDs ||
-      !widthsDs->GetContributingSampleTimesForInterval(
-          _positionTimes.front(), _positionTimes.back(), &sampleTimes))
-  {
+  if (!attr_P || !attr_P->has_motion() || !MovesOver(widthsDs, _positionTimes)) {
     attr_R->remove_motion();
     return;
   }

@@ -99,6 +99,9 @@ T GetKarmaLightValue(const PXR_NS::HdContainerDataSourceHandle &light,
   return GetTypedValue<T>(light, old, GetTypedValue<T>(light, name, fallback));
 }
 
+/* Whether the value changes over these motion times. Not without a value or times. */
+bool MovesOver(const PXR_NS::HdSampledDataSourceHandle &ds, const std::vector<float> &times);
+
 /* Sample a typed data source over the shutter into `out`. */
 template<typename T, unsigned int Capacity>
 void SampleTyped(const typename PXR_NS::HdTypedSampledDataSource<T>::Handle &ds,

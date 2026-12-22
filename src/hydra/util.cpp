@@ -70,6 +70,13 @@ HdSceneIndexPrim GetPrim(HdSceneDelegate *delegate, const SdfPath &id)
   return si->GetPrim(id);
 }
 
+bool MovesOver(const HdSampledDataSourceHandle &ds, const std::vector<float> &times)
+{
+  std::vector<float> sampleTimes;
+  return ds && !times.empty() &&
+         ds->GetContributingSampleTimesForInterval(times.front(), times.back(), &sampleTimes);
+}
+
 double GetFrameRate(const HdRenderIndex &renderIndex)
 {
   const HdDoubleDataSourceHandle ds = HdSceneGlobalsSchema::GetFromSceneIndex(

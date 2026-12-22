@@ -254,10 +254,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
 
       // Motion blur: transforms at the motion steps, rendered at the center one
       const std::vector<float> motionTimes = GetObjectMotionTimes(matrixDs);
-      std::vector<float> sampleTimes;
-      if (!motionTimes.empty() && matrixDs->GetContributingSampleTimesForInterval(
-                                      motionTimes.front(), motionTimes.back(), &sampleTimes))
-      {
+      if (MovesOver(matrixDs, motionTimes)) {
         for (const float time : motionTimes) {
           _geomTransformMotion.push_back(matrixDs->GetTypedValue(time));
         }
@@ -1260,11 +1257,7 @@ void HdCyclesGeometry<Base, CyclesBase>::SetPositions(
   const HdSampledDataSourceHandle pointsDs = primvars.GetPrimvar(pointsPrimvar).GetPrimvarValue();
   _positionTimes = GetObjectMotionTimes(pointsDs, true);
   std::vector<VtVec3fArray> motionPoints;
-  std::vector<float> sampleTimes;
-  if (!_positionTimes.empty() && pointsDs &&
-      pointsDs->GetContributingSampleTimesForInterval(
-          _positionTimes.front(), _positionTimes.back(), &sampleTimes))
-  {
+  if (MovesOver(pointsDs, _positionTimes)) {
     for (const float time : _positionTimes) {
       const VtValue stepValue = pointsDs->GetValue(time);
       if (!stepValue.IsHolding<VtVec3fArray>() || stepValue.GetArraySize() != points.size()) {

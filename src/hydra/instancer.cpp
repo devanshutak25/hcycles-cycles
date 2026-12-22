@@ -187,12 +187,10 @@ const std::vector<HdCyclesInstancer::Sample> &HdCyclesInstancer::GetSamples(
   /* Like the rprim transforms, only sampled over the shutter when something moves. The scene
    * index resolves velocities into time samples of the instance transforms. */
   bool moving = false;
-  std::vector<float> sampleTimes;
   for (const HdSampledDataSourceHandle &ds :
        {HdSampledDataSourceHandle(matrixDs), translateDs, rotateDs, scaleDs, transformDs})
   {
-    moving |= !times.empty() && ds &&
-              ds->GetContributingSampleTimesForInterval(times.front(), times.back(), &sampleTimes);
+    moving |= MovesOver(ds, times);
   }
 
   for (const float time : moving ? times : std::vector<float>{0.0f}) {

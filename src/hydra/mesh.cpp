@@ -529,6 +529,12 @@ void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
     /* Drop the previous tessellation, like the topology update: Mesh::tessellate takes every
      * vertex of the mesh as a base vertex, and reads the positions past their end otherwise. */
     _geom->clear_tessellation();
+    /* Diced where the first instance is now, also when only the points changed since then. The
+     * object of an instance array has no transform of its own. */
+    if (!_instances.empty()) {
+      _geom->set_subd_objecttoworld(_instanceArray ? _instances[0]->get_instance_tfm()[0] :
+                                                     _instances[0]->get_tfm());
+    }
   }
   AttributeSet &attributes = (subdivision) ? _geom->subd_attributes : _geom->attributes;
   Attribute *attr_P = attributes.add(ATTR_STD_POSITION);
@@ -1364,9 +1370,6 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
     else {
       _geom->set_subd_dicing_rate(1.0f);
       _geom->set_subd_max_level(_topology.GetRefineLevel());
-    }
-    if (!_instances.empty()) {
-      _geom->set_subd_objecttoworld(_instances[0]->get_tfm());
     }
   }
 }

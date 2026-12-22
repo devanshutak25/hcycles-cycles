@@ -78,9 +78,6 @@ struct BakeShift {
  * "ForInstancer<hash>" children (UsdImagingPiPrototypePropagatingSceneIndex), which drops. */
 std::string UsdPrimPath(const std::string &path);
 
-/* The shift filters of a Karma image filter list (JSON, `[["shift", {...}], ...]`), in order. */
-std::vector<BakeShift> ParseBakeShifts(const std::string &imageFilters);
-
 /* Applies the shift filters naming the AOV to its pixels, in order. A cryptomatte AOV only gets
  * the filters that name it. */
 void ApplyBakeShifts(const std::vector<BakeShift> &shifts,

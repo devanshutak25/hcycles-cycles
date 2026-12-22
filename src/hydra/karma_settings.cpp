@@ -42,70 +42,129 @@ VtValue KarmaTraceDistance(const HdRenderSettingsMap &settings,
   return VtValue(std::max(VtValue::Cast<float>(value).GetWithDefault(0.0f), 0.0f));
 }
 
-}  // namespace
-
-bool HasHoldoutShadowFilter(const std::string &imageFilters)
+/* The arguments of a `shift` filter. */
+BakeShift GetBakeShift(const JsObject &args)
 {
-  if (imageFilters.find("shadowcatcherenable") == std::string::npos) {
-    return false;
-  }
-  const JsValue root = JsParseString(imageFilters);
-  if (!root.IsArray()) {
-    return false;
-  }
-  for (const JsValue &filter : root.GetJsArray()) {
-    if (!filter.IsArray()) {
-      continue;
-    }
-    const JsArray &entry = filter.GetJsArray();
-    if (entry.size() < 2 || !entry[0].IsString() || entry[0].GetString() != "background" ||
-        !entry[1].IsObject())
-    {
-      continue;
-    }
-    const JsObject &args = entry[1].GetJsObject();
-    const auto it = args.find("shadowcatcherenable");
-    if (it != args.end() && ((it->second.IsBool() && it->second.GetBool()) ||
-                             (it->second.IsInt() && it->second.GetInt() != 0)))
-    {
+  const auto number = [](const JsValue &value, float &out) {
+    if (value.IsReal() || value.IsInt()) {
+      out = value.IsReal() ? float(value.GetReal()) : float(value.GetInt());
       return true;
     }
-  }
-  return false;
-}
-
-std::vector<std::string> DenoiseFilterAovs(const std::string &imageFilters)
-{
-  std::vector<std::string> aovs;
-  if (imageFilters.find("\"denoise\"") == std::string::npos) {
-    return aovs;
-  }
-  const JsValue root = JsParseString(imageFilters);
-  if (!root.IsArray()) {
-    return aovs;
-  }
-  for (const JsValue &filter : root.GetJsArray()) {
-    if (!filter.IsArray()) {
-      continue;
+    return false;
+  };
+  BakeShift shift;
+  /* A number for all three channels, or three numbers. */
+  const auto vec = [&](const char *name, float (&out)[3]) {
+    const auto it = args.find(name);
+    if (it == args.end()) {
+      return;
     }
-    const JsArray &entry = filter.GetJsArray();
-    if (entry.size() < 2 || !entry[0].IsString() || entry[0].GetString() != "denoise" ||
-        !entry[1].IsObject())
-    {
-      continue;
+    float x;
+    if (number(it->second, x)) {
+      std::fill_n(out, 3, x);
     }
-    const JsObject &args = entry[1].GetJsObject();
-    const auto it = args.find("aovs");
-    if (it == args.end() || !it->second.IsArray()) {
-      continue;
+    else if (it->second.IsArray()) {
+      const JsArray &values = it->second.GetJsArray();
+      for (size_t i = 0; i < 3 && i < values.size(); ++i) {
+        number(values[i], out[i]);
+      }
     }
-    for (const JsValue &aov : it->second.GetJsArray()) {
-      if (aov.IsString()) {
-        aovs.push_back(aov.GetString());
+  };
+  vec("scale", shift.scale);
+  vec("offset", shift.offset);
+  if (const auto it = args.find("swizzle"); it != args.end() && it->second.IsString()) {
+    const std::string &swizzle = it->second.GetString();
+    for (size_t i = 0; i < 3 && i < swizzle.size(); ++i) {
+      const size_t c = std::string("xyzrgb").find(swizzle[i]);
+      shift.swizzle[i] = c == std::string::npos ? int(i) : int(c % 3);
+    }
+  }
+  if (const auto it = args.find("skipbackgroundcolor"); it != args.end()) {
+    shift.skip = number(it->second, shift.skipColor);
+  }
+  if (const auto it = args.find("ispremultipliedalpha"); it != args.end() && it->second.IsBool())
+  {
+    shift.premultiplied = it->second.GetBool();
+  }
+  if (const auto it = args.find("aovs"); it != args.end()) {
+    shift.hasAovs = true;
+    if (it->second.IsString()) {
+      shift.aovs.push_back(it->second.GetString());
+    }
+    else if (it->second.IsArray()) {
+      for (const JsValue &aov : it->second.GetJsArray()) {
+        if (aov.IsString()) {
+          shift.aovs.push_back(aov.GetString());
+        }
       }
     }
   }
-  return aovs;
+  return shift;
+}
+
+}  // namespace
+
+KarmaImageFilters ParseKarmaImageFilters(const std::string &json)
+{
+  KarmaImageFilters result;
+  if (json.empty()) {
+    return result;
+  }
+  JsParseError error;
+  const JsValue root = JsParseString(json, &error);
+  if (!root.IsArray()) {
+    if (json.find("\"shift\"") != std::string::npos) {
+      /* Once per value: each SetRenderSetting of it parses it again. */
+      static std::mutex mutex;
+      static std::string warned;
+      const std::lock_guard lock(mutex);
+      if (warned != json) {
+        warned = json;
+        if (root.IsNull() && !error.reason.empty()) {
+          TF_WARN("Could not parse the Karma image filters, line %u: %s: no shift filter applied",
+                  error.line,
+                  error.reason.c_str());
+        }
+        else {
+          TF_WARN("The Karma image filters are not a JSON array: no shift filter applied");
+        }
+      }
+    }
+    return result;
+  }
+  for (const JsValue &filter : root.GetJsArray()) {
+    if (!filter.IsArray()) {
+      continue;
+    }
+    const JsArray &entry = filter.GetJsArray();
+    if (entry.size() < 2 || !entry[0].IsString() || !entry[1].IsObject()) {
+      continue;
+    }
+    const std::string &name = entry[0].GetString();
+    const JsObject &args = entry[1].GetJsObject();
+    if (name == "shift") {
+      result.bakeShifts.push_back(GetBakeShift(args));
+    }
+    else if (name == "background") {
+      const auto it = args.find("shadowcatcherenable");
+      if (it != args.end() && ((it->second.IsBool() && it->second.GetBool()) ||
+                               (it->second.IsInt() && it->second.GetInt() != 0)))
+      {
+        result.holdoutShadowAlpha = true;
+      }
+    }
+    else if (name == "denoise") {
+      const auto it = args.find("aovs");
+      if (it != args.end() && it->second.IsArray()) {
+        for (const JsValue &aov : it->second.GetJsArray()) {
+          if (aov.IsString()) {
+            result.denoiseAovs.push_back(aov.GetString());
+          }
+        }
+      }
+    }
+  }
+  return result;
 }
 
 const std::vector<KarmaFallback> &GetKarmaFallbacks()

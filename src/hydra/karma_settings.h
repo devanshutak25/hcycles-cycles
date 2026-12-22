@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "hydra/bake.h"
 #include "hydra/config.h"
 
 #include <pxr/imaging/hd/renderDelegate.h>
@@ -32,13 +33,23 @@ struct KarmaFallback {
 /* In the order they are applied. */
 const std::vector<KarmaFallback> &GetKarmaFallbacks();
 
-/* Karma's Add Holdout Shadows To Beauty: a "background" image filter with "shadowcatcherenable"
- * on (husd/karmautils.py _make_imagefilters), which puts the holdout shadows into the beauty
- * alpha. */
-bool HasHoldoutShadowFilter(const std::string &imageFilters);
+/* What Karma's image filters (karma:global:imagefilter) ask of the render itself. Their denoiser
+ * is a fallback above. */
+struct KarmaImageFilters {
+  /* The `shift` filters of Karma Texture Baker, in order. */
+  std::vector<BakeShift> bakeShifts;
+  /* Karma's Add Holdout Shadows To Beauty: a "background" filter with "shadowcatcherenable" on
+   * (husd/karmautils.py _make_imagefilters), which puts the holdout shadows into the beauty
+   * alpha. */
+  bool holdoutShadowAlpha = false;
+  /* The AOVs the denoise filter denoises: its "aovs" list, render var names (husd/karmautils.py
+   * _make_denoiser, the Denoise AOVs parameter of the Karma LOP). */
+  std::vector<std::string> denoiseAovs;
+};
 
-/* The AOVs Karma's denoise image filter denoises: its "aovs" list, render var names
- * (husd/karmautils.py _make_denoiser, the Denoise AOVs parameter of the Karma LOP). */
-std::vector<std::string> DenoiseFilterAovs(const std::string &imageFilters);
+/* Reads a list of filters, `[["shift", {...}], ...]` in JSON. Unknown filters and those of another
+ * shape are left out. Text that is no list gives no filters, with a warning once per text when it
+ * names a shift filter. */
+KarmaImageFilters ParseKarmaImageFilters(const std::string &json);
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

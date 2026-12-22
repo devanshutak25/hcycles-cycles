@@ -2366,21 +2366,21 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
   }
   /* Karma settings only set the Cycles settings they are a fallback for. */
   if (TfStringStartsWith(key.GetString(), "karma:")) {
-    /* Karma Texture Baker's normal ranges and world space axes. Output only: restart the render,
-     * so a finished one gets them too. */
     static const TfToken imageFilter("karma:global:imagefilter");
-    if (key == imageFilter &&
-        _renderParam->SetBakeShifts(ParseBakeShifts(GetStringSetting(value, ""))))
-    {
-      ++_settingsVersion;
-    }
     if (key == imageFilter) {
-      const bool holdoutShadowAlpha = HasHoldoutShadowFilter(GetStringSetting(value, ""));
-      if (_renderParam->holdoutShadowAlpha.exchange(holdoutShadowAlpha) != holdoutShadowAlpha) {
+      const KarmaImageFilters filters = ParseKarmaImageFilters(GetStringSetting(value, ""));
+      /* Karma Texture Baker's normal ranges and world space axes. Output only: restart the render,
+       * so a finished one gets them too. */
+      if (_renderParam->SetBakeShifts(filters.bakeShifts)) {
+        ++_settingsVersion;
+      }
+      if (_renderParam->holdoutShadowAlpha.exchange(filters.holdoutShadowAlpha) !=
+          filters.holdoutShadowAlpha)
+      {
         /* Read when the passes are made. */
         _renderParam->denoiseAovsChanged = true;
       }
-      _renderParam->SetDenoiseAovs(DenoiseFilterAovs(GetStringSetting(value, "")));
+      _renderParam->SetDenoiseAovs(filters.denoiseAovs);
     }
     WarnUnsupportedKarmaSetting(key, value);
     /* Karma's Exclude Holdouts of deep output, also when set after the products. */

@@ -395,6 +395,15 @@ static std::vector<HdCyclesInstancer::Primvar> ComposeNested(
           match->elements[i] = merged;
         }
       }
+      else if (!match->constant) {
+        /* An inner instance without a value (an array shorter than the points) has the one of its
+         * outer instance. */
+        for (size_t i = 0; i < match->elements.size(); ++i) {
+          if (match->elements[i].IsEmpty()) {
+            match->elements[i] = pv.Element(i / numInner);
+          }
+        }
+      }
       continue;
     }
     if (pv.constant) {
@@ -513,7 +522,9 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
          PrimvarNamesAtInterpolation(primvarsSchema, HdInterpolationConstant))
     {
       if (HdCyclesObjectSettings::IsInstanceSetting(name)) {
-        localPrimvars.push_back({name, 0, {}, {ReadPrimvar(primvarsSchema, name)}, true});
+        if (VtValue value = ReadPrimvar(primvarsSchema, name); !value.IsEmpty()) {
+          localPrimvars.push_back({name, 0, {}, {std::move(value)}, true});
+        }
         continue;
       }
       /* Not those the prototype has (inherited or its own, which wins). Of Karma's own primvars

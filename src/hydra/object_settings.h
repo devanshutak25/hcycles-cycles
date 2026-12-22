@@ -23,8 +23,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
  * its instancer, then the outer instancers. Without any of them, the default.
  *
  * A setting without a value (blocked, or not for this instance) is not authored. One with a value
- * that means "off" is, and hides those after it. Of two instancers that have the same setting,
- * the outer one is not read at all (ComposeNested in instancer.cpp).
+ * that means "off" is, and hides those after it.
  *
  * The values are read once, in the constructor. Everything here runs with the scene locked. */
 class HdCyclesObjectSettings {

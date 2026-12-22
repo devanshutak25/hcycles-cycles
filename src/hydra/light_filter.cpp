@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <map>
 #include <tuple>
 #include <utility>
@@ -883,6 +884,21 @@ static bool BuildBarndoorNodes(ShaderGraph *graph,
   return true;
 }
 
+/* A function that adds math of a and b, or of a and the constant c when b is null. */
+static auto MathBuilder(ShaderGraph *graph)
+{
+  return [graph](const NodeMathType type, ShaderOutput *a, ShaderOutput *b, const float c) {
+    MathNode *node = graph->create_node<MathNode>();
+    node->set_math_type(type);
+    node->set_value2(c);
+    graph->connect(a, node->input("Value1"));
+    if (b) {
+      graph->connect(b, node->input("Value2"));
+    }
+    return node->output("Value");
+  };
+}
+
 /* Karma's blocker light filter: the light of the shading points inside its shape, centered in its
  * space, is multiplied by its tint, intensity and exposure; with Invert, of the points outside. The
  * shape is a sphere, a capsule along Y or a box with rounded corners, the falloff softens its edge.
@@ -920,17 +936,7 @@ static void BuildBlockerNodes(ShaderGraph *graph,
     coordinates[j] = add->output("Value");
     graph->connect(coordinates[j], point->input(j == 0 ? "X" : j == 1 ? "Y" : "Z"));
   }
-  /* Math of a and b, or of a and the constant c when b is null. */
-  const auto math = [&](const NodeMathType type, ShaderOutput *a, ShaderOutput *b, const float c) {
-    MathNode *node = graph->create_node<MathNode>();
-    node->set_math_type(type);
-    node->set_value2(c);
-    graph->connect(a, node->input("Value1"));
-    if (b) {
-      graph->connect(b, node->input("Value2"));
-    }
-    return node->output("Value");
-  };
+  const auto math = MathBuilder(graph);
   const auto vectorMath = [&](const NodeVectorMathType type, ShaderOutput *a, const float3 b) {
     VectorMathNode *node = graph->create_node<VectorMathNode>();
     node->set_math_type(type);
@@ -1009,51 +1015,6 @@ static void BuildBlockerNodes(ShaderGraph *graph,
   SpliceColorMultiply(graph, outputNode, factor->output("Vector"));
 }
 
-/* The gobo, barndoor and blocker filters of a cylinder or geometry light as nodes that multiply
- * the color of its emission node: as for a light without a cone, along its -Z. */
-static void BuildCylinderLightFilterNodes(ShaderGraph *graph,
-                                          const std::vector<HdCyclesLightFilter> &filters,
-                                          ShaderNode *emissionNode)
-{
-  LightFilterTargets target(graph, emissionNode);
-  for (const HdCyclesLightFilter &filter : filters) {
-    ShaderNode *const emission = target(filter);
-    if (filter.id == _tokens->gobo) {
-      /* From the sampled point of the tube, so the gobo softens over its length (Karma,
-       * test/lfilt_s59 CG, CGl; a short tube is sharp, CGp): Incoming x Ray Length in the
-       * light's space. */
-      GeometryNode *geometry = graph->create_node<GeometryNode>();
-      LightPathNode *lightPath = graph->create_node<LightPathNode>();
-      VectorMathNode *offset = graph->create_node<VectorMathNode>();
-      offset->set_math_type(NODE_VECTOR_MATH_SCALE);
-      graph->connect(geometry->output("Incoming"), offset->input("Vector1"));
-      graph->connect(lightPath->output("Ray Length"), offset->input("Scale"));
-      VectorTransformNode *local = graph->create_node<VectorTransformNode>();
-      local->set_transform_type(NODE_VECTOR_TRANSFORM_TYPE_VECTOR);
-      local->set_convert_from(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
-      local->set_convert_to(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_OBJECT);
-      graph->connect(offset->output("Vector"), local->input("Vector"));
-      /* The field of a dome light's gobo (CGp: a quarter of the 45 degree area). */
-      BuildGoboNodes(
-          graph, filter, GfRadiansToDegrees(atanf(0.5f)), emission, local->output("Vector"));
-    }
-    else if (filter.id == _tokens->barndoor) {
-      static const char *const sides[] = {"left", "right", "top", "bottom"};
-      std::array<float, 8> doors;
-      for (int i = 0; i < 4; ++i) {
-        doors[2 * i] = FilterFloat(filter, TfToken(sides[i]));
-        doors[2 * i + 1] = FilterFloat(filter, TfToken(std::string(sides[i]) + "edge"));
-      }
-      const bool invert = FilterFloat(filter, _tokens->invert) != 0.0f;
-      BuildBarndoorNodes(graph, doors, invert, 90.0f, emission);
-    }
-    else if (filter.id == _tokens->blocker) {
-      BuildBlockerNodes(graph, filter, emission);
-    }
-  }
-  target.Finish(filters);
-}
-
 /* Karma's attenuation light filter (kma_lfilter_attenuation in usd_light.h): the light times
  * dist^2, which undoes the physical falloff, times f(dist), dist being the distance from the
  * point on the light to the lit point (Ray Length in a light shader). half: atten / (dist +
@@ -1075,17 +1036,7 @@ static void BuildAttenuationNodes(ShaderGraph *graph,
   }
   LightPathNode *lightPath = graph->create_node<LightPathNode>();
   ShaderOutput *dist = lightPath->output("Ray Length");
-  /* Math of a and b, or of a and the constant c when b is null. */
-  const auto math = [&](const NodeMathType type, ShaderOutput *a, ShaderOutput *b, const float c) {
-    MathNode *node = graph->create_node<MathNode>();
-    node->set_math_type(type);
-    node->set_value2(c);
-    graph->connect(a, node->input("Value1"));
-    if (b) {
-      graph->connect(b, node->input("Value2"));
-    }
-    return node->output("Value");
-  };
+  const auto math = MathBuilder(graph);
 
   if (style == "decay") {
     /* Smoothstep from `from` to `to`, rising or falling. shortcut: a falloff of 0 steps 1e-6
@@ -1175,87 +1126,136 @@ static void BuildAttenuationNodes(ShaderGraph *graph,
   SpliceColorMultiply(graph, outputNode, scale);
 }
 
+/* The point to project a gobo from on an emissive mesh, in the light's space: from the sampled
+ * point, so the gobo softens over the length of a tube (Karma, test/lfilt_s59 CG, CGl; a short
+ * tube is sharp, CGp): Incoming x Ray Length. */
+static ShaderOutput *PointFromSample(ShaderGraph *graph)
+{
+  GeometryNode *geometry = graph->create_node<GeometryNode>();
+  LightPathNode *lightPath = graph->create_node<LightPathNode>();
+  VectorMathNode *offset = graph->create_node<VectorMathNode>();
+  offset->set_math_type(NODE_VECTOR_MATH_SCALE);
+  graph->connect(geometry->output("Incoming"), offset->input("Vector1"));
+  graph->connect(lightPath->output("Ray Length"), offset->input("Scale"));
+  VectorTransformNode *local = graph->create_node<VectorTransformNode>();
+  local->set_transform_type(NODE_VECTOR_TRANSFORM_TYPE_VECTOR);
+  local->set_convert_from(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_WORLD);
+  local->set_convert_to(NODE_VECTOR_TRANSFORM_CONVERT_SPACE_OBJECT);
+  graph->connect(offset->output("Vector"), local->input("Vector"));
+  return local->output("Vector");
+}
+
+/* The direction from a dome light in its space, like the shading point of other lights: seen
+ * toward the light's +Z (Karma, test/lfilt_s59 VP). */
+static ShaderOutput *DirectionFromDome(ShaderGraph *graph, const Transform &rotation)
+{
+  GeometryNode *geometry = graph->create_node<GeometryNode>();
+  CombineXYZNode *local = graph->create_node<CombineXYZNode>();
+  for (int i = 0; i < 3; ++i) {
+    VectorMathNode *dot = graph->create_node<VectorMathNode>();
+    dot->set_math_type(NODE_VECTOR_MATH_DOT_PRODUCT);
+    dot->set_vector2(transform_get_column(&rotation, i));
+    graph->connect(geometry->output("Incoming"), dot->input("Vector1"));
+    graph->connect(dot->output("Value"), local->input(i == 0 ? "X" : i == 1 ? "Y" : "Z"));
+  }
+  return local->output("Vector");
+}
+
+/* The doors for BuildBarndoorNodes(), from the function that gives an input by its name. */
+template<typename GetValue> static std::array<float, 8> BarnDoors(const GetValue &getValue)
+{
+  static const char *const sides[] = {"left", "right", "top", "bottom"};
+  std::array<float, 8> doors;
+  for (int i = 0; i < 4; ++i) {
+    doors[2 * i] = getValue(std::string(sides[i]));
+    doors[2 * i + 1] = getValue(std::string(sides[i]) + "edge");
+  }
+  return doors;
+}
+
 bool HdCyclesLightFilters::BuildNodes(ShaderGraph *graph,
                                       ShaderNode *outputNode,
                                       const HdContainerDataSourceHandle &light,
                                       const Transform &rotation) const
 {
-  if (IsEmissiveMesh(_lightType)) {
-    BuildCylinderLightFilterNodes(graph, _filters, outputNode);
-    return false;
-  }
-  bool hasSpatialVarying = false;
-  const float coneAngle = GetTypedValue<float>(light, HdLightTokens->shapingConeAngle, 90.0f);
+  const bool emissiveMesh = IsEmissiveMesh(_lightType);
+  const bool dome = _lightType == HdPrimTypeTokens->domeLight;
+  const bool distant = _lightType == HdPrimTypeTokens->distantLight;
+  const float coneAngle = emissiveMesh ?
+                              90.0f :
+                              GetTypedValue<float>(light, HdLightTokens->shapingConeAngle, 90.0f);
   LightFilterTargets target(graph, outputNode);
-  /* Gobos project from the cone angle, or 45 degrees for none. Distant lights take barndoors
-   * only: a door cuts the part of the sun's disc beyond it (Karma: left .5 halves the light). */
-  if (_lightType != HdPrimTypeTokens->domeLight) {
-    for (const HdCyclesLightFilter &filter : _filters) {
-      if (filter.id == _tokens->gobo && _lightType != HdPrimTypeTokens->distantLight) {
+  /* Only what the nodes do not follow by themselves: barndoors read the light's transform when
+   * rendering, blockers hold only their own, attenuations need only the distance. */
+  bool hasSpatialVarying = false;
+
+  const auto build = [&](const HdCyclesLightFilter &filter) {
+    if (filter.id == _tokens->gobo) {
+      if (distant) {
+        return;
+      }
+      if (emissiveMesh || dome) {
+        /* Karma's field is narrower than for other lights without a cone: the map spans a tangent
+         * of +-0.5 (test/lfilt_s59 VP: measured +-0.49 at its edges; CGp: a quarter of the 45
+         * degree area). */
+        BuildGoboNodes(graph,
+                       filter,
+                       GfRadiansToDegrees(atanf(0.5f)),
+                       target(filter),
+                       dome ? DirectionFromDome(graph, rotation) : PointFromSample(graph));
+      }
+      else {
+        /* From the cone angle, or 45 degrees for none. */
         BuildGoboNodes(graph, filter, coneAngle < 90.0f ? coneAngle : 45.0f, target(filter));
-        hasSpatialVarying = true;
       }
-    }
-    /* Barndoors: the light's own (HoudiniLightBarnDoorAPI), then each barndoor filter. */
-    const auto barndoor = [&](const auto &value, const bool invert, ShaderNode *node) {
-      static const char *const sides[] = {"left", "right", "top", "bottom"};
-      std::array<float, 8> doors;
-      for (int i = 0; i < 4; ++i) {
-        doors[2 * i] = value(std::string(sides[i]));
-        doors[2 * i + 1] = value(std::string(sides[i]) + "edge");
-      }
-      /* No hasSpatialVarying: the nodes read the light's transform when rendering. */
-      BuildBarndoorNodes(graph, doors, invert, coneAngle, node);
-    };
-    /* shortcut: assumes Houdini's barn door API adapter gives barndoor<side> as light
-     * parameters, unverified; check with a Light LOP's barn doors (lightfilters_s38 T8). */
-    barndoor(
-        [&](const std::string &name) {
-          return GetTypedValue<float>(light, TfToken("barndoor" + name), 0.0f);
-        },
-        false,
-        outputNode);
-    for (const HdCyclesLightFilter &filter : _filters) {
-      if (filter.id == _tokens->barndoor) {
-        barndoor([&](const std::string &name) { return FilterFloat(filter, TfToken(name)); },
-                 FilterFloat(filter, _tokens->invert) != 0.0f,
-                 target(filter));
-      }
-      /* No hasSpatialVarying either: only the distance to the light. */
-      if (filter.id == _tokens->attenuation) {
-        BuildAttenuationNodes(graph, filter, target(filter));
-      }
-    }
-  }
-  /* A dome light's gobo projects the direction from the light, in the light's space, like the
-   * shading point of other lights: seen toward the light's +Z (Karma, test/lfilt_s59 VP). */
-  if (_lightType == HdPrimTypeTokens->domeLight) {
-    for (const HdCyclesLightFilter &filter : _filters) {
-      if (filter.id != _tokens->gobo) {
-        continue;
-      }
-      GeometryNode *geometry = graph->create_node<GeometryNode>();
-      CombineXYZNode *local = graph->create_node<CombineXYZNode>();
-      for (int i = 0; i < 3; ++i) {
-        VectorMathNode *dot = graph->create_node<VectorMathNode>();
-        dot->set_math_type(NODE_VECTOR_MATH_DOT_PRODUCT);
-        dot->set_vector2(transform_get_column(&rotation, i));
-        graph->connect(geometry->output("Incoming"), dot->input("Vector1"));
-        graph->connect(dot->output("Value"), local->input(i == 0 ? "X" : i == 1 ? "Y" : "Z"));
-      }
-      /* Karma's field is narrower than for other lights without a cone: the map spans a
-       * tangent of +-0.5 (VP: measured +-0.49 at its edges). */
-      BuildGoboNodes(
-          graph, filter, GfRadiansToDegrees(atanf(0.5f)), target(filter), local->output("Vector"));
       hasSpatialVarying = true;
     }
-  }
-  /* No hasSpatialVarying: the blocker's transform is in the nodes, the light's is not. */
-  for (const HdCyclesLightFilter &filter : _filters) {
-    if (filter.id == _tokens->blocker) {
+    else if (filter.id == _tokens->barndoor && !dome) {
+      /* On a distant light a door cuts the part of the sun's disc beyond it (Karma: left .5 halves
+       * the light). */
+      BuildBarndoorNodes(
+          graph,
+          BarnDoors([&](const std::string &name) { return FilterFloat(filter, TfToken(name)); }),
+          FilterFloat(filter, _tokens->invert) != 0.0f,
+          coneAngle,
+          target(filter));
+    }
+    else if (filter.id == _tokens->blocker) {
       BuildBlockerNodes(graph, filter, target(filter));
     }
+    else if (filter.id == _tokens->attenuation) {
+      BuildAttenuationNodes(graph, filter, target(filter));
+    }
+  };
+  const auto buildAll = [&](const std::initializer_list<TfToken> ids) {
+    for (const HdCyclesLightFilter &filter : _filters) {
+      if (std::find(ids.begin(), ids.end(), filter.id) != ids.end()) {
+        build(filter);
+      }
+    }
+  };
+
+  /* The order of the products decides their last bits: keep it. */
+  if (emissiveMesh) {
+    buildAll({_tokens->gobo, _tokens->barndoor, _tokens->blocker});
+    target.Finish(_filters);
+    return hasSpatialVarying;
   }
+  buildAll({_tokens->gobo});
+  if (!dome) {
+    /* The light's own barn doors (HoudiniLightBarnDoorAPI).
+     * shortcut: assumes Houdini's barn door API adapter gives barndoor<side> as light
+     * parameters, unverified; check with a Light LOP's barn doors (lightfilters_s38 T8). */
+    BuildBarndoorNodes(graph,
+                       BarnDoors([&](const std::string &name) {
+                         return GetTypedValue<float>(light, TfToken("barndoor" + name), 0.0f);
+                       }),
+                       false,
+                       coneAngle,
+                       outputNode);
+  }
+  buildAll({_tokens->barndoor, _tokens->attenuation});
+  buildAll({_tokens->blocker});
 
 #ifdef WITH_HYDRA_MATERIALX
   /* Connected tints and intensities of the light filters: MaterialX nodes of the filter's
@@ -1278,10 +1278,7 @@ bool HdCyclesLightFilters::BuildNodes(ShaderGraph *graph,
                             link.second,
                             value->input("Vector1"),
                             cache,
-                            _lightType == HdPrimTypeTokens->domeLight ||
-                                    _lightType == HdPrimTypeTokens->distantLight ?
-                                -1.0f :
-                                coneAngle))
+                            dome || distant ? -1.0f : coneAngle))
       {
         SpliceColorMultiply(graph, target(filter), value->output("Vector"));
         hasSpatialVarying = true;

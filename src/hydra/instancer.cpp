@@ -245,6 +245,7 @@ static bool IsObjectSetting(const TfToken &name)
                                           TfToken("karma:object:holdoutmode"),
                                           TfToken("karma:object:dielectricpriority"),
                                           TfToken("karma:object:smoothp"),
+                                          TfToken("karma:object:cull_backface"),
                                           TfToken("karma:object:thinwallatrefractlimit")};
   return TfStringStartsWith(name.GetString(), "cycles:object:") ||
          std::find(std::begin(karmaSettings), std::end(karmaSettings), name) !=

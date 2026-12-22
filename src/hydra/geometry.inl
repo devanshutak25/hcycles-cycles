@@ -276,18 +276,13 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
      * frame. */
     std::vector<VtMatrix4dArray> stepTransforms;
     std::vector<HdCyclesInstancer::Primvar> instancePrimvars;
-    static const TfToken karmaCaustics("karma:object:causticsenable");
-    const auto isFakeCaustics = [](const TfToken &name) {
-      return name == karmaCaustics ||
-             TfStringStartsWith(name.GetString(), "karma:object:fakecaustics");
-    };
     /* Values only of the instance primvars SetInstancePrimvars can use: the Object Info color and
      * alpha, the names the shaders read (a superset: aliases are not checked), and Karma's fake
      * caustics, which decide whether shaders read theirs. */
     const auto wanted = [&](const TfToken &name) {
       static const TfToken Cd("Cd");
       return name == HdTokens->displayColor || name == Cd || name == HdTokens->displayOpacity ||
-             isFakeCaustics(name) ||
+             TfStringStartsWith(name.GetString(), "karma:object:fakecaustics") ||
              !RequestedPrimvarNames(
                   _geom, lock.scene, [](const TfToken &) { return false; }, name, ATTR_STD_NONE)
                   .empty();
@@ -325,9 +320,6 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
           instancePrimvars.begin(),
           instancePrimvars.end(),
           [&](const HdCyclesInstancer::Primvar &pv) {
-            if (pv.name == karmaCaustics) {
-              return false; /* Fake caustics on or off per instance (ApplyObjectSettings). */
-            }
             if (pv.elements.empty() || pv.constant || IsUnsupportedKarmaSetting(pv.name)) {
               return true;
             }

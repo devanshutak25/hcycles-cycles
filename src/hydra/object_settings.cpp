@@ -199,11 +199,8 @@ const std::vector<HdCyclesObjectSettings::Row> &HdCyclesObjectSettings::Rows()
 
 bool HdCyclesObjectSettings::IsInstanceSetting(const TfToken &primvar)
 {
-  /* shortcut: a constant causticsenable of a point instancer is not read when the prototypes do
-   * not inherit it, and values per instance come as floats (the constructor). */
   return IsCyclesSetting(primvar) || IsUnsupportedKarmaSetting(primvar) ||
-         (primvar != _tokens->karmaCaustics &&
-          std::ranges::any_of(Rows(), [&](const Row &row) { return row.karma == primvar; }));
+         std::ranges::any_of(Rows(), [&](const Row &row) { return row.karma == primvar; });
 }
 
 HdCyclesObjectSettings::HdCyclesObjectSettings(const SdfPath &id,
@@ -259,12 +256,6 @@ HdCyclesObjectSettings::HdCyclesObjectSettings(const SdfPath &id,
   for (HdCyclesInstancer::Primvar &pv : instances) {
     _fakeCaustics |= pv.width > 0 &&
                      TfStringStartsWith(pv.name.GetString(), "karma:object:fakecaustics");
-    if (pv.name == _tokens->karmaCaustics && pv.width == 1) {
-      pv.elements.clear();
-      for (const float value : pv.values) {
-        pv.elements.emplace_back(value != 0.0f);
-      }
-    }
     if (pv.elements.empty()) {
       continue;
     }
@@ -514,15 +505,20 @@ void ApplyObjectSettings(HdCyclesSession *session,
   /* Karma's fake caustics of the object (rm41 M3): shaders read its values as attributes of the
    * karma:object:* primvars, and whether it has them from KarmaFakeCaustics::objectAttribute. A
    * Cycles MNEE caustics caster has none unless causticsenable is authored (rm41 Q5): MNEE
-   * already casts its shadow caustics, fake caustics would add the light again.
-   * shortcut: per-instance caster settings of native instances are not read, only the prim's. */
+   * already casts its shadow caustics, fake caustics would add the light again. */
   const HdCyclesObjectSettings::Source *const causticsEnable = settings.Find(
       _tokens->karmaCaustics);
   const HdCyclesObjectSettings::Source *const caster = settings.Find(_tokens->cyclesCaster);
-  const std::optional<float> fakeCaustics = caster && IsOn(caster->own, false) ?
-                                                std::optional(1.0f) :
-                                            settings._fakeCaustics ? std::optional(-1.0f) :
-                                                                     std::nullopt;
+  const auto fakeCaustics = [&](const size_t i) -> std::optional<float> {
+    const VtValue enable = causticsEnable ? settings.At(*causticsEnable, i) : VtValue();
+    if (!enable.IsEmpty()) {
+      return IsOn(enable, false) ? 1.0f : 0.0f;
+    }
+    if (caster && IsOn(settings.At(*caster, i), false)) {
+      return 1.0f;
+    }
+    return settings._fakeCaustics ? std::optional(-1.0f) : std::nullopt;
+  };
 
   /* Like Blender, the Shadow bake makes the baked instance a shadow catcher. */
   const BakeSettings bake = session->GetBake();
@@ -549,11 +545,7 @@ void ApplyObjectSettings(HdCyclesSession *session,
     object->set_trace_set_membership(settings._traceSets);
     object->set_sss_trace_set(settings._sssTraceSet);
 
-    const VtValue enable = causticsEnable ? settings.At(*causticsEnable, i) : VtValue();
-    SetFakeCausticsAttribute(scene,
-                             object,
-                             enable.IsEmpty() ? fakeCaustics :
-                                                std::optional(IsOn(enable, false) ? 1.0f : 0.0f));
+    SetFakeCausticsAttribute(scene, object, fakeCaustics(i));
     if (int(i) == bakeCatcher) {
       object->set_is_shadow_catcher(true);
     }

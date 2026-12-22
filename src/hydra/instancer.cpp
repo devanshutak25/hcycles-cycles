@@ -516,9 +516,11 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
         localPrimvars.push_back({name, 0, {}, {ReadPrimvar(primvarsSchema, name)}, true});
         continue;
       }
-      /* Not those the prototype has (inherited or its own, which wins).
-       * shortcut: Karma's fake caustics (karma:object:*) are read from the prototype only. */
-      if (TfStringStartsWith(name.GetString(), "karma:") || (wanted && !wanted(name)) ||
+      /* Not those the prototype has (inherited or its own, which wins). Of Karma's own primvars
+       * shaders read only the fake caustics. */
+      if ((TfStringStartsWith(name.GetString(), "karma:") &&
+           !TfStringStartsWith(name.GetString(), "karma:object:fakecaustics")) ||
+          (wanted && !wanted(name)) ||
           prototypePrimvars.GetPrimvar(name))
       {
         continue;

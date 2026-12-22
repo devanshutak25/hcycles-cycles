@@ -1725,9 +1725,9 @@ struct KernelObject {
   /* Shadow color of a light or geometry light object, black is a regular shadow. */
   float shadow_color[3];
 
-  /* The object's first row and the index of its first record in the objects table. Embree
-   * attaches the object's geometry at ID 2 * first_class, so the IDs stay dense with instance
-   * arrays; a hit maps back to the row with first_row. */
+  /* The object's first row and the index of its first record in the object_records table.
+   * Embree attaches the object's geometry at ID 2 * first_class, so the IDs stay dense with
+   * instance arrays; a hit maps back to the row with first_row. */
   int first_row;
   int first_class;
 };
@@ -1739,7 +1739,7 @@ struct KernelObjectRow {
   Transform tfm;
   Transform itfm;
 
-  /* Index of the row's KernelObject in the objects table. */
+  /* Index of the row's KernelObject in the object_records table. */
   uint klass;
   float random_number;
   /* Offset into object_motion; the step count is KernelObject::num_tfm_steps. */
@@ -1756,7 +1756,7 @@ static_assert_align(KernelObjectRow, 16);
 /* Kernel object accessors, by kernel object id (row). `kernel_object_row()` reads the row record,
  * `kernel_object()` the object record of the row (shared by the rows of an instance array). */
 #define kernel_object_row(object) kernel_data_fetch(object_rows, (object))
-#define kernel_object(object) kernel_data_fetch(objects, kernel_object_row(object).klass)
+#define kernel_object(object) kernel_data_fetch(object_records, kernel_object_row(object).klass)
 
 struct KernelCurve {
   int shader_id;

@@ -155,9 +155,9 @@ ccl_device_inline int kernel_embree_get_hit_object(KernelGlobals kg, const RTCHi
 #ifdef RTC_GEOMETRY_INSTANCE_ARRAY
   /* Rows of an instance array follow its first row; instPrimID is 0 for other instances. */
   if (hit->instID[0] != RTC_INVALID_GEOMETRY_ID) {
-    return kernel_data_fetch(objects, hit->instID[0] / 2).first_row + hit->instPrimID[0];
+    return kernel_data_fetch(object_records, hit->instID[0] / 2).first_row + hit->instPrimID[0];
   }
-  return kernel_data_fetch(objects, hit->geomID / 2).first_row;
+  return kernel_data_fetch(object_records, hit->geomID / 2).first_row;
 #else
   (void)kg;
   return (hit->instID[0] != RTC_INVALID_GEOMETRY_ID ? hit->instID[0] : hit->geomID) / 2;
@@ -347,9 +347,9 @@ ccl_device_forceinline int custom_intersect_get_object(KernelGlobals kg,
 {
 #ifdef RTC_GEOMETRY_INSTANCE_ARRAY
   if (ctx.instID[0] != RTC_INVALID_GEOMETRY_ID) {
-    return kernel_data_fetch(objects, ctx.instID[0] / 2).first_row + ctx.instPrimID[0];
+    return kernel_data_fetch(object_records, ctx.instID[0] / 2).first_row + ctx.instPrimID[0];
   }
-  return kernel_data_fetch(objects, geom_id / 2).first_row;
+  return kernel_data_fetch(object_records, geom_id / 2).first_row;
 #else
   (void)kg;
   return ((ctx.instID[0] != RTC_INVALID_GEOMETRY_ID) ? ctx.instID[0] : geom_id) / 2;

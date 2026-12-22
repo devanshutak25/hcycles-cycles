@@ -25,7 +25,7 @@ DeviceScene::DeviceScene(Device *device)
       curve_segments(device, "curve_segments", MEM_GLOBAL),
       points(device, "points", MEM_GLOBAL),
       points_shader(device, "points_shader", MEM_GLOBAL),
-      objects(device, "objects", MEM_GLOBAL),
+      objects(device, "object_records", MEM_GLOBAL),
       object_rows(device, "object_rows", MEM_GLOBAL),
       object_motion_pass(device, "object_motion_pass", MEM_GLOBAL),
       object_motion(device, "object_motion", MEM_GLOBAL),

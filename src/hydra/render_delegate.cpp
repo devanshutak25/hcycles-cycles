@@ -2917,9 +2917,12 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
   {
     _renderParam->RequestResync(false, true);
   }
-  /* The camera only computes its shutter again when it is tagged, and does not change here. */
-  if (scene->integrator->motion_blur_is_modified()) {
-    scene->integrator->tag_update(scene, 0);
+  /* The camera only computes its shutter again when it is tagged. By value, as the session thread
+   * can have cleared the modified flag since the setting was copied. */
+  if (scene->integrator->get_motion_blur() != motionBlur) {
+    const SceneLock lock(_renderParam.get());
+    scene->camera->tag_modified();
+    scene->object_manager->tag_update(scene, ObjectManager::MOTION_BLUR_MODIFIED);
   }
 
   if (TfStringStartsWith(key.GetString(), "cycles:integrator:denois") ||

@@ -33,8 +33,6 @@
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/lightSchema.h>
-#include <pxr/imaging/hd/materialBindingSchema.h>
-#include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/materialConnectionSchema.h>
 #include <pxr/imaging/hd/materialNetworkSchema.h>
 #include <pxr/imaging/hd/materialNodeParameterSchema.h>
@@ -600,16 +598,7 @@ static std::string BoundCyclesMaterial(HdSceneDelegate *sceneDelegate,
                                        const HdContainerDataSourceHandle &primDs,
                                        std::string &ignored)
 {
-  const HdMaterialBindingsSchema bindings = HdMaterialBindingsSchema::GetFromParent(primDs);
-  HdMaterialBindingSchema binding = bindings.GetMaterialBinding(HdTokens->full);
-  if (!binding) {
-    binding = bindings.GetMaterialBinding();
-  }
-  const HdPathDataSourceHandle pathDs = binding.GetPath();
-  if (!pathDs) {
-    return "";
-  }
-  const SdfPath path = pathDs->GetTypedValue(0.0f);
+  const SdfPath path = GetMaterialBindingPath(primDs);
   if (!path.IsPrimPath()) {
     return "";
   }

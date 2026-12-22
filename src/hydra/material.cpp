@@ -3592,11 +3592,7 @@ void HdCyclesMaterial::ResolveTextures(ShaderGraph *graph)
   /* Files inside USDZ packages and Houdini's .rat textures, as files OpenImageIO reads (before the
    * UDIM tiles are listed). */
   const auto resolve = [](auto *node) {
-    std::string filename = ResolvePackagedFile(node->get_filename().string());
-#ifdef WITH_HOUDINI_IMAGES
-    filename = HdCycles::ResolveHoudiniImage(filename);
-#endif
-    node->set_filename(ustring(filename));
+    node->set_filename(ustring(ResolveImageFile(node->get_filename().string())));
   };
   for (ShaderNode *node : graph->nodes) {
     if (node->type == ImageTextureNode::get_node_type()) {

@@ -296,4 +296,8 @@ unsigned int KarmaLightContributions(const PXR_NS::HdContainerDataSourceHandle &
  * are. Thread safe. */
 std::string ResolvePackagedFile(const std::string &filename);
 
+/* An image file as OpenImageIO can open it: ResolvePackagedFile(), then ResolveHoudiniImage()
+ * (houdini_image.h) in builds with Houdini's image library. Thread safe. */
+std::string ResolveImageFile(const std::string &filename);
+
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

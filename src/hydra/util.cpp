@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/util.h"
+#ifdef WITH_HOUDINI_IMAGES
+#  include "hydra/houdini_image.h"
+#endif
 #include "hydra/material.h"
 #include "kernel/types.h"
 #include "scene/attribute.h"
@@ -871,6 +874,16 @@ std::string ResolvePackagedFile(const std::string &filename)
   }
   sources[resolved] = source;
   return resolved;
+}
+
+std::string ResolveImageFile(const std::string &filename)
+{
+  const std::string file = ResolvePackagedFile(filename);
+#ifdef WITH_HOUDINI_IMAGES
+  return HdCycles::ResolveHoudiniImage(file);
+#else
+  return file;
+#endif
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

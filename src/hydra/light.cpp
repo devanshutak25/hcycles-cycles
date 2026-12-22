@@ -10,9 +10,6 @@
 #  include "hydra/materialx.h"
 #endif
 #include "hydra/node_util.h"
-#ifdef WITH_HOUDINI_IMAGES
-#  include "hydra/houdini_image.h"
-#endif
 #include "hydra/session.h"
 #include "hydra/si_observer.h"
 #include "hydra/util.h"
@@ -1546,10 +1543,7 @@ static void BuildGoboNodes(ShaderGraph *graph,
                            ShaderNode *outputNode,
                            ShaderOutput *local = nullptr)
 {
-  std::string filename = ResolvePackagedFile(FilterString(filter, _tokens->map));
-#ifdef WITH_HOUDINI_IMAGES
-  filename = HdCycles::ResolveHoudiniImage(filename);
-#endif
+  const std::string filename = ResolveImageFile(FilterString(filter, _tokens->map));
   if (filename.empty()) {
     return;
   }
@@ -2196,10 +2190,6 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       if (filename.empty()) {
         filename = assetPath.GetAssetPath();
       }
-      filename = ResolvePackagedFile(filename);
-#ifdef WITH_HOUDINI_IMAGES
-      filename = HdCycles::ResolveHoudiniImage(filename);
-#endif
 
       if (!filename.empty()) {
         ImageSlotTextureNode *textureNode = nullptr;
@@ -2401,7 +2391,8 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
 #endif
     target.Finish(_filters);
 
-    /* The image textures of the filters' networks: UDIM tiles, .rat, op: and USDZ files. */
+    /* The light's texture and the images of the filters' networks: UDIM tiles, .rat, op: and USDZ
+     * files. */
     HdCyclesMaterial::ResolveTextures(graph.get());
 
     if (auto ds = GetTypedDataSource<float>(lightContainer, HdLightTokens->shapingFocus)) {

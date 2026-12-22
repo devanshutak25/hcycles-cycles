@@ -1151,7 +1151,7 @@ static std::pair<int, LightTreeMeasure> light_tree_specialize_nodes_flatten(
   }
   light_tree_node_copy_to_device(knodes[node_index], new_node, left_child, right_child);
 
-  if (node->light_link.shareable) {
+  if (can_share && node->light_link.shareable) {
     node->light_link.shared_node_index = node_index;
   }
 

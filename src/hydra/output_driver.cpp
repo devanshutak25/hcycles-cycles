@@ -6,6 +6,7 @@
 #include "hydra/output_driver.h"
 #include "hydra/bake.h"
 #include "hydra/deep_output.h"
+#include "hydra/int_pixel.h"
 #include "hydra/render_buffer.h"
 #include "hydra/session.h"
 #include "integrator/path_trace_tile.h"
@@ -354,16 +355,11 @@ void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBindin
             HdCyclesSession::GetAovSourceName(aovBinding) == kKarmaObjectId) &&
            aovBinding.renderBuffer && aovBinding.renderBuffer->GetFormat() != HdFormatInt32)
   {
-    /* The Karma LOP writes them to float images (dataType int, format float): the ID itself and
-     * -1 for the background, as integer buffers get it (IdConversion). */
-    for (size_t i = 0; i < num_pixels * channels; ++i) {
-      data[i] = std::round(data[i]) - 1.0f;
-    }
+    /* -1 for the background, as integer buffers get it (IdConversion). */
+    karma_ids_from_pass(data, num_pixels, channels, -1.0f);
   }
   else if (HdCyclesSession::GetAovSourceName(aovBinding) == kKarmaElement) {
-    for (size_t i = 0; i < num_pixels * channels; ++i) {
-      data[i] = std::max(std::round(data[i]) - 1.0f, 0.0f);
-    }
+    karma_ids_from_pass(data, num_pixels, channels, 0.0f);
   }
   else if (HdCyclesSession::GetAovSourceName(aovBinding) == kHitDist) {
     add_near_clip(data,

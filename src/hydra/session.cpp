@@ -229,6 +229,11 @@ PassType AovToPassType(const HdRenderPassAovBinding &aovBinding,
     return type;
   }
 
+  /* One number, in any format: the shaders write only the value of the AOV. */
+  if (name == "ray:primid" || name == "ray:element") {
+    return PASS_AOV_VALUE;
+  }
+
   // Other Karma ray values are not supported, but for the geometry values every shader writes
   if (TfStringStartsWith(name, "ray:") && !HdCyclesMaterial::IsGeometryAOV(name)) {
     return PASS_NONE;

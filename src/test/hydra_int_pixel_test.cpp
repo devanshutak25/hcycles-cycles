@@ -56,6 +56,24 @@ TEST(hydra_int_pixel, truncate)
   EXPECT_EQ(int_pixel_from_float(6.9999995f), 7);
 }
 
+TEST(hydra_int_pixel, karma_ids)
+{
+  /* The IDs 0 and 6 and no hit. */
+  float one[] = {1.0f, 6.9999995f, 0.0f};
+  karma_ids_from_pass(one, 3, 1, -1.0f);
+  EXPECT_EQ(std::vector<float>(one, one + 3), std::vector<float>({0, 6, -1}));
+
+  float three[] = {1, 1, 1, 7, 7, 7, 0, 0, 0};
+  karma_ids_from_pass(three, 3, 3, -1.0f);
+  EXPECT_EQ(std::vector<float>(three, three + 9),
+            std::vector<float>({0, 0, 0, 6, 0, 0, -1, 0, 0}));
+
+  /* `ray:element`, and the alpha of the accessor. */
+  float four[] = {7, 7, 7, 1, 0, 0, 0, 1};
+  karma_ids_from_pass(four, 2, 4, 0.0f);
+  EXPECT_EQ(std::vector<float>(four, four + 8), std::vector<float>({6, 0, 0, 0, 0, 0, 0, 0}));
+}
+
 TEST(hydra_int_pixel, range)
 {
   EXPECT_EQ(int_pixel_from_float(1e10f), 2147483520);

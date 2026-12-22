@@ -4,10 +4,12 @@
 
 #pragma once
 
-/* The number an integer render buffer holds for the average of a pass. Without USD, so it can be
- * checked outside the delegate. */
+/* The number an integer render buffer holds for the average of a pass, and the pixels of Karma's
+ * ID render vars. Without USD, so it can be checked outside the delegate. */
 
 #include "util/math_base.h"
+
+#include <cmath>
 
 CCL_NAMESPACE_BEGIN
 
@@ -25,6 +27,21 @@ inline int32_t int_pixel_from_float(float value)
     value = nearest;
   }
   return static_cast<int32_t>(clamp(value, -2147483648.0f, 2147483520.0f));
+}
+
+/* Karma's ID render vars from an ID pass, which holds the ID + 1 and 0 for none: the ID (`none`
+ * where there is none) in the first channel and 0 in the others, in place. */
+inline void karma_ids_from_pass(float *data,
+                                const size_t num_pixels,
+                                const size_t channels,
+                                const float none)
+{
+  for (size_t i = 0; i < num_pixels; ++i) {
+    for (size_t c = 0; c < channels; ++c) {
+      float &value = data[i * channels + c];
+      value = c == 0 ? max(std::round(value) - 1.0f, none) : 0.0f;
+    }
+  }
 }
 
 CCL_NAMESPACE_END

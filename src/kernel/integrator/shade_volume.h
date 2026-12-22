@@ -708,43 +708,6 @@ ccl_device_inline bool volume_octree_advance_shadow(KernelGlobals kg,
 
 /**
  * Compute transmittance along the ray using
- * "Jackknife Transmittance and MIS Weight Estimation" by Peters 2025, Eq. (4):
- *         T = cos(s) * exp(-(tau_0 + tau_1) / 2),  s = |tau_0 - tau_1| / 2
- * where tau_0 and tau_1 are two independent stratified jittered estimates of the optical depth.
- * It is unbiased if they are normal-distributed, else slightly biased, and its cost is fixed:
- * no random debiasing order, so GPU threads stay in step.
- *
- * \param n: the number of samples per estimate
- */
-template<const bool shadow, typename IntegratorGenericState>
-ccl_device Spectrum volume_transmittance_jackknife(KernelGlobals kg,
-                                                  IntegratorGenericState state,
-                                                  const ccl_private Ray *ray,
-                                                  ccl_private ShaderData *ccl_restrict sd,
-                                                  const int n,
-                                                  const Interval<float> t,
-                                                  const ccl_private RNGState *rng_state,
-                                                  const PathRayVisibility path_visibility,
-                                                  const uint32_t path_flag)
-{
-  const float step_size = t.length() / float(n);
-  const float offset[2] = {path_state_rng_1D(kg, rng_state, PRNG_VOLUME_SHADE_OFFSET),
-                           path_state_rng_1D(kg, rng_state, PRNG_VOLUME_EXPANSION_ORDER)};
-  Spectrum tau[2];
-  for (int e = 0; e < 2; e++) {
-    tau[e] = zero_spectrum();
-    for (int i = 0; i < n; i++) {
-      sd->P = ray->P + ray->D * min(t.max, t.min + (offset[e] + i) * step_size);
-      tau[e] += volume_shader_eval_extinction<shadow>(kg, state, sd, path_visibility, path_flag);
-    }
-    tau[e] *= step_size;
-  }
-  /* Not clamped: the paper finds negative values rare and clamping them adds bias. */
-  return cos(0.5f * (tau[0] - tau[1])) * exp(-0.5f * (tau[0] + tau[1]));
-}
-
-/**
- * Compute transmittance along the ray using
  * "Unbiased and consistent rendering using biased estimators" by Misso et. al,
  * https://cs.dartmouth.edu/~wjarosz/publications/misso22unbiased.html
  *
@@ -755,6 +718,13 @@ ccl_device Spectrum volume_transmittance_jackknife(KernelGlobals kg,
  * We decide the order k based on the optical thickness, and randomly pick a debiasing term of
  * order j to evaluate.
  * In the practice we take the powers of 2 to reuse samples for all orders.
+ *
+ * With `volume_jackknife` instead
+ * "Jackknife Transmittance and MIS Weight Estimation" by Peters 2025, Eq. (4):
+ *         T = cos(s) * exp(-(tau_0 + tau_1) / 2),  s = |tau_0 - tau_1| / 2
+ * where tau_0 and tau_1 are two independent stratified jittered estimates of the optical depth.
+ * It is unbiased if they are normal-distributed, else slightly biased, and its cost is fixed:
+ * no random debiasing order, so GPU threads stay in step.
  *
  * \param sigma_c: the difference between the density majorant and minorant
  * \param t: the ray segment between which we compute the transmittance
@@ -776,45 +746,35 @@ ccl_device Spectrum volume_transmittance(KernelGlobals kg,
   /* Expected number of steps with residual ratio tracking. */
   const float expected_steps = sigma_c * ray_length;
   /* Number of samples for the biased estimator. */
-  const int k = clamp(int(roundf(expected_steps)), 1, VOLUME_MAX_STEPS);
-
-  if (kernel_data.integrator.volume_jackknife) {
-    /* Two estimates of half the samples: about the cost of the biased estimator T_k below. */
-    return volume_transmittance_jackknife<shadow>(
-        kg, state, ray, sd, (k + 1) / 2, t, rng_state, path_visibility, path_flag);
-  }
-
-  /* Sample the evaluation order of the debiasing term. */
-  /* Use the same random number for all pixels to sync the workload on GPU. */
-  /* TODO(weizhen): need to check if such correlation introduces artefacts. */
-  const float rand = path_rng_1D(
-      kg, 0, rng_state->sample, rng_state->rng_offset + PRNG_VOLUME_EXPANSION_ORDER);
-  /* A hard cut-off to prevent taking too many samples on the GPU. The probability of going beyond
-   * this order is 1e-5f. */
-  constexpr int cut_off = 4;
-  float pmf;
+  int k = clamp(int(roundf(expected_steps)), 1, VOLUME_MAX_STEPS);
   /* Number of independent estimators of T_k. */
-  const int N = (sigma_c == 0.0f) ?
-                    1 :
-                    power_of_2(sample_geometric_distribution(rand, r, pmf, cut_off));
+  int N;
+  float pmf = 1.0f;
 
-  /* Total number of density evaluations. */
-  const int samples = N * k;
-
+  const bool jackknife = kernel_data.integrator.volume_jackknife;
   const float shade_offset = path_state_rng_1D(kg, rng_state, PRNG_VOLUME_SHADE_OFFSET);
-  const float step_size = ray_length / float(samples);
+  float jackknife_offset = 0.0f;
 
-  if (N == 1) {
-    /* Only compute the biased estimator. */
-    Spectrum tau_k = zero_spectrum();
-    for (int i = 0; i < k; i++) {
-      const float shade_t = min(t.max, t.min + (shade_offset + i) * step_size);
-      sd->P = ray->P + ray->D * shade_t;
-      tau_k += volume_shader_eval_extinction<shadow>(kg, state, sd, path_visibility, path_flag);
-    }
-    /* OneAPI has some problem with exp(-0 * FLT_MAX). */
-    return is_zero(tau_k) ? one_spectrum() : exp(-tau_k * step_size);
+  if (jackknife) {
+    /* Two estimates of half the samples: about the cost of the biased estimator T_k. */
+    k = (k + 1) / 2;
+    N = 2;
+    jackknife_offset = path_state_rng_1D(kg, rng_state, PRNG_VOLUME_EXPANSION_ORDER);
   }
+  else {
+    /* Sample the evaluation order of the debiasing term. */
+    /* Use the same random number for all pixels to sync the workload on GPU. */
+    /* TODO(weizhen): need to check if such correlation introduces artefacts. */
+    const float rand = path_rng_1D(
+        kg, 0, rng_state->sample, rng_state->rng_offset + PRNG_VOLUME_EXPANSION_ORDER);
+    /* A hard cut-off to prevent taking too many samples on the GPU. The probability of going
+     * beyond this order is 1e-5f. */
+    constexpr int cut_off = 4;
+    N = (sigma_c == 0.0f) ? 1 : power_of_2(sample_geometric_distribution(rand, r, pmf, cut_off));
+  }
+
+  /* The jackknife estimates are stratified on their own, the others share their strata. */
+  const float step_size = ray_length / float(jackknife ? k : N * k);
 
   /* Estimations of optical thickness. */
   Spectrum tau_j[2];
@@ -826,18 +786,43 @@ ccl_device Spectrum volume_transmittance(KernelGlobals kg,
   for (int n = 0; n < N; n++) {
     Spectrum tau_k = zero_spectrum();
     for (int i = 0; i < k; i++) {
-      const int step = i * N + n;
-      const float shade_t = min(t.max, t.min + (shade_offset + step) * step_size);
+      const int step = jackknife ? i : i * N + n;
+      const float offset = (jackknife && n == 1) ? jackknife_offset : shade_offset;
+      const float shade_t = min(t.max, t.min + (offset + step) * step_size);
       sd->P = ray->P + ray->D * shade_t;
 
-      const Spectrum tau = step_size * volume_shader_eval_extinction<shadow>(
-                                           kg, state, sd, path_visibility, path_flag);
+      /* Keep this the only call: OptiX inlines the whole OSL closure code into each one, and the
+       * compile time of the shadow kernel grows much faster than its size. */
+      const Spectrum sigma_t = volume_shader_eval_extinction<shadow>(
+          kg, state, sd, path_visibility, path_flag);
 
-      tau_k += tau * N;
-      tau_j[step % 2] += tau * 2.0f;
-      tau_j_1 += tau;
+      if (jackknife || N == 1) {
+        tau_k += sigma_t;
+      }
+      else {
+        const Spectrum tau = step_size * sigma_t;
+        tau_k += tau * N;
+        tau_j[step % 2] += tau * 2.0f;
+        tau_j_1 += tau;
+      }
     }
-    T_k += exp(-tau_k);
+
+    if (jackknife) {
+      tau_j[n] = tau_k * step_size;
+    }
+    else if (N == 1) {
+      /* Only compute the biased estimator. */
+      /* OneAPI has some problem with exp(-0 * FLT_MAX). */
+      return is_zero(tau_k) ? one_spectrum() : exp(-tau_k * step_size);
+    }
+    else {
+      T_k += exp(-tau_k);
+    }
+  }
+
+  if (jackknife) {
+    /* Not clamped: the paper finds negative values rare and clamping them adds bias. */
+    return cos(0.5f * (tau_j[0] - tau_j[1])) * exp(-0.5f * (tau_j[0] + tau_j[1]));
   }
 
   const Spectrum T_j_1 = exp(-tau_j_1);

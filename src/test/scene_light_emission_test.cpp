@@ -212,6 +212,28 @@ TEST(scene_light_emission, uv)
       });
 }
 
+/* Light candidates of surfaces and those of volumes both use the estimates of textured lamps, also
+ * when they are turned on after the first update. */
+TEST(scene_light_emission, light_candidates)
+{
+  const std::function<void(Integrator *, int)> settings[] = {
+      [](Integrator *integrator, int num) { integrator->set_light_candidates(num); },
+      [](Integrator *integrator, int num) { integrator->set_volume_light_candidates(num); }};
+  for (const auto &set_candidates : settings) {
+    EmissionScene s(node_output<GeometryNode>("Position"));
+    s.scene->integrator->set_use_light_tree(true);
+    array<Node *> light_shaders;
+    light_shaders.push_back_slow(s.shader);
+    s.light->set_used_shaders(light_shaders);
+    for (const int num : {1, 4, 1}) {
+      set_candidates(s.scene->integrator, num);
+      s.update();
+      EXPECT_EQ(s.scene->dscene.data.integrator.use_light_emission, num > 1);
+      EXPECT_EQ(s.scene->dscene.light_emission.size(), num > 1 ? 1 : 0);
+    }
+  }
+}
+
 /* Object attributes are no sockets: only the object manager is told. */
 TEST(scene_light_emission, object_attribute)
 {

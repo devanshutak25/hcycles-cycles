@@ -2131,7 +2131,10 @@ void LightManager::device_update_light_emission(Device *device,
   KernelIntegrator *kintegrator = &dscene->data.integrator;
   dscene->light_emission.free();
   kintegrator->use_light_emission = false;
-  if (scene->integrator->get_light_candidates() <= 1 || !kintegrator->use_light_tree) {
+  if ((scene->integrator->get_light_candidates() <= 1 &&
+       scene->integrator->get_volume_light_candidates() <= 1) ||
+      !kintegrator->use_light_tree)
+  {
     return;
   }
 

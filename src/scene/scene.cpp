@@ -234,7 +234,9 @@ void Scene::device_update(Device *device_, Progress &progress)
       background->tag_modified();
     }
     /* The lights hold the light candidates' emission estimates (LightManager). */
-    if (integrator->light_candidates_is_modified()) {
+    if (integrator->light_candidates_is_modified() ||
+        integrator->volume_light_candidates_is_modified())
+    {
       light_manager->tag_update(this, ccl::LightManager::LIGHT_MODIFIED);
     }
     if (film->exposure_is_modified()) {

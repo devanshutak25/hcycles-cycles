@@ -12,6 +12,7 @@
 #include "kernel/integrator/guiding.h"
 #include "kernel/integrator/intersect_closest.h"
 #include "kernel/integrator/path_state.h"
+#include "kernel/integrator/shade_surface.h"
 #include "kernel/integrator/shadow_linking.h"
 #include "kernel/integrator/state.h"
 #include "kernel/integrator/state_flow.h"
@@ -2227,6 +2228,9 @@ ccl_device_inline float volume_light_candidate_target(KernelGlobals kg,
   }
   else {
     if (candidate.type != LIGHT_TRIANGLE) {
+      if (kernel_data.integrator.use_light_emission) {
+        rgb = make_float3(kernel_data_fetch(light_emission, candidate.prim));
+      }
       const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
       rgb *= make_float3(klight->strength[0], klight->strength[1], klight->strength[2]);
     }
@@ -2263,6 +2267,15 @@ ccl_device_inline float volume_light_candidate_target(KernelGlobals kg,
       !(ls.pdf > 0.0f))
   {
     return floor;
+  }
+
+  /* The part of a textured area light around that point. Not for the floor: the light can be
+   * brighter where the scatter position sees it. */
+  if (candidate.type == LIGHT_AREA && kernel_data.integrator.use_light_emission) {
+    const ccl_global KernelLight *klight = &kernel_data_fetch(lights, candidate.prim);
+    emission = reduce_add(
+        fabs(integrate_surface_light_candidate_emission(kg, candidate.prim, ls.P) *
+             make_float3(klight->strength[0], klight->strength[1], klight->strength[2])));
   }
 
   float target;

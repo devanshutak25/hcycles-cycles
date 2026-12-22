@@ -2862,7 +2862,11 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
       ++_settingsVersion;
     }
     if (key == imageFilter) {
-      _renderParam->holdoutShadowAlpha = HasHoldoutShadowFilter(GetStringSetting(value, ""));
+      const bool holdoutShadowAlpha = HasHoldoutShadowFilter(GetStringSetting(value, ""));
+      if (_renderParam->holdoutShadowAlpha.exchange(holdoutShadowAlpha) != holdoutShadowAlpha) {
+        /* Read when the passes are made. */
+        _renderParam->denoiseAovsChanged = true;
+      }
       _renderParam->SetDenoiseAovs(DenoiseFilterAovs(GetStringSetting(value, "")));
     }
     WarnUnsupportedKarmaSetting(key, value);

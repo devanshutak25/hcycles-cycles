@@ -1254,7 +1254,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     const std::lock_guard<std::mutex> lock(_denoiseAovsMutex);
     return _denoiseAovs;
   }
-  /* Set when the denoise AOVs change: the render pass syncs the AOV bindings again. */
+  /* Set when the denoise AOVs or holdoutShadowAlpha change: the render pass syncs the AOV bindings
+   * again. */
   std::atomic<bool> denoiseAovsChanged = false;
 
   // Whether a requested re-sync has not reached the render yet

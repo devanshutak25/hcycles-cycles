@@ -222,6 +222,10 @@ bool HdCyclesRenderPass::IsConverged() const
   if (_syncRunning) {
     return false;
   }
+  /* Other passes for the image filter or the deep product, which the next execute makes. */
+  if (_renderParam->denoiseAovsChanged || _renderParam->deepChanged) {
+    return false;
+  }
   /* A click, or the focus box, which the whole image follows at an execute. */
   if (_focusBox != GfVec2i(0) || _renderParam->GetFocus().second != _lastFocusVersion) {
     return false;

@@ -259,6 +259,40 @@ TEST(scene_light_emission, light_candidates_missing_channel)
   EXPECT_FLOAT_EQ(emission.z, 0.01f * emission.x);
 }
 
+/* A world of one color is sampled as a light when it is linked. The receiver and blocker set that
+ * the links of other lights give its object do not link it. */
+TEST(scene_light_emission, uniform_world_links)
+{
+  EmissionScene s(node_output<GeometryNode>("Position"));
+  BackgroundLight *world = s.scene->create_node<BackgroundLight>();
+  array<Node *> light_shaders;
+  light_shaders.push_back_slow(s.scene->default_background);
+  world->set_used_shaders(light_shaders);
+  world->set_use_mis(true);
+  world->set_map_resolution(16);
+  world->set_strength(one_float3());
+  Object *object = s.scene->create_node<Object>();
+  object->set_geometry(world);
+  object->set_tfm(transform_identity());
+
+  const auto is_sampled = [&]() {
+    world->tag_update(s.scene.get());
+    object->tag_update(s.scene.get());
+    s.update();
+    return bool(s.scene->dscene.data.background.use_mis);
+  };
+  EXPECT_FALSE(is_sampled());
+  object->set_receiver_light_set(1);
+  object->set_blocker_shadow_set(1);
+  EXPECT_FALSE(is_sampled());
+  object->set_light_set_membership(1);
+  EXPECT_TRUE(is_sampled());
+  object->set_light_set_membership(LIGHT_LINK_MASK_ALL);
+  EXPECT_FALSE(is_sampled());
+  object->set_shadow_set_membership(1);
+  EXPECT_TRUE(is_sampled());
+}
+
 /* Object attributes are no sockets: only the object manager is told. */
 TEST(scene_light_emission, object_attribute)
 {

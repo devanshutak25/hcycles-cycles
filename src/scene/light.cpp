@@ -644,8 +644,11 @@ void LightManager::test_enabled_lights(Scene *scene)
       /* Shadow Color only tints light sampling, so a shadow-colored world needs it even when
        * the world is uniform. */
       const bool has_shadow_color = reduce_max(object->get_shadow_color()) > 0.0f;
-      /* So does a linked world: the kernel finds its links through the enabled world light. */
-      const bool is_linked = object->has_light_linking() || object->has_shadow_linking();
+      /* So does a linked world: the kernel finds its links through the enabled world light. Only
+       * the sets it is a member of count. The world is no receiver or blocker, and those sets can
+       * be other than 0 because of the links of other lights. */
+      const bool is_linked = object->get_light_set_membership() != LIGHT_LINK_MASK_ALL ||
+                             object->get_shadow_set_membership() != LIGHT_LINK_MASK_ALL;
       light->is_enabled = has_portal || (light->use_mis && (shader->has_surface_spatial_varying ||
                                                             has_shadow_color || lpe_unoccluded ||
                                                             is_linked));

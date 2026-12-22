@@ -3,16 +3,21 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/resolved_settings.h"
+#include "hydra/enum_tokens.h"
 #include "hydra/karma_settings.h"
 #include "hydra/node_util.h"
 #include "hydra/render_delegate.h"
+#include "scene/background.h"
+#include "scene/film.h"
 #include "scene/integrator.h"
+#include "util/hash.h"
 
 #include <algorithm>
 #include <cmath>
 #include <memory>
 
 #include <pxr/base/gf/vec3f.h>
+#include <pxr/base/tf/stringUtils.h>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -223,6 +228,228 @@ ResolvedSettings::SampleSubset ResolveSampleSubset(const HdRenderSettingsMap &va
           subset.get_sample_subset_length()};
 }
 
+/* The sockets that a setting names, but not those that another group or the session sets. */
+std::map<std::string, VtValue> ResolveSockets(const HdRenderSettingsMap &values)
+{
+  static const TfToken::Set elsewhere = {
+      /* Set from the Shadow Catcher pass, like Blender (HdCyclesSession::SyncAovBindings). */
+      TfToken("cycles:film:use_approximate_shadow_catcher"),
+      HdCyclesRenderSettingsTokens->transparentBackground,
+      HdCyclesRenderSettingsTokens->useAdaptiveSampling,
+      HdCyclesRenderSettingsTokens->adaptiveThreshold,
+      HdCyclesRenderSettingsTokens->adaptiveMinSamples,
+      HdCyclesRenderSettingsTokens->samplingPattern,
+      HdCyclesRenderSettingsTokens->scramblingDistance,
+      HdCyclesRenderSettingsTokens->seed};
+  const std::pair<std::string, const NodeType *> nodes[] = {
+      {"cycles:integrator:", Integrator::get_node_type()},
+      {"cycles:film:", Film::get_node_type()},
+      {"cycles:background:", Background::get_node_type()}};
+  std::map<std::string, VtValue> sockets;
+  for (const auto &[key, value] : values) {
+    const std::string &name = key.GetString();
+    for (const auto &[prefix, type] : nodes) {
+      if (!TfStringStartsWith(name, prefix) || elsewhere.count(key)) {
+        continue;
+      }
+      const std::string socketName = name.substr(prefix.size());
+      const SocketType *const socket = type->find_input(ustring(socketName));
+      /* Node sockets are not settings. */
+      if (socket && socket->type != SocketType::NODE && socket->type != SocketType::NODE_ARRAY &&
+          std::find(std::begin(kDenoiserSockets), std::end(kDenoiserSockets), socketName) ==
+              std::end(kDenoiserSockets))
+      {
+        sockets[name] = value;
+      }
+    }
+  }
+  return sockets;
+}
+
+/* Like Blender: Replace uses AO instead of indirect light after the bounces, Add adds AO to
+ * diffuse surfaces. Cycles has no bounces without the replace factor. Without these settings, the
+ * sockets authored by older Cycles render settings still apply. */
+void ResolveFastGi(ResolvedSettings &result)
+{
+  const HdRenderSettingsMap &values = result.values;
+  ResolvedSettings::FastGi &fastGi = result.fastGi;
+  Read(fastGi.enable, values, HdCyclesRenderSettingsTokens->fastGi);
+  Read(fastGi.method, values, HdCyclesRenderSettingsTokens->fastGiMethod);
+  Read(fastGi.bounces, values, HdCyclesRenderSettingsTokens->aoBounces);
+  Read(fastGi.factor, values, HdCyclesRenderSettingsTokens->aoFactor);
+  if (values.count(HdCyclesRenderSettingsTokens->fastGi) ||
+      values.count(HdCyclesRenderSettingsTokens->fastGiMethod) ||
+      values.count(HdCyclesRenderSettingsTokens->aoBounces) ||
+      values.count(HdCyclesRenderSettingsTokens->aoFactor))
+  {
+    const bool add = fastGi.method == "add";
+    const float factor = fastGi.enable ? fastGi.factor : 0.0f;
+    result.sockets["cycles:integrator:ao_factor"] = VtValue(add ? 0.0f : factor);
+    result.sockets["cycles:integrator:ao_additive_factor"] = VtValue(add ? factor : 0.0f);
+    result.sockets["cycles:integrator:ao_bounces"] = VtValue(fastGi.enable ? fastGi.bounces : 0);
+  }
+}
+
+void ResolveMotionBlur(ResolvedSettings &result)
+{
+  const HdRenderSettingsMap &values = result.values;
+  /* instantaneousShutter is the deprecated UsdRenderSettings name of disableMotionBlur. */
+  bool instantaneous = false;
+  Read(instantaneous, values, HdCyclesRenderSettingsTokens->instantaneousShutter);
+  Read(result.motionBlurDisabled, values, HdCyclesRenderSettingsTokens->disableMotionBlur);
+  result.motionBlurDisabled = result.motionBlurDisabled || instantaneous;
+  Read(result.motionSteps, values, HdCyclesRenderSettingsTokens->motionSteps);
+  const auto shutter = [&](const TfToken &key) {
+    const VtValue value = Find(values, key);
+    return value.IsEmpty() ?
+               std::nullopt :
+               std::optional<float>(float(VtValue::Cast<double>(value).GetWithDefault(0.0)));
+  };
+  result.shutterOpen = shutter(HdCyclesRenderSettingsTokens->shutterOpen);
+  result.shutterClose = shutter(HdCyclesRenderSettingsTokens->shutterClose);
+
+  /* Without the Cycles Motion Blur setting, motion blur is on while the shutter is open, as in
+   * Karma: husk and the Houdini viewport send the camera's shutter as shutter:open / close.
+   * disableMotionBlur keeps it off, so the Vector pass still gets the motion (Cycles writes none
+   * with motion blur). shortcut: a shutter only on the camera (a host that sends no shutter
+   * settings) leaves it off; set it from the camera sync if one needs it. */
+  result.sockets.emplace(
+      "cycles:integrator:motion_blur",
+      VtValue(result.shutterClose.value_or(0.0f) > result.shutterOpen.value_or(0.0f) &&
+              !result.motionBlurDisabled));
+}
+
+ResolvedSettings::Denoiser ResolveDenoiser(const HdRenderSettingsMap &values, const bool viewport)
+{
+  ResolvedSettings::Denoiser denoiser;
+  for (const char *name : kDenoiserSockets) {
+    const VtValue value = Find(values, TfToken(std::string("cycles:integrator:") + name));
+    if (!value.IsEmpty()) {
+      denoiser.sockets[name] = value;
+    }
+  }
+  /* Like Blender, the viewport has a prefilter and quality of its own, by default Fast and
+   * Balanced (Blender's preview_denoising_prefilter and preview_denoising_quality), final renders
+   * Accurate and High. */
+  if (viewport) {
+    const auto preview = [&](const char *name, const TfToken &key, const char *fallback) {
+      const VtValue value = Find(values, key);
+      const NodeEnum *const items =
+          Integrator::get_node_type()->find_input(ustring(name))->enum_values;
+      const bool text = value.IsHolding<TfToken>() || value.IsHolding<std::string>();
+      const bool unknown = text && !items->exists(enum_token_from_wire(
+                                       *items, ustring(GetStringSetting(value, ""))));
+      denoiser.sockets[name] = value.IsEmpty() || unknown ? VtValue(std::string(fallback)) : value;
+    };
+    preview("denoiser_prefilter",
+            HdCyclesRenderSettingsTokens->previewDenoisingPrefilter,
+            ResolvedSettings::Denoiser::previewPrefilter);
+    preview("denoiser_quality",
+            HdCyclesRenderSettingsTokens->previewDenoisingQuality,
+            ResolvedSettings::Denoiser::previewQuality);
+  }
+  /* Blender's denoising input passes menu, Albedo in the viewport and Albedo and Normal for
+   * final renders by default, unless the passes socket is authored. */
+  if (!denoiser.sockets.count("denoiser_passes")) {
+    const VtValue value = Find(values,
+                               viewport ?
+                                   HdCyclesRenderSettingsTokens->previewDenoisingInputPasses :
+                                   HdCyclesRenderSettingsTokens->denoisingInputPasses);
+    const std::string passes = !value.IsEmpty() ? GetStringSetting(value, "") :
+                               viewport         ? ResolvedSettings::Denoiser::previewPasses :
+                                                  ResolvedSettings::Denoiser::passes;
+    denoiser.sockets["denoiser_passes"] = VtValue(
+        int(passes == "none"   ? DENOISER_PASS_NONE :
+            passes == "albedo" ? DENOISER_PASS_ALBEDO :
+                                 DENOISER_PASS_ALBEDO | DENOISER_PASS_NORMAL));
+  }
+  Read(denoiser.upscale,
+       values,
+       viewport ? HdCyclesRenderSettingsTokens->previewDenoisingUpscaleQuality :
+                  HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale);
+#ifdef WITH_DLSS
+  /* Not in the public tokens: builds without DLSS have no Upscaler setting. */
+  denoiser.superResolution = GetStringSetting(Find(values, TfToken("cycles:denoising_upscaler")),
+                                              "none") == "super_resolution";
+#endif
+  Read(denoiser.dlssFinal, values, HdCyclesRenderSettingsTokens->denoisingDlssFinal);
+  return denoiser;
+}
+
+ResolvedSettings::Sampling ResolveSampling(const HdRenderSettingsMap &values, const bool viewport)
+{
+  ResolvedSettings::Sampling sampling;
+  const auto enabled = [&](const TfToken &key) {
+    bool on = false;
+    Read(on, values, key);
+    return on;
+  };
+
+  /* Like Blender's sync_integrator, the viewport has its own adaptive sampling toggle, threshold
+   * and min samples, final renders the integrator's sockets. Unauthored, the toggle and min
+   * samples are the socket defaults (the UI's too, rendersettings2ds.py load_sockets). */
+  const std::pair<const char *, TfToken> adaptive[] = {
+      {"use_adaptive_sampling",
+       viewport ? HdCyclesRenderSettingsTokens->usePreviewAdaptiveSampling :
+                  HdCyclesRenderSettingsTokens->useAdaptiveSampling},
+      {"adaptive_threshold",
+       viewport ? HdCyclesRenderSettingsTokens->previewAdaptiveThreshold :
+                  HdCyclesRenderSettingsTokens->adaptiveThreshold},
+      {"adaptive_min_samples",
+       viewport ? HdCyclesRenderSettingsTokens->previewAdaptiveMinSamples :
+                  HdCyclesRenderSettingsTokens->adaptiveMinSamples}};
+  if (viewport) {
+    const float threshold = ResolvedSettings::Sampling::previewAdaptiveThreshold;
+    sampling.adaptive["adaptive_threshold"] = VtValue(threshold);
+  }
+  for (const auto &[name, key] : adaptive) {
+    const VtValue value = Find(values, key);
+    if (!value.IsEmpty()) {
+      sampling.adaptive[name] = value;
+    }
+  }
+
+  /* Blender's Automatic pattern, the default (sync.cpp sync_integrator). */
+  if (viewport) {
+    sampling.pattern = SAMPLING_PATTERN_BLUE_NOISE_FIRST;
+  }
+  const ustring pattern(
+      GetStringSetting(Find(values, HdCyclesRenderSettingsTokens->samplingPattern), "automatic"));
+  const NodeEnum *const patterns =
+      Integrator::get_node_type()->find_input(ustring("sampling_pattern"))->enum_values;
+  if (patterns->exists(pattern)) {
+    sampling.pattern = SamplingPattern((*patterns)[pattern]);
+  }
+
+  /* Only for the Classic (Tabulated Sobol) pattern and in the viewport only with its Viewport
+   * toggle. */
+  sampling.scrambling = sampling.pattern == SAMPLING_PATTERN_TABULATED_SOBOL &&
+                        (!viewport ||
+                         enabled(HdCyclesRenderSettingsTokens->previewScramblingDistance));
+  Read(sampling.scramblingDistance, values, HdCyclesRenderSettingsTokens->scramblingDistance);
+  sampling.scramblingDistance = std::max(0.0f, sampling.scramblingDistance);
+  sampling.autoScrambling = enabled(HdCyclesRenderSettingsTokens->autoScramblingDistance);
+
+  /* Animated seed: a seed per frame, and per subframe. */
+  Read(sampling.seed, values, HdCyclesRenderSettingsTokens->seed);
+  if (enabled(HdCyclesRenderSettingsTokens->useAnimatedSeed)) {
+    double frame = 0.0;
+    Read(frame, values, HdCyclesRenderSettingsTokens->houdiniFrame);
+    /* A whole frame from time * fps rounding (2.9999999) is that frame, not a subframe. */
+    if (std::abs(frame - std::round(frame)) < 1e-4) {
+      frame = std::round(frame);
+    }
+    const int cfra = int(std::floor(frame));
+    const float subframe = float(frame - cfra);
+    uint seed = hash_uint2(uint(cfra), uint(sampling.seed));
+    if (subframe != 0.0f) {
+      seed += hash_uint2(uint(int(subframe * float(INT_MAX))), uint(sampling.seed));
+    }
+    sampling.seed = int(seed);
+  }
+  return sampling;
+}
+
 /* Override Lighting, a menu token or the mode's index, as cycles:fake_caustics and Karma's int. */
 int ResolveOverrideLighting(const VtValue &value)
 {
@@ -272,6 +499,7 @@ ResolvedSettings ResolveRenderSettings(const HdRenderSettingsMap &authored)
   result.values = ResolveKarmaSettings(authored);
   const HdRenderSettingsMap &values = result.values;
 
+  Read(result.viewport, values, HdCyclesRenderSettingsTokens->houdiniViewport);
   Read(result.metersPerUnit, values, HdCyclesRenderSettingsTokens->stageMetersPerUnit);
   Read(result.upAxis, values, HdCyclesRenderSettingsTokens->stageUpAxis);
 
@@ -281,6 +509,11 @@ ResolvedSettings ResolveRenderSettings(const HdRenderSettingsMap &authored)
   }
   Read(result.timeLimit, values, HdCyclesRenderSettingsTokens->timeLimit);
   result.sampleSubset = ResolveSampleSubset(values);
+  result.sockets = ResolveSockets(values);
+  ResolveFastGi(result);
+  ResolveMotionBlur(result);
+  result.denoiser = ResolveDenoiser(values, result.viewport);
+  result.sampling = ResolveSampling(values, result.viewport);
 
   result.dicing = ResolveDicing(values);
   result.culling = ResolveCulling(values);

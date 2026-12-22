@@ -7,12 +7,14 @@
 #include "hydra/bake.h"
 #include "hydra/config.h"
 #include "hydra/session.h"
+#include "kernel/types.h"
 #include "session/session.h"
 
 #include <pxr/imaging/hd/renderDelegate.h>
 
 #include <array>
 #include <climits>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -27,6 +29,9 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 struct ResolvedSettings {
   /* The authored settings, with Karma's for the Cycles settings nobody authored. */
   PXR_NS::HdRenderSettingsMap values;
+
+  /* Houdini's viewport. It has settings of its own for the denoiser and for adaptive sampling. */
+  bool viewport = false;
 
   /* No value: one that cannot be converted, or none was ever set. The render keeps what it has. */
   std::optional<double> metersPerUnit;
@@ -43,6 +48,59 @@ struct ResolvedSettings {
     bool operator==(const SampleSubset &other) const = default;
   };
   SampleSubset sampleSubset;
+
+  /* The sockets of the integrator, film and background by setting, "cycles:integrator:max_bounce".
+   * The values are as authored, for SetNodeValue(). A socket that is left out has its default. Not
+   * those of the denoiser and of the sampling below, nor those that the session decides. */
+  std::map<std::string, PXR_NS::VtValue> sockets;
+  /* Blender's Fast GI settings. When one of them is authored, they are in `sockets` as the
+   * integrator's three AO sockets. */
+  struct FastGi {
+    bool enable = false;
+    std::string method = "replace";
+    int bounces = 1;
+    float factor = 1.0f;
+  };
+  FastGi fastGi;
+
+  bool motionBlurDisabled = false;
+  int motionSteps = 1;
+  /* No value: the shutter of the camera counts. */
+  std::optional<float> shutterOpen;
+  std::optional<float> shutterClose;
+
+  struct Denoiser {
+    /* Blender's viewport defaults, unlike those of the sockets. */
+    static constexpr const char *previewPrefilter = "fast";
+    static constexpr const char *previewQuality = "balanced";
+    static constexpr const char *previewPasses = "albedo";
+    static constexpr const char *passes = "albedo_normal";
+    /* The integrator's denoiser sockets by name, as `sockets` above. */
+    std::map<std::string, PXR_NS::VtValue> sockets;
+    /* The upscale menu, and whether DLSS Super Resolution upscales for the other denoisers. */
+    std::string upscale = "none";
+    bool superResolution = false;
+    /* Whether DLSS may denoise final renders. */
+    bool dlssFinal = false;
+    bool operator==(const Denoiser &other) const = default;
+  };
+  Denoiser denoiser;
+
+  struct Sampling {
+    /* Blender's viewport default, there is no socket for it. */
+    static constexpr float previewAdaptiveThreshold = 0.1f;
+    /* The integrator's three adaptive sampling sockets by name, as `sockets` above. */
+    std::map<std::string, PXR_NS::VtValue> adaptive;
+    CCL_NS::SamplingPattern pattern = CCL_NS::SAMPLING_PATTERN_BLUE_NOISE_PURE;
+    /* Whether samples are scrambled, by the distance, and by the sample count too. */
+    bool scrambling = false;
+    float scramblingDistance = 1.0f;
+    bool autoScrambling = false;
+    /* That of the frame with Animated Seed. */
+    int seed = 0;
+    bool operator==(const Sampling &other) const = default;
+  };
+  Sampling sampling;
 
   HdCyclesSession::DicingSettings dicing;
   HdCyclesSession::CullSettings culling;
@@ -96,6 +154,20 @@ struct ResolvedSettings {
   /* HdCyclesSession::temporalDenoiseFrame and temporalDenoiseBetweenFrames. */
   int denoiseFrame = INT_MIN;
   bool denoiseBetweenFrames = false;
+};
+
+/* The integrator's sockets that ResolvedSettings::Denoiser has, and HdCyclesDelegate sets with
+ * what DLSS needs. */
+inline constexpr const char *kDenoiserSockets[] = {
+    "denoiser_type",
+    "denoiser_passes",
+    "denoise_start_sample",
+    "denoiser_prefilter",
+    "denoiser_quality",
+    "denoiser_upscale_factor",
+#ifdef WITH_DLSS
+    "denoiser_super_resolution",
+#endif
 };
 
 /* The settings with a Cycles value for each of Karma's (GetKarmaFallbacks). An authored Cycles

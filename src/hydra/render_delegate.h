@@ -296,12 +296,6 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   /* The part of CommitResources that needs the scene lock: COP images, UpdateScene. */
   void CommitLocked(const SceneLock &lock);
 
-  /* Blender's Fast GI settings, which set the integrator's AO sockets together. */
-  bool _fastGi = false;
-  std::string _fastGiMethod = "replace";
-  int _aoBounces = 1;
-  float _aoFactor = 1.0f;
-
   /* The settings a session of this delegate is created from. */
   PXR_NS::HdRenderSettingsMap GetSessionSettings() const;
   /* Make the session again when session settings changed since it was created. A new session
@@ -316,18 +310,20 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   std::string _firstDevice;
   PXR_NS::TfToken _firstDeviceType;
 
+  /* Set the sockets that differ from _resolved, all of them on the scene of a new session. */
+  void ApplySockets(const ResolvedSettings &settings, bool newSession);
   /* Set the integrator's denoising sockets from the settings, with what DLSS needs when it
    * denoises, or another denoiser when it cannot. Returns whether they changed. */
-  bool UpdateDenoiser();
+  bool UpdateDenoiser(const ResolvedSettings &settings);
   /* The same on a scratch integrator, which UpdateDenoiser copies with the scene locked. */
-  void SetDenoiserSockets(CCL_NS::Integrator *integrator);
+  void SetDenoiserSockets(CCL_NS::Integrator *integrator, const ResolvedSettings &settings);
   bool _dlssWarned = false;
 
   /* Set the integrator's adaptive sampling, sampling pattern, scrambling distance and seed from
    * the settings, like Blender's sync (viewport adaptive sampling, Automatic pattern, automatic
    * scrambling distance, animated seed). Returns whether they changed. Call after
    * UpdateDenoiser (DLSS turns scrambling off). */
-  bool UpdateSampling();
+  bool UpdateSampling(const ResolvedSettings &settings);
 
   /* Give the session the groups of `settings` that differ from _resolved, which they become. Never
    * compared with the session: the Light Mixer panel and the render pass change it too. */

@@ -3583,9 +3583,7 @@ void HdCyclesMaterial::AddPrimvarAOVs(ShaderGraph *graph,
   }
 }
 
-/* Image textures with "<UDIM>" in the file name (native and MaterialX) read the tiles found next
- * to it on disk. shortcut: only the <UDIM> token, add <UVTILE> when a scene uses it. */
-void HdCyclesMaterial::SetUdimTiles(ShaderGraph *graph)
+void HdCyclesMaterial::ResolveTextures(ShaderGraph *graph)
 {
   /* Files inside USDZ packages and Houdini's .rat textures, as files OpenImageIO reads (before the
    * UDIM tiles are listed). */
@@ -3909,7 +3907,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       if (hash != _overrideHash || session->materialsResyncing) {
         unique_ptr<ShaderGraph> defaultGraph = buildGraph(id, network, prim.dataSource);
         if (defaultGraph) {
-          SetUdimTiles(defaultGraph.get());
+          ResolveTextures(defaultGraph.get());
           KarmaFakeCaustics fakeCaustics;
           GetKarmaMaterialSettings(id, network, fakeCaustics);
           AddFakeCaustics(defaultGraph.get(), session->GetFakeCaustics(), fakeCaustics);
@@ -3947,7 +3945,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
 
-    SetUdimTiles(graph.get());
+    ResolveTextures(graph.get());
     if (worldRotation) {
       adjustWorld(graph.get(), *world);
       session->RemoveWorldSource(worlds[0].first);
@@ -3956,7 +3954,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
      * hidden ones, which come last: showing one syncs the material again (SetWorldMaterial). */
     for (size_t i = 1; i < worlds.size() && worlds[i].second.visible; ++i) {
       if (unique_ptr<ShaderGraph> domeGraph = buildGraph(id, network, prim.dataSource)) {
-        SetUdimTiles(domeGraph.get());
+        ResolveTextures(domeGraph.get());
         adjustWorld(domeGraph.get(), worlds[i].second);
         session->SetWorldSource(worlds[i].first, *domeGraph);
       }

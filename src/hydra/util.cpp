@@ -791,7 +791,7 @@ static bool ExtractPackagedFile(const std::string &path, const std::filesystem::
  * handles these files like any other (color space, UDIM tiles, texture cache, IES and gobo files
  * read by name), and houdini_image.cpp converts the .rat files of a package the same way (from
  * the copy, to its own hdCycles_houdini_images directory). Reload Textures reaches this through
- * HdCyclesMaterial::SetUdimTiles on every shader, so a changed package is copied again there. */
+ * HdCyclesMaterial::ResolveTextures on every shader, which copies a changed package again. */
 std::string ResolvePackagedFile(const std::string &filename)
 {
   /* Source of each copy, so that resolving a copy again (Reload Textures) copies a changed

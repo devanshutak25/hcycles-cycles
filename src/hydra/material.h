@@ -99,8 +99,10 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
   /* Corner attribute of meshes with Karma's ray:hituv face parameters. */
   static constexpr const char *kHitUvAttribute = "hdcycles:hituv";
 
-  // Tiles of the image textures with "<UDIM>" in the file name, found on disk
-  static void SetUdimTiles(CCL_NS::ShaderGraph *graph);
+  /* Files of the image and IES nodes as Cycles can open them (files inside USDZ packages,
+   * Houdini's .rat and op: images), and the tiles of <UDIM> and <UVTILE> names, found on disk. Can
+   * run again on the same graph, which reads changed files again (Reload Textures). */
+  static void ResolveTextures(CCL_NS::ShaderGraph *graph);
 
  private:
   struct NodeDesc {

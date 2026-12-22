@@ -1723,7 +1723,7 @@ void BuildStencilGraph(ShaderGraph &src,
     dst->connect(surface, mix->input("Closure2"));
   }
   dst->connect(mix->output("Closure"), output->input("Surface"));
-  HdCyclesMaterial::SetUdimTiles(dst);
+  HdCyclesMaterial::ResolveTextures(dst);
 }
 
 void AddClosure(ShaderGraph *graph, ShaderOutput *&sum, ShaderOutput *closure)

@@ -12,6 +12,7 @@
 #include "hydra/si_observer.h"
 #include "util/log.h"
 #include "util/path.h"
+#include "util/tbb.h"
 
 #include <pxr/base/arch/export.h>
 #include <pxr/base/arch/fileSystem.h>
@@ -28,6 +29,11 @@
 #  include <pxr/imaging/hdsi/nurbsApproximatingSceneIndex.h>
 #  include <pxr/imaging/hdsi/renderPassPruneSceneIndex.h>
 #  include <pxr/imaging/hdsi/tetMeshConversionSceneIndex.h>
+#endif
+
+#include <atomic>
+#ifdef _WIN32
+#  include <process.h>
 #endif
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -68,8 +74,29 @@ HdRenderDelegate *HdCyclesPlugin::CreateRenderDelegate()
   return CreateRenderDelegate({});
 }
 
+#ifdef _WIN32
+/* USD frees its last layers with a TBB task while the process exits. The host's thread limit
+ * (husk --threads) is gone by then, so TBB may start another thread for the task, which Windows
+ * refuses at that point: TBB throws in a destructor and the process aborts after the image was
+ * saved. So bring the limit of the last render back from the start of exit() on. */
+static void HoldThreadLimitAtExit()
+{
+  using tbb::global_control;
+  static std::atomic<size_t> limit = 0;
+  limit = global_control::active_value(global_control::max_allowed_parallelism);
+  /* The callbacks of the process: those of std::atexit() run when this library unloads. */
+  [[maybe_unused]] static const int registered = _crt_atexit([] {
+    /* Never freed: it must outlive the static objects of all libraries. */
+    new global_control(global_control::max_allowed_parallelism, limit);
+  });
+}
+#endif
+
 HdRenderDelegate *HdCyclesPlugin::CreateRenderDelegate(const HdRenderSettingsMap &settingsMap)
 {
+#ifdef _WIN32
+  HoldThreadLimitAtExit();
+#endif
   return new HD_CYCLES_NS::HdCyclesDelegate(settingsMap);
 }
 

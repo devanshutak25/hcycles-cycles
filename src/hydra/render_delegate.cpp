@@ -1958,7 +1958,10 @@ void HdCyclesDelegate::Update()
     ++_settingsVersion;
   }
   _renderParam->deferredPending = false;
-  _renderParam->LightMixLightsSynced();
+  /* Not when the lights still wait for SendResync(). */
+  if (!_renderParam->resyncLights) {
+    _renderParam->LightMixLightsSynced();
+  }
   if (_frameChanged.exchange(false)) {
     if (HdCyclesResyncSceneIndexPtr resyncSceneIndex = GetResyncSceneIndex()) {
       resyncSceneIndex->ResyncAnimatedSubsets();
@@ -1983,31 +1986,47 @@ void HdCyclesDelegate::Update()
 
 void HdCyclesDelegate::ResyncLights()
 {
-  if (!_renderIndex) {
-    return;
+  if (_renderIndex) {
+    _renderParam->resyncLights = true;
   }
-  for (const TfToken &type : {HdPrimTypeTokens->cylinderLight,
-                              HdPrimTypeTokens->diskLight,
-                              HdPrimTypeTokens->distantLight,
-                              HdPrimTypeTokens->domeLight,
-                              HdPrimTypeTokens->rectLight,
-                              HdPrimTypeTokens->sphereLight})
-  {
-    for (const SdfPath &id : _renderIndex->GetSprimSubtree(type, SdfPath::AbsoluteRootPath())) {
-      _renderParam->DeferSync(id, type);
-    }
-    if (_observer) {
-      for (const SdfPath &id : _observer->GetPaths(type)) {
-        _renderParam->DeferSync(id, type);
-      }
-    }
+}
+
+std::unique_lock<std::recursive_mutex> HdCyclesDelegate::TryLockSync()
+{
+  std::unique_lock<std::recursive_mutex> lock(_syncMutex, std::try_to_lock);
+  const std::thread::id syncThread = _syncThread;
+  if (lock && syncThread != std::thread::id() && syncThread != std::this_thread::get_id()) {
+    lock.unlock();
   }
+  return lock;
 }
 
 void HdCyclesDelegate::SendResync()
 {
   if (!_renderIndex) {
     return;
+  }
+  const std::unique_lock<std::recursive_mutex> syncLock = TryLockSync();
+  if (!syncLock) {
+    return;
+  }
+  if (_renderParam->resyncLights.exchange(false)) {
+    for (const TfToken &type : {HdPrimTypeTokens->cylinderLight,
+                                HdPrimTypeTokens->diskLight,
+                                HdPrimTypeTokens->distantLight,
+                                HdPrimTypeTokens->domeLight,
+                                HdPrimTypeTokens->rectLight,
+                                HdPrimTypeTokens->sphereLight})
+    {
+      for (const SdfPath &id : _renderIndex->GetSprimSubtree(type, SdfPath::AbsoluteRootPath())) {
+        _renderParam->DeferSync(id, type);
+      }
+      if (_observer) {
+        for (const SdfPath &id : _observer->GetPaths(type)) {
+          _renderParam->DeferSync(id, type);
+        }
+      }
+    }
   }
   /* Checked before taking the requests: they stay queued until the scene index is found. */
   HdCyclesResyncSceneIndexPtr resyncSceneIndex = GetResyncSceneIndex();

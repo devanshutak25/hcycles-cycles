@@ -193,11 +193,15 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
 
   /* Mark the prims that HdCyclesSession::RequestResync asked for dirty, so that the next sync
    * syncs them. Scene indices must not send notices during a sync: called after setting changes,
-   * after a sync (CommitResources) and after the render pass. */
+   * after a sync (CommitResources) and after the render pass. While another thread syncs the
+   * requests stay queued for its CommitResources or the next execute, IsConverged stays false. */
   void SendResync();
-  /* Sync every light again (DeferSync), for settings their sync reads: Override Lighting, the
-   * light mix weights. */
+  /* Sync every light again, for settings their sync reads: Override Lighting, the light mix
+   * weights. Only a request for SendResync(): the render pass calls it with the scene locked. */
   void ResyncLights();
+  /* Holds back syncs of other threads, which change the prims of the scene index observer. Not
+   * owned while one runs. Never waits: the scene may be locked, which the sync waits for. */
+  std::unique_lock<std::recursive_mutex> TryLockSync();
   /* The light mix of every viewport delegate, from any thread: on / off (enable 1 / 0, -1 keeps
    * it) and the weights string (nullptr keeps them), like the display options set them. For the
    * Cycles Light Mixer panel (HdCyclesSetViewportLightMix), as Houdini's Python cannot set display
@@ -312,7 +316,8 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   /* The thread of the last sync, from its Update() to CommitResources(), else none, and the
    * settings the host sent on another thread meanwhile. Setting the thread applies them. The
    * mutex is held while the host sets a setting, before the scene is locked, never the other
-   * way. Recursive: a thread that waits for TBB meanwhile can take up another task of the host. */
+   * way, except by TryLockSync(), which does not wait. Recursive: a thread that waits for TBB
+   * meanwhile can take up another task of the host. */
   void SetSyncThread(std::thread::id thread);
   std::recursive_mutex _syncMutex;
   std::atomic<std::thread::id> _syncThread = std::thread::id();

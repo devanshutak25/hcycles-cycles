@@ -1173,6 +1173,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   std::atomic<bool> resyncMaterials = false;
   std::atomic<bool> resyncRprims = false;
+  // Every light, see HdCyclesDelegate::ResyncLights()
+  std::atomic<bool> resyncLights = false;
   // Set from HdCyclesDelegate::SendResync() to CommitResources() when the next sync syncs every
   // rprim again: the materials and cameras synced before them need no other rprim sync
   std::atomic<bool> rprimsResyncing = false;
@@ -1258,7 +1260,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   bool IsResyncing() const
   {
     const std::lock_guard<CCL_NS::thread_mutex> lock(_resyncMaterialIdsMutex);
-    return resyncMaterials || resyncRprims || resyncPending || deferredPending ||
+    return resyncMaterials || resyncRprims || resyncLights || resyncPending || deferredPending ||
            !_resyncMaterialIds.empty() || !_deferredSyncs.empty() || !_rebinds.empty();
   }
 

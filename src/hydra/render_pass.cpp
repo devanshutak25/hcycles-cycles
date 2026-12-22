@@ -219,6 +219,9 @@ bool HdCyclesRenderPass::IsConverged() const
   {
     return false;
   }
+  if (_syncRunning) {
+    return false;
+  }
   /* A click, or the focus box, which the whole image follows at an execute. */
   if (_focusBox != GfVec2i(0) || _renderParam->GetFocus().second != _lastFocusVersion) {
     return false;
@@ -260,6 +263,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
   if (scene->mutex.try_lock()) {
     auto *const renderDelegate = static_cast<HdCyclesDelegate *>(
         GetRenderIndex()->GetRenderDelegate());
+    /* Houdini's viewport can sync on another thread meanwhile. */
+    const std::unique_lock<std::recursive_mutex> syncLock = renderDelegate->TryLockSync();
+    _syncRunning = !syncLock;
     /* A sync reset the render for its scene changes since the last execute
      * (HD_CYCLES_RESET_AT_SYNC). */
     const bool syncReset = std::exchange(_renderParam->syncReset, false);
@@ -271,7 +277,7 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     // list draws every tag.
     HdRenderIndex *const renderIndex = GetRenderIndex();
     const unsigned int renderTagVersion = renderIndex->GetChangeTracker().GetRenderTagVersion();
-    if (renderTags != _lastRenderTags || renderTagVersion != _lastRenderTagVersion) {
+    if (syncLock && (renderTags != _lastRenderTags || renderTagVersion != _lastRenderTagVersion)) {
       _lastRenderTags = renderTags;
       _lastRenderTagVersion = renderTagVersion;
       for (const SdfPath &id : renderIndex->GetRprimIds()) {
@@ -386,19 +392,20 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
        * adds the light group passes to it. */
       // From the render index: the scene's light state lags one reset behind
       const HdCyclesSceneIndexObserver *observer = renderDelegate->GetSceneIndexObserver();
-      const bool hasDomeLight = !GetRenderIndex()
-                                     ->GetSprimSubtree(HdPrimTypeTokens->domeLight,
-                                                       SdfPath::AbsoluteRootPath())
-                                     .empty() ||
-                                (observer &&
-                                 !observer->GetPaths(HdPrimTypeTokens->domeLight).empty());
+      if (syncLock) {
+        _hasDomeLight = !GetRenderIndex()
+                             ->GetSprimSubtree(HdPrimTypeTokens->domeLight,
+                                               SdfPath::AbsoluteRootPath())
+                             .empty() ||
+                        (observer && !observer->GetPaths(HdPrimTypeTokens->domeLight).empty());
+      }
       const bool hasDepthAov = std::any_of(
           aovBindings.begin(), aovBindings.end(), [](const HdRenderPassAovBinding &aovBinding) {
             return aovBinding.aovName == HdAovTokens->depth && aovBinding.renderBuffer;
           });
       HdRenderPassAovBinding displayAovBinding;
       if (!aovBindings.empty() && aovBindings.front().aovName == HdAovTokens->color &&
-          aovBindings.front().renderBuffer && !hasDomeLight && !hasDepthAov && !hasRegion &&
+          aovBindings.front().renderBuffer && !_hasDomeLight && !hasDepthAov && !hasRegion &&
           !focus && !_renderParam->lightMixActive)
       {
         displayAovBinding = aovBindings.front();

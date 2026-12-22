@@ -1016,10 +1016,16 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
       const std::string &material) const;
   // Whether a non-dome light uses the material as its shader
   bool IsLightMaterial(const std::string &material) const;
-  /* The lights that sync again when a material changes. Scene locked. */
+  /* The lights and geometry that sync again when a material comes or changes. Geometry restarts
+   * the render (RequestRebind), lights do so in their sync. Scene locked. */
   HdCyclesMaterialUsers materialUsers{
       [this](const PXR_NS::SdfPath &user, const PXR_NS::TfToken &sprimType) {
-        DeferSync(user, sprimType);
+        if (sprimType.IsEmpty()) {
+          RequestRebind(user);
+        }
+        else {
+          DeferSync(user, sprimType);
+        }
       }};
   // The shader of the material at a path, nullptr before its first sync. Scene locked.
   CCL_NS::Shader *FindMaterialShader(const std::string &material) const;
@@ -1147,11 +1153,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void RequestMaterialResync(const std::string &material);
   // The materials RequestMaterialResync() asked for since the last call, for SendResync()
   std::set<std::string> TakeMaterialResyncs();
-  /* Geometry without its material, which was deleted (FlushDeletedNodes) or missing when the
-   * geometry synced: Hydra may not sync its binding again when a material is back at that path
-   * (an undo) either, so the material's first sync asks SendResync() to. */
-  void AddUnboundGeometry(const std::string &material, const std::string &geometry);
-  void RequestRebind(const std::string &material);
+  /* Sync the material binding of geometry again (materialUsers), like RequestResync(). */
+  void RequestRebind(const PXR_NS::SdfPath &geometry);
   // The geometry RequestRebind() asked for since the last call, for SendResync()
   std::set<std::string> TakeRebinds();
 
@@ -1365,10 +1368,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::set<std::string> _resyncMaterialIds;
   // DeferSync(): prim and sprim type (empty for rprims). Rprims sync in parallel on TBB workers.
   std::vector<std::pair<PXR_NS::SdfPath, PXR_NS::TfToken>> _deferredSyncs;
-  // The geometry of AddUnboundGeometry(), by material path, and RequestRebind()
-  std::map<std::string, std::set<std::string>> _unboundGeometry;
+  // The geometry of RequestRebind()
   std::set<std::string> _rebinds;
-  // Guards _resyncMaterialIds, _deferredSyncs, _unboundGeometry and _rebinds
+  // Guards _resyncMaterialIds, _deferredSyncs and _rebinds
   mutable CCL_NS::thread_mutex _resyncMaterialIdsMutex;
   const bool _ownCyclesSession;
   std::atomic<bool> _paused = false;

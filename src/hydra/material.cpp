@@ -3986,8 +3986,6 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       if (worldRotation) {
         static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
       }
-      /* Geometry that lost a material at this path (an undo of its removal). */
-      session->RequestRebind(id.GetString());
     }
     session->materialUsers.MaterialSynced(id, hasCyclesNetwork);
 

@@ -899,7 +899,16 @@ void HdCyclesSession::FlushDeletedNodes()
         const auto it = _deletedShaders.find(static_cast<Shader *>(node));
         if (it != _deletedShaders.end()) {
           node = fallback;
-          AddUnboundGeometry(it->second, geom->name.string());
+          /* Hydra may not sync the binding either when the material is back (an undo), which it
+           * can be already while the commit was deferred. */
+          if (SdfPath::IsValidPathString(it->second) &&
+              SdfPath::IsValidPathString(geom->name.string()))
+          {
+            materialUsers.Set(SdfPath(geom->name.string()),
+                              TfToken(),
+                              SdfPath(it->second),
+                              HdCyclesMaterialUsers::MATERIAL_MISSING);
+          }
         }
       }
       fallback->tag_used(scene);
@@ -919,11 +928,6 @@ void HdCyclesSession::FlushDeletedNodes()
       shader->tag_update(scene);
     }
     _deletedShaders.clear();
-    /* A material back at its path before this flush (an undo while the commit was deferred) found
-     * no geometry to bind again in its first sync. */
-    for (const Shader *shader : scene->shaders) {
-      RequestRebind(shader->name.string());
-    }
   }
 }
 
@@ -3168,22 +3172,11 @@ std::set<std::string> HdCyclesSession::TakeMaterialResyncs()
   return std::exchange(_resyncMaterialIds, {});
 }
 
-void HdCyclesSession::AddUnboundGeometry(const std::string &material, const std::string &geometry)
-{
-  const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
-  _unboundGeometry[material].insert(geometry);
-}
-
-void HdCyclesSession::RequestRebind(const std::string &material)
+void HdCyclesSession::RequestRebind(const SdfPath &geometry)
 {
   {
     const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
-    const auto it = _unboundGeometry.find(material);
-    if (it == _unboundGeometry.end()) {
-      return;
-    }
-    _rebinds.merge(it->second);
-    _unboundGeometry.erase(it);
+    _rebinds.insert(geometry.GetString());
   }
   ResetConverged();
 }

@@ -122,6 +122,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       (_geom->is_volume() && (*dirtyBits & HdChangeTracker::DirtyPrimvar)))
   {
     Base::SetMaterialId(GetMaterialBindingPath(primDs));
+    session->materialUsers.Remove(id);
 
     const HdCyclesMaterial *const material = FindMaterial(sceneDelegate->GetRenderIndex(),
                                                           Base::GetMaterialId());
@@ -137,7 +138,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     else {
       usedShaders[0] = GetDefaultShader(lock.scene);
       if (!material && !Base::GetMaterialId().IsEmpty()) {
-        session->AddUnboundGeometry(Base::GetMaterialId().GetString(), id.GetString());
+        session->materialUsers.Set(
+            id, TfToken(), Base::GetMaterialId(), HdCyclesMaterialUsers::MATERIAL_MISSING);
       }
     }
 
@@ -950,6 +952,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Finalize(HdRenderParam *renderParam)
   static_cast<HdCyclesSession *>(renderParam)->RemoveLinking(Base::GetId().GetString());
   static_cast<HdCyclesSession *>(renderParam)->SetKarmaDielectricPriority(Base::GetId(), false);
   static_cast<HdCyclesSession *>(renderParam)->SetKarmaFakeCaustics(Base::GetId(), false);
+  static_cast<HdCyclesSession *>(renderParam)->materialUsers.Remove(Base::GetId());
   _light.Finalize(static_cast<HdCyclesSession *>(renderParam), keep_nodes);
 
   if (!keep_nodes) {

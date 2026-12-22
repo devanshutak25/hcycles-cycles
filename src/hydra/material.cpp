@@ -3875,8 +3875,9 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     if (matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles)) {
       session->DeferSyncLightsIgnoring(id.GetString());
     }
-    /* Lights and worlds that used the network go back to their own shader when it is gone. */
-    else if (_shader) {
+    /* Lights and worlds that used the network go back to their own shader when it is gone, and
+     * dome lights that waited for the material when it comes without one. */
+    else {
       session->DeferSyncLightsOf(id.GetString(), true);
     }
 

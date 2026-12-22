@@ -3952,8 +3952,9 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       adjustWorld(graph.get(), *world);
       session->RemoveWorldSource(worlds[0].first);
     }
-    /* The other dome lights with this world material turn and scale it on their own. */
-    for (size_t i = 1; i < worlds.size(); ++i) {
+    /* The other dome lights with this world material turn and scale it on their own. Not the
+     * hidden ones, which come last: showing one syncs the material again (SetWorldMaterial). */
+    for (size_t i = 1; i < worlds.size() && worlds[i].second.visible; ++i) {
       if (unique_ptr<ShaderGraph> domeGraph = buildGraph(id, network, prim.dataSource)) {
         SetUdimTiles(domeGraph.get());
         adjustWorld(domeGraph.get(), worlds[i].second);

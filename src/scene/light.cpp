@@ -1077,22 +1077,28 @@ static std::pair<int, LightTreeMeasure> light_tree_specialize_nodes_flatten(
   else if (node->is_leaf() || node->is_distant()) {
     /* Specialize leaf node. */
     node_index = next_node_index++;
+    const LightTreeNode::Leaf &leaf = node->get_leaf();
     int first_emitter = -1;
-    int num_emitters = 0;
+    int last_emitter = -1;
 
-    for (int i = 0; i < node->get_leaf().num_emitters; i++) {
-      const LightTreeEmitter &emitter = flatten.emitters[node->get_leaf().first_emitter_index + i];
-      if (emitter.light_set_membership & light_link_mask) {
-        /* Assumes emitters are consecutive due to LightTree::sort_leaf. */
+    for (int i = leaf.first_emitter_index; i < leaf.first_emitter_index + leaf.num_emitters; i++) {
+      if (flatten.emitters[i].light_set_membership & light_link_mask) {
         if (first_emitter == -1) {
-          first_emitter = node->get_leaf().first_emitter_index + i;
+          first_emitter = i;
         }
-        num_emitters++;
-        new_node.measure.add(emitter.measure);
+        last_emitter = i;
       }
     }
 
     assert(first_emitter != -1);
+
+    /* LightTree::sort_leaf keeps the members together for most links, but with three kinds of
+     * links or more, other emitters can be between them. Those are part of the leaf here, and
+     * light_sample() rejects them. */
+    for (int i = first_emitter; i <= last_emitter; i++) {
+      new_node.measure.add(flatten.emitters[i].measure);
+    }
+    const int num_emitters = last_emitter - first_emitter + 1;
 
     /* Preserve the type of the node, so that the kernel can do proper decision when sampling
      * node with multiple distant lights in it. */

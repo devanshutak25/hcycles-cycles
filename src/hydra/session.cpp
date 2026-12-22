@@ -2846,6 +2846,15 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     string passName = aovBinding.aovName.GetString();
     if (type == PASS_AOV_COLOR || type == PASS_AOV_VALUE) {
       passName = GetShaderAovPassName(aovBinding);
+      /* Film merges two passes of one AOV after the shaders have counted both, which then write
+       * the AOVs after them one place too far. */
+      if (std::any_of(scene->passes.begin(), scene->passes.end(), [&](const Pass *pass) {
+            return pass->get_type() == type && pass->get_name() == passName;
+          }))
+      {
+        _passNames[aovBinding.aovName] = passName;
+        continue;
+      }
     }
     else if (fixedPassNames.count(passName)) {
       passName = "__aov " + passName;

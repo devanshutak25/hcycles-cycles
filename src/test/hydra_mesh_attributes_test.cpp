@@ -412,6 +412,27 @@ TEST(HydraMeshAttributes, cusped_normals_motion)
   }
 }
 
+/* A triangle without area in a step is seen between the steps. It has its normal of the nearest
+ * step there, not one of nothing. */
+TEST(HydraMeshAttributes, cusped_normals_motion_degenerate)
+{
+  Mesh mesh;
+  set_moving_hinge(mesh);
+  /* The second triangle starts closed. At the center it is 80 degrees open, to cusp there. */
+  set_hinge(mesh, {0.0f, 80.0f});
+  mesh.attributes.find(ATTR_STD_POSITION)->data_for_write<packed_float3>(1)[3] = make_float3(
+      0.0f, 0.5f, 0.0f);
+  std::vector<int> start, corners;
+  EXPECT_TRUE(add_cusped_normals(&mesh, 60.0f, start, corners));
+
+  const std::vector<float3> N = corner_normals(mesh, 1);
+  ASSERT_EQ(N.size(), 6);
+  for (int corner = 0; corner < 3; corner++) {
+    expect_normal(N[corner], hinge_normal(0.0f));
+    expect_normal(N[3 + corner], hinge_normal(80.0f));
+  }
+}
+
 /* Authored normals stay in every step, also when they are animated. */
 TEST(HydraMeshAttributes, authored_normals_motion)
 {

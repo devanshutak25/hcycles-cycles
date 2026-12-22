@@ -393,7 +393,8 @@ inline void add_normals_towards_winding(Mesh *geom, StepNormals step_normals)
  * more than the cusp angle. Stores corner normals, the angle-weighted normals of the triangles
  * around each corner's vertex that turn less than the cusp angle from the corner's triangle.
  * Returns false when nothing is cusped: Cycles' own vertex normals are smooth then. With motion
- * blur every step is cusped by its own positions, and none is left out when any of them cusps.
+ * blur every step is cusped by its own positions, and none is left out when any of them cusps. A
+ * triangle without area in a step has its normal of the nearest step there: it is seen between.
  * `start` and `corners` list the corners of each vertex. They only depend on the triangles: built
  * here when empty, and kept by the caller until the topology changes.
  * Waits for other threads: call it in isolate_task() while holding the scene lock.
@@ -477,6 +478,24 @@ inline bool add_cusped_normals(Mesh *geom,
     return false;
   }
 
+  /* The normal of a triangle at the nearest step where it has an area, else 0. */
+  const auto nearest_normal = [&](const int time_step, const size_t t) {
+    const int towards_center = time_step < num_steps / 2 ? 1 : -1;
+    for (int distance = 1; distance < num_steps; ++distance) {
+      for (const int other :
+           {time_step + distance * towards_center, time_step - distance * towards_center})
+      {
+        if (other >= 0 && other < num_steps) {
+          const float3 n = triangle_normal(attr_P->time_step_to_attr_step(other, num_steps), t);
+          if (!is_zero(n)) {
+            return n;
+          }
+        }
+      }
+    }
+    return zero_float3();
+  };
+
   Attribute *attr_N = add_normal_attribute(geom, ATTR_STD_CORNER_NORMAL, num_steps);
   array<float> corner_angle(tris.size());
   for (int time_step = 0; time_step < num_steps; ++time_step) {
@@ -496,7 +515,7 @@ inline bool add_cusped_normals(Mesh *geom,
     packed_normal *const N = attr_N->data_for_write<packed_normal>(step);
     parallel_for(all_corners, [&](const blocked_range<size_t> &range) {
       for (size_t c = range.begin(); c != range.end(); ++c) {
-        const float3 own = tri_N[c / 3];
+        const float3 own = is_zero(tri_N[c / 3]) ? nearest_normal(time_step, c / 3) : tri_N[c / 3];
         const int v = tris[c];
         float3 n = zero_float3();
         for (int k = start[v]; k < start[v + 1]; ++k) {
@@ -505,7 +524,7 @@ inline bool add_cusped_normals(Mesh *geom,
             n += corner_angle[corners[k]] * other;
           }
         }
-        /* Degenerate triangles (never hit) still need a unit normal. */
+        /* Triangles without area in all steps (never hit) still need a unit normal. */
         N[c] = packed_normal(!is_zero(n)   ? normalize(n) :
                              !is_zero(own) ? own :
                                              make_float3(0, 0, 1));

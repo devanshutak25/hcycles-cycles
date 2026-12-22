@@ -21,8 +21,11 @@
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 /* What the authored render settings ask for, as plain values. The same settings give the same
- * values, in whatever order they were set, and the initial values here are what a setting nobody
- * authored stands for.
+ * values, in whatever order they were set.
+ *
+ * The initial values here, and those of the structs used here, are what a setting nobody authored
+ * stands for. SESSION_SETTINGS of the plugin's rendersettings2ds.py has the same ones for the user
+ * interface.
  *
  * The resolve functions read only their argument: no scene, session, device or lock, on any
  * thread. HdCyclesDelegate applies the result. */

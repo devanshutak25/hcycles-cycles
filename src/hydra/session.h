@@ -508,11 +508,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     return _bakeShadowCatcher;
   }
   /* Bake margin in pixels (Blender's Extend margin). */
-  std::atomic<int> bakeMargin = 16;
+  std::atomic<int> bakeMargin = 0;
   /* Space of baked normals (BakeNormalSpace: 0 world, 1 object, 2 tangent). */
-  std::atomic<int> bakeNormalSpace = 2;
+  std::atomic<int> bakeNormalSpace = 0;
   /* Axis of the baked normals in R, G and B (Blender's Swizzle: 0..2 +X..+Z, 3..5 -X..-Z). */
-  std::atomic<int> bakeNormalSwizzle[3] = {0, 1, 2};
+  std::atomic<int> bakeNormalSwizzle[3] = {};
 
   // The cycles:material_override render setting: empty, "clay" or the path of the material that
   // every material renders as. Set outside of syncs, read by material syncs.
@@ -1402,7 +1402,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   float _cameraShutterOpen = 0.0f;
   float _cameraShutterClose = 0.0f;
   std::atomic<bool> _motionBlurDisabled = false;
-  int _motionSteps = 1;
+  /* Render settings start as ResolvedSettings has them, set by the delegate. */
+  int _motionSteps = 0;
   DicingSettings _dicing;
   mutable std::mutex _denoiseAovsMutex;
   mutable std::mutex _deepMutex;
@@ -1516,8 +1517,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // Written and read with the scene locked
   CullSettings _culling;
   // UseInstanceArray()
-  bool _instanceArrays = true;
-  int _instanceArrayMin = 1024;
+  bool _instanceArrays = false;
+  int _instanceArrayMin = 0;
   CCL_NS::set<CCL_NS::Object *> _deletedObjects;
   CCL_NS::set<CCL_NS::Geometry *> _deletedGeometry;
   // With their name when deleted: the path of their material

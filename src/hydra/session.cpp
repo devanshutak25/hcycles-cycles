@@ -63,7 +63,7 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {HdAovTokens->color, PASS_COMBINED},
     {HdAovTokens->depth, PASS_DEPTH},
     {HdAovTokens->normal, PASS_NORMAL},
-    // Written by every shader from object attributes (HdCyclesMaterial::AddIdAOVs)
+    // Written by every shader from object attributes (HdCyclesMaterial::FinishGraph)
     {HdAovTokens->primId, PASS_AOV_VALUE},
     {HdAovTokens->instanceId, PASS_AOV_VALUE},
     // Source names of Karma's render vars (Karma Render Settings LOP)
@@ -3204,10 +3204,11 @@ void HdCyclesSession::SetRenderSettingsMotionPass(const SdfPath &id,
 
 void HdCyclesSession::UpdateDefaultSurface()
 {
-  UpdateDefaultSurface(nullptr);
+  UpdateDefaultSurface(nullptr, KarmaFakeCaustics());
 }
 
-void HdCyclesSession::UpdateDefaultSurface(unique_ptr<ShaderGraph> graph)
+void HdCyclesSession::UpdateDefaultSurface(unique_ptr<ShaderGraph> graph,
+                                           const KarmaFakeCaustics &fakeCaustics)
 {
   if (!_ownCyclesSession) {
     return;  // The application owns the scene and its default shaders
@@ -3234,9 +3235,8 @@ void HdCyclesSession::UpdateDefaultSurface(unique_ptr<ShaderGraph> graph)
     }
   }
 
-  HdCyclesMaterial::AddOutline(graph.get(), GetOutlines(), scene);
-  HdCyclesMaterial::AddIdAOVs(graph.get());
-  HdCyclesMaterial::AddPrimvarAOVs(graph.get(), _primvarAovs);
+  HdCyclesMaterial::FinishGraph(
+      graph.get(), *this, HdCyclesMaterial::GraphRole::SURFACE, fakeCaustics);
   const AttributeRequestSet attributes = scene->default_surface->attributes;
   scene->default_surface->set_graph(std::move(graph));
   scene->default_surface->tag_update(scene);

@@ -3181,9 +3181,9 @@ static void AddFakeCaustics(ShaderGraph *graph,
   graph->connect(mix->output("Closure"), surface);
 }
 
-void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
-                                  const OutlineSettings &settings,
-                                  const Scene *scene)
+/* Outlines on every surface (rm40 M2): an Outline node expanded into the graph, its line in the
+ * outline AOVs and, unless only for the AOVs, over the surface as emission of the line color. */
+static void AddOutline(ShaderGraph *graph, const OutlineSettings &settings, const Scene *scene)
 {
   ShaderInput *const surface = graph->output()->input("Surface");
   if (!settings.enable || !surface->link) {
@@ -3309,7 +3309,7 @@ void HdCyclesMaterial::AddOutline(ShaderGraph *graph,
         {"export_outline_thickness", radius},
         {"export_outline_color", color}};
     for (const auto &[name, value] : data) {
-      if (ShaderNode *node = AddKarmaAOV(graph, name)) {
+      if (ShaderNode *node = HdCyclesMaterial::AddKarmaAOV(graph, name)) {
         set_input(graph, node->input("Value"), value);
         set_input(graph, node->input("Color"), value);
       }
@@ -3382,10 +3382,10 @@ static void ApplyMaterialSettings(HdCyclesSession *session,
   }
 }
 
-void HdCyclesMaterial::AddIdAOVs(ShaderGraph *graph)
+/* Instance and prim ID AOVs are provided for every network, to make picking work. They are
+ * object attributes (HdCyclesGeometry::InitializeInstance). */
+static void AddIdAOVs(ShaderGraph *graph)
 {
-  /* Instance and prim ID AOVs are provided for every network, to make picking work. They are
-   * object attributes (HdCyclesGeometry::InitializeInstance). */
   for (const TfToken &aov : {HdAovTokens->instanceId, HdAovTokens->primId}) {
     const ustring name(aov.GetString());
 
@@ -3559,18 +3559,22 @@ string HdCyclesMaterial::GetPrimvarPassName(const string &aovName)
   return "__primvar " + aovName;
 }
 
-void HdCyclesMaterial::AddPrimvarAOVs(ShaderGraph *graph,
-                                      const std::vector<std::pair<string, string>> &aovs,
-                                      const bool world)
+/* Write primvars to AOVs, given as (AOV name, primvar name).
+ * The primvar can also be a Karma geometry value (IsGeometryAOV), computed by shader nodes.
+ * World graphs get none of those: background pixels would get the camera ray's values, Karma
+ * writes 0 there. */
+static void AddPrimvarAOVs(ShaderGraph *graph,
+                           const std::vector<std::pair<string, string>> &aovs,
+                           const bool world)
 {
   for (const auto &[aovName, primvar] : aovs) {
-    if (world && IsGeometryAOV(primvar)) {
+    if (world && HdCyclesMaterial::IsGeometryAOV(primvar)) {
       continue;
     }
     OutputAOVNode *aovNode = graph->create_node<OutputAOVNode>();
-    aovNode->set_name(ustring(GetPrimvarPassName(aovName)));
+    aovNode->set_name(ustring(HdCyclesMaterial::GetPrimvarPassName(aovName)));
 
-    if (IsGeometryAOV(primvar)) {
+    if (HdCyclesMaterial::IsGeometryAOV(primvar)) {
       AddGeometryAOV(graph, aovNode, primvar);
       continue;
     }
@@ -3924,13 +3928,11 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
        * default surface). Its own graph: a graph belongs to one shader. */
       if (hash != _overrideHash || session->materialsResyncing) {
         unique_ptr<ShaderGraph> defaultGraph = buildGraph(id, network, prim.dataSource);
+        KarmaFakeCaustics fakeCaustics;
         if (defaultGraph) {
-          ResolveTextures(defaultGraph.get());
-          KarmaFakeCaustics fakeCaustics;
           GetKarmaMaterialSettings(id, network, fakeCaustics);
-          AddFakeCaustics(defaultGraph.get(), session->GetFakeCaustics(), fakeCaustics);
         }
-        session->UpdateDefaultSurface(std::move(defaultGraph));
+        session->UpdateDefaultSurface(std::move(defaultGraph), fakeCaustics);
       }
       _overrideHash = hash;
     }

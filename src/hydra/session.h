@@ -940,9 +940,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
       std::vector<std::pair<std::string, std::string>> &&primvarAovs);
 
   // Rebuild the default surface shader with the primvar AOVs, with the scene locked: the graph
-  // of the material override if given, else clay for the "clay" override, else displayColor
+  // of the material override if given (not finished yet, HdCyclesMaterial::FinishGraph) with its
+  // fake caustics properties, else clay for the "clay" override, else displayColor
   void UpdateDefaultSurface();
-  void UpdateDefaultSurface(std::unique_ptr<CCL_NS::ShaderGraph> graph);
+  void UpdateDefaultSurface(std::unique_ptr<CCL_NS::ShaderGraph> graph,
+                            const KarmaFakeCaustics &fakeCaustics);
 
   // Whether a render settings prim has a motion pass render var, synced before geometry so that
   // it is sampled at the motion pass times, with the scene locked. Like the primvar AOVs, only the

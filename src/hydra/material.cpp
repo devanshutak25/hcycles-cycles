@@ -3364,7 +3364,7 @@ static void ApplyMaterialSettings(HdCyclesSession *session,
                                                 nullptr;
     const auto karmaIt = karma.find(name);
     if (socket->name == "volume_stack_priority") {
-      /* Dielectrics without a Karma priority take Karma's default, see UpdateObjectSettings(). */
+      /* Dielectrics without a Karma priority take Karma's default, see ApplyObjectSettings(). */
       session->SetKarmaDielectricPriority(id, !value && karmaIt != karma.end());
     }
     if (value) {

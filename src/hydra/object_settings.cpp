@@ -3,7 +3,560 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/object_settings.h"
+#include "hydra/bake.h"
+#include "hydra/node_util.h"
+#include "hydra/session.h"
+#include "hydra/util.h"
+#include "scene/object.h"
+#include "scene/scene.h"
+#include "session/session.h"
+
+#include <pxr/base/tf/diagnostic.h>
+#include <pxr/base/tf/staticTokens.h>
+#include <pxr/base/tf/stringUtils.h>
+
+#include <algorithm>
+#include <optional>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
+
+// clang-format off
+TF_DEFINE_PRIVATE_TOKENS(_tokens,
+    ((karmaVisibility, "karma:object:rendervisibility"))
+    ((karmaHoldout, "karma:object:holdoutmode"))
+    ((karmaCaustics, "karma:object:causticsenable"))
+    ((karmaPriority, "karma:object:dielectricpriority"))
+    ((cyclesLightgroup, "cycles:object:lightgroup"))
+    ((cyclesCaster, "cycles:object:is_caustics_caster"))
+    ((cyclesCameraCull, "cycles:object:use_camera_cull"))
+    ((cyclesDistanceCull, "cycles:object:use_distance_cull"))
+);
+// clang-format on
+
+/* One object setting. */
+struct HdCyclesObjectSettings::Row {
+  /* The primvars, one of them can be empty. */
+  TfToken cycles;
+  TfToken karma;
+  /* Karma's value as the one of the Cycles setting, empty when it has the wrong type. A value that
+   * means "off" gives that, not empty: it hides those of the instances. */
+  VtValue (*convert)(const VtValue &value) = nullptr;
+  /* What it sets: ray types (visible when true) or an object socket. Else see
+   * ApplyObjectSettings() and ApplyObjectVisibility(). */
+  uint ray = 0;
+  const SocketType *socket = nullptr;
+};
+
+namespace {
+
+bool IsCyclesSetting(const TfToken &name)
+{
+  return TfStringStartsWith(name.GetString(), "cycles:object:");
+}
+
+/* Settings of the geometry, read where it is synced. */
+bool IsGeometrySetting(const TfToken &name)
+{
+  static const TfToken settings[] = {
+      TfToken("cycles:object:use_motion_blur"),
+      TfToken("cycles:object:motion_steps"),
+      TfToken("cycles:object:transform_samples"),
+      TfToken("cycles:object:deform_samples"),
+      TfToken("cycles:object:samples_from_stage"),
+      TfToken("cycles:object:use_adaptive_subdivision"),
+      TfToken("cycles:object:dicing_rate"),
+      TfToken("cycles:object:volume_step_size"),
+      TfToken("cycles:object:volume_space"),
+      TfToken("cycles:object:volume_clipping"),
+      TfToken("cycles:object:volume_precision"),
+      TfToken("cycles:object:volume_velocity_scale"),
+      TfToken("cycles:object:volume_velocity_unit"),
+      TfToken("cycles:object:curve_shape"),
+  };
+  return std::ranges::find(settings, name) != std::end(settings);
+}
+
+/* The ray types of Karma's Render Visibility, parsed once for the rows of all ray types. */
+VtValue KarmaRays(const VtValue &value)
+{
+  return VtValue(value.IsHolding<TfToken>() ?
+                     KarmaRenderVisibility(value.UncheckedGet<TfToken>().GetString()) :
+                 value.IsHolding<std::string>() ?
+                     KarmaRenderVisibility(value.UncheckedGet<std::string>()) :
+                     uint(PATH_RAY_VISIBILITY_OBJECT_ALL));
+}
+
+template<uint ray> VtValue KarmaRayVisible(const VtValue &rays)
+{
+  return VtValue((rays.UncheckedGet<uint>() & ray) != 0);
+}
+
+/* Holdout Mode: Matte (1) is a Cycles holdout, Background (2) a shadow catcher. */
+template<int mode> VtValue KarmaHoldout(const VtValue &value)
+{
+  return VtValue(VtValue::Cast<int>(value).GetWithDefault(0) == mode);
+}
+
+/* Fix Shadow Terminator off: no geometry offset. On is Cycles' default offset. */
+VtValue KarmaShadowTerminator(const VtValue &value)
+{
+  static const VtValue defaultOffset = [] {
+    const SocketType *const socket = Object::get_node_type()->find_input(
+        ustring("shadow_terminator_geometry_offset"));
+    return VtValue(*static_cast<const float *>(socket->default_value));
+  }();
+  return VtValue::Cast<bool>(value).GetWithDefault(true) ? defaultOffset : VtValue(0.0f);
+}
+
+/* Dielectric Priority (nested dielectrics). It beats the one of Karma Material Properties, as in
+ * Karma. */
+VtValue KarmaPriority(const VtValue &value)
+{
+  const VtValue priority = VtValue::Cast<int>(value);
+  return VtValue(priority.IsEmpty() ? 0 : KarmaDielectricPriority(priority.UncheckedGet<int>()));
+}
+
+/* LPE Tag: light path expressions name tags as light groups (Film::update_lightgroups). */
+VtValue KarmaLpeTag(const VtValue &value)
+{
+  return value.IsHolding<std::string>() || value.IsHolding<TfToken>() ? value : VtValue();
+}
+
+VtValue KarmaCausticsEnable(const VtValue &value)
+{
+  const VtValue enable = VtValue::Cast<int>(value);
+  return enable.IsEmpty() ? enable : VtValue(enable.UncheckedGet<int>() != 0);
+}
+
+bool IsOn(const VtValue &value, const bool fallback)
+{
+  return VtValue::Cast<bool>(value).GetWithDefault(fallback);
+}
+
+}  // namespace
+
+/* Per-object settings like in Blender's object properties. Karma's are for scenes set up for Karma
+ * (and Houdini's SOP Import, which makes Gaussian splats invisible to shadows). */
+const std::vector<HdCyclesObjectSettings::Row> &HdCyclesObjectSettings::Rows()
+{
+  static const std::vector<Row> rows = [] {
+    std::vector<Row> rows;
+    const auto addRay = [&](const char *name, uint ray, VtValue (*convert)(const VtValue &)) {
+      rows.push_back(
+          {TfToken(name), convert ? _tokens->karmaVisibility : TfToken(), convert, ray});
+    };
+    const auto addSocket = [&](const char *name,
+                               const TfToken &karma = TfToken(),
+                               VtValue(*convert)(const VtValue &) = nullptr) {
+      rows.push_back({TfToken(std::string("cycles:object:") + name),
+                      karma,
+                      convert,
+                      0,
+                      Object::get_node_type()->find_input(ustring(name))});
+      assert(rows.back().socket);
+    };
+
+    addRay("cycles:object:visible_camera",
+           PATH_RAY_VISIBILITY_CAMERA,
+           KarmaRayVisible<PATH_RAY_VISIBILITY_CAMERA>);
+    addRay("cycles:object:visible_diffuse",
+           PATH_RAY_VISIBILITY_DIFFUSE,
+           KarmaRayVisible<PATH_RAY_VISIBILITY_DIFFUSE>);
+    addRay("cycles:object:visible_glossy",
+           PATH_RAY_VISIBILITY_GLOSSY,
+           KarmaRayVisible<PATH_RAY_VISIBILITY_GLOSSY>);
+    addRay("cycles:object:visible_transmission",
+           PATH_RAY_VISIBILITY_TRANSMIT,
+           KarmaRayVisible<PATH_RAY_VISIBILITY_TRANSMIT>);
+    addRay("cycles:object:visible_volume_scatter",
+           PATH_RAY_VISIBILITY_VOLUME_SCATTER,
+           KarmaRayVisible<PATH_RAY_VISIBILITY_VOLUME_SCATTER>);
+    addRay("cycles:object:visible_shadow",
+           PATH_RAY_VISIBILITY_SHADOW,
+           KarmaRayVisible<PATH_RAY_VISIBILITY_SHADOW>);
+    addRay("cycles:object:visible_raycast", PATH_RAY_VISIBILITY_RAYCAST, nullptr);
+
+    addSocket("is_shadow_catcher", _tokens->karmaHoldout, KarmaHoldout<2>);
+    addSocket("use_holdout", _tokens->karmaHoldout, KarmaHoldout<1>);
+    addSocket("is_caustics_caster");
+    addSocket("is_caustics_receiver");
+    addSocket("shadow_terminator_geometry_offset",
+              TfToken("karma:object:smoothp"),
+              KarmaShadowTerminator);
+    addSocket("shadow_terminator_shading_offset");
+    addSocket("ao_distance");
+    addSocket("lightgroup", TfToken("karma:object:lpetag"), KarmaLpeTag);
+    addSocket("pass_id");
+    addSocket("dielectric_priority", _tokens->karmaPriority, KarmaPriority);
+
+    rows.push_back({_tokens->cyclesCameraCull});
+    rows.push_back({_tokens->cyclesDistanceCull});
+    rows.push_back({TfToken(), _tokens->karmaCaustics, KarmaCausticsEnable});
+    return rows;
+  }();
+  return rows;
+}
+
+bool HdCyclesObjectSettings::IsInstanceSetting(const TfToken &primvar)
+{
+  /* shortcut: a constant causticsenable of a point instancer is not read when the prototypes do
+   * not inherit it, and values per instance come as floats (the constructor). */
+  return IsCyclesSetting(primvar) || IsUnsupportedKarmaSetting(primvar) ||
+         (primvar != _tokens->karmaCaustics &&
+          std::ranges::any_of(Rows(), [&](const Row &row) { return row.karma == primvar; }));
+}
+
+HdCyclesObjectSettings::HdCyclesObjectSettings(const SdfPath &id,
+                                               const HdPrimvarsSchema &own,
+                                               std::vector<HdCyclesInstancer::Primvar> &instances)
+{
+  const std::vector<Row> &rows = Rows();
+  const auto hasRow = [&](const TfToken &name) {
+    return std::ranges::any_of(
+        rows, [&](const Row &row) { return row.cycles == name || row.karma == name; });
+  };
+  const auto warnUnknown = [&](const TfToken &name) {
+    if (IsCyclesSetting(name) && !hasRow(name) && !IsGeometrySetting(name)) {
+      TF_WARN("Unknown Cycles object setting %s on %s", name.GetText(), id.GetText());
+    }
+  };
+
+  /* The prim. */
+  std::vector<std::pair<TfToken, VtValue>> values;
+  for (const TfToken &name : PrimvarNamesAtInterpolation(own, HdInterpolationConstant)) {
+    warnUnknown(name);
+    if (hasRow(name) || IsUnsupportedKarmaSetting(name)) {
+      values.emplace_back(name, ReadPrimvar(own, name));
+      WarnUnsupportedKarmaSetting(name, values.back().second, id);
+    }
+  }
+  const auto findOwn = [&](const TfToken &name) -> const VtValue * {
+    const auto it = std::ranges::find(values, name, &std::pair<TfToken, VtValue>::first);
+    return it == values.end() ? nullptr : &it->second;
+  };
+
+  static const TfToken karmaTraceSets[] = {TfToken("karma:object:custom_tracesets"),
+                                           TfToken("karma:object:tracesets")};
+  static const TfToken karmaSssTraceSet("karma:object:sss_traceset");
+  /* The object is a member of its custom sets and of its SSS set, which random walk subsurface
+   * traces against. */
+  _sssTraceSet = KarmaTraceSetBits(ReadPrimvar(own, karmaSssTraceSet));
+  _traceSets = _sssTraceSet;
+  for (const TfToken &name : karmaTraceSets) {
+    _traceSets |= KarmaTraceSetBits(ReadPrimvar(own, name));
+  }
+
+  /* Shaders read these as attributes of the geometry or the instances, of any interpolation. */
+  static const TfToken karmaFakeCaustics[] = {TfToken("karma:object:fakecausticsbsdfenable"),
+                                              TfToken("karma:object:fakecausticscolor"),
+                                              TfToken("karma:object:fakecausticsopacity"),
+                                              TfToken("karma:object:fakecausticsfresneldarken")};
+  for (const TfToken &name : karmaFakeCaustics) {
+    _fakeCaustics |= !ReadPrimvar(own, name).IsEmpty();
+  }
+
+  /* The instances. */
+  for (HdCyclesInstancer::Primvar &pv : instances) {
+    _fakeCaustics |= pv.width > 0 &&
+                     TfStringStartsWith(pv.name.GetString(), "karma:object:fakecaustics");
+    if (pv.name == _tokens->karmaCaustics && pv.width == 1) {
+      pv.elements.clear();
+      for (const float value : pv.values) {
+        pv.elements.emplace_back(value != 0.0f);
+      }
+    }
+    if (pv.elements.empty()) {
+      continue;
+    }
+    if (IsUnsupportedKarmaSetting(pv.name)) {
+      /* Once, for the first instance that has it on. */
+      if (!findOwn(pv.name)) {
+        std::ranges::any_of(pv.elements, [&](const VtValue &value) {
+          return WarnUnsupportedKarmaSetting(pv.name, value, id);
+        });
+      }
+      continue;
+    }
+    if (!findOwn(pv.name)) {
+      warnUnknown(pv.name);
+    }
+    if (!hasRow(pv.name)) {
+      continue;
+    }
+    HdCyclesInstancer::Primvar setting{pv.name, 0, {}, std::move(pv.elements), true};
+    pv.elements.clear();
+    if (std::ranges::all_of(setting.elements, [&](const VtValue &value) {
+          return value == setting.elements.front();
+        }))
+    {
+      if (setting.elements.front().IsEmpty()) {
+        continue;
+      }
+      setting.elements.resize(1);
+      setting.elements.shrink_to_fit();
+    }
+    else {
+      setting.constant = false;
+    }
+    if (setting.name == _tokens->karmaVisibility) {
+      for (VtValue &value : setting.elements) {
+        if (!value.IsEmpty()) {
+          value = KarmaRays(value);
+        }
+      }
+    }
+    _instances.push_back(std::move(setting));
+  }
+  const auto findInstance = [&](const TfToken &name) {
+    const auto it = std::ranges::find(_instances, name, &HdCyclesInstancer::Primvar::name);
+    return it == _instances.end() ? -1 : int(it - _instances.begin());
+  };
+
+  for (const Row &row : rows) {
+    Source source{&row};
+    if (const VtValue *const value = findOwn(row.cycles)) {
+      source.own = *value;
+    }
+    if (const VtValue *const value = findOwn(row.karma); value && !value->IsEmpty()) {
+      source.ownKarma = row.convert(row.karma == _tokens->karmaVisibility ? KarmaRays(*value) :
+                                                                            *value);
+    }
+    source.instance = findInstance(row.cycles);
+    source.instanceKarma = findInstance(row.karma);
+    const auto varies = [&](const int index) { return index >= 0 && !_instances[index].constant; };
+    source.varies = source.own.IsEmpty() && (varies(source.instance) ||
+                                             (source.instance < 0 && source.ownKarma.IsEmpty() &&
+                                              varies(source.instanceKarma)));
+    if (!source.own.IsEmpty() || !source.ownKarma.IsEmpty() || source.instance >= 0 ||
+        source.instanceKarma >= 0)
+    {
+      _sources.push_back(std::move(source));
+    }
+  }
+  _fakeCaustics |= Find(_tokens->karmaCaustics) != nullptr;
+  const VtValue *const ownPriority = findOwn(_tokens->karmaPriority);
+  _karmaPriority = ownPriority ? !VtValue::Cast<int>(*ownPriority).IsEmpty() :
+                                 findInstance(_tokens->karmaPriority) >= 0;
+}
+
+const HdCyclesObjectSettings::Source *HdCyclesObjectSettings::Find(const Row &row) const
+{
+  const auto it = std::ranges::find(_sources, &row, &Source::row);
+  return it == _sources.end() ? nullptr : &*it;
+}
+
+const HdCyclesObjectSettings::Source *HdCyclesObjectSettings::Find(const TfToken &setting) const
+{
+  const auto it = std::ranges::find_if(_sources, [&](const Source &source) {
+    return (source.row->cycles.IsEmpty() ? source.row->karma : source.row->cycles) == setting;
+  });
+  return it == _sources.end() ? nullptr : &*it;
+}
+
+VtValue HdCyclesObjectSettings::At(const Source &source, const size_t instance) const
+{
+  /* The rule. */
+  if (!source.own.IsEmpty()) {
+    return source.own;
+  }
+  if (source.instance >= 0) {
+    const VtValue &value = _instances[source.instance].Element(instance);
+    if (!value.IsEmpty()) {
+      return value;
+    }
+  }
+  if (!source.ownKarma.IsEmpty()) {
+    return source.ownKarma;
+  }
+  if (source.instanceKarma >= 0) {
+    const VtValue &value = _instances[source.instanceKarma].Element(instance);
+    if (!value.IsEmpty()) {
+      return source.row->convert(value);
+    }
+  }
+  return {};
+}
+
+VtValue HdCyclesObjectSettings::Get(const TfToken &setting, const size_t instance) const
+{
+  const Source *const source = Find(setting);
+  return source ? At(*source, instance) : VtValue();
+}
+
+bool HdCyclesObjectSettings::Varies(const TfToken &setting) const
+{
+  const Source *const source = Find(setting);
+  return source && source->varies;
+}
+
+const HdCyclesInstancer::Primvar *HdCyclesObjectSettings::InstanceLightGroups() const
+{
+  const Source *const source = Find(_tokens->cyclesLightgroup);
+  return source && source->own.IsEmpty() && source->instance >= 0 ? &_instances[source->instance] :
+                                                                    nullptr;
+}
+
+/* The object attribute KarmaFakeCaustics::objectAttribute, removed when unset. */
+static void SetFakeCausticsAttribute(Scene *scene,
+                                     Object *instance,
+                                     const std::optional<float> value)
+{
+  static const ustring name(KarmaFakeCaustics::objectAttribute);
+  const auto it = std::find_if(
+      instance->attributes.begin() + 2,
+      instance->attributes.end(),
+      [&](const ParamValue &attribute) { return attribute.name() == name; });
+  const std::optional<float> old = it != instance->attributes.end() ?
+                                       std::optional(*static_cast<const float *>(it->data())) :
+                                       std::nullopt;
+  if (value == old) {
+    return;
+  }
+  if (value) {
+    SetObjectAttribute(instance, name, 1, &*value);
+  }
+  else {
+    instance->attributes.erase(it);
+  }
+  /* Object attributes are no sockets: upload them again. */
+  scene->object_manager->tag_update(scene, ObjectManager::OBJECT_MODIFIED);
+}
+
+/* Whether a bake object is this prim. A point instancer prototype matches by its USD path, as
+ * FindBakeObject does. */
+static bool IsBakePrim(const std::string &object, const SdfPath &id)
+{
+  return !object.empty() && (id.GetString() == object || UsdPrimPath(id.GetString()) == object);
+}
+
+void ApplyObjectVisibility(HdCyclesSession *session,
+                           const SdfPath &id,
+                           const bool visible,
+                           const HdCyclesObjectSettings &settings,
+                           const std::vector<Object *> &objects)
+{
+  /* Selected to Active, like Blender: the bake target (the baked instance) and the cage are
+   * hidden from all rays, so they do not shadow or occlude the sources. The kernel shades the
+   * source surfaces the bake object pass names and traces no ray to the target. SetBake()
+   * resyncs the rprims, which restores them when the bake changes.
+   * shortcut: hides every copy of the prototype (other instancers, its own path), not only the
+   * one baked; track the baked object if scenes bake one of several. */
+  const BakeSettings bake = session->GetBake();
+  int bakeHidden = -1;
+  if (bake.useSources()) {
+    bakeHidden = IsBakePrim(bake.object, id) ? bake.instance : IsBakePrim(bake.cage, id) ? 0 : -1;
+  }
+
+  uint visibility = visible ? PATH_RAY_VISIBILITY_OBJECT_ALL : 0;
+  std::vector<const HdCyclesObjectSettings::Source *> perInstance;
+  for (const HdCyclesObjectSettings::Source &source : settings._sources) {
+    if (source.row->ray == 0) {
+      continue;
+    }
+    if (source.varies) {
+      perInstance.push_back(&source);
+    }
+    else if (!IsOn(settings.At(source, 0), true)) {
+      visibility &= ~source.row->ray;
+    }
+  }
+  /* Blender's object Culling settings (HdCyclesSession::CullObjects).
+   * shortcut: per-instance values of native instances are not read, only the prim's. */
+  const auto ownCull = [&](const TfToken &name) {
+    const HdCyclesObjectSettings::Source *const source = settings.Find(name);
+    return source && IsOn(source->own, false);
+  };
+  const bool cameraCull = ownCull(_tokens->cyclesCameraCull);
+  const bool distanceCull = ownCull(_tokens->cyclesDistanceCull);
+
+  for (size_t i = 0; i < objects.size(); ++i) {
+    uint rays = int(i) == bakeHidden ? 0 : visibility;
+    for (const HdCyclesObjectSettings::Source *source : perInstance) {
+      if ((rays & source->row->ray) && !IsOn(settings.At(*source, i), true)) {
+        rays &= ~source->row->ray;
+      }
+    }
+    session->SetObjectVisibility(objects[i], rays, cameraCull, distanceCull);
+  }
+}
+
+void ApplyObjectSettings(HdCyclesSession *session,
+                         const SdfPath &id,
+                         const bool visible,
+                         const HdCyclesObjectSettings &settings,
+                         const std::vector<Object *> &objects)
+{
+  /* While Karma priorities are used, dielectrics without one take Karma's default 0, the highest
+   * priority, as in Karma. */
+  session->SetKarmaDielectricPriority(id, settings._karmaPriority);
+  session->SetKarmaFakeCaustics(id, settings._fakeCaustics);
+  if (settings._traceSets) {
+    session->WarnIfTraceSetsIgnored();
+  }
+
+  /* Looked up once, not for each of maybe millions of instances. */
+  struct SocketValue {
+    const SocketType *socket;
+    const HdCyclesObjectSettings::Source *perInstance;
+    VtValue value;
+  };
+  std::vector<SocketValue> sockets;
+  for (const HdCyclesObjectSettings::Row &row : HdCyclesObjectSettings::Rows()) {
+    if (row.socket) {
+      const HdCyclesObjectSettings::Source *const source = settings.Find(row);
+      const bool varies = source && source->varies;
+      sockets.push_back({row.socket,
+                         varies ? source : nullptr,
+                         source && !varies ? settings.At(*source, 0) : VtValue()});
+    }
+  }
+
+  /* Karma's fake caustics of the object (rm41 M3): shaders read its values as attributes of the
+   * karma:object:* primvars, and whether it has them from KarmaFakeCaustics::objectAttribute. A
+   * Cycles MNEE caustics caster has none unless causticsenable is authored (rm41 Q5): MNEE
+   * already casts its shadow caustics, fake caustics would add the light again.
+   * shortcut: per-instance caster settings of native instances are not read, only the prim's. */
+  const HdCyclesObjectSettings::Source *const causticsEnable = settings.Find(
+      _tokens->karmaCaustics);
+  const HdCyclesObjectSettings::Source *const caster = settings.Find(_tokens->cyclesCaster);
+  const std::optional<float> fakeCaustics = caster && IsOn(caster->own, false) ?
+                                                std::optional(1.0f) :
+                                            settings._fakeCaustics ? std::optional(-1.0f) :
+                                                                     std::nullopt;
+
+  /* Like Blender, the Shadow bake makes the baked instance a shadow catcher. */
+  const BakeSettings bake = session->GetBake();
+  const int bakeCatcher = session->BakesShadowCatcher() && IsBakePrim(bake.object, id) ?
+                              bake.instance :
+                              -1;
+
+  Scene *const scene = session->session->scene.get();
+  for (size_t i = 0; i < objects.size(); ++i) {
+    Object *const object = objects[i];
+    for (const SocketValue &socket : sockets) {
+      const VtValue own = socket.perInstance ? settings.At(*socket.perInstance, i) : VtValue();
+      const VtValue &value = socket.perInstance ? own : socket.value;
+      if (value.IsEmpty()) {
+        object->set_default_value(*socket.socket);
+      }
+      else {
+        SetNodeValue(object, *socket.socket, value);
+      }
+    }
+    /* Always, so that a removed primvar clears them. */
+    object->set_trace_set_membership(settings._traceSets);
+    object->set_sss_trace_set(settings._sssTraceSet);
+
+    const VtValue enable = causticsEnable ? settings.At(*causticsEnable, i) : VtValue();
+    SetFakeCausticsAttribute(scene,
+                             object,
+                             enable.IsEmpty() ? fakeCaustics :
+                                                std::optional(IsOn(enable, false) ? 1.0f : 0.0f));
+    if (int(i) == bakeCatcher) {
+      object->set_is_shadow_catcher(true);
+    }
+  }
+  ApplyObjectVisibility(session, id, visible, settings, objects);
+}
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

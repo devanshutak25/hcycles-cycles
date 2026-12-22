@@ -5,9 +5,112 @@
 #pragma once
 
 #include "hydra/config.h"
+#include "hydra/instancer.h"
+
+#include <pxr/base/tf/token.h>
+#include <pxr/base/vt/value.h>
+#include <pxr/imaging/hd/primvarsSchema.h>
+#include <pxr/usd/sdf/path.h>
+
+#include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
-/* Object settings of geometry and its instances. */
+/* The object settings ("cycles:object:*" and "karma:object:*" primvars) of a geometry prim and of
+ * its instances, and the one rule between them: a Cycles setting beats a Karma one, wherever each
+ * is authored. Between two of the same kind the one closer to the geometry wins: the prim, then
+ * its instancer, then the outer instancers. Without any of them, the default.
+ *
+ * A setting without a value (blocked, or not for this instance) is not authored. One with a value
+ * that means "off" is, and hides those after it.
+ *
+ * The values are read once, in the constructor. Everything here runs with the scene locked. */
+class HdCyclesObjectSettings {
+ public:
+  /* Whether instancers keep the values of this primvar for their instances
+   * (HdCyclesInstancer::Primvar::elements). */
+  static bool IsInstanceSetting(const PXR_NS::TfToken &primvar);
+
+  /* Nothing authored. */
+  HdCyclesObjectSettings() = default;
+
+  /* From the primvars of the prim `id` and those of its instances, whose elements it takes. Warns
+   * about unknown Cycles settings and about Karma settings without a counterpart. */
+  HdCyclesObjectSettings(const PXR_NS::SdfPath &id,
+                         const PXR_NS::HdPrimvarsSchema &own,
+                         std::vector<HdCyclesInstancer::Primvar> &instances);
+
+  /* The value of a setting for an instance, empty for the default. `setting` is the name of the
+   * Cycles primvar, whose Karma counterparts are converted, or karma:object:causticsenable, which
+   * has no Cycles name. Settings that the geometry reads itself (subdivision, volume, curve shape,
+   * motion blur) are not known here. */
+  PXR_NS::VtValue Get(const PXR_NS::TfToken &setting, size_t instance = 0) const;
+
+  /* False when all instances have the same value. */
+  bool Varies(const PXR_NS::TfToken &setting) const;
+
+  /* The Cycles light groups of the instances, null when there are none or the prim has its own. */
+  const HdCyclesInstancer::Primvar *InstanceLightGroups() const;
+
+ private:
+  friend void ApplyObjectSettings(HdCyclesSession *session,
+                                  const PXR_NS::SdfPath &id,
+                                  bool visible,
+                                  const HdCyclesObjectSettings &settings,
+                                  const std::vector<CCL_NS::Object *> &objects);
+  friend void ApplyObjectVisibility(HdCyclesSession *session,
+                                    const PXR_NS::SdfPath &id,
+                                    bool visible,
+                                    const HdCyclesObjectSettings &settings,
+                                    const std::vector<CCL_NS::Object *> &objects);
+
+  struct Row;
+  /* Where a setting is authored. Karma's values of the prim are converted already. */
+  struct Source {
+    const Row *row;
+    PXR_NS::VtValue own;
+    PXR_NS::VtValue ownKarma;
+    /* Indices into _instances, -1 for none. */
+    int instance = -1;
+    int instanceKarma = -1;
+    bool varies = false;
+  };
+
+  static const std::vector<Row> &Rows();
+  const Source *Find(const Row &row) const;
+  const Source *Find(const PXR_NS::TfToken &setting) const;
+  PXR_NS::VtValue At(const Source &source, size_t instance) const;
+
+  /* Only the settings that are authored. */
+  std::vector<Source> _sources;
+  /* Settings of the instances. One value that all have is `constant`. */
+  std::vector<HdCyclesInstancer::Primvar> _instances;
+
+  /* Karma's Dielectric Priority is authored, also where a Cycles one wins. */
+  bool _karmaPriority = false;
+  /* Any of Karma's fake caustics settings is. */
+  bool _fakeCaustics = false;
+  /* Karma's trace sets of the prim: its instances have the same, as in Karma. */
+  unsigned int _traceSets = 0;
+  unsigned int _sssTraceSet = 0;
+};
+
+/* Writes the settings to the Cycles objects of the prim `id`, object i being instance i or the
+ * only object an instance array of all of them, and tells the session which of Karma's settings
+ * the prim uses. `visible` is false when the prim is not drawn. Call after a change of the
+ * settings, the objects, the visibility or the bake. The light group of a geometry light is
+ * written after this (HdCyclesGeometryLight::Sync). */
+void ApplyObjectSettings(HdCyclesSession *session,
+                         const PXR_NS::SdfPath &id,
+                         bool visible,
+                         const HdCyclesObjectSettings &settings,
+                         const std::vector<CCL_NS::Object *> &objects);
+
+/* The same, only for the ray visibility and culling. */
+void ApplyObjectVisibility(HdCyclesSession *session,
+                           const PXR_NS::SdfPath &id,
+                           bool visible,
+                           const HdCyclesObjectSettings &settings,
+                           const std::vector<CCL_NS::Object *> &objects);
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

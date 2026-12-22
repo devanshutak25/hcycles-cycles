@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/instancer.h"
+#include "hydra/object_settings.h"
 #include "hydra/si_observer.h"
 #include "hydra/util.h"
 
@@ -263,22 +264,6 @@ const std::vector<HdCyclesInstancer::Sample> &HdCyclesInstancer::GetSamples(
   return _samples;
 }
 
-/* Whether the primvar is an object setting that instances can have (UpdateObjectSettings). */
-static bool IsObjectSetting(const TfToken &name)
-{
-  /* Karma's settings that work per instance (HdCyclesGeometry::UpdateObjectSettings). */
-  static const TfToken karmaSettings[] = {TfToken("karma:object:lpetag"),
-                                          TfToken("karma:object:rendervisibility"),
-                                          TfToken("karma:object:holdoutmode"),
-                                          TfToken("karma:object:dielectricpriority"),
-                                          TfToken("karma:object:smoothp"),
-                                          TfToken("karma:object:cull_backface"),
-                                          TfToken("karma:object:thinwallatrefractlimit")};
-  return TfStringStartsWith(name.GetString(), "cycles:object:") ||
-         std::find(std::begin(karmaSettings), std::end(karmaSettings), name) !=
-             std::end(karmaSettings);
-}
-
 void HdCyclesInstancer::SyncPrimvars()
 {
   HdSceneDelegate *const sceneDelegate = GetDelegate();
@@ -300,7 +285,7 @@ void HdCyclesInstancer::SyncPrimvars()
     Primvar &pv = _primvars.emplace_back(Primvar{name, 0, {}, {}});
     /* Object settings of native instances, like the light group: UsdImaging moves the constant
      * primvars of instanceable prims here. Kept with their own type, strings too. */
-    if (IsObjectSetting(name)) {
+    if (HdCyclesObjectSettings::IsInstanceSetting(name)) {
       VtVisitValue(ReadPrimvar(primvars, name), [&](const auto &array) {
         if constexpr (VtIsArray<std::decay_t<decltype(array)>>::value) {
           pv.elements.assign(array.begin(), array.end());
@@ -527,7 +512,7 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
     for (const TfToken &name :
          PrimvarNamesAtInterpolation(primvarsSchema, HdInterpolationConstant))
     {
-      if (IsObjectSetting(name)) {
+      if (HdCyclesObjectSettings::IsInstanceSetting(name)) {
         localPrimvars.push_back({name, 0, {}, {ReadPrimvar(primvarsSchema, name)}, true});
         continue;
       }

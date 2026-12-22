@@ -173,7 +173,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     /* The Cycles setting of the prim or else of its instancer (on a point instancer, or one value
      * per instance on native instances: UsdImaging moves those of instanceable prims to their
      * instancer), then Karma's Enable Motion Blur (Render Geometry Settings LOP) in the same
-     * order, like in UpdateObjectSettings. Values per instance: off when off for all of the prim.
+     * order, like HdCyclesObjectSettings. Values per instance: off when off for all of the prim.
      * shortcut: instances that differ all keep their blur; the instances share the deformation,
      * so an instance without blur would need its own geometry. */
     static const TfToken motionBlurSettings[] = {TfToken("cycles:object:use_motion_blur"),
@@ -326,7 +326,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
           instancePrimvars.end(),
           [&](const HdCyclesInstancer::Primvar &pv) {
             if (pv.name == karmaCaustics) {
-              return false; /* Fake caustics on or off per instance (UpdateObjectSettings). */
+              return false; /* Fake caustics on or off per instance (ApplyObjectSettings). */
             }
             if (pv.elements.empty() || pv.constant || IsUnsupportedKarmaSetting(pv.name)) {
               return true;
@@ -486,30 +486,19 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     }
 
     if (instancePrimvarsDirty) {
-      /* Karma's fake caustics per instance (instance_override in Karma): the values reach the
-       * shaders as instance primvars, causticsenable as the object state (UpdateObjectSettings). */
-      _instanceFakeCaustics = false;
-      _instanceCausticsEnable.clear();
-      for (const HdCyclesInstancer::Primvar &pv : instancePrimvars) {
-        _instanceFakeCaustics |= pv.width > 0 && isFakeCaustics(pv.name);
-        if (pv.name == karmaCaustics && pv.width == 1) {
-          _instanceCausticsEnable = pv.values;
-        }
-      }
       SetInstancePrimvars(lock.scene, primDs, instancePrimvars);
-      _instanceSettings.clear();
       /* Light linking categories of the instances, from their instancers. */
       const std::vector<VtValue> *categories = nullptr;
-      for (HdCyclesInstancer::Primvar &pv : instancePrimvars) {
+      for (const HdCyclesInstancer::Primvar &pv : instancePrimvars) {
         if (pv.name == HdCyclesInstancer::CategoriesPrimvar()) {
           categories = &pv.elements;
-        }
-        else if (!pv.elements.empty()) {
-          _instanceSettings.push_back(std::move(pv));
         }
       }
       /* Kept per prototype, without light linking only a removal. */
       session->SetInstanceCategories(id.GetString(), _instances, categories);
+
+      _settings = HdCyclesObjectSettings(
+          id, HdPrimvarsSchema::GetFromParent(primDs), instancePrimvars);
     }
   }
 
@@ -517,7 +506,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       HdChangeTracker::IsInstancerDirty(*dirtyBits, id) ||
       (*dirtyBits & HdChangeTracker::DirtyPrimvar))
   {
-    UpdateObjectSettings(primDs);
+    ApplyObjectSettings(session, id, IsDrawn(), _settings, _instances);
   }
 
   /* Karma's Stencil Map and Stencil Threshold (Render Geometry Settings, polygon meshes only like
@@ -583,13 +572,6 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
    * motion steps freed. */
   rebuild |= _geom->motion_steps_is_modified() || _geom->use_motion_blur_is_modified();
 
-  static const TfToken cyclesLightgroup("cycles:object:lightgroup");
-  const auto instanceGroups = std::find_if(
-      _instanceSettings.begin(),
-      _instanceSettings.end(),
-      [](const HdCyclesInstancer::Primvar &pv) { return pv.name == cyclesLightgroup; });
-  const bool ownGroup =
-      !GetObjectSetting(HdPrimvarsSchema::GetFromParent(primDs), "lightgroup").IsEmpty();
   if (_light.Sync(static_cast<HdCyclesSession *>(renderParam),
                   lock.scene,
                   sceneDelegate,
@@ -597,10 +579,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                   primDs,
                   _geom,
                   _instances,
-                  ownGroup || instanceGroups == _instanceSettings.end() ? nullptr :
-                                                                          &*instanceGroups))
+                  _settings.InstanceLightGroups()))
   {
-    UpdateObjectSettings(primDs);
+    ApplyObjectSettings(session, id, IsDrawn(), _settings, _instances);
   }
 
   if (_geom->is_modified() || rebuild) {
@@ -645,411 +626,9 @@ void HdCyclesGeometry<Base, CyclesBase>::SetRenderTagVisible(Scene *scene, const
     return;
   }
   _renderTagVisible = visible;
-  for (size_t i = 0; i < _instances.size(); ++i) {
-    _session->SetObjectVisibility(
-        _instances[i],
-        visible ? (i < _instanceVisibility.size() ? _instanceVisibility[i] : _visibility) : 0,
-        _cameraCull,
-        _distanceCull);
-    _instances[i]->tag_update(scene);
-  }
-}
-
-/* The object attribute KarmaFakeCaustics::objectAttribute, removed when unset. */
-inline void SetFakeCausticsAttribute(Scene *scene,
-                                     Object *instance,
-                                     const std::optional<float> value)
-{
-  static const ustring name(KarmaFakeCaustics::objectAttribute);
-  const auto it = std::find_if(
-      instance->attributes.begin() + 2,
-      instance->attributes.end(),
-      [&](const ParamValue &attribute) { return attribute.name() == name; });
-  const std::optional<float> old = it != instance->attributes.end() ?
-                                       std::optional(*static_cast<const float *>(it->data())) :
-                                       std::nullopt;
-  if (value == old) {
-    return;
-  }
-  if (value) {
-    SetObjectAttribute(instance, name, 1, &*value);
-  }
-  else {
-    instance->attributes.erase(it);
-  }
-  /* Object attributes are no sockets: upload them again. */
-  scene->object_manager->tag_update(scene, ObjectManager::OBJECT_MODIFIED);
-}
-
-template<typename Base, typename CyclesBase>
-void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
-    const HdContainerDataSourceHandle &primDs)
-{
-  // Per-object settings from constant "cycles:object:<setting>" primvars, like Blender's object
-  // Visibility panel. "visible_<ray>" hides the object from a ray type, the others set the
-  // Cycles object socket of the same name.
-  static const std::unordered_map<std::string, uint> rayVisibility = {
-      {"visible_camera", PATH_RAY_VISIBILITY_CAMERA},
-      {"visible_diffuse", PATH_RAY_VISIBILITY_DIFFUSE},
-      {"visible_glossy", PATH_RAY_VISIBILITY_GLOSSY},
-      {"visible_transmission", PATH_RAY_VISIBILITY_TRANSMIT},
-      {"visible_volume_scatter", PATH_RAY_VISIBILITY_VOLUME_SCATTER},
-      {"visible_shadow", PATH_RAY_VISIBILITY_SHADOW},
-      {"visible_raycast", PATH_RAY_VISIBILITY_RAYCAST},
-  };
-  static const ustring objectSettings[] = {
-      ustring("is_shadow_catcher"),
-      ustring("use_holdout"),
-      ustring("is_caustics_caster"),
-      ustring("is_caustics_receiver"),
-      ustring("shadow_terminator_geometry_offset"),
-      ustring("shadow_terminator_shading_offset"),
-      ustring("ao_distance"),
-      ustring("lightgroup"),
-      ustring("pass_id"),
-      ustring("dielectric_priority"),
-  };
-  // Settings of the geometry, read where it is synced
-  static const std::string geometrySettings[] = {
-      "use_motion_blur",
-      "motion_steps",
-      "transform_samples",
-      "deform_samples",
-      "samples_from_stage",
-      "use_adaptive_subdivision",
-      "dicing_rate",
-      "volume_step_size",
-      "volume_space",
-      "volume_clipping",
-      "volume_precision",
-      "volume_velocity_scale",
-      "volume_velocity_unit",
-      "use_camera_cull",
-      "use_distance_cull",
-      "curve_shape",
-  };
-  static const std::string prefix = "cycles:object:";
-
-  /* The ray types (`ray`) or the object socket a setting sets, neither for geometry settings. */
-  const auto findSetting = [&](const TfToken &primvarName, uint &ray) -> const SocketType * {
-    const std::string setting = primvarName.GetString().substr(prefix.size());
-    const auto rayIt = rayVisibility.find(setting);
-    ray = rayIt != rayVisibility.end() ? rayIt->second : 0;
-    if (ray || std::find(std::begin(geometrySettings), std::end(geometrySettings), setting) !=
-                   std::end(geometrySettings))
-    {
-      return nullptr;
-    }
-
-    const ustring socketName(setting);
-    const bool known = std::find(std::begin(objectSettings),
-                                 std::end(objectSettings),
-                                 socketName) != std::end(objectSettings);
-    const SocketType *socket = known ? Object::get_node_type()->find_input(socketName) : nullptr;
-    if (!socket) {
-      TF_WARN("Unknown Cycles object setting %s on %s",
-              primvarName.GetText(),
-              Base::GetId().GetText());
-    }
-    return socket;
-  };
-
-  const uint visibleRays = Base::IsVisible() && _instancerVisible ?
-                               PATH_RAY_VISIBILITY_OBJECT_ALL :
-                               0;
-  uint visibility = visibleRays;
-  uint cyclesRays = 0; /* Ray types a Cycles setting decides. */
-  std::vector<std::pair<const SocketType *, VtValue>> values;
-  TfTokenVector ownSettings;
-
-  const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(primDs);
-  for (const TfToken &primvarName : PrimvarNamesAtInterpolation(primvars, HdInterpolationConstant))
-  {
-    ownSettings.push_back(primvarName);
-    if (!TfStringStartsWith(primvarName.GetString(), prefix)) {
-      continue;
-    }
-    const VtValue value = ReadPrimvar(primvars, primvarName);
-
-    uint ray;
-    const SocketType *socket = findSetting(primvarName, ray);
-    if (ray) {
-      cyclesRays |= ray;
-      if (!VtValue::Cast<bool>(value).GetWithDefault(true)) {
-        visibility &= ~ray;
-      }
-    }
-    else if (socket) {
-      values.emplace_back(socket, value);
-    }
-  }
-
-  /* Settings of native instances, which UsdImaging moves from the instanceable prim to the
-   * instancer. Like for shader primvars, the prim's own setting wins. */
-  struct InstanceSetting {
-    uint ray;
-    const SocketType *socket;
-    const HdCyclesInstancer::Primvar *elements;
-  };
-  std::vector<InstanceSetting> instanceSettings;
-  bool instanceRays = false;
-  static const TfToken karmaLpeTag("karma:object:lpetag");
-  static const TfToken karmaVisibility("karma:object:rendervisibility");
-  static const TfToken karmaHoldout("karma:object:holdoutmode");
-  static const TfToken karmaPriority("karma:object:dielectricpriority");
-  static const TfToken karmaSmoothP("karma:object:smoothp");
-  const HdCyclesInstancer::Primvar *instanceLpeTags = nullptr;
-  /* Karma's settings of native instances, converted per instance like the prim's below. */
-  std::vector<const HdCyclesInstancer::Primvar *> karmaInstanceSettings;
-  bool instancePriority = false;
-  for (const HdCyclesInstancer::Primvar &pv : _instanceSettings) {
-    if (pv.name == karmaLpeTag) {
-      instanceLpeTags = &pv;
-      continue;
-    }
-    if (std::find(ownSettings.begin(), ownSettings.end(), pv.name) != ownSettings.end()) {
-      continue;
-    }
-    if (IsUnsupportedKarmaSetting(pv.name)) {
-      /* Once, for the first instance that has it on. */
-      for (const VtValue &value : pv.elements) {
-        if (WarnUnsupportedKarmaSetting(pv.name, value, Base::GetId())) {
-          break;
-        }
-      }
-      continue;
-    }
-    if (!TfStringStartsWith(pv.name.GetString(), prefix)) {
-      karmaInstanceSettings.push_back(&pv);
-      instanceRays |= pv.name == karmaVisibility;
-      instancePriority |= pv.name == karmaPriority;
-      continue;
-    }
-    uint ray;
-    const SocketType *socket = findSetting(pv.name, ray);
-    if (ray || socket) {
-      instanceSettings.push_back({ray, socket, &pv});
-      instanceRays |= ray != 0;
-    }
-  }
-
-  /* Karma's Render Visibility for the ray types without a Cycles setting, so scenes set up for
-   * Karma (and Houdini's SOP Import, which makes Gaussian splats invisible to shadows) work. */
-  const auto karmaHidden = [&](const VtValue &karma) -> uint {
-    if (!karma.IsHolding<std::string>() && !karma.IsHolding<TfToken>()) {
-      return 0;
-    }
-    const uint karmaRays = PATH_RAY_VISIBILITY_CAMERA | PATH_RAY_VISIBILITY_SHADOW |
-                           PATH_RAY_VISIBILITY_DIFFUSE | PATH_RAY_VISIBILITY_GLOSSY |
-                           PATH_RAY_VISIBILITY_TRANSMIT | PATH_RAY_VISIBILITY_VOLUME_SCATTER;
-    const uint visible = KarmaRenderVisibility(karma.IsHolding<TfToken>() ?
-                                                   karma.UncheckedGet<TfToken>().GetString() :
-                                                   karma.UncheckedGet<std::string>());
-    return karmaRays & ~cyclesRays & ~visible;
-  };
-  visibility &= ~karmaHidden(ReadPrimvar(primvars, karmaVisibility));
-  /* Karma's Holdout Mode: Matte is a Cycles holdout, Background a shadow catcher. */
-  const int holdout = VtValue::Cast<int>(ReadPrimvar(primvars, karmaHoldout)).GetWithDefault(0);
-  const auto authored = [&](const char *name) {
-    return std::any_of(values.begin(), values.end(), [&](const auto &value) {
-      return value.first->name == name;
-    });
-  };
-  if (holdout == 1 && !authored("use_holdout")) {
-    values.emplace_back(Object::get_node_type()->find_input(ustring("use_holdout")),
-                        VtValue(true));
-  }
-  else if (holdout == 2 && !authored("is_shadow_catcher")) {
-    values.emplace_back(Object::get_node_type()->find_input(ustring("is_shadow_catcher")),
-                        VtValue(true));
-  }
-  /* Karma's Fix Shadow Terminator off: no geometry offset. On is Cycles' default offset. */
-  if (!VtValue::Cast<bool>(ReadPrimvar(primvars, karmaSmoothP)).GetWithDefault(true) &&
-      !authored("shadow_terminator_geometry_offset"))
-  {
-    values.emplace_back(
-        Object::get_node_type()->find_input(ustring("shadow_terminator_geometry_offset")),
-        VtValue(0.0f));
-  }
-  static const TfToken karmaUnsupported[] = {TfToken("karma:object:cull_backface"),
-                                             TfToken("karma:object:thinwallatrefractlimit")};
-  for (const TfToken &name : karmaUnsupported) {
-    WarnUnsupportedKarmaSetting(name, ReadPrimvar(primvars, name), Base::GetId());
-  }
-  /* Karma's Dielectric Priority (nested dielectrics). It beats the one of Karma Material
-   * Properties, as in Karma. While Karma priorities are used, dielectrics without one take Karma's
-   * default 0, the highest priority, as in Karma. */
-  const VtValue priority = VtValue::Cast<int>(ReadPrimvar(primvars, karmaPriority));
-  if (!priority.IsEmpty() && !authored("dielectric_priority")) {
-    values.emplace_back(Object::get_node_type()->find_input(ustring("dielectric_priority")),
-                        VtValue(KarmaDielectricPriority(priority.UncheckedGet<int>())));
-  }
-  _session->SetKarmaDielectricPriority(Base::GetId(), !priority.IsEmpty() || instancePriority);
-  /* Karma's LPE tag, as the light group: light path expressions name tags as light groups
-   * (Film::update_lightgroups). */
-  const VtValue lpeTag = ReadPrimvar(primvars, karmaLpeTag);
-  if ((lpeTag.IsHolding<std::string>() || lpeTag.IsHolding<TfToken>()) &&
-      !authored("lightgroup"))
-  {
-    values.emplace_back(Object::get_node_type()->find_input(ustring("lightgroup")), lpeTag);
-  }
-  /* First, so that the Cycles light group of a native instance wins over its tag. */
-  if (instanceLpeTags && !authored("lightgroup")) {
-    instanceSettings.insert(
-        instanceSettings.begin(),
-        {0, Object::get_node_type()->find_input(ustring("lightgroup")), instanceLpeTags});
-  }
-  /* Karma's trace sets: the object is a member of its custom sets and of its SSS set, which
-   * random walk subsurface traces against. Set always, so a removed primvar clears them.
-   * Instances take the prototype's, as in Karma (no per-instance trace sets). */
-  static const TfToken karmaTraceSets[] = {TfToken("karma:object:custom_tracesets"),
-                                           TfToken("karma:object:tracesets")};
-  static const TfToken karmaSssTraceSet("karma:object:sss_traceset");
-  const uint sssTraceSet = KarmaTraceSetBits(ReadPrimvar(primvars, karmaSssTraceSet));
-  uint traceSets = sssTraceSet;
-  for (const TfToken &name : karmaTraceSets) {
-    traceSets |= KarmaTraceSetBits(ReadPrimvar(primvars, name));
-  }
-  values.emplace_back(Object::get_node_type()->find_input(ustring("trace_set_membership")),
-                      VtValue(traceSets));
-  if (traceSets) {
-    _session->WarnIfTraceSetsIgnored();
-  }
-  values.emplace_back(Object::get_node_type()->find_input(ustring("sss_trace_set")),
-                      VtValue(sssTraceSet));
-  /* Karma's fake caustics of the object (rm41 M3): shaders read its values as attributes of the
-   * karma:object:* primvars, and whether it has them from KarmaFakeCaustics::objectAttribute. A
-   * Cycles MNEE caustics caster has none unless causticsenable is authored (rm41 Q5): MNEE
-   * already casts its shadow caustics, fake caustics would add the light again.
-   * The instancers' causticsenable per instance wins over the caster, the prim's own over both.
-   * shortcut: per-instance caster settings of native instances are not read, only the prim's. */
-  static const TfToken karmaCaustics("karma:object:causticsenable");
-  static const TfToken karmaFakeCaustics[] = {TfToken("karma:object:fakecausticsbsdfenable"),
-                                              TfToken("karma:object:fakecausticscolor"),
-                                              TfToken("karma:object:fakecausticsopacity"),
-                                              TfToken("karma:object:fakecausticsfresneldarken")};
-  const VtValue causticsEnable = VtValue::Cast<int>(ReadPrimvar(primvars, karmaCaustics));
-  bool fakeCausticsAuthored = !causticsEnable.IsEmpty() || _instanceFakeCaustics;
-  for (const TfToken &name : karmaFakeCaustics) {
-    fakeCausticsAuthored |= !ReadPrimvar(primvars, name).IsEmpty();
-  }
-  const bool causticsCaster = VtValue::Cast<bool>(GetObjectSetting(primvars, "is_caustics_caster"))
-                                  .GetWithDefault(false);
-  const std::optional<float> fakeCaustics =
-      !causticsEnable.IsEmpty() ? std::optional(causticsEnable.UncheckedGet<int>() ? 1.0f : 0.0f) :
-      causticsCaster            ? std::optional(1.0f) :
-      fakeCausticsAuthored      ? std::optional(-1.0f) :
-                                  std::nullopt;
-  _session->SetKarmaFakeCaustics(Base::GetId(), fakeCausticsAuthored);
-
-  /* Selected to Active, like Blender: the bake target (the baked instance) and the cage are
-   * hidden from all rays, so they do not shadow or occlude the sources. The kernel shades the
-   * source surfaces the bake object pass names and traces no ray to the target. SetBake()
-   * resyncs the rprims, which restores them when the bake changes. A point instancer prototype
-   * matches by its USD path, as FindBakeObject does.
-   * shortcut: hides every copy of the prototype (other instancers, its own path), not only the
-   * one baked; track the baked object if scenes bake one of several. */
-  const BakeSettings bake = _session->GetBake();
-  const std::string &path = Base::GetId().GetString();
-  const std::string usdPath = UsdPrimPath(path);
-  const bool isBakeObject = !bake.object.empty() &&
-                            (path == bake.object || usdPath == bake.object);
-  int bakeHidden = -1;
-  if (bake.useSources()) {
-    bakeHidden = isBakeObject                                ? bake.instance :
-                 path == bake.cage || usdPath == bake.cage ? 0 :
-                                                             -1;
-  }
-  /* Like Blender, the Shadow bake makes the baked instance a shadow catcher. */
-  const int bakeCatcher = isBakeObject && _session->BakesShadowCatcher() ? bake.instance : -1;
-  instanceRays |= bakeHidden >= 0 && size_t(bakeHidden) < _instances.size();
-
-  _visibility = visibility;
-  /* Blender's object Culling settings (HdCyclesSession::CullObjects).
-   * shortcut: per-instance values of native instances are not read, only the prim's. */
-  _cameraCull = VtValue::Cast<bool>(GetObjectSetting(primvars, "use_camera_cull"))
-                    .GetWithDefault(false);
-  _distanceCull = VtValue::Cast<bool>(GetObjectSetting(primvars, "use_distance_cull"))
-                      .GetWithDefault(false);
-  _instanceVisibility.assign(instanceRays ? _instances.size() : 0, visibility);
-  // Looked up once, not for each of maybe millions of instances
-  static const std::vector<const SocketType *> objectSettingSockets = [] {
-    std::vector<const SocketType *> sockets;
-    for (const ustring &socketName : objectSettings) {
-      sockets.push_back(Object::get_node_type()->find_input(socketName));
-    }
-    return sockets;
-  }();
-  for (size_t i = 0; i < _instances.size(); ++i) {
-    Object *const instance = _instances[i];
-    // Settings without a primvar go back to their default
-    for (const SocketType *socket : objectSettingSockets) {
-      instance->set_default_value(*socket);
-    }
-    for (const auto &[socket, value] : values) {
-      SetNodeValue(instance, *socket, value);
-    }
-    /* Before the Cycles settings of the instance, which win. */
-    for (const HdCyclesInstancer::Primvar *pv : karmaInstanceSettings) {
-      const VtValue &value = pv->Element(i);
-      if (value.IsEmpty()) {
-        continue;
-      }
-      if (pv->name == karmaVisibility) {
-        _instanceVisibility[i] &= ~karmaHidden(value);
-      }
-      else if (pv->name == karmaHoldout) {
-        const int mode = VtValue::Cast<int>(value).GetWithDefault(0);
-        if (mode == 1 && !authored("use_holdout")) {
-          instance->set_use_holdout(true);
-        }
-        else if (mode == 2 && !authored("is_shadow_catcher")) {
-          instance->set_is_shadow_catcher(true);
-        }
-      }
-      else if (pv->name == karmaPriority && !authored("dielectric_priority")) {
-        const VtValue priority = VtValue::Cast<int>(value);
-        if (!priority.IsEmpty()) {
-          instance->set_dielectric_priority(KarmaDielectricPriority(priority.UncheckedGet<int>()));
-        }
-      }
-      else if (pv->name == karmaSmoothP && !authored("shadow_terminator_geometry_offset") &&
-               !VtValue::Cast<bool>(value).GetWithDefault(true))
-      {
-        instance->set_shadow_terminator_geometry_offset(0.0f);
-      }
-    }
-    for (const InstanceSetting &setting : instanceSettings) {
-      const VtValue &value = setting.elements->Element(i);
-      if (value.IsEmpty()) {
-        continue;
-      }
-      if (setting.ray) {
-        uint &rays = _instanceVisibility[i];
-        rays = VtValue::Cast<bool>(value).GetWithDefault(true) ?
-                   rays | (visibleRays & setting.ray) :
-                   rays & ~setting.ray;
-      }
-      else {
-        SetNodeValue(instance, *setting.socket, value);
-      }
-    }
-    SetFakeCausticsAttribute(_session->session->scene.get(),
-                             instance,
-                             causticsEnable.IsEmpty() && i < _instanceCausticsEnable.size() ?
-                                 std::optional(_instanceCausticsEnable[i] != 0.0f ? 1.0f : 0.0f) :
-                                 fakeCaustics);
-    if (int(i) == bakeHidden) {
-      _instanceVisibility[i] = 0;
-    }
-    if (int(i) == bakeCatcher) {
-      instance->set_is_shadow_catcher(true);
-    }
-    _session->SetObjectVisibility(
-        instance,
-        _renderTagVisible ? (instanceRays ? _instanceVisibility[i] : visibility) : 0,
-        _cameraCull,
-        _distanceCull);
+  ApplyObjectVisibility(_session, Base::GetId(), IsDrawn(), _settings, _instances);
+  for (Object *instance : _instances) {
+    instance->tag_update(scene);
   }
 }
 
@@ -1166,7 +745,7 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
       instance->set_alpha((alpha && alpha->width == 1) ? alpha->values[i] : 1.0f);
     }
 
-    /* Keep the instanceId, the primId and the fake caustics state (UpdateObjectSettings). */
+    /* Keep the instanceId, the primId and the fake caustics state (ApplyObjectSettings). */
     instance->attributes.erase(std::remove_if(instance->attributes.begin() + 2,
                                               instance->attributes.end(),
                                               [](const ParamValue &attribute) {
@@ -1433,7 +1012,7 @@ void HdCyclesGeometry<Base, CyclesBase>::InitializeInstance(int index)
   instance->set_color(index > 0 ? _instances[0]->get_color() : make_float3(0.8f, 0.8f, 0.8f));
   instance->set_alpha(index > 0 ? _instances[0]->get_alpha() : 1.0f);
   instance->set_random_id(hash_uint2(_nameHash, index));
-  // Pass Index of the object, like in Blender (UpdateObjectSettings)
+  // Pass Index of the object, like in Blender (ApplyObjectSettings)
   if (index > 0) {
     instance->set_pass_id(_instances[0]->get_pass_id());
   }

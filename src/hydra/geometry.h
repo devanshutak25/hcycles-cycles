@@ -8,6 +8,7 @@
 #include "hydra/config.h"
 #include "hydra/instancer.h"
 #include "hydra/mesh_light.h"
+#include "hydra/object_settings.h"
 #include "scene/attribute.h"
 
 #include <pxr/imaging/hd/primvarsSchema.h>
@@ -113,14 +114,13 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   bool _instanceArray = false;
   /* False while a bake keeps the instances of an invisible instancer. */
   bool _instancerVisible = true;
-  // Ray visibility of the instances from the prim, and whether its render tag is drawn
-  unsigned int _visibility = ~0u;
-  // Per instance when the instancer has per-instance ray visibility settings, else empty
-  std::vector<unsigned int> _instanceVisibility;
+  // Whether the render tag of the prim is drawn
   bool _renderTagVisible = true;
-  // Blender's object Camera Cull and Distance Cull settings
-  bool _cameraCull = false;
-  bool _distanceCull = false;
+  /* Whether rays can see the prim at all, whatever its object settings are. */
+  bool IsDrawn() const
+  {
+    return Base::IsVisible() && _instancerVisible && _renderTagVisible;
+  }
   HdCyclesSession *_session = nullptr;
   /* Attributes that the last sync and the running one exported from primvars. With their standard,
    * because a computed attribute can have the name of a former primvar. */
@@ -139,20 +139,15 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
 
   void InitializeInstance(const int index);
   void SetPrimIdAttribute(CCL_NS::Object *instance) const;
-  void UpdateObjectSettings(const PXR_NS::HdContainerDataSourceHandle &primDs);
   void SetInstancePrimvars(CCL_NS::Scene *scene,
                            const PXR_NS::HdContainerDataSourceHandle &primDs,
                            const std::vector<HdCyclesInstancer::Primvar> &primvars);
 
-  // Per-instance "cycles:object:<setting>" primvars of the instancer (Primvar::elements)
-  std::vector<HdCyclesInstancer::Primvar> _instanceSettings;
+  // Object settings of the prim and its instances, from the last sync of their primvars
+  HdCyclesObjectSettings _settings;
   // The instance primvars allow an instance array: no per-instance settings, the same light
   // link categories for all instances
   bool _instancePrimvarsAllowArray = false;
-  // Karma's fake caustics of the instances: whether the instancers author any of the
-  // "karma:object:causticsenable" / "fakecaustics*" primvars, and causticsenable per instance
-  bool _instanceFakeCaustics = false;
-  std::vector<float> _instanceCausticsEnable;
   // hash_string() of the prim path, the random number of its instances (InitializeInstance)
   unsigned int _nameHash = 0;
 

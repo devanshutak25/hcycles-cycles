@@ -2924,6 +2924,10 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
     return;
   }
 
+  const bool fastGiAuthored = _settingsMap.count(HdCyclesRenderSettingsTokens->fastGi) ||
+                              _settingsMap.count(HdCyclesRenderSettingsTokens->fastGiMethod) ||
+                              _settingsMap.count(HdCyclesRenderSettingsTokens->aoBounces) ||
+                              _settingsMap.count(HdCyclesRenderSettingsTokens->aoFactor);
   if (key == HdCyclesRenderSettingsTokens->stageMetersPerUnit) {
     _renderParam->SetStageMetersPerUnit(
         VtValue::Cast<double>(value).GetWithDefault(_renderParam->GetStageMetersPerUnit()));
@@ -3329,17 +3333,27 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
     const bool add = _fastGiMethod == "add";
     const float factor = _fastGi ? _aoFactor : 0.0f;
     Integrator *const integrator = scene->integrator;
+    const std::vector<const SocketType *> sockets = {
+        integrator->type->find_input(ustring("ao_factor")),
+        integrator->type->find_input(ustring("ao_additive_factor")),
+        integrator->type->find_input(ustring("ao_bounces"))};
     const std::unique_ptr<Node> scratch = integrator->type->create(integrator->type);
-    Integrator &ao = static_cast<Integrator &>(*scratch);
-    ao.set_ao_factor(add ? 0.0f : factor);
-    ao.set_ao_additive_factor(add ? factor : 0.0f);
-    ao.set_ao_bounces(_fastGi ? _aoBounces : 0);
-    changed |= CopyChangedSockets(_renderParam.get(),
-                                  integrator,
-                                  ao,
-                                  {integrator->type->find_input(ustring("ao_factor")),
-                                   integrator->type->find_input(ustring("ao_additive_factor")),
-                                   integrator->type->find_input(ustring("ao_bounces"))});
+    if (fastGiAuthored) {
+      Integrator &ao = static_cast<Integrator &>(*scratch);
+      ao.set_ao_factor(add ? 0.0f : factor);
+      ao.set_ao_additive_factor(add ? factor : 0.0f);
+      ao.set_ao_bounces(_fastGi ? _aoBounces : 0);
+    }
+    else {
+      /* The last Fast GI setting was removed: the authored sockets count again. */
+      for (const SocketType *socket : sockets) {
+        const auto it = _settingsMap.find(TfToken("cycles:integrator:" + socket->name.string()));
+        if (it != _settingsMap.end()) {
+          SetNodeValue(scratch.get(), *socket, it->second);
+        }
+      }
+    }
+    changed |= CopyChangedSockets(_renderParam.get(), integrator, *scratch, sockets);
     _settingsVersion += changed;
   }
   else {
@@ -3350,10 +3364,6 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
       const bool fastGiSocket = node == scene->integrator &&
                                 (socketName == "ao_factor" || socketName == "ao_additive_factor" ||
                                  socketName == "ao_bounces");
-      const bool fastGiAuthored = _settingsMap.count(HdCyclesRenderSettingsTokens->fastGi) ||
-                                  _settingsMap.count(HdCyclesRenderSettingsTokens->fastGiMethod) ||
-                                  _settingsMap.count(HdCyclesRenderSettingsTokens->aoBounces) ||
-                                  _settingsMap.count(HdCyclesRenderSettingsTokens->aoFactor);
       const SocketType *socket = node->type->find_input(socketName);
       /* Set from the Shadow Catcher pass, like Blender (HdCyclesSession::SyncAovBindings). */
       const bool approximateShadowCatcher = node == scene->film &&

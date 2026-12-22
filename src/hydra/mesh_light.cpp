@@ -41,8 +41,6 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((childName, "__cyclesGeometryLight"))
     (noMaterialResponse)
-    ((lightgroup, "inputs:cycles:light:lightgroup"))
-    ((karmaLpeTag, "inputs:karma:light:lpetag"))
     ((useMis, "inputs:cycles:light:use_mis"))
     (kma)
     (KMAskyDomeLight)
@@ -532,11 +530,9 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
   /* The light's light group (Cycles tab of the light) over the object's; Karma's LPE tag of the
    * light only when the object or the instance has no Cycles light group (a Cycles group beats a
    * Karma tag). */
-  std::string lightgroup = isLight ? GetTypedValue<std::string>(
-                                         lightDs, _tokens->lightgroup, std::string()) :
-                                     std::string();
-  const bool useTag = lightgroup.empty();
-  if (isLight && useTag) {
+  bool useTag = false;
+  std::string lightgroup = isLight ? LightGroupName(lightDs, &useTag) : std::string();
+  if (useTag) {
     const VtValue objectGroup = ReadPrimvar(HdPrimvarsSchema::GetFromParent(primDs),
                                             TfToken("cycles:object:lightgroup"));
     const std::string group = objectGroup.IsHolding<VtStringArray>() &&
@@ -544,8 +540,8 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
                                   objectGroup.UncheckedGet<VtStringArray>()[0] :
                                   VtValue::Cast<std::string>(objectGroup).GetWithDefault(
                                       std::string());
-    if (group.empty()) {
-      lightgroup = GetKarmaLightValue<std::string>(lightDs, _tokens->karmaLpeTag, std::string());
+    if (!group.empty()) {
+      lightgroup.clear();
     }
   }
   const bool restoreObjectSettings = lightgroup.empty() && _lightGroup;

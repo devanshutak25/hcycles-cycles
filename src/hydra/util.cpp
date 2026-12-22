@@ -430,18 +430,6 @@ float3 LightRadiance(const HdContainerDataSourceHandle &light,
   return radiance;
 }
 
-unsigned int LightMultiplierVisibility(const HdContainerDataSourceHandle &light)
-{
-  unsigned int visibility = PATH_RAY_VISIBILITY_ALL;
-  if (GetTypedValue<float>(light, HdLightTokens->diffuse, 1.0f) == 0.0f) {
-    visibility &= ~PATH_RAY_VISIBILITY_DIFFUSE;
-  }
-  if (GetTypedValue<float>(light, HdLightTokens->specular, 1.0f) == 0.0f) {
-    visibility &= ~PATH_RAY_VISIBILITY_GLOSSY;
-  }
-  return visibility;
-}
-
 float3 LightShadowColor(const HdContainerDataSourceHandle &light,
                         const SdfPath &id,
                         const bool withShadowDistance)
@@ -755,7 +743,10 @@ unsigned int KarmaTraceSetBits(const VtValue &names)
   return mask;
 }
 
-unsigned int KarmaLightContributions(const HdContainerDataSourceHandle &light)
+/* Diffuse, glossy, transmission and volume scatter ray visibility of a light from Karma's light
+ * Contributions ("inputs:karma:light:contribs", components diffuse, reflect, coat, refract,
+ * volume, sss in a Render Visibility pattern). All of them when it is not authored. */
+static unsigned int KarmaLightContributions(const HdContainerDataSourceHandle &light)
 {
   static const TfToken contribs("inputs:karma:light:contribs");
   const std::string pattern = GetKarmaLightValue<std::string>(light, contribs, "*");
@@ -774,6 +765,48 @@ unsigned int KarmaLightContributions(const HdContainerDataSourceHandle &light)
     }
   }
   return visibility;
+}
+
+unsigned int LightRayVisibility(const HdContainerDataSourceHandle &light, const bool camera)
+{
+  static const std::pair<TfToken, unsigned int> rays[] = {
+      {TfToken("inputs:cycles:light:visible_diffuse"), PATH_RAY_VISIBILITY_DIFFUSE},
+      {TfToken("inputs:cycles:light:visible_glossy"), PATH_RAY_VISIBILITY_GLOSSY},
+      {TfToken("inputs:cycles:light:visible_transmission"), PATH_RAY_VISIBILITY_TRANSMIT},
+      {TfToken("inputs:cycles:light:visible_volume_scatter"), PATH_RAY_VISIBILITY_VOLUME_SCATTER},
+  };
+  static const TfToken visibleCamera("inputs:cycles:light:visible_camera");
+  static const TfToken visibleInPrimaryRay("visibleInPrimaryRay");
+  static const TfToken renderLightGeo("inputs:karma:light:renderlightgeo");
+
+  unsigned int visibility = PATH_RAY_VISIBILITY_ALL;
+  if (!GetTypedValue<bool>(
+          light,
+          visibleCamera,
+          GetTypedValue<bool>(light,
+                              visibleInPrimaryRay,
+                              GetKarmaLightValue<bool>(light, renderLightGeo, camera))))
+  {
+    visibility &= ~PATH_RAY_VISIBILITY_CAMERA;
+  }
+  const unsigned int karmaRays = KarmaLightContributions(light);
+  for (const auto &[token, ray] : rays) {
+    if (!GetTypedValue<bool>(light, token, (karmaRays & ray) != 0)) {
+      visibility &= ~ray;
+    }
+  }
+  return visibility;
+}
+
+std::string LightGroupName(const HdContainerDataSourceHandle &light, bool *isTag)
+{
+  static const TfToken lightgroup("inputs:cycles:light:lightgroup");
+  static const TfToken lpeTag("inputs:karma:light:lpetag");
+  const std::string group = GetTypedValue<std::string>(light, lightgroup, "");
+  if (isTag) {
+    *isTag = group.empty();
+  }
+  return group.empty() ? GetKarmaLightValue<std::string>(light, lpeTag, "") : group;
 }
 
 /* Write the packaged file at path to destination, unless it is there already. Other threads and

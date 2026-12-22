@@ -201,10 +201,16 @@ CCL_NS::float3 LightRadiance(const PXR_NS::HdContainerDataSourceHandle &light,
                              CCL_NS::Scene *scene,
                              bool temperature = true);
 
-/* Ray visibility of a light from USD's diffuse and specular multipliers: a multiplier of 0 turns
- * off the diffuse or glossy rays. Used by cylinder lights (emissive meshes, no multipliers);
- * Cycles lights also scale by other values (HdCyclesLight::Sync). */
-unsigned int LightMultiplierVisibility(const PXR_NS::HdContainerDataSourceHandle &light);
+/* Ray visibility of a light: Cycles' ray settings of the light ("inputs:cycles:light:visible_*"),
+ * else Karma's light Contributions for diffuse, glossy, transmission and volume scatter rays, and
+ * for the camera USD's visibleInPrimaryRay, then Karma's Render Light Geometry, then `camera`. */
+unsigned int LightRayVisibility(const PXR_NS::HdContainerDataSourceHandle &light,
+                                bool camera = false);
+
+/* The Cycles light group of a light, else Karma's LPE tag (`isTag` true, also when that is empty):
+ * light path expressions name tags as light groups. */
+std::string LightGroupName(const PXR_NS::HdContainerDataSourceHandle &light,
+                           bool *isTag = nullptr);
 
 /* Shadow color of a light for the kernel (Object Shadow Color) from UsdLux shadow:color, black
  * being a regular shadow. With shadow:enable off: white, which is exactly no shadow (also with
@@ -289,11 +295,6 @@ bool IsUnsupportedKarmaSetting(const PXR_NS::TfToken &name);
  * spaces or commas. Each new name takes the next bit, "*" and no name are 0 (no set). Past 31
  * names the others are ignored, warned once. */
 unsigned int KarmaTraceSetBits(const PXR_NS::VtValue &names);
-
-/* Diffuse, glossy, transmission and volume scatter ray visibility of a light from Karma's light
- * Contributions ("inputs:karma:light:contribs", components diffuse, reflect, coat, refract,
- * volume, sss in a Render Visibility pattern). All of them when it is not authored. */
-unsigned int KarmaLightContributions(const PXR_NS::HdContainerDataSourceHandle &light);
 
 /* A file inside a USDZ package (the resolved path of a packaged texture or IES profile,
  * "scene.usdz[maps/a.exr]"), which OpenImageIO cannot open: the file read through the asset

@@ -59,19 +59,14 @@ extern Transform convert_transform(const GfMatrix4d &matrix);
 
 // clang-format off
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
-    (visibleInPrimaryRay)
-    ((karmaRenderLightGeo, "inputs:karma:light:renderlightgeo"))
     ((karmaSpread, "inputs:karma:light:spread"))
     ((karmaSingleSided, "inputs:karma:light:singlesided"))
     ((karmaGeoCastsShadow, "inputs:karma:light:lightgeocastsshadow"))
     ((karmaContributesCaustics, "inputs:karma:light:contributescaustics"))
     (falloff)
-    ((visibleCamera, "inputs:cycles:light:visible_camera"))
     ((useMis, "inputs:cycles:light:use_mis"))
     ((useCaustics, "inputs:cycles:light:use_caustics"))
     ((maxBounces, "inputs:cycles:light:max_bounces"))
-    ((lightgroup, "inputs:cycles:light:lightgroup"))
-    ((karmaLpeTag, "inputs:karma:light:lpetag"))
     ((worldMaterial, "inputs:cycles:light:world_material"))
     ((spread, "inputs:cycles:light:spread"))
     ((isPortal, "inputs:cycles:light:is_portal"))
@@ -817,33 +812,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     // and object Visibility panels; unauthored settings use Blender's defaults, except that the
     // camera doesn't see lights unless asked to, like with Karma. The camera sees a dome light (the
     // world) unless told not to, like Blender's World and Karma's dome.
-    static const std::pair<TfToken, uint> rayVisibility[] = {
-        {TfToken("inputs:cycles:light:visible_diffuse"), PATH_RAY_VISIBILITY_DIFFUSE},
-        {TfToken("inputs:cycles:light:visible_glossy"), PATH_RAY_VISIBILITY_GLOSSY},
-        {TfToken("inputs:cycles:light:visible_transmission"), PATH_RAY_VISIBILITY_TRANSMIT},
-        {TfToken("inputs:cycles:light:visible_volume_scatter"),
-         PATH_RAY_VISIBILITY_VOLUME_SCATTER},
-    };
-    uint visibility = PATH_RAY_VISIBILITY_ALL & ~PATH_RAY_VISIBILITY_CAMERA;
-    if (GetTypedValue<bool>(
-            lightDs,
-            _tokens->visibleCamera,
-            GetTypedValue<bool>(
-                lightDs,
-                _tokens->visibleInPrimaryRay,
-                GetKarmaLightValue<bool>(lightDs,
-                                         _tokens->karmaRenderLightGeo,
-                                         _lightType == HdPrimTypeTokens->domeLight))))
-    {
-      visibility |= PATH_RAY_VISIBILITY_CAMERA;
-    }
-    // Karma's light Contributions for the rays without a Cycles setting
-    const uint karmaRays = KarmaLightContributions(lightDs);
-    for (const auto &[token, ray] : rayVisibility) {
-      if (!GetTypedValue<bool>(lightDs, token, (karmaRays & ray) != 0)) {
-        visibility &= ~ray;
-      }
-    }
+    uint visibility = LightRayVisibility(lightDs, _lightType == HdPrimTypeTokens->domeLight);
     /* USD's diffuse and specular multipliers, times those of the light filters. Any value, 0
      * included, scales the light's diffuse or glossy reflection in the kernel, so each lobe of a
      * mixed material converges to its own factor. Only when both are 0 the light turns off its
@@ -912,11 +881,7 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     _light->set_use_caustics(GetTypedValue<bool>(lightDs, _tokens->useCaustics, false));
     _light->set_max_bounces(GetTypedValue<int>(lightDs, _tokens->maxBounces, 1024));
 
-    /* Without a light group, Karma's LPE tag: light path expressions name tags as light groups. */
-    std::string lightgroup = GetTypedValue<std::string>(lightDs, _tokens->lightgroup, "");
-    if (lightgroup.empty()) {
-      lightgroup = GetKarmaLightValue<std::string>(lightDs, _tokens->karmaLpeTag, "");
-    }
+    const std::string lightgroup = LightGroupName(lightDs);
     _object->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     /* UpdateScene() gives the world the light group of the first dome light. */
 

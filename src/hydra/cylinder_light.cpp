@@ -26,16 +26,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 // clang-format off
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
-    (visibleInPrimaryRay)
-    ((karmaRenderLightGeo, "inputs:karma:light:renderlightgeo"))
-    ((visibleCamera, "inputs:cycles:light:visible_camera"))
-    ((visibleDiffuse, "inputs:cycles:light:visible_diffuse"))
-    ((visibleGlossy, "inputs:cycles:light:visible_glossy"))
-    ((visibleTransmission, "inputs:cycles:light:visible_transmission"))
-    ((visibleVolumeScatter, "inputs:cycles:light:visible_volume_scatter"))
     ((useMis, "inputs:cycles:light:use_mis"))
-    ((lightgroup, "inputs:cycles:light:lightgroup"))
-    ((karmaLpeTag, "inputs:karma:light:lpetag"))
     ((karmaContributesCaustics, "inputs:karma:light:contributescaustics"))
 );
 // clang-format on
@@ -44,6 +35,21 @@ namespace {
 
 /* Segments around the tube: smooth normals hide the facets, the silhouette is within 0.1%. */
 constexpr int kSegments = 64;
+
+/* Ray visibility of a light from USD's diffuse and specular multipliers: a multiplier of 0 turns
+ * off the diffuse or glossy rays. An emissive mesh has no multipliers; Cycles lights also scale by
+ * other values (HdCyclesLight::Sync). */
+unsigned int LightMultiplierVisibility(const HdContainerDataSourceHandle &light)
+{
+  unsigned int visibility = PATH_RAY_VISIBILITY_ALL;
+  if (GetTypedValue<float>(light, HdLightTokens->diffuse, 1.0f) == 0.0f) {
+    visibility &= ~PATH_RAY_VISIBILITY_DIFFUSE;
+  }
+  if (GetTypedValue<float>(light, HdLightTokens->specular, 1.0f) == 0.0f) {
+    visibility &= ~PATH_RAY_VISIBILITY_GLOSSY;
+  }
+  return visibility;
+}
 
 }  // namespace
 
@@ -204,45 +210,15 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
 
     /* Like the other lights: invisible to the camera unless asked to, and it casts no shadows
      * of other lights. */
-    uint visibility = 0;
-    if (visible) {
-      visibility = PATH_RAY_VISIBILITY_ALL &
-                   ~(PATH_RAY_VISIBILITY_CAMERA | PATH_RAY_VISIBILITY_SHADOW);
-      static const std::pair<TfToken, uint> rays[] = {
-          {_tokens->visibleDiffuse, PATH_RAY_VISIBILITY_DIFFUSE},
-          {_tokens->visibleGlossy, PATH_RAY_VISIBILITY_GLOSSY},
-          {_tokens->visibleTransmission, PATH_RAY_VISIBILITY_TRANSMIT},
-          {_tokens->visibleVolumeScatter, PATH_RAY_VISIBILITY_VOLUME_SCATTER},
-      };
-      // Karma's light Contributions for the rays without a Cycles setting
-      const uint karmaRays = KarmaLightContributions(lightDs);
-      for (const auto &[token, ray] : rays) {
-        if (!GetTypedValue<bool>(lightDs, token, (karmaRays & ray) != 0)) {
-          visibility &= ~ray;
-        }
-      }
-      visibility &= LightMultiplierVisibility(lightDs);
-      if (GetTypedValue<bool>(
-              lightDs,
-              _tokens->visibleCamera,
-              GetTypedValue<bool>(
-                  lightDs,
-                  _tokens->visibleInPrimaryRay,
-                  GetKarmaLightValue<bool>(lightDs, _tokens->karmaRenderLightGeo, false))))
-      {
-        visibility |= PATH_RAY_VISIBILITY_CAMERA;
-      }
-    }
+    const uint visibility = visible ? LightRayVisibility(lightDs) & ~PATH_RAY_VISIBILITY_SHADOW &
+                                          LightMultiplierVisibility(lightDs) :
+                                      0;
     _object->set_visibility(visibility);
     /* A shadow catcher like the other lights (HdCyclesLight), so the Shadow Catcher pass sees its
      * light. Not while the camera sees it: the tube is a mesh, which would render as a catcher.
      * shortcut: a camera-visible cylinder light is missing from the Shadow Catcher pass. */
     _object->set_is_shadow_catcher(!(visibility & PATH_RAY_VISIBILITY_CAMERA));
-    /* Without a light group, Karma's LPE tag: light path expressions name tags as light groups. */
-    std::string lightgroup = GetTypedValue<std::string>(lightDs, _tokens->lightgroup, "");
-    if (lightgroup.empty()) {
-      lightgroup = GetKarmaLightValue<std::string>(lightDs, _tokens->karmaLpeTag, "");
-    }
+    const std::string lightgroup = LightGroupName(lightDs);
     _object->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     /* The tube has no Cast Shadow: Shadow Enable off is a white shadow color. */
     _object->set_shadow_color(LightShadowColor(lightDs, GetId()));

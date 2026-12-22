@@ -2218,7 +2218,9 @@ void LightManager::device_update_light_emission(Device *device,
           if (count == 0 || !(reduce_max(sum) > 0.0f)) {
             continue;
           }
-          const float3 average = sum / count;
+          float3 average = sum / count;
+          /* The same for each channel: the light's strength can select one that no point found. */
+          average = max(average, make_float3(0.01f * reduce_max(average)));
           emission[varying[l]] = make_float4(average.x, average.y, average.z, 0.0f);
           if (klights[varying[l]].type == LIGHT_AREA) {
             /* A cell outside an ellipse is never sampled: it keeps the average. A dark cell keeps

@@ -234,6 +234,31 @@ TEST(scene_light_emission, light_candidates)
   }
 }
 
+/* A channel that no evaluated point has keeps a small estimate: the texture can have it between the
+ * points, and a light of that color would never be picked. */
+TEST(scene_light_emission, light_candidates_missing_channel)
+{
+  EmissionScene s([](ShaderGraph *graph) {
+    VectorMathNode *math = graph->create_node<VectorMathNode>();
+    math->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+    math->set_vector2(make_float3(1.0f, 0.0f, 0.0f));
+    graph->connect(graph->create_node<GeometryNode>()->output("Position"), math->input("Vector1"));
+    return math->output("Vector");
+  });
+  s.scene->integrator->set_use_light_tree(true);
+  s.scene->integrator->set_light_candidates(4);
+  s.light->set_radius(1.0f);
+  array<Node *> light_shaders;
+  light_shaders.push_back_slow(s.shader);
+  s.light->set_used_shaders(light_shaders);
+  s.update();
+  ASSERT_EQ(s.scene->dscene.light_emission.size(), 1);
+  const float4 emission = s.scene->dscene.light_emission[0];
+  EXPECT_GT(emission.x, 0.0f);
+  EXPECT_FLOAT_EQ(emission.y, 0.01f * emission.x);
+  EXPECT_FLOAT_EQ(emission.z, 0.01f * emission.x);
+}
+
 /* Object attributes are no sockets: only the object manager is told. */
 TEST(scene_light_emission, object_attribute)
 {

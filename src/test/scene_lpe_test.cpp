@@ -210,6 +210,12 @@ TEST(scene_lpe, unusable)
                          string(20000, '['),
                          "C<" + string(20000, ')') + string(20000, '('),
                          "C" + string(20000, '[')};
+  /* Closing brackets inside `<...>` close nothing. */
+  string hidden = "C";
+  for (int i = 0; i < 100; i++) {
+    hidden += string(200, '(') + "<" + string(200, ')') + ">";
+  }
+  lpes.push_back(hidden);
   /* Prefixes with nothing after them. */
   for (const char *a : {"", "unoccluded;", "holdout;", "holdouts;", "shadow;", "foo;"}) {
     for (const char *b : {"", "unoccluded;", "holdout;", "shadow;", "!"}) {

@@ -66,25 +66,21 @@ static string lpe_osl_unsafe(const string &expr)
 {
   /* No path has more bounces (Blender's limit). */
   const int max_repeat = 1024;
-  const int max_nested = 256;
+  const int max_groups = 256;
   if (expr.empty()) {
     return "empty expression";
   }
   bool quoted = false;
-  int nested = 0;
+  int groups = 0;
   for (size_t i = 0; i < expr.size(); i++) {
     quoted ^= expr[i] == '\'';
     if (quoted) {
       continue;
     }
-    if (expr[i] == '(' || expr[i] == '[') {
-      if (++nested > max_nested) {
-        return "more than " + std::to_string(max_nested) + " nested groups";
-      }
-    }
-    else if (expr[i] == ')' || expr[i] == ']') {
-      /* A stray one inside `<...>` is a symbol. */
-      nested = max(nested - 1, 0);
+    /* All of them, not only nested ones: inside `<...>` OSL takes a closing bracket for a symbol.
+     */
+    if ((expr[i] == '(' || expr[i] == '[') && ++groups > max_groups) {
+      return "more than " + std::to_string(max_groups) + " groups";
     }
     if (expr.compare(i, 2, "()") == 0) {
       return "the group () is empty";

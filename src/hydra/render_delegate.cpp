@@ -848,7 +848,7 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
   }
   /* What the Cycles session of a host is compared with. */
   _resolved = ResolveRenderSettings({});
-  ApplySettings(settings, session_ ? Apply::HostSession : Apply::All);
+  ApplySettings(session_ ? Apply::HostSession : Apply::All);
 
   const std::lock_guard<std::mutex> lock(LiveDelegatesMutex());
   LiveDelegates().insert(this);
@@ -2117,7 +2117,7 @@ void HdCyclesDelegate::UpdateSession(const bool sync)
   const SessionParams params = GetSessionParams(sessionSettings);
   _renderParam->RecreateSession(params, GetSceneParams(sessionSettings, params));
 
-  ApplySettings(_resolved, Apply::NewSession);
+  ApplySettings(Apply::NewSession);
   /* The new session has rendered nothing yet. */
   ++_settingsVersion;
 }
@@ -2177,21 +2177,45 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
    * black). */
   const auto it = _settingsMap.find(key);
   const bool authored = it != _settingsMap.end();
-  if (value.IsEmpty() ? !authored : authored && it->second == value) {
+  if ((value.IsEmpty() ? !authored : authored && it->second == value) && !_applyNext) {
     /* A value sent again changes nothing. */
     SendResync();
     return;
   }
   if (value.IsEmpty()) {
-    _settingsMap.erase(it);
+    _settingsMap.erase(key);
   }
   else {
     _settingsMap[key] = value;
     WarnUnusedSetting(_renderParam->session->scene.get(), key, value);
   }
 
-  const ResolvedSettings settings = ResolveRenderSettings(_settingsMap);
-  ApplySettings(settings);
+  ApplySettings(Apply::Changes);
+}
+
+void HdCyclesDelegate::ApplySettings(const Apply apply)
+{
+  /* A new session has to get everything, whatever else waits. */
+  if (!_applyNext || apply != Apply::Changes) {
+    _applyNext = apply;
+  }
+  if (_applying) {
+    return;
+  }
+  _applying = true;
+  /* A setting that sends itself again with another value each time must not hang the host. What
+   * is left then comes with the next setting. */
+  constexpr int maxRounds = 16;
+  for (int round = 0; _applyNext && round < maxRounds; round++) {
+    const Apply next = *std::exchange(_applyNext, std::nullopt);
+    const ResolvedSettings settings = ResolveRenderSettings(_settingsMap);
+    ApplyGroups(settings, next);
+    SendResync();
+  }
+  _applying = false;
+  if (_applyNext) {
+    TF_WARN("Cycles render settings change again each time they are applied");
+  }
 }
 
 void HdCyclesDelegate::OutdateSession(const ResolvedSettings &settings)
@@ -2247,7 +2271,7 @@ void HdCyclesDelegate::OutdateSession(const ResolvedSettings &settings)
   _sessionOutdated = true;
 }
 
-void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const Apply apply)
+void HdCyclesDelegate::ApplyGroups(const ResolvedSettings &settings, const Apply apply)
 {
   /* What HdCyclesSession keeps for its next Cycles session. */
   const auto differs = [&](auto ResolvedSettings::*group) {
@@ -2261,6 +2285,7 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
   };
   Session *const session = _renderParam->session;
   Scene *const scene = session->scene.get();
+  bool restart = false;
   const std::vector<float> motionTimes = _renderParam->GetMotionTimes();
   const bool motionBlur = scene->integrator->get_motion_blur();
 
@@ -2284,7 +2309,7 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
     SetViewportCpuThreads(*_renderParam, settings.threads);
   }
   /* After the parameters of the viewport, which it compares. */
-  if (apply == Apply::Changes) {
+  if (apply == Apply::Changes || apply == Apply::NewSession) {
     OutdateSession(settings);
   }
 
@@ -2301,22 +2326,24 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
       *settings.samples != session->params.samples)
   {
     session->set_samples(*settings.samples);
-    ++_settingsVersion;
+    restart = true;
   }
   if (differsInCycles(&ResolvedSettings::timeLimit) && settings.timeLimit &&
       *settings.timeLimit != session->params.time_limit)
   {
     session->set_time_limit(*settings.timeLimit);
-    ++_settingsVersion;
+    restart = true;
   }
   if (differsInCycles(&ResolvedSettings::sampleSubset)) {
     session->set_sample_subset(
         settings.sampleSubset.use, settings.sampleSubset.offset, settings.sampleSubset.length);
-    ++_settingsVersion;
+    restart = true;
   }
 
-  if (differsInCycles(&ResolvedSettings::sockets)) {
-    ApplySockets(settings, apply == Apply::NewSession);
+  if (differsInCycles(&ResolvedSettings::sockets) &&
+      ApplySockets(settings, apply == Apply::NewSession))
+  {
+    restart = true;
   }
   _renderParam->SetMotionBlurDisabled(settings.motionBlurDisabled);
   _renderParam->SetMotionSteps(settings.motionSteps);
@@ -2345,7 +2372,7 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
        differsInCycles(&ResolvedSettings::viewport)) &&
       UpdateDenoiser(settings))
   {
-    ++_settingsVersion;
+    restart = true;
   }
   /* After what it reads: the sample count, the sockets and the denoiser. */
   if ((apply != Apply::Changes || differs(&ResolvedSettings::sampling) ||
@@ -2353,7 +2380,7 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
        differs(&ResolvedSettings::denoiser) || differs(&ResolvedSettings::viewport)) &&
       UpdateSampling(settings))
   {
-    ++_settingsVersion;
+    restart = true;
   }
 
   if (differs(&ResolvedSettings::dicing)) {
@@ -2375,7 +2402,7 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
     for (int i = 0; i < 3; i++) {
       _renderParam->bakeNormalSwizzle[i] = settings.bakeNormalSwizzle[i];
     }
-    ++_settingsVersion;
+    restart = true;
   }
 
   if (differs(&ResolvedSettings::materialOverride)) {
@@ -2394,7 +2421,7 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
   }
   if (differs(&ResolvedSettings::viewportLighting)) {
     _renderParam->SetViewportLighting(settings.viewportLighting);
-    ++_settingsVersion;
+    restart = true;
   }
   /* The lights read the mode in their sync (zero strength while overridden). */
   if (overridden != (_renderParam->GetOverrideLighting() != 0)) {
@@ -2402,11 +2429,11 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
   }
   if (differs(&ResolvedSettings::studioLight)) {
     _renderParam->SetStudioLight(GetStudioLight(settings.studioLight));
-    ++_settingsVersion;
+    restart = true;
   }
   /* On or off makes or removes the light group passes: one restart. */
   if (differs(&ResolvedSettings::lightMix) && _renderParam->SetLightMix(settings.lightMix)) {
-    ++_settingsVersion;
+    restart = true;
   }
   /* No restart now: the render pass shows them (HdCyclesSession::LightMixPending), and gives
    * them to the lights once the edits settle (one restart, ApplyLightMixScene). */
@@ -2415,13 +2442,13 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
   }
   if (differs(&ResolvedSettings::transparentBackground)) {
     _renderParam->SetTransparentBackground(settings.transparentBackground);
-    ++_settingsVersion;
+    restart = true;
   }
 
   /* Camera only: restart the render, so a finished one gets it too. */
   if (differs(&ResolvedSettings::depthOfFieldDisabled)) {
     _renderParam->depthOfFieldDisabled = settings.depthOfFieldDisabled;
-    ++_settingsVersion;
+    restart = true;
   }
   /* The prototypes build their objects again in the other kind. */
   if ((differs(&ResolvedSettings::instanceArrays) ||
@@ -2443,14 +2470,14 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
   /* Houdini's Render Region tool sets it in the viewport: render the new region (the render pass
    * reads it). */
   if (differs(&ResolvedSettings::dataWindow)) {
-    ++_settingsVersion;
+    restart = true;
   }
   if (differs(&ResolvedSettings::imageFilters)) {
     const KarmaImageFilters filters = ParseKarmaImageFilters(settings.imageFilters);
     /* Karma Texture Baker's normal ranges and world space axes. Output only: restart the render,
      * so a finished one gets them too. */
     if (_renderParam->SetBakeShifts(filters.bakeShifts)) {
-      ++_settingsVersion;
+      restart = true;
     }
     if (_renderParam->holdoutShadowAlpha.exchange(filters.holdoutShadowAlpha) !=
         filters.holdoutShadowAlpha)
@@ -2472,7 +2499,7 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
     if (deep.slots > 0 && !_renderParam->IsViewport() &&
         deep.path != _renderParam->GetDeepOutput().path)
     {
-      ++_settingsVersion;
+      restart = true;
     }
     _renderParam->SetDeepOutput(deep);
   }
@@ -2487,15 +2514,20 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const App
     _frameChanged = true;
   }
 
-  SendResync();
-
-  /* The host can read the values on another thread (GetRenderSetting). */
-  const std::lock_guard<std::mutex> lock(_settingsMutex);
-  _resolved = settings;
+  {
+    /* The host can read the values on another thread (GetRenderSetting). */
+    const std::lock_guard<std::mutex> lock(_settingsMutex);
+    _resolved = settings;
+  }
+  /* After the values: a render pass that sees the new version reads them. */
+  if (restart) {
+    ++_settingsVersion;
+  }
 }
 
-void HdCyclesDelegate::ApplySockets(const ResolvedSettings &settings, const bool newSession)
+bool HdCyclesDelegate::ApplySockets(const ResolvedSettings &settings, const bool newSession)
 {
+  bool restart = false;
   static const std::map<std::string, VtValue> none;
   const std::map<std::string, VtValue> &last = newSession ? none : _resolved.sockets;
   std::set<std::string> keys;
@@ -2533,17 +2565,18 @@ void HdCyclesDelegate::ApplySockets(const ResolvedSettings &settings, const bool
       if (exposure != _renderParam->GetFilmExposure()) {
         CopyChangedSockets(_renderParam.get(), node, *scratch, {socket});
         _renderParam->SetFilmExposure(exposure);
-        ++_settingsVersion;
+        restart = true;
       }
     }
     else if (CopyChangedSockets(_renderParam.get(), node, *scratch, {socket})) {
-      ++_settingsVersion;
+      restart = true;
     }
     /* Karma priorities set the scene default when it is not authored (or no longer is). */
     if (node == scene->integrator && socketName == "dielectric_default_priority") {
       _renderParam->SetDielectricDefaultAuthored(authored);
     }
   }
+  return restart;
 }
 
 bool HdCyclesDelegate::UpdateDenoiser(const ResolvedSettings &settings)

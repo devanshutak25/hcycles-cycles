@@ -15,6 +15,7 @@
 #include <atomic>
 #include <climits>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -310,8 +311,9 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   std::string _firstDevice;
   PXR_NS::TfToken _firstDeviceType;
 
-  /* Set the sockets that differ from _resolved, all of them on the scene of a new session. */
-  void ApplySockets(const ResolvedSettings &settings, bool newSession);
+  /* Set the sockets that differ from _resolved, all of them on the scene of a new session. Returns
+   * whether the render must restart. */
+  bool ApplySockets(const ResolvedSettings &settings, bool newSession);
   /* Set the integrator's denoising sockets from the settings, with what DLSS needs when it
    * denoises, or another denoiser when it cannot. Returns whether they changed. */
   bool UpdateDenoiser(const ResolvedSettings &settings);
@@ -325,15 +327,28 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * UpdateDenoiser (DLSS turns scrambling off). */
   bool UpdateSampling(const ResolvedSettings &settings);
 
-  /* Give the session the groups of `settings` that differ from _resolved, which they become. Never
-   * compared with the session: the Light Mixer panel and the render pass change it too. */
+  /* Resolve _settingsMap and apply it, as far as `apply` says.
+   *
+   * Not inside itself: applying takes locks, sends notices and warns, and code of the host that
+   * runs meanwhile on this thread may set a setting (_syncMutex is recursive for it). Such a
+   * setting only enters _settingsMap here, and the call that is running resolves and applies again
+   * when it is done, until nothing is left. So a setting counts when the outer call returns, not
+   * the inner one. After 16 rounds it stops with a warning: the next setting applies the rest. */
   enum class Apply {
     Changes,
-    NewSession,  /* Also all that is in the Cycles session, which was made again. */
-    HostSession, /* Also all that HdCyclesSession keeps. The host set up the Cycles session. */
+    NewSession, /* Also all that is in the Cycles session, which was made again. */
+    /* Also all that HdCyclesSession keeps. The host set up the Cycles session: what is authored at
+     * its default leaves that alone. */
+    HostSession,
     All
   };
-  void ApplySettings(const ResolvedSettings &settings, Apply apply = Apply::Changes);
+  void ApplySettings(Apply apply);
+  bool _applying = false;
+  /* What ApplySettings() still has to do. */
+  std::optional<Apply> _applyNext;
+  /* Give the session the groups of `settings` that differ from _resolved, which they become. Never
+   * compared with the session: the Light Mixer panel and the render pass change it too. */
+  void ApplyGroups(const ResolvedSettings &settings, Apply apply);
 
   /* Farm aborts of GetRenderStats: the texture files last checked, the first of them missing,
    * and whether the abort was reported. */

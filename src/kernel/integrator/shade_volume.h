@@ -2219,8 +2219,9 @@ ccl_device_inline float volume_light_candidate_target(KernelGlobals kg,
   float emission;
   if (candidate.type == LIGHT_BACKGROUND) {
     /* The tree energy also holds the world shader's emission estimate, which the average radiance
-     * of the map already contains. */
-    emission = 4.0f * kernel_data_fetch(light_tree_emitters, candidate.emitter_id).energy;
+     * of the map already contains. It is an average of the channels, the other lights use the
+     * sum. */
+    emission = 3.0f * 4.0f * kernel_data_fetch(light_tree_emitters, candidate.emitter_id).energy;
     const float estimate = reduce_add(fabs(rgb)) / 3.0f;
     if (estimate > 0.0f) {
       emission /= estimate;

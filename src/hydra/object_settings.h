@@ -49,8 +49,8 @@ class HdCyclesObjectSettings {
   /* False when all instances have the same value. */
   bool Varies(const PXR_NS::TfToken &setting) const;
 
-  /* The Cycles light groups of the instances, null when there are none or the prim has its own. */
-  const HdCyclesInstancer::Primvar *InstanceLightGroups() const;
+  /* The same without Karma's settings: empty where no Cycles one is authored. */
+  PXR_NS::VtValue GetCycles(const PXR_NS::TfToken &setting, size_t instance = 0) const;
 
  private:
   friend void ApplyObjectSettings(HdCyclesSession *session,
@@ -80,6 +80,7 @@ class HdCyclesObjectSettings {
   const Source *Find(const Row &row) const;
   const Source *Find(const PXR_NS::TfToken &setting) const;
   PXR_NS::VtValue At(const Source &source, size_t instance) const;
+  PXR_NS::VtValue CyclesAt(const Source &source, size_t instance) const;
 
   /* Only the settings that are authored. */
   std::vector<Source> _sources;

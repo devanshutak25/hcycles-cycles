@@ -387,7 +387,7 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
                                  const HdContainerDataSourceHandle &primDs,
                                  Geometry *geom,
                                  const std::vector<Object *> &instances,
-                                 const HdCyclesInstancer::Primvar *instanceGroups)
+                                 const HdCyclesObjectSettings &settings)
 {
   /* The child light also has the light link categories (HdCyclesGeometryLightSceneIndex). */
   HdContainerDataSourceHandle lightDs = HdLightSchema::GetFromParent(primDs).GetContainer();
@@ -528,26 +528,15 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
 
   /* The light's light group (Cycles tab of the light) over the object's; Karma's LPE tag of the
    * light only when the object or the instance has no Cycles light group (a Cycles group beats a
-   * Karma tag). */
+   * Karma tag). An empty group is none here, unlike on other objects. */
+  static const TfToken objectGroup("cycles:object:lightgroup");
   bool useTag = false;
-  std::string lightgroup = isLight ? LightGroupName(lightDs, &useTag) : std::string();
-  if (useTag) {
-    const VtValue objectGroup = ReadPrimvar(HdPrimvarsSchema::GetFromParent(primDs),
-                                            TfToken("cycles:object:lightgroup"));
-    const std::string group = objectGroup.IsHolding<VtStringArray>() &&
-                                      !objectGroup.UncheckedGet<VtStringArray>().empty() ?
-                                  objectGroup.UncheckedGet<VtStringArray>()[0] :
-                                  VtValue::Cast<std::string>(objectGroup).GetWithDefault(
-                                      std::string());
-    if (!group.empty()) {
-      lightgroup.clear();
-    }
-  }
+  const std::string lightgroup = isLight ? LightGroupName(lightDs, &useTag) : std::string();
   const bool restoreObjectSettings = lightgroup.empty() && _lightGroup;
   if (!lightgroup.empty()) {
     for (size_t i = 0; i < instances.size(); ++i) {
-      const std::string group = useTag && instanceGroups ?
-                                    VtValue::Cast<std::string>(instanceGroups->Element(i))
+      const std::string group = useTag ?
+                                    VtValue::Cast<std::string>(settings.GetCycles(objectGroup, i))
                                         .GetWithDefault(std::string()) :
                                     std::string();
       instances[i]->set_lightgroup(ustring(group.empty() ? lightgroup : group));

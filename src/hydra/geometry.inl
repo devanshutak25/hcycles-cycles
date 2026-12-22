@@ -571,7 +571,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                   primDs,
                   _geom,
                   _instances,
-                  _settings.InstanceLightGroups()))
+                  _settings))
   {
     ApplyObjectSettings(session, id, IsDrawn(), _settings, _instances);
   }

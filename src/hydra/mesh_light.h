@@ -5,7 +5,7 @@
 #pragma once
 
 #include "hydra/config.h"
-#include "hydra/instancer.h"
+#include "hydra/object_settings.h"
 
 #include <pxr/imaging/hd/filteringSceneIndex.h>
 
@@ -70,9 +70,8 @@ class HdCyclesGeometryLightSceneIndex final : public HdSingleInputFilteringScene
 class HdCyclesGeometryLight {
  public:
   /* `primDs` of the gprim `id`. Call every Sync of the gprim, after its geometry and materials
-   * are set. `instanceGroups`: the Cycles light groups of the instances from their instancer, null
-   * without any or when the gprim has its own. True when the light no longer sets the light group
-   * of the instances: the caller applies the object's own settings again. */
+   * are set, and its object `settings` applied. True when the light no longer sets the light group
+   * of the instances: the caller applies the settings again. */
   bool Sync(HdCyclesSession *session,
             CCL_NS::Scene *scene,
             HdSceneDelegate *sceneDelegate,
@@ -80,7 +79,7 @@ class HdCyclesGeometryLight {
             const HdContainerDataSourceHandle &primDs,
             CCL_NS::Geometry *geom,
             const std::vector<CCL_NS::Object *> &instances,
-            const HdCyclesInstancer::Primvar *instanceGroups);
+            const HdCyclesObjectSettings &settings);
 
   void Finalize(HdCyclesSession *session, bool keepNodes);
 
@@ -96,7 +95,7 @@ class HdCyclesGeometryLight {
   std::optional<std::vector<std::pair<int, std::string>>> _aovPasses;
   bool _isLight = false;
   bool _lightGroup = false;
-  /* Light filters are not supported: warned about once. */
+  /* Warned once that light filters need a light that emits instead of the materials. */
   bool _warnedFilters = false;
   bool _hadFilters = false;
 };

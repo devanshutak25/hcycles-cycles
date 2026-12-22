@@ -26,7 +26,6 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((karmaHoldout, "karma:object:holdoutmode"))
     ((karmaCaustics, "karma:object:causticsenable"))
     ((karmaPriority, "karma:object:dielectricpriority"))
-    ((cyclesLightgroup, "cycles:object:lightgroup"))
     ((cyclesCaster, "cycles:object:is_caustics_caster"))
     ((cyclesCameraCull, "cycles:object:use_camera_cull"))
     ((cyclesDistanceCull, "cycles:object:use_distance_cull"))
@@ -344,17 +343,18 @@ const HdCyclesObjectSettings::Source *HdCyclesObjectSettings::Find(const TfToken
   return it == _sources.end() ? nullptr : &*it;
 }
 
+VtValue HdCyclesObjectSettings::CyclesAt(const Source &source, const size_t instance) const
+{
+  return !source.own.IsEmpty() ? source.own :
+         source.instance >= 0  ? _instances[source.instance].Element(instance) :
+                                 VtValue();
+}
+
 VtValue HdCyclesObjectSettings::At(const Source &source, const size_t instance) const
 {
   /* The rule. */
-  if (!source.own.IsEmpty()) {
-    return source.own;
-  }
-  if (source.instance >= 0) {
-    const VtValue &value = _instances[source.instance].Element(instance);
-    if (!value.IsEmpty()) {
-      return value;
-    }
+  if (const VtValue value = CyclesAt(source, instance); !value.IsEmpty()) {
+    return value;
   }
   if (!source.ownKarma.IsEmpty()) {
     return source.ownKarma;
@@ -380,11 +380,10 @@ bool HdCyclesObjectSettings::Varies(const TfToken &setting) const
   return source && source->varies;
 }
 
-const HdCyclesInstancer::Primvar *HdCyclesObjectSettings::InstanceLightGroups() const
+VtValue HdCyclesObjectSettings::GetCycles(const TfToken &setting, const size_t instance) const
 {
-  const Source *const source = Find(_tokens->cyclesLightgroup);
-  return source && source->own.IsEmpty() && source->instance >= 0 ? &_instances[source->instance] :
-                                                                    nullptr;
+  const Source *const source = Find(setting);
+  return source ? CyclesAt(*source, instance) : VtValue();
 }
 
 /* The object attribute KarmaFakeCaustics::objectAttribute, removed when unset. */

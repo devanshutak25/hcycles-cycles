@@ -2650,6 +2650,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     const string sourceName = GetSourceName(aovBinding).GetString();
     // Karma's checkpoint product names a dummy render var: no pass, no warning
     if (sourceName == "ignored_checkpoint") {
+      _passNames[aovBinding.aovName] = string();
       continue;
     }
     CryptomatteType cryptomatteType;
@@ -2663,6 +2664,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     const PassType type = AovToPassType(aovBinding, sceneLightgroups);
     if (type == PASS_NONE) {
       TF_WARN("Unknown pass %s", aovBinding.aovName.GetText());
+      _passNames[aovBinding.aovName] = string();
       continue;
     }
     shadowCatcherBound |= type == PASS_SHADOW_CATCHER;
@@ -2676,6 +2678,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
                                   4;
       if (channels != 4 && !(channels == 3 && sourceName == "ray:motionvector")) {
         TF_WARN("Motion pass %s needs a 4 channel format", aovBinding.aovName.GetText());
+        _passNames[aovBinding.aovName] = string();
         continue;
       }
       motionPassBound = true;

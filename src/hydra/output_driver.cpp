@@ -627,8 +627,8 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       if (skipped(aovBinding)) {
         continue;
       }
-      /* A render var whose light path expression the engine cannot write has no pass: it stays
-       * black (HdCyclesSession::SyncAovBindings warned). */
+      /* A render var SyncAovBindings made no pass for, such as one whose light path expression the
+       * engine cannot write: it stays black (HdCyclesSession::SyncAovBindings warned). */
       const string passName = _renderParam->GetPassName(aovBinding.aovName);
       if (passName.empty()) {
         continue;

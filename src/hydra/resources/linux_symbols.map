@@ -4,6 +4,8 @@
 global:
   PXR*;
   HdCyclesCheckLpe;
+  HdCyclesCreatedDelegates;
+  HdCyclesSetViewportLightMix;
 local:
   *;
 };

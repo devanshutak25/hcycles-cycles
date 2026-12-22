@@ -91,189 +91,8 @@ const std::unordered_map<TfToken, PassType, TfToken::HashFunctor> kAovToPass = {
     {TfToken("material_index"), PASS_MATERIAL_ID},
 };
 
-// Light path expressions of Karma's AOVs that a Cycles pass holds exactly. Every other expression
-// is a PASS_LPE pass, written by the LPE engine (scene/film_lpe.cpp, kernel/film/lpe.h).
-const std::unordered_map<string, PassType> kLpeToPass = {
-    {"C.*[LO]", PASS_COMBINED},
-    // Seen directly: lights, geometry lights and the dome (visible lights pass), and the other
-    // emissive objects (emission pass, without the lights then)
-    {"CL", PASS_VISIBLE_LIGHTS},
-    {"C<L>", PASS_VISIBLE_LIGHTS},
-    {"CO", PASS_EMISSION},
-    {"C<O>", PASS_EMISSION},
-};
-
-// A light path expression without spaces, but in quoted tags, which keep them (tag "key light"):
-// one pass per distinct expression.
-string NormalizeLpe(const string &authored)
-{
-  string lpe;
-  bool quoted = false;
-  for (const char c : authored) {
-    quoted ^= c == '\'';
-    if (c != ' ' || quoted) {
-      lpe += c;
-    }
-  }
-  return lpe;
-}
-
-// Karma's shadow of an expression X, made of the passes of X and `unoccluded;X`
-const char *const kLpeShadowPrefix = "shadow;";
-
-// Splits Karma's `shadow;X` and `holdout;shadow;X` (`holdouts;` is Karma's alias) into the
-// prefix before `shadow;` and X. False for other expressions.
-bool SplitLpeShadow(const string &lpe, string &prefix, string &expr)
-{
-  const size_t at = lpe.find(kLpeShadowPrefix);
-  if (at == string::npos) {
-    return false;
-  }
-  prefix = lpe.substr(0, at);
-  expr = lpe.substr(at + strlen(kLpeShadowPrefix));
-  return prefix.empty() || prefix == "holdout;" || prefix == "holdouts;";
-}
-
-// Karma's `holdout;` (or `holdouts;`) among the prefixes
-bool IsHoldoutLpe(const string &lpe)
-{
-  for (size_t begin = 0, end; (end = lpe.find(';', begin)) != string::npos; begin = end + 1) {
-    const string prefix = lpe.substr(begin, end - begin);
-    if (prefix == "holdout" || prefix == "holdouts") {
-      return true;
-    }
-  }
-  return false;
-}
-
 // The coverage of holdouts, the alpha of Karma's `holdout;` render vars (film_lpe.cpp)
 const char *const kLpeHoldoutCoverage = "holdoutcoverage;C";
-
-// Karma's `!X` (after the prefixes), which the output driver writes as 1 - X
-bool IsNegatedLpe(const string &lpe)
-{
-  const size_t at = lpe.rfind(';');
-  return lpe.compare(at == string::npos ? 0 : at + 1, 1, "!") == 0;
-}
-
-PassType LpeToPassType(const string &lpe)
-{
-  const auto it = kLpeToPass.find(NormalizeLpe(lpe));
-  return it != kLpeToPass.end() ? it->second : PASS_LPE;
-}
-
-// Why the LPE engine writes nothing for each of the expressions (sorted, as Film compiles them),
-// or an empty string. One compile: the engine logs each dropped expression once (KNOWN_ISSUES #131).
-std::vector<string> LpeErrors(const std::vector<string> &lpes)
-{
-  vector<std::pair<ustring, int>> all;
-  for (const string &lpe : lpes) {
-    all.emplace_back(ustring(lpe), int(all.size()));
-  }
-  LpeTables tables;
-  vector<string> failed;
-  lpe_compile(all, tables, &failed);
-  std::vector<bool> written(lpes.size(), false);
-  for (const int2 &rule : tables.rule) {
-    written[rule.x] = true;
-  }
-
-  // Parse errors, prefixes, the rule and state limits come from the compile; an expression
-  // that compiled but is in no state's rules can never match.
-  std::vector<string> errors(lpes.size());
-  for (size_t i = 0; i < lpes.size(); i++) {
-    if (!written[i]) {
-      errors[i] = failed[i].empty() ? string("it can never match a light path") : failed[i];
-    }
-  }
-  return errors;
-}
-
-// Expressions OSL compiles, but not as they read (its lpeparse.cpp parseCat): `|` joins only the
-// two elements next to it, so `C[LO]|C.[LO]` is C([LO]|C).[LO] (black), and an expression that
-// starts with a group ends with it, so `(C<RD>L)|(C<RG>L)` is C<RD>L. Empty when neither.
-string LpeOslPitfall(const string &lpe)
-{
-  string expr = lpe.substr(lpe.rfind(';') == string::npos ? 0 : lpe.rfind(';') + 1);
-  if (!expr.empty() && expr[0] == '!') {
-    expr.erase(0, 1);
-  }
-  const string joins =
-      "'|' joins only the two events next to it, not the sequences around it; write a choice "
-      "of single events in a group, C(<RD>|<RG>)L, or a repetition, C.{0,1}[LO] for "
-      "C[LO]|C.[LO]";
-  struct Group {
-    int elements = 0;
-    int ors = 0;
-  };
-  vector<Group> groups(1);
-  // End of the leading group when the expression starts with one
-  size_t leading_end = string::npos;
-  for (size_t i = 0; i < expr.size(); i++) {
-    const char c = expr[i];
-    if (c == '(') {
-      groups.emplace_back();
-      continue;
-    }
-    if (c == ')') {
-      if (groups.size() < 2) {
-        return string();  // unbalanced: the parser reports it
-      }
-      const Group group = groups.back();
-      groups.pop_back();
-      if (group.ors && group.elements > group.ors + 1) {
-        return joins;
-      }
-      groups.back().elements++;
-      if (groups.size() == 1 && expr[0] == '(' && leading_end == string::npos) {
-        leading_end = i;
-      }
-      continue;
-    }
-    if (c == '|') {
-      groups.back().ors++;
-      continue;
-    }
-    if (leading_end != string::npos) {
-      return "only the leading group " + expr.substr(0, leading_end + 1) +
-             " is read, the rest is ignored";
-    }
-    if (c == '*' || c == '+' || c == '?' || c == '{') {
-      if (c == '{') {
-        i = std::min(expr.find('}', i), expr.size());
-      }
-      continue;  // modifiers of the element before
-    }
-    // An element: an event <...>, a list [...] (holding events), a quoted label or a symbol
-    if (c == '<' || c == '[' || c == '\'') {
-      const char close = c == '<' ? '>' : c == '[' ? ']' : '\'';
-      bool quoted = false;
-      int events = 0;
-      for (i++; i < expr.size(); i++) {
-        if (expr[i] == '\'') {
-          if (close == '\'') {
-            break;
-          }
-          quoted = !quoted;
-        }
-        else if (quoted) {
-        }
-        else if (close == ']' && expr[i] == '<') {
-          events++;
-        }
-        else if (close == ']' && expr[i] == '>') {
-          events--;
-        }
-        else if (expr[i] == close && (close != ']' || events == 0)) {
-          break;
-        }
-      }
-    }
-    groups.back().elements++;
-  }
-  const Group &top = groups[0];
-  return groups.size() == 1 && top.ors && top.elements > top.ors + 1 ? joins : string();
-}
 
 string GetAovSetting(const HdRenderPassAovBinding &aovBinding, const TfToken &key)
 {
@@ -395,7 +214,7 @@ PassType AovToPassType(const HdRenderPassAovBinding &aovBinding,
                        const std::unordered_set<string> &sceneLightgroups)
 {
   if (const std::optional<string> lpe = GetLpe(aovBinding)) {
-    return LpeToPassType(*lpe);
+    return lpe_read(*lpe).type;
   }
 
   const TfToken sourceName = GetSourceName(aovBinding);
@@ -519,10 +338,9 @@ TfToken HdCyclesSession::GetAovSourceName(const HdRenderPassAovBinding &aovBindi
 
 bool HdCyclesSession::IsHoldoutShadow(const HdRenderPassAovBinding &aovBinding)
 {
-  string prefix;
-  string expr;
-  return SplitLpeShadow(NormalizeLpe(GetLpe(aovBinding).value_or(string())), prefix, expr) &&
-         !prefix.empty();
+  /* Not `shadow;holdout;X`. */
+  const std::optional<string> lpe = GetLpe(aovBinding);
+  return lpe && string_startswith(lpe_read(*lpe).unoccluded, "holdout");
 }
 
 bool HdCyclesSession::IsMotionPass(const PassType type)
@@ -538,7 +356,7 @@ PassType HdCyclesSession::GetPassType(const TfToken &aovName)
     return hydraAov->second;
   }
   if (TfStringStartsWith(aovName.GetString(), "lpe:")) {
-    return LpeToPassType(aovName.GetString().substr(4));
+    return lpe_read(aovName.GetString().substr(4)).type;
   }
   const NodeEnum *passTypes = Pass::get_type_enum();
   if (passTypes->exists(ustring(aovName.GetString()))) {
@@ -2740,7 +2558,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 
     string lightgroup;
     LightgroupOf(sourceName, sceneLightgroups, lightgroup);
-    const string lpe = type == PASS_LPE ? NormalizeLpe(*GetLpe(aovBinding)) : string();
+    const LpeReading lpe = type == PASS_LPE ? lpe_read(*GetLpe(aovBinding)) : LpeReading();
 
     /* Per render var denoising: Cycles denoises the beauty (always), and the light groups and
      * light passes (diffuse, glossy, transmission and volume, emission, environment, visible
@@ -2773,7 +2591,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
                                                           noisyBeauty      ? noisyPassOfType :
                                                                              passOfType;
     const string lightgroupKey = denoiseOnRequest ? lightgroup + "\n(denoised)" : lightgroup;
-    const string lpeKey = denoiseOnRequest ? lpe + "\n(denoised)" : lpe;
+    const auto lpeKey = [&](const string &expr) {
+      return denoiseOnRequest ? expr + "\n(denoised)" : expr;
+    };
 
     // The kernel writes one buffer per pass type, so AOVs of the same type (the beauty and a
     // "C.*[LO]" LPE, for example) read the first pass of that type. Shader AOVs, light groups
@@ -2794,55 +2614,47 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         continue;
       }
     }
-    /* Karma's `!X`: a pass of `!X`, which the film accumulates as X. */
-    if (type == PASS_LPE && IsNegatedLpe(lpe)) {
-      source.negated = true;
-    }
-    /* Karma's `holdout;X` in 4 channels: the alpha is the holdout coverage, a pass of its own. */
-    if (type == PASS_LPE && IsHoldoutLpe(lpe) &&
-        (!aovBinding.renderBuffer ||
-         HdGetComponentCount(aovBinding.renderBuffer->GetFormat()) == 4))
-    {
-      const Pass *&coverage = passOfLpe[kLpeHoldoutCoverage];
-      if (!coverage) {
-        Pass *pass = AddPass(scene, PASS_LPE, string("__lpe ") + kLpeHoldoutCoverage);
-        pass->set_lpe(ustring(kLpeHoldoutCoverage));
-        coverage = pass;
-      }
-      source.holdoutCoverage = coverage->get_name().string();
-    }
-    if (type == PASS_LPE) {
-      const auto existing = passOfLpe.find(lpeKey);
-      if (existing != passOfLpe.end()) {
-        source.pass = existing->second->get_name().string();
-        continue;
-      }
-    }
 
     // Light group and light passes are not denoised (like in Blender), unless the render var
     // asks for it
     const PassMode mode = (!onRequest && !noisyBeauty) || denoiseOnRequest ? PassMode::DENOISED :
                                                                              PassMode::NOISY;
 
-    /* Karma's `shadow;X`: the passes of X and of `unoccluded;X`, which the output driver turns
-     * into the shadow (convert_lpe_shadow in output_driver.cpp). `holdout;shadow;X`: the passes
-     * of `holdout;X` and `holdout;unoccluded;X`. */
-    string shadowPrefix;
-    string shadowExpr;
-    if (type == PASS_LPE && SplitLpeShadow(lpe, shadowPrefix, shadowExpr)) {
-      const auto lpePass = [&](const string &expr) {
-        const Pass *&existing = passOfLpe[denoiseOnRequest ? expr + "\n(denoised)" : expr];
-        if (!existing) {
-          Pass *pass = AddPass(
-              scene, PASS_LPE, "__lpe " + expr + (denoiseOnRequest ? " (denoised)" : ""), mode);
-          pass->set_lpe(ustring(expr));
-          existing = pass;
+    if (type == PASS_LPE) {
+      source.negated |= lpe.negated;
+      /* The alpha in 4 channels is the holdout coverage, a pass of its own. */
+      if (lpe.holdout && (!aovBinding.renderBuffer ||
+                          HdGetComponentCount(aovBinding.renderBuffer->GetFormat()) == 4))
+      {
+        const Pass *&coverage = passOfLpe[kLpeHoldoutCoverage];
+        if (!coverage) {
+          Pass *pass = AddPass(scene, PASS_LPE, string("__lpe ") + kLpeHoldoutCoverage);
+          pass->set_lpe(ustring(kLpeHoldoutCoverage));
+          coverage = pass;
         }
-        return existing->get_name().string();
-      };
-      source.pass = lpePass(shadowPrefix + shadowExpr);
-      source.unoccluded = lpePass(shadowPrefix + "unoccluded;" + shadowExpr);
-      continue;
+        source.holdoutCoverage = coverage->get_name().string();
+      }
+      /* The output driver turns the two passes into the shadow (convert_lpe_shadow). */
+      if (!lpe.unoccluded.empty()) {
+        const auto lpePass = [&](const string &expr) {
+          const Pass *&existing = passOfLpe[lpeKey(expr)];
+          if (!existing) {
+            Pass *pass = AddPass(
+                scene, PASS_LPE, "__lpe " + expr + (denoiseOnRequest ? " (denoised)" : ""), mode);
+            pass->set_lpe(ustring(expr));
+            existing = pass;
+          }
+          return existing->get_name().string();
+        };
+        source.pass = lpePass(lpe.lpe);
+        source.unoccluded = lpePass(lpe.unoccluded);
+        continue;
+      }
+      const auto existing = passOfLpe.find(lpeKey(lpe.lpe));
+      if (existing != passOfLpe.end()) {
+        source.pass = existing->second->get_name().string();
+        continue;
+      }
     }
 
     string passName = aovBinding.aovName.GetString();
@@ -2866,7 +2678,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     /* ustring("") is not the null ustring(): Film merges passes by light group pointer. */
     pass->set_lightgroup(lightgroup.empty() ? ustring() : ustring(lightgroup));
     if (type == PASS_LPE) {
-      pass->set_lpe(ustring(lpe));
+      pass->set_lpe(ustring(lpe.lpe));
     }
     if (type == PASS_AOV_COLOR || type == PASS_AOV_VALUE) {
       const string primvar = GetAovPrimvar(aovBinding);
@@ -2875,7 +2687,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
       }
     }
     if (type == PASS_LPE) {
-      passOfLpe[lpeKey] = pass;
+      passOfLpe[lpeKey(lpe.lpe)] = pass;
     }
     else if (lightgroup.empty()) {
       passesOfType[type] = pass;
@@ -2898,8 +2710,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
   }
   if (!lpeSet.empty()) {
-    const std::vector<string> lpes(lpeSet.begin(), lpeSet.end());
-    const std::vector<string> errors = LpeErrors(lpes);
+    const vector<string> lpes(lpeSet.begin(), lpeSet.end());
+    const vector<string> errors = lpe_errors(lpes);
     for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
       AovSource &source = _aovSources[aovBinding.aovName];
       for (const string &name : {source.pass, source.unoccluded}) {
@@ -2917,7 +2729,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
           break;
         }
         // Rendered as OSL reads it, which is not as written: warned, the pass stays
-        const string pitfall = LpeOslPitfall(lpe->second);
+        const string pitfall = lpe_pitfall(lpe->second);
         if (!pitfall.empty()) {
           aovWarning(string("AOV ") + aovBinding.aovName.GetText() + " (light path expression " +
                      *GetLpe(aovBinding) + ") does not render as written: " + pitfall);
@@ -3474,24 +3286,18 @@ void HdCyclesSession::RemoveAovBinding(HdRenderBuffer *renderBuffer)
 // and why in `error` (`size` bytes with the terminating null).
 extern "C" ARCH_EXPORT int HdCyclesCheckLpe(const char *authored, char *error, const int size)
 {
-  const string lpe = NormalizeLpe(authored ? authored : "");
-  string prefix;
-  string expr;
-  // Hydra renders `shadow;X` from X and `unoccluded;X` with the same prefixes.
-  const string checked = SplitLpeShadow(lpe, prefix, expr) ? prefix + expr : lpe;
+  const LpeReading lpe = lpe_read(authored ? authored : "");
   string message;
-  if (checked.empty()) {
-    message = "empty expression";
-  }
-  else if (LpeToPassType(checked) == PASS_LPE) {
+  if (lpe.type == PASS_LPE) {
     // shortcut: OSL prints why it cannot parse to std::cerr only, so cerr is redirected for the
     // check; another thread's cerr output in that moment lands in the message. A UI check only.
     std::ostringstream parser;
     std::streambuf *const cerr = std::cerr.rdbuf(parser.rdbuf());
-    message = LpeErrors({checked})[0];
+    // `unoccluded;X` of `shadow;X` has the same expression as X, so the same errors.
+    message = lpe_errors({lpe.lpe})[0];
     std::cerr.rdbuf(cerr);
     if (message.empty()) {
-      message = LpeOslPitfall(checked);
+      message = lpe_pitfall(lpe.lpe);
     }
     const string said = parser.str();
     // "[pathexp] Parse error<why> at char <n>", once per compile of the expression

@@ -20,6 +20,7 @@
 #include "util/math.h"
 #include "util/tbb.h"
 #include "util/types.h"
+#include "util/vector.h"
 
 #include <algorithm>
 #include <atomic>
@@ -271,10 +272,55 @@ inline std::vector<float> compute_random_per_island(const PolygonMesh &mesh)
   return data;
 }
 
-/* Store authored normals, one per vertex read through `normal_at`, turned to the side their
- * triangles wind towards. On a backface the kernel flips the shading normal along with the
- * geometric one, so a normal pointing against the winding would end up facing away from the
- * viewer and shade black.
+/* The attribute steps (0 is the shutter center) that normals need: all steps of the positions when
+ * the mesh deforms under motion blur. Mesh::add_vertex_normals() drops corner normals without
+ * them, and replaces the vertex normals of the other steps by its own. */
+inline int mesh_normal_steps(const Mesh &mesh)
+{
+  const Attribute *attr_P = mesh.attributes.find(ATTR_STD_POSITION);
+  return attr_P && mesh.has_motion_blur() ? attr_P->num_motion_steps() : 1;
+}
+
+inline Attribute *add_normal_attribute(Mesh *geom,
+                                       const AttributeStandard std,
+                                       const int num_steps)
+{
+  Attribute *attr = geom->attributes.add(std);
+  if (num_steps > 1) {
+    attr->add_motion(geom);
+  }
+  return attr;
+}
+
+/* Store authored normals, one per corner of the triangles read through `normal_at(corner, step)`,
+ * turned to the side their triangles wind towards at the shutter center. On a backface the kernel
+ * flips the shading normal along with the geometric one, so a normal pointing against the winding
+ * would end up facing away from the viewer and shade black. */
+template<typename NormalAt>
+inline void add_corner_normals_towards_winding(Mesh *geom, NormalAt normal_at)
+{
+  const array<int> &tris = geom->get_triangles();
+  const Attribute *attr_P = geom->attributes.find(ATTR_STD_POSITION);
+  const packed_float3 *verts = attr_P ? attr_P->data<packed_float3>() : nullptr;
+  const int num_steps = mesh_normal_steps(*geom);
+  Attribute *attr_N = add_normal_attribute(geom, ATTR_STD_CORNER_NORMAL, num_steps);
+
+  for (int step = 0; step < num_steps; ++step) {
+    packed_normal *const N = attr_N->data_for_write<packed_normal>(step);
+    for (size_t t = 0; t + 2 < tris.size(); t += 3) {
+      const float3 P0 = verts ? float3(verts[tris[t]]) : zero_float3();
+      const float3 ng = verts ? cross(float3(verts[tris[t + 1]]) - P0,
+                                      float3(verts[tris[t + 2]]) - P0) :
+                                zero_float3();
+      for (size_t corner = t; corner < t + 3; ++corner) {
+        const float3 n = normal_at(corner, step);
+        N[corner] = packed_normal(dot(normal_at(corner, 0), ng) < 0.0f ? -n : n);
+      }
+    }
+  }
+}
+
+/* The same for one normal per vertex, read through `normal_at(vertex, step)`.
  *
  * Where triangles of both windings share a vertex no single normal fits all of them, and the
  * normals are stored per corner instead. */
@@ -286,35 +332,28 @@ template<typename NormalAt> inline void add_normals_towards_winding(Mesh *geom, 
 
   enum { KEPT = 1, FLIPPED = 2 };
   std::vector<uint8_t> vert_sides(geom->num_verts(), 0);
-  std::vector<bool> corner_flip(tris.size(), false);
-  bool mixed = false;
 
   for (size_t t = 0; verts && t + 2 < tris.size(); t += 3) {
     const float3 P0 = float3(verts[tris[t]]);
     const float3 ng = cross(float3(verts[tris[t + 1]]) - P0, float3(verts[tris[t + 2]]) - P0);
     for (size_t corner = t; corner < t + 3; corner++) {
       const int vert = tris[corner];
-      const bool flip = dot(normal_at(vert), ng) < 0.0f;
-      corner_flip[corner] = flip;
-      vert_sides[vert] |= flip ? FLIPPED : KEPT;
-      mixed |= vert_sides[vert] == (KEPT | FLIPPED);
+      vert_sides[vert] |= dot(normal_at(vert, 0), ng) < 0.0f ? FLIPPED : KEPT;
+      if (vert_sides[vert] == (KEPT | FLIPPED)) {
+        add_corner_normals_towards_winding(
+            geom, [&](const size_t c, const int step) { return normal_at(tris[c], step); });
+        return;
+      }
     }
   }
 
-  if (!mixed) {
-    packed_normal *const N =
-        geom->attributes.add(ATTR_STD_VERTEX_NORMAL)->data_for_write<packed_normal>();
+  const int num_steps = mesh_normal_steps(*geom);
+  Attribute *attr_N = add_normal_attribute(geom, ATTR_STD_VERTEX_NORMAL, num_steps);
+  for (int step = 0; step < num_steps; ++step) {
+    packed_normal *const N = attr_N->data_for_write<packed_normal>(step);
     for (size_t i = 0; i < geom->num_verts(); ++i) {
-      const float3 n = normal_at(i);
+      const float3 n = normal_at(i, step);
       N[i] = packed_normal(vert_sides[i] == FLIPPED ? -n : n);
-    }
-  }
-  else {
-    packed_normal *const N =
-        geom->attributes.add(ATTR_STD_CORNER_NORMAL)->data_for_write<packed_normal>();
-    for (size_t corner = 0; corner < tris.size(); ++corner) {
-      const float3 n = normal_at(tris[corner]);
-      N[corner] = packed_normal(corner_flip[corner] ? -n : n);
     }
   }
 }
@@ -322,12 +361,12 @@ template<typename NormalAt> inline void add_normals_towards_winding(Mesh *geom, 
 /* Karma's normals for a polygon mesh without normals: smooth, but cusped where the faces turn
  * more than the cusp angle. Stores corner normals, the angle-weighted normals of the triangles
  * around each corner's vertex that turn less than the cusp angle from the corner's triangle.
- * Returns false when nothing is cusped: Cycles' own vertex normals are smooth then.
+ * Returns false when nothing is cusped: Cycles' own vertex normals are smooth then. With motion
+ * blur every step is cusped by its own positions, and none is left out when any of them cusps.
  * `start` and `corners` list the corners of each vertex. They only depend on the triangles: built
  * here when empty, and kept by the caller until the topology changes.
  * Waits for other threads: call it in isolate_task() while holding the scene lock.
- * shortcut: compares the triangles around a vertex, not across edges (Houdini's vertex normals
- * do the same), and keeps no motion normals; upgrade if deforming cusped meshes need them. */
+ * Compares the triangles around a vertex, not across edges, like Houdini's vertex normals. */
 inline bool add_cusped_normals(Mesh *geom,
                                const float cusp_degrees,
                                std::vector<int> &start,
@@ -338,7 +377,7 @@ inline bool add_cusped_normals(Mesh *geom,
   if (!attr_P || tris.empty()) {
     return false;
   }
-  const packed_float3 *verts = attr_P->data<packed_float3>();
+  const int num_steps = mesh_normal_steps(*geom);
   const size_t num_tris = tris.size() / 3;
   const size_t num_verts = geom->num_verts();
 
@@ -346,16 +385,21 @@ inline bool add_cusped_normals(Mesh *geom,
   const blocked_range<size_t> all_corners(0, tris.size(), 4096);
 
   /* Not std::vector, whose zero fill on one thread lets the worker threads go to sleep. */
-  array<float3> tri_N(num_tris);
-  parallel_for(all_tris, [&](const blocked_range<size_t> &range) {
-    for (size_t t = range.begin(); t != range.end(); ++t) {
-      const float3 P0 = float3(verts[tris[t * 3]]);
-      const float3 n = cross(float3(verts[tris[t * 3 + 1]]) - P0,
-                             float3(verts[tris[t * 3 + 2]]) - P0);
-      /* Degenerate triangles neither cusp nor contribute. */
-      tri_N[t] = len_squared(n) > 1e-24f ? normalize(n) : zero_float3();
-    }
-  });
+  vector<array<float3>> step_tri_N(num_steps);
+  for (int step = 0; step < num_steps; ++step) {
+    const packed_float3 *verts = attr_P->data<packed_float3>(step);
+    array<float3> &tri_N = step_tri_N[step];
+    tri_N.resize(num_tris);
+    parallel_for(all_tris, [&](const blocked_range<size_t> &range) {
+      for (size_t t = range.begin(); t != range.end(); ++t) {
+        const float3 P0 = float3(verts[tris[t * 3]]);
+        const float3 n = cross(float3(verts[tris[t * 3 + 1]]) - P0,
+                               float3(verts[tris[t * 3 + 2]]) - P0);
+        /* Degenerate triangles neither cusp nor contribute. */
+        tri_N[t] = len_squared(n) > 1e-24f ? normalize(n) : zero_float3();
+      }
+    });
+  }
 
   /* The corners of each vertex. */
   if (start.empty()) {
@@ -378,51 +422,57 @@ inline bool add_cusped_normals(Mesh *geom,
     return is_zero(a) || is_zero(b) || dot(a, b) >= cos_cusp;
   };
   std::atomic<bool> cusped = false;
-  parallel_for(all_corners, [&](const blocked_range<size_t> &range) {
-    for (size_t c = range.begin(); c != range.end() && !cusped; ++c) {
-      const int v = tris[c];
-      for (int k = start[v]; k < start[v + 1]; ++k) {
-        if (!inside(tri_N[c / 3], tri_N[corners[k] / 3])) {
-          cusped = true;
-          return;
+  for (const array<float3> &tri_N : step_tri_N) {
+    parallel_for(all_corners, [&](const blocked_range<size_t> &range) {
+      for (size_t c = range.begin(); c != range.end() && !cusped; ++c) {
+        const int v = tris[c];
+        for (int k = start[v]; k < start[v + 1]; ++k) {
+          if (!inside(tri_N[c / 3], tri_N[corners[k] / 3])) {
+            cusped = true;
+            return;
+          }
         }
       }
-    }
-  });
+    });
+  }
   if (!cusped) {
     return false;
   }
 
-  /* The angle of each corner, the weight of its triangle's normal at the vertex. */
+  Attribute *attr_N = add_normal_attribute(geom, ATTR_STD_CORNER_NORMAL, num_steps);
   array<float> corner_angle(tris.size());
-  parallel_for(all_corners, [&](const blocked_range<size_t> &range) {
-    for (size_t c = range.begin(); c != range.end(); ++c) {
-      const size_t t = c / 3 * 3;
-      const float3 P = float3(verts[tris[c]]);
-      const float3 a = float3(verts[tris[t + (c - t + 1) % 3]]) - P;
-      const float3 b = float3(verts[tris[t + (c - t + 2) % 3]]) - P;
-      corner_angle[c] = precise_angle(safe_normalize(a), safe_normalize(b));
-    }
-  });
-  packed_normal *const N =
-      geom->attributes.add(ATTR_STD_CORNER_NORMAL)->data_for_write<packed_normal>();
-  parallel_for(all_corners, [&](const blocked_range<size_t> &range) {
-    for (size_t c = range.begin(); c != range.end(); ++c) {
-      const float3 own = tri_N[c / 3];
-      const int v = tris[c];
-      float3 n = zero_float3();
-      for (int k = start[v]; k < start[v + 1]; ++k) {
-        const float3 other = tri_N[corners[k] / 3];
-        if (!is_zero(own) && dot(own, other) >= cos_cusp) {
-          n += corner_angle[corners[k]] * other;
-        }
+  for (int step = 0; step < num_steps; ++step) {
+    const packed_float3 *verts = attr_P->data<packed_float3>(step);
+    const array<float3> &tri_N = step_tri_N[step];
+    /* The angle of each corner, the weight of its triangle's normal at the vertex. */
+    parallel_for(all_corners, [&](const blocked_range<size_t> &range) {
+      for (size_t c = range.begin(); c != range.end(); ++c) {
+        const size_t t = c / 3 * 3;
+        const float3 P = float3(verts[tris[c]]);
+        const float3 a = float3(verts[tris[t + (c - t + 1) % 3]]) - P;
+        const float3 b = float3(verts[tris[t + (c - t + 2) % 3]]) - P;
+        corner_angle[c] = precise_angle(safe_normalize(a), safe_normalize(b));
       }
-      /* Degenerate triangles (never hit) still need a unit normal. */
-      N[c] = packed_normal(!is_zero(n)   ? normalize(n) :
-                           !is_zero(own) ? own :
-                                           make_float3(0, 0, 1));
-    }
-  });
+    });
+    packed_normal *const N = attr_N->data_for_write<packed_normal>(step);
+    parallel_for(all_corners, [&](const blocked_range<size_t> &range) {
+      for (size_t c = range.begin(); c != range.end(); ++c) {
+        const float3 own = tri_N[c / 3];
+        const int v = tris[c];
+        float3 n = zero_float3();
+        for (int k = start[v]; k < start[v + 1]; ++k) {
+          const float3 other = tri_N[corners[k] / 3];
+          if (!is_zero(own) && dot(own, other) >= cos_cusp) {
+            n += corner_angle[corners[k]] * other;
+          }
+        }
+        /* Degenerate triangles (never hit) still need a unit normal. */
+        N[c] = packed_normal(!is_zero(n)   ? normalize(n) :
+                             !is_zero(own) ? own :
+                                             make_float3(0, 0, 1));
+      }
+    });
+  }
   return true;
 }
 

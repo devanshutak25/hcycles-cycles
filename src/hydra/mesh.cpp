@@ -607,6 +607,27 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
   }
 
   const auto &normals = value.UncheckedGet<VtVec3fArray>();
+  /* With motion blur, the normals at the times of the positions' steps. */
+  std::vector<VtVec3fArray> stepNormals(mesh_normal_steps(*_geom), normals);
+  if (stepNormals.size() > 1) {
+    const Attribute *const attr_P = _geom->attributes.find(ATTR_STD_POSITION);
+    const std::vector<float> motionTimes = GetObjectMotionTimes(
+        primvars.GetPrimvar(HdTokens->points).GetPrimvarValue(), true);
+    const HdSampledDataSourceHandle normalsDs =
+        primvars.GetPrimvar(HdTokens->normals).GetFlattenedPrimvarValue();
+    for (size_t step = 0; motionTimes.size() == stepNormals.size() && step < motionTimes.size();
+         ++step)
+    {
+      const VtValue stepValue = normalsDs->GetValue(motionTimes[step]);
+      if (stepValue.IsHolding<VtVec3fArray>() && stepValue.GetArraySize() == normals.size()) {
+        stepNormals[attr_P->time_step_to_attr_step(int(step), int(motionTimes.size()))] =
+            stepValue.UncheckedGet<VtVec3fArray>();
+      }
+    }
+  }
+  const auto normalAt = [](const VtVec3fArray &values, const size_t i) {
+    return make_float3(values[i][0], values[i][1], values[i][2]);
+  };
 
   /* A value USD could not read arrives as an empty array of the right type. */
   size_t expected = 0;
@@ -622,47 +643,35 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
   }
 
   if (interpolation == HdInterpolationConstant) {
-    const float3 constantNormal = make_float3(normals[0][0], normals[0][1], normals[0][2]);
-    add_normals_towards_winding(_geom, [&](const size_t) { return constantNormal; });
+    add_normals_towards_winding(
+        _geom, [&](const size_t, const int step) { return normalAt(stepNormals[step], 0); });
   }
   else if (interpolation == HdInterpolationUniform) {
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumFaces()));
     /* Nothing more to do, face normals are computed on demand in the kernel. */
   }
   else if (interpolation == HdInterpolationVertex || interpolation == HdInterpolationVarying) {
-    add_normals_towards_winding(_geom, [&](const size_t i) {
-      return make_float3(normals[i][0], normals[i][1], normals[i][2]);
+    add_normals_towards_winding(_geom, [&](const size_t vert, const int step) {
+      return normalAt(stepNormals[step], vert);
     });
   }
   else if (interpolation == HdInterpolationFaceVarying) {
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumFaceVaryings()));
 
-    const VtValue triangulated = ComputeTriangulatedFaceVaryingPrimvar(
-        value, HdTypeFloatVec3, _util);
-    if (!triangulated.IsHolding<VtVec3fArray>() ||
-        triangulated.GetArraySize() != _geom->num_triangles() * 3)
-    {
-      return;
-    }
-    const auto &cornerNormals = triangulated.UncheckedGet<VtVec3fArray>();
-    const array<int> &tris = _geom->get_triangles();
-    const Attribute *attr_P = _geom->attributes.find(ATTR_STD_POSITION);
-    const packed_float3 *verts = attr_P ? attr_P->data<packed_float3>() : nullptr;
-
-    /* Turned towards the winding per corner, like add_normals_towards_winding. The triangulation
-     * keeps the corners in the order of the triangles. */
-    packed_normal *const N =
-        _geom->attributes.add(ATTR_STD_CORNER_NORMAL)->data_for_write<packed_normal>();
-    for (size_t t = 0; t + 2 < cornerNormals.size(); t += 3) {
-      const float3 P0 = verts ? float3(verts[tris[t]]) : zero_float3();
-      const float3 ng = verts ? cross(float3(verts[tris[t + 1]]) - P0,
-                                      float3(verts[tris[t + 2]]) - P0) :
-                                zero_float3();
-      for (size_t i = t; i < t + 3; ++i) {
-        const float3 n = make_float3(cornerNormals[i][0], cornerNormals[i][1], cornerNormals[i][2]);
-        N[i] = packed_normal(dot(n, ng) < 0.0f ? -n : n);
+    for (VtVec3fArray &values : stepNormals) {
+      const VtValue triangulated = ComputeTriangulatedFaceVaryingPrimvar(
+          VtValue(values), HdTypeFloatVec3, _util);
+      if (!triangulated.IsHolding<VtVec3fArray>() ||
+          triangulated.GetArraySize() != _geom->num_triangles() * 3)
+      {
+        return;
       }
+      values = triangulated.UncheckedGet<VtVec3fArray>();
     }
+    /* The triangulation keeps the corners in the order of the triangles. */
+    add_corner_normals_towards_winding(_geom, [&](const size_t corner, const int step) {
+      return normalAt(stepNormals[step], corner);
+    });
   }
 }
 

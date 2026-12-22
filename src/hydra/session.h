@@ -790,16 +790,24 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     float distanceCullMargin = 50.0f;
     bool operator==(const CullSettings &other) const = default;
   };
-  // A change only restarts the render, which culls again
+  // A change restarts the render, which culls again
   void SetCulling(const CullSettings &culling)
   {
     if (culling == _culling) {
       return;
     }
     const SceneLock lock(this);
+    const bool camera = CanCull(true, false);
+    const bool distance = CanCull(false, true);
     _culling = culling;
     sceneChanged = true;
+    if (camera != CanCull(true, false) || distance != CanCull(false, true)) {
+      /* Prototypes choose again between an instance array and objects. */
+      RequestResync(false, true);
+    }
   }
+  /* Whether the scene culls objects with these object settings at all. */
+  bool CanCull(bool cameraCull, bool distanceCull) const;
 
   void SetDicing(const DicingSettings &dicing)
   {

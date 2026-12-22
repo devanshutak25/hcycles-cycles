@@ -766,6 +766,13 @@ void HdCyclesSession::SortSceneNodes()
            << " s";
 }
 
+bool HdCyclesSession::CanCull(const bool cameraCull, const bool distanceCull) const
+{
+  return session->params.background && _culling.simplify &&
+         ((cameraCull && _culling.useCameraCull) ||
+          (distanceCull && _culling.useDistanceCull && _culling.distanceCullMargin != 0.0f));
+}
+
 void HdCyclesSession::CullObjects(Scene *scene)
 {
   if (_cullObjects.empty()) {

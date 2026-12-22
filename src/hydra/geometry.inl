@@ -351,13 +351,11 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     /* Simplify culls objects, not the instances of an array (SetObjectVisibility), in final
      * renders only. Instances that differ in these settings are no array already. */
     const auto usesCulling = [&] {
-      if (!session->session->params.background) {
-        return false;
-      }
       static const TfToken cameraCull("cycles:object:use_camera_cull");
       static const TfToken distanceCull("cycles:object:use_distance_cull");
-      return VtValue::Cast<bool>(_settings.Get(cameraCull)).GetWithDefault(false) ||
-             VtValue::Cast<bool>(_settings.Get(distanceCull)).GetWithDefault(false);
+      return session->CanCull(
+          VtValue::Cast<bool>(_settings.Get(cameraCull)).GetWithDefault(false),
+          VtValue::Cast<bool>(_settings.Get(distanceCull)).GetWithDefault(false));
     };
     const bool useArray = instancer && numInstances > 0 && _instancePrimvarsAllowArray &&
                           stepTransforms.size() == 1 && _geomTransformMotion.empty() &&

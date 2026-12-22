@@ -159,10 +159,7 @@ bool IsNegatedLpe(const string &lpe)
 PassType LpeToPassType(const string &lpe)
 {
   const auto it = kLpeToPass.find(NormalizeLpe(lpe));
-  if (it != kLpeToPass.end()) {
-    return it->second;
-  }
-  return lpe.empty() ? PASS_NONE : PASS_LPE;
+  return it != kLpeToPass.end() ? it->second : PASS_LPE;
 }
 
 // Why the LPE engine writes nothing for each of the expressions (sorted, as Film compiles them),
@@ -291,14 +288,19 @@ string GetAovSetting(const HdRenderPassAovBinding &aovBinding, const TfToken &ke
 }
 
 // Light path expression of a render var: husk passes it in the AOV settings, others as an
-// "lpe:" AOV name.
-string GetLpe(const HdRenderPassAovBinding &aovBinding)
+// "lpe:" AOV or source name. An empty one is a mistake, not another kind of render var.
+std::optional<string> GetLpe(const HdRenderPassAovBinding &aovBinding)
 {
+  const string sourceName = GetAovSetting(aovBinding, TfToken("sourceName"));
   if (GetAovSetting(aovBinding, TfToken("sourceType")) == "lpe") {
-    return GetAovSetting(aovBinding, TfToken("sourceName"));
+    return sourceName;
   }
-  const string &name = aovBinding.aovName.GetString();
-  return TfStringStartsWith(name, "lpe:") ? name.substr(4) : string();
+  for (const string &name : {aovBinding.aovName.GetString(), sourceName}) {
+    if (TfStringStartsWith(name, "lpe:")) {
+      return name.substr(4);
+    }
+  }
+  return std::nullopt;
 }
 
 // Source name of a render var: husk names AOVs after the render var prim and passes the source
@@ -392,9 +394,8 @@ bool LightgroupOf(const string &sourceName,
 PassType AovToPassType(const HdRenderPassAovBinding &aovBinding,
                        const std::unordered_set<string> &sceneLightgroups)
 {
-  const string lpe = GetLpe(aovBinding);
-  if (!lpe.empty()) {
-    return LpeToPassType(lpe);
+  if (const std::optional<string> lpe = GetLpe(aovBinding)) {
+    return LpeToPassType(*lpe);
   }
 
   const TfToken sourceName = GetSourceName(aovBinding);
@@ -508,7 +509,8 @@ bool HdCyclesSession::IsHoldoutShadow(const HdRenderPassAovBinding &aovBinding)
 {
   string prefix;
   string expr;
-  return SplitLpeShadow(NormalizeLpe(GetLpe(aovBinding)), prefix, expr) && !prefix.empty();
+  return SplitLpeShadow(NormalizeLpe(GetLpe(aovBinding).value_or(string())), prefix, expr) &&
+         !prefix.empty();
 }
 
 PassType HdCyclesSession::GetPassType(const TfToken &aovName)
@@ -523,9 +525,11 @@ PassType HdCyclesSession::GetPassType(const TfToken &aovName)
   const NodeEnum *passTypes = Pass::get_type_enum();
   if (passTypes->exists(ustring(aovName.GetString()))) {
     const PassType type = PassType((*passTypes)[aovName.GetText()]);
-    // Shader AOV passes need a name of their own, and cryptomatte needs film settings
-    if (type != PASS_AOV_COLOR && type != PASS_AOV_VALUE && type != PASS_CRYPTOMATTE &&
-        type != PASS_CRYPTOMATTE_REFRACT && type != PASS_CRYPTOMATTE_REFRACT_WEIGHT)
+    // Shader AOV passes need a name of their own, LPE passes an expression, and cryptomatte needs
+    // film settings
+    if (type != PASS_AOV_COLOR && type != PASS_AOV_VALUE && type != PASS_LPE &&
+        type != PASS_CRYPTOMATTE && type != PASS_CRYPTOMATTE_REFRACT &&
+        type != PASS_CRYPTOMATTE_REFRACT_WEIGHT)
     {
       return type;
     }
@@ -2705,7 +2709,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     }
     shadowCatcherBound |= type == PASS_SHADOW_CATCHER;
     holdoutShadowBound |= IsHoldoutShadow(aovBinding);
-    lpeEmissionBound |= type == PASS_EMISSION && !GetLpe(aovBinding).empty();
+    lpeEmissionBound |= type == PASS_EMISSION && GetLpe(aovBinding);
     if (type == PASS_MOTION) {
       /* Cycles writes four floats per pixel, more than a smaller buffer holds. Karma's motion
        * vectors have three, which the output driver converts them to. */
@@ -2725,7 +2729,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
 
     string lightgroup;
     LightgroupOf(sourceName, sceneLightgroups, lightgroup);
-    const string lpe = type == PASS_LPE ? NormalizeLpe(GetLpe(aovBinding)) : string();
+    const string lpe = type == PASS_LPE ? NormalizeLpe(*GetLpe(aovBinding)) : string();
 
     /* Per render var denoising: Cycles denoises the beauty (always), and the light groups and
      * light passes (diffuse, glossy, transmission and volume, emission, environment, visible
@@ -2900,7 +2904,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
             errors[std::lower_bound(lpes.begin(), lpes.end(), lpe->second) - lpes.begin()];
         if (!error.empty()) {
           aovWarning(string("AOV ") + aovBinding.aovName.GetText() + " (light path expression " +
-                     GetLpe(aovBinding) + ") is black: " + error);
+                     *GetLpe(aovBinding) + ") is black: " + error);
           _passNames[aovBinding.aovName] = string();
           _lpeShadowUnoccluded.erase(aovBinding.aovName);
           break;
@@ -2909,7 +2913,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         const string pitfall = LpeOslPitfall(lpe->second);
         if (!pitfall.empty()) {
           aovWarning(string("AOV ") + aovBinding.aovName.GetText() + " (light path expression " +
-                     GetLpe(aovBinding) + ") does not render as written: " + pitfall);
+                     *GetLpe(aovBinding) + ") does not render as written: " + pitfall);
         }
       }
     }

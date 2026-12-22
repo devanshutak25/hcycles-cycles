@@ -57,6 +57,59 @@ vector<ustring> lpe_quoted_tags(const ustring &lpe)
   return tags;
 }
 
+/* What OSL's parser accepts but its compiler crashes on (nothing at all, an empty group, an event
+ * repeated 0 times, groups nested so deep that the stack overflows) or needs minutes and gigabytes
+ * for. Empty when neither.
+ * shortcut: only single repetitions are limited. Nested ones and `C.*D.{14}L`, which needs a state
+ * per combination, still take minutes in OSL. Limit its states if a scene needs such a one. */
+static string lpe_osl_unsafe(const string &expr)
+{
+  /* No path has more bounces (Blender's limit). */
+  const int max_repeat = 1024;
+  const int max_nested = 256;
+  if (expr.empty()) {
+    return "empty expression";
+  }
+  bool quoted = false;
+  int nested = 0;
+  for (size_t i = 0; i < expr.size(); i++) {
+    quoted ^= expr[i] == '\'';
+    if (quoted) {
+      continue;
+    }
+    if (expr[i] == '(' || expr[i] == '[') {
+      if (++nested > max_nested) {
+        return "more than " + std::to_string(max_nested) + " nested groups";
+      }
+    }
+    else if (expr[i] == ')' || expr[i] == ']') {
+      nested--;
+    }
+    if (expr.compare(i, 2, "()") == 0) {
+      return "the group () is empty";
+    }
+    if (expr[i] == '{') {
+      /* {n}, {n,} or {n,m}, the last number is the most repetitions. */
+      int count = -1;
+      for (i++; i < expr.size() && (isdigit(uchar(expr[i])) || expr[i] == ','); i++) {
+        if (expr[i] == ',') {
+          count = -1;
+          continue;
+        }
+        count = max(count, 0) * 10 + (expr[i] - '0');
+        if (count > max_repeat) {
+          return "more than " + std::to_string(max_repeat) + " repetitions";
+        }
+      }
+      if (count == 0) {
+        return "an event is repeated 0 times";
+      }
+      i--;
+    }
+  }
+  return string();
+}
+
 /* Split the prefixes off. Only `unoccluded;` and `holdout;` (Karma's alias `holdouts;`) are known
  * to the kernel. `shadow;` is bound by the caller as an X and unoccluded;X pass pair. */
 static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string &error)
@@ -85,6 +138,10 @@ static bool lpe_split_prefix(const string &lpe, string &expr, int &flags, string
   }
   /* `!X` (Karma's alpha form) accumulates X, the caller writes 1 - X (hydra/output_driver.cpp). */
   expr = lpe.substr((begin < lpe.size() && lpe[begin] == '!') ? begin + 1 : begin);
+  error = lpe_osl_unsafe(expr);
+  if (!error.empty()) {
+    return false;
+  }
   flags = coverage ? LPE_RULE_HOLDOUT_COVERAGE :
                      (unoccluded ? LPE_RULE_UNOCCLUDED : LPE_RULE_NORMAL) << (holdout ? 2 : 0);
   return true;

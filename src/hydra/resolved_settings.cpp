@@ -211,18 +211,17 @@ ResolvedSettings::SampleSubset ResolveSampleSubset(const HdRenderSettingsMap &va
   }
   const NodeType *const type = Integrator::get_node_type();
   const std::unique_ptr<Node> scratch = type->create(type);
-  bool authored = values.count(HdCyclesRenderSettingsTokens->sampleOffset) != 0;
   for (const char *name : {"use_sample_subset", "sample_subset_offset", "sample_subset_length"}) {
     const VtValue value = Find(values, TfToken(std::string("cycles:integrator:") + name));
     if (!value.IsEmpty()) {
-      authored = true;
       SetNodeValue(scratch.get(), *type->find_input(ustring(name)), value);
     }
   }
-  if (!authored) {
+  const Integrator &subset = static_cast<const Integrator &>(*scratch);
+  /* The numbers of a subset that is not used count for nothing. */
+  if (!subset.get_use_sample_subset()) {
     return {};
   }
-  const Integrator &subset = static_cast<const Integrator &>(*scratch);
   return {subset.get_use_sample_subset(),
           subset.get_sample_subset_offset(),
           subset.get_sample_subset_length()};

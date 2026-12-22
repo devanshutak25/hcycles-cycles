@@ -129,7 +129,8 @@ VtValue KarmaCausticsEnable(const VtValue &value)
 
 bool IsOn(const VtValue &value, const bool fallback)
 {
-  return VtValue::Cast<bool>(value).GetWithDefault(fallback);
+  return value.IsHolding<bool>() ? value.UncheckedGet<bool>() :
+                                   VtValue::Cast<bool>(value).GetWithDefault(fallback);
 }
 
 }  // namespace
@@ -524,6 +525,9 @@ void ApplyObjectSettings(HdCyclesSession *session,
    * karma:object:* primvars, and whether it has them from KarmaFakeCaustics::objectAttribute. A
    * Cycles MNEE caustics caster has none unless causticsenable is authored (rm41 Q5): MNEE
    * already casts its shadow caustics, fake caustics would add the light again. */
+  const bool fakeCausticsVary = settings.Varies(_tokens->cyclesCaster) ||
+                                settings.Varies(_tokens->karmaCaustics);
+  const std::optional<float> fakeCaustics = settings.FakeCaustics(0);
 
   /* Like Blender, the Shadow bake makes the baked instance a shadow catcher. */
   const BakeSettings bake = session->GetBake();
@@ -550,7 +554,8 @@ void ApplyObjectSettings(HdCyclesSession *session,
     object->set_trace_set_membership(settings._traceSets);
     object->set_sss_trace_set(settings._sssTraceSet);
 
-    SetFakeCausticsAttribute(scene, object, settings.FakeCaustics(i));
+    SetFakeCausticsAttribute(
+        scene, object, fakeCausticsVary ? settings.FakeCaustics(i) : fakeCaustics);
     if (int(i) == bakeCatcher) {
       object->set_is_shadow_catcher(true);
     }

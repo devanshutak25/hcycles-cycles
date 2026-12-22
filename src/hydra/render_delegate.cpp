@@ -2774,6 +2774,8 @@ void HdCyclesDelegate::UpdateSession(const bool sync)
     }
   }
   UpdateSampling();
+  /* The new session has rendered nothing yet. */
+  ++_settingsVersion;
 }
 
 void HdCyclesDelegate::SetRenderSetting(const PXR_NS::TfToken &key, const PXR_NS::VtValue &value)
@@ -2832,6 +2834,8 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
   /* Houdini's viewport creates the render delegate without settings and sets them afterwards,
    * also the ones it restarts the delegate for, one at a time. While nothing uses the session,
    * UpdateSession() makes it again for all of them at once. */
+  /* A value sent again restarts nothing, unless something else changed what it sets. */
+  bool changed = false;
   /* Houdini sets the settings of a render settings prim that went away (display flag moved above
    * it) to empty values: they go back to their defaults, not to zero (zero film exposure renders
    * black). */
@@ -2840,7 +2844,7 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
      * others (GetRenderSetting), on its main thread. */
     const std::lock_guard<std::mutex> lock(_settingsMutex);
     if (value.IsEmpty()) {
-      _settingsMap.erase(key);
+      changed = _settingsMap.erase(key) != 0;
     }
     else {
       /* UpdateSession() sets the same values again during a sync, while the host can read them on
@@ -2848,6 +2852,7 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
       const auto it = _settingsMap.find(key);
       if (it == _settingsMap.end() || it->second != value) {
         _settingsMap[key] = value;
+        changed = true;
       }
     }
   }
@@ -2955,12 +2960,12 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
                                          VtValue::Cast<int>(value).GetWithDefault(
                                              session->params.sample_subset_offset);
     session->set_sample_subset(offset > 0, offset, Integrator::MAX_SAMPLES);
-    ++_settingsVersion;
+    _settingsVersion += changed;
   }
   else if (key == HdCyclesRenderSettingsTokens->dataWindowNDC) {
     /* Houdini's Render Region tool sets it in the viewport: render the new region (the render
      * pass reads it). */
-    ++_settingsVersion;
+    _settingsVersion += changed;
   }
   else if (key == HdCyclesRenderSettingsTokens->viewerMouseClick) {
     /* Click-to-focus (Houdini's Render Region tool): the clicked pixel, none when unset.
@@ -3117,7 +3122,7 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
   }
   else if (TfStringStartsWith(key.GetString(), "cycles:viewport_studio_")) {
     _renderParam->SetStudioLight(GetStudioLight(_settingsMap));
-    ++_settingsVersion;
+    _settingsVersion += changed;
   }
   else if (key == HdCyclesRenderSettingsTokens->overrideLighting ||
            key == HdCyclesRenderSettingsTokens->lightingMode)
@@ -3134,7 +3139,7 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
     const bool wasOff = _renderParam->GetOverrideLighting() == 0;
     if (key == HdCyclesRenderSettingsTokens->lightingMode) {
       _renderParam->SetViewportLighting(ViewportLightingMode(value));
-      ++_settingsVersion;
+      _settingsVersion += changed;
     }
     else {
       _renderParam->SetOverrideLighting(mode);
@@ -3291,7 +3296,7 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
     _renderParam->SetTransparentBackground(
         value.IsEmpty() ? std::nullopt :
                           std::optional<bool>(VtValue::Cast<bool>(value).GetWithDefault(false)));
-    ++_settingsVersion;
+    _settingsVersion += changed;
   }
   else if (key == HdCyclesRenderSettingsTokens->fastGi ||
            key == HdCyclesRenderSettingsTokens->fastGiMethod ||
@@ -3320,13 +3325,13 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
     ao.set_ao_factor(add ? 0.0f : factor);
     ao.set_ao_additive_factor(add ? factor : 0.0f);
     ao.set_ao_bounces(_fastGi ? _aoBounces : 0);
-    CopyChangedSockets(_renderParam.get(),
-                       integrator,
-                       ao,
-                       {integrator->type->find_input(ustring("ao_factor")),
-                        integrator->type->find_input(ustring("ao_additive_factor")),
-                        integrator->type->find_input(ustring("ao_bounces"))});
-    ++_settingsVersion;
+    changed |= CopyChangedSockets(_renderParam.get(),
+                                  integrator,
+                                  ao,
+                                  {integrator->type->find_input(ustring("ao_factor")),
+                                   integrator->type->find_input(ustring("ao_additive_factor")),
+                                   integrator->type->find_input(ustring("ao_bounces"))});
+    _settingsVersion += changed;
   }
   else {
     ustring socketName;
@@ -3379,13 +3384,19 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
           scratch->set_value(*socket, *node, *socket);
           SetNodeValue(scratch.get(), *socket, value);
         }
-        CopyChangedSockets(_renderParam.get(), node, *scratch, {socket});
-        ++_settingsVersion;
-
-        /* The render pass multiplies it by the exposure of the camera. */
         if (node == scene->film && socketName == "exposure") {
-          _renderParam->SetFilmExposure(scene->film->get_exposure());
+          /* The render pass multiplies the socket by the exposure of the camera. */
+          const float exposure = static_cast<Film *>(scratch.get())->get_exposure();
+          if (exposure != _renderParam->GetFilmExposure()) {
+            CopyChangedSockets(_renderParam.get(), node, *scratch, {socket});
+            _renderParam->SetFilmExposure(exposure);
+            changed = true;
+          }
         }
+        else {
+          changed |= CopyChangedSockets(_renderParam.get(), node, *scratch, {socket});
+        }
+        _settingsVersion += changed;
 
         /* Karma priorities set the scene default when it is not authored (or no longer is). */
         if (node == scene->integrator && socketName == "dielectric_default_priority") {

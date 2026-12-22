@@ -2350,6 +2350,9 @@ void HdCyclesSession::SetTransparentBackground(const std::optional<bool> transpa
   /* Locked: the light manager tag is read by the session thread, and the lock makes the next
    * CommitResources run UpdateScene, which applies it. */
   const SceneLock lock(this);
+  if (transparent == _transparentBackground) {
+    return;
+  }
   _transparentBackground = transparent;
 
   // Re-evaluate the automatic transparency on the next scene update

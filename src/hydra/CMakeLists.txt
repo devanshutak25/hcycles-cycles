@@ -57,6 +57,21 @@ set(SRC_HD_CYCLES_HEADERS
   si_observer.h
   util.h
   volume.h
+  aov_nodes.h
+  fake_caustics.h
+  gaussian_splats.h
+  karma_lens.h
+  karma_settings.h
+  karma_sky.h
+  light_filter.h
+  light_linking.h
+  lock_timing.h
+  material_users.h
+  object_settings.h
+  render_products.h
+  render_stats.h
+  resolved_settings.h
+  vex_shader.h
 )
 
 set(SRC_HD_CYCLES
@@ -90,6 +105,22 @@ set(SRC_HD_CYCLES
   si_observer.cpp
   util.cpp
   volume.cpp
+  aov_nodes.cpp
+  fake_caustics.cpp
+  gaussian_splats.cpp
+  karma_lens.cpp
+  karma_settings.cpp
+  karma_sky.cpp
+  light_filter.cpp
+  light_linking.cpp
+  lock_timing.cpp
+  material_users.cpp
+  object_settings.cpp
+  render_products.cpp
+  render_stats.cpp
+  resolved_settings.cpp
+  session_aov.cpp
+  vex_shader.cpp
 )
 
 # Blender libraries do not include hgiGL, so build without display driver then.
@@ -102,8 +133,8 @@ endif()
 # MaterialX materials, translated with the MaterialX libraries USD was built with.
 if(TARGET hdMtlx)
   add_definitions(-DWITH_HYDRA_MATERIALX)
-  list(APPEND SRC_HD_CYCLES materialx.cpp)
-  list(APPEND SRC_HD_CYCLES_HEADERS materialx.h)
+  list(APPEND SRC_HD_CYCLES materialx.cpp materialx_document.cpp)
+  list(APPEND SRC_HD_CYCLES_HEADERS materialx.h materialx_document.h)
 endif()
 
 # Volumes from SOPs in a Houdini LOP stage and Houdini image formats (.rat), read through

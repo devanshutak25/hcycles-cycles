@@ -8,77 +8,63 @@
 #include "util/transform.h"
 #include "util/types.h"
 
-#include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/tf/token.h>
-#include <pxr/base/vt/value.h>
 #include <pxr/imaging/hd/dataSource.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/usd/sdf/path.h>
 
-#include <map>
 #include <string>
-#include <utility>
 #include <vector>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
-/* A Karma light filter of a light (kma_lfilter_gobo, _gel, _barndoor or _blocker,
- * "light:filters"). */
-struct HdCyclesLightFilter {
-  PXR_NS::SdfPath path;
-  PXR_NS::TfToken id;
-  /* Authored values over the schema defaults. */
-  std::map<PXR_NS::TfToken, PXR_NS::VtValue> params;
-  /* Connected inputs: upstream node and output. */
-  std::map<PXR_NS::TfToken, std::pair<PXR_NS::TfToken, PXR_NS::TfToken>> links;
-  /* Material network of the filter and its prim, for the connected inputs. */
-  PXR_NS::HdContainerDataSourceHandle network, primDs;
-  /* A blocker's space: the world transform of the prim its shape is in. */
-  PXR_NS::GfMatrix4d space = PXR_NS::GfMatrix4d(1.0);
-  /* Linked to objects (filterLink): the link category (HdsiLightLinkingSceneIndex, empty for
-   * all objects), its bit of Object::filter_link_bits (LinkLightFilters, -1 for all objects) and
-   * the filter's constant part as a factor of the light (ApplyLightFilterColor). */
-  PXR_NS::TfToken linkCategory;
-  int linkBit = -1;
-  CCL_NS::float3 linkFactor = CCL_NS::one_float3();
-};
+struct HdCyclesLightFilter;
 
-/* The gobo, gel, barndoor, blocker and attenuation light filters of a light of type `lightType`,
- * warning once about the rest. */
-std::vector<HdCyclesLightFilter> ReadLightFilters(PXR_NS::HdSceneDelegate *sceneDelegate,
-                                                  const PXR_NS::HdContainerDataSourceHandle &lightDs,
-                                                  const PXR_NS::SdfPath &id,
-                                                  const PXR_NS::TfToken &lightType);
-/* The bits of the light filters linked to objects (HdCyclesSession::SetFilterLinks). `sprimType`
- * is empty for a geometry light. */
-void LinkLightFilters(HdCyclesSession *session,
-                      const std::string &light,
-                      const PXR_NS::TfToken &sprimType,
-                      std::vector<HdCyclesLightFilter> &filters);
-/* The light color (in USD units) through the constant parts of the light filters not linked to
- * objects; sets the linkFactor of the linked ones. */
-CCL_NS::float3 ApplyLightFilterColor(CCL_NS::float3 light,
-                                     std::vector<HdCyclesLightFilter> &filters);
-/* The gobo, barndoor and blocker filters of a cylinder light (HdCyclesCylinderLight) as nodes
- * that multiply the color of its emission node: as for a light without a cone, along its -Z. */
-void BuildCylinderLightFilterNodes(CCL_NS::ShaderGraph *graph,
-                                   const std::vector<HdCyclesLightFilter> &filters,
-                                   CCL_NS::ShaderNode *emission);
-/* The paths of the filters that are nodes in the light's shader. */
-std::vector<std::string> ShaderLightFilters(const std::vector<HdCyclesLightFilter> &filters);
-/* `value` times a filter input (diffuse or specular) of each filter, for the light's multiplier
- * of that name. */
-float LightFilterMultiplier(const std::vector<HdCyclesLightFilter> &filters,
-                            const PXR_NS::TfToken &name,
-                            float value);
-/* The light filters of a light other than a cylinder or geometry light as nodes that multiply the
- * color of `outputNode`, and the light's own barn doors. `rotation` is a dome light's. True when the
- * light then varies over its surface or direction (Shader::has_surface_spatial_varying). */
-bool BuildLightFilterNodes(CCL_NS::ShaderGraph *graph,
-                           const std::vector<HdCyclesLightFilter> &filters,
-                           const PXR_NS::TfToken &lightType,
-                           const PXR_NS::HdContainerDataSourceHandle &lightContainer,
-                           const CCL_NS::Transform &rotation,
-                           CCL_NS::ShaderNode *outputNode);
+/* The Karma light filters of one light ("light:filters": gel, gobo, barndoor, blocker and
+ * attenuation), for every kind of light. What a kind of light cannot do is left out with a
+ * warning.
+ *
+ * Call Sync(), then ApplyColor(), then BuildNodes(): each uses what the one before it found. The
+ * filters stay until the next Sync(), so the nodes can be built again. Scene locked. */
+class HdCyclesLightFilters {
+ public:
+  HdCyclesLightFilters();
+  ~HdCyclesLightFilters();
+
+  /* Reads the filters of the light `id` and links them to their objects
+   * (HdCyclesSession::SetFilterLinks). Call it for a prim that is no light anymore too, with a
+   * null `light`: it frees the link bits. `lightType` is meshLight for a geometry light. */
+  void Sync(HdCyclesSession *session,
+            PXR_NS::HdSceneDelegate *sceneDelegate,
+            const PXR_NS::SdfPath &id,
+            const PXR_NS::TfToken &lightType,
+            const PXR_NS::HdContainerDataSourceHandle &light);
+
+  bool IsEmpty() const;
+
+  /* The light's color (in USD units, with its color temperature) through the constant parts of
+   * the filters. Before the normalization by the light's size, but after it on geometry lights,
+   * as in Karma. */
+  CCL_NS::float3 ApplyColor(CCL_NS::float3 light);
+
+  /* The light's multiplier `name` (diffuse or specular) times that of each filter. */
+  float ApplyMultiplier(const PXR_NS::TfToken &name, float value) const;
+
+  /* The paths of the filters that are nodes, which a material bound to the light replaces. */
+  std::vector<std::string> GetShaderFilters() const;
+
+  /* Multiplies the Color of the light's emission or background node by the filters that vary over
+   * space or are linked, and by the light's own barn doors. After the light's texture, before its
+   * focus and cone. `rotation` is that of a dome light. True when the light varies over its
+   * surface or direction (Shader::has_surface_spatial_varying). */
+  bool BuildNodes(CCL_NS::ShaderGraph *graph,
+                  CCL_NS::ShaderNode *outputNode,
+                  const PXR_NS::HdContainerDataSourceHandle &light,
+                  const CCL_NS::Transform &rotation = CCL_NS::transform_identity()) const;
+
+ private:
+  PXR_NS::TfToken _lightType;
+  std::vector<HdCyclesLightFilter> _filters;
+};
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

@@ -73,7 +73,7 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
   auto *const session = static_cast<HdCyclesSession *>(renderParam);
   const SceneLock lock(renderParam);
 
-  /* Light filter warnings in the render stats (ReadLightFilters). */
+  /* Light filter warnings in the render stats (HdCyclesLightFilters). */
   if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyTransform)) {
     session->ClearMaterialWarnings(GetId().GetString());
   }
@@ -149,10 +149,9 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
 
     /* Radiance like the other USD lights; Cycles' emission strength is radiance. */
     float3 strength = LightRadiance(lightDs, lock.scene);
-    std::vector<HdCyclesLightFilter> filters = ReadLightFilters(
-        sceneDelegate, lightDs, GetId(), HdPrimTypeTokens->cylinderLight);
-    LinkLightFilters(session, _object->name.string(), HdPrimTypeTokens->cylinderLight, filters);
-    strength = ApplyLightFilterColor(strength, filters);
+    HdCyclesLightFilters filters;
+    filters.Sync(session, sceneDelegate, GetId(), HdPrimTypeTokens->cylinderLight, lightDs);
+    strength = filters.ApplyColor(strength);
     if (GetTypedValue<bool>(lightDs, HdLightTokens->normalize, false)) {
       /* The world space area of the side. */
       const Transform &tfm = _object->get_tfm();
@@ -175,7 +174,7 @@ void HdCyclesCylinderLight::Sync(HdSceneDelegate *sceneDelegate,
     EmissionNode *emission = graph->create_node<EmissionNode>();
     emission->set_color(visible ? strength : zero_float3());
     emission->set_strength(1.0f);
-    BuildCylinderLightFilterNodes(graph.get(), filters, emission);
+    filters.BuildNodes(graph.get(), emission, lightDs);
     /* Only the outside emits: Cycles emission is two-sided and the inside shows through the open
      * ends (+36% light from a short wide tube). */
     GeometryNode *geometry = graph->create_node<GeometryNode>();

@@ -425,14 +425,13 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
     }
   }
   /* Light filters like a cylinder light's, in the emission shader. */
-  std::vector<HdCyclesLightFilter> filters;
+  HdCyclesLightFilters filters;
   if (isLight) {
     session->SetLightLinks(id.GetString(),
                            GetTypedValue<TfToken>(lightDs, HdTokens->lightLink, TfToken()),
                            GetTypedValue<TfToken>(lightDs, HdTokens->shadowLink, TfToken()));
-    filters = ReadLightFilters(sceneDelegate, lightDs, id, HdPrimTypeTokens->meshLight);
   }
-  LinkLightFilters(session, id.GetString(), TfToken(), filters);
+  filters.Sync(session, sceneDelegate, id, HdPrimTypeTokens->meshLight, lightDs);
 
   /* The materials of the geometry, as set before the light shader replaced them. */
   array<Node *> shaders = geom->get_used_shaders();
@@ -453,7 +452,7 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
   const TfToken mode = GetTypedValue<TfToken>(lightDs, HdTokens->materialSyncMode, TfToken());
   const bool emit = isLight && !geom->is_volume() &&
                     (mode == _tokens->noMaterialResponse || !hasMaterial);
-  if (!emit && !filters.empty() && !_warnedFilters) {
+  if (!emit && !filters.IsEmpty() && !_warnedFilters) {
     _warnedFilters = true;
     TF_WARN(
         "Geometry light %s: light filters apply only when the light emits instead of the "
@@ -479,7 +478,7 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
       }
     }
     /* After the normalization, unlike the other lights: as Karma does for geometry lights. */
-    strength = ApplyLightFilterColor(strength, filters);
+    strength = filters.ApplyColor(strength);
     const bool useMis = GetTypedValue<bool>(lightDs, _tokens->useMis, true);
     const float key[4] = {strength.x, strength.y, strength.z, useMis ? 1.0f : 0.0f};
 
@@ -490,9 +489,9 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
     /* shortcut: a light with filters rebuilds its shader on every sync (filters have no key). */
     if (!std::equal(std::begin(key), std::end(key), std::begin(_key)) ||
         _aovs != session->GetPrimvarAovs() || _aovPasses != session->GetAovPassLayout() ||
-        !filters.empty() || _hadFilters)
+        !filters.IsEmpty() || _hadFilters)
     {
-      _hadFilters = !filters.empty();
+      _hadFilters = !filters.IsEmpty();
       std::copy(std::begin(key), std::end(key), std::begin(_key));
       _aovs = session->GetPrimvarAovs();
       _aovPasses = session->GetAovPassLayout();
@@ -500,7 +499,7 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
       EmissionNode *emission = graph->create_node<EmissionNode>();
       emission->set_color(strength);
       emission->set_strength(1.0f);
-      BuildCylinderLightFilterNodes(graph.get(), filters, emission);
+      filters.BuildNodes(graph.get(), emission, lightDs);
       graph->connect(emission->output("Emission"), graph->output()->input("Surface"));
       HdCyclesMaterial::FinishGraph(graph.get(),
                                     *session,

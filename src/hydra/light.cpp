@@ -145,7 +145,7 @@ static std::string BoundCyclesMaterial(HdSceneDelegate *sceneDelegate,
 /* The inputs of a light that build its own shader (PopulateShaderGraph), which a bound material
  * replaces like Blender's light node tree: one warning lists the authored ones. */
 static void WarnMaterialReplacesShading(const HdContainerDataSourceHandle &lightDs,
-                                        const std::vector<HdCyclesLightFilter> &filters,
+                                        const HdCyclesLightFilters &filters,
                                         const SdfPath &id)
 {
   std::vector<std::string> ignored;
@@ -176,7 +176,7 @@ static void WarnMaterialReplacesShading(const HdContainerDataSourceHandle &light
   if (!GetTypedValue<std::string>(lightDs, _tokens->falloff, "").empty()) {
     ignored.push_back("falloff");
   }
-  for (const std::string &filter : ShaderLightFilters(filters)) {
+  for (const std::string &filter : filters.GetShaderFilters()) {
     ignored.push_back("light filter " + filter);
   }
   if (!ignored.empty()) {
@@ -279,9 +279,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
 
   /* Normalization depends on the light size in world space. */
   if (*dirtyBits & (DirtyBits::DirtyParams | DirtyBits::DirtyTransform)) {
-    _filters = ReadLightFilters(sceneDelegate, lightDs, id, _lightType);
-    LinkLightFilters(
-        static_cast<HdCyclesSession *>(renderParam), _object->name.string(), _lightType, _filters);
+    _filters.Sync(
+        static_cast<HdCyclesSession *>(renderParam), sceneDelegate, id, _lightType, lightDs);
     if (_lightType == HdPrimTypeTokens->domeLight) {
       ReadSky(lightDs, renderParam);
       material = GetTypedValue<std::string>(lightDs, _tokens->worldMaterial, "");
@@ -310,9 +309,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
      * (PopulateShaderGraph then adds no node). */
     float3 strength = LightRadiance(lightDs,
                                     lock.scene,
-                                    (materialShader || !_filters.empty()) && !_sky.dome &&
+                                    (materialShader || !_filters.IsEmpty()) && !_sky.dome &&
                                         !_sky.atmosphere);
-    strength = ApplyLightFilterColor(strength, _filters);
+    strength = _filters.ApplyColor(strength);
 
     if (_lightType != HdPrimTypeTokens->domeLight && _lightType != HdPrimTypeTokens->distantLight)
     {
@@ -339,12 +338,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
      * mixed material converges to its own factor. Only when both are 0 the light turns off its
      * diffuse and glossy rays instead (exact without a scaled lobe left, no kernel feature). The
      * world has no multipliers: 0 turns off its rays, other values are 1. */
-    float diffuse = LightFilterMultiplier(
-        _filters,
+    float diffuse = _filters.ApplyMultiplier(
         HdLightTokens->diffuse,
         max(GetTypedValue<float>(lightDs, HdLightTokens->diffuse, 1.0f), 0.0f));
-    float specular = LightFilterMultiplier(
-        _filters,
+    float specular = _filters.ApplyMultiplier(
         HdLightTokens->specular,
         max(GetTypedValue<float>(lightDs, HdLightTokens->specular, 1.0f), 0.0f));
     const bool dome = _lightType == HdPrimTypeTokens->domeLight;
@@ -956,7 +953,7 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
 
   if (lightContainer) {
     /* Not on a Karma sky (ReadSky warns), and with light filters it is in the strength (Sync). */
-    const bool enableColorTemperature = !_sky.dome && !_sky.atmosphere && _filters.empty() &&
+    const bool enableColorTemperature = !_sky.dome && !_sky.atmosphere && _filters.IsEmpty() &&
                                         GetTypedValue<bool>(lightContainer,
                                                             HdLightTokens->enableColorTemperature,
                                                             false);
@@ -1138,12 +1135,8 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       }
     }
 
-    hasSpatialVarying |= BuildLightFilterNodes(graph.get(),
-                                               _filters,
-                                               _lightType,
-                                               lightContainer,
-                                               DomeRotation(_object, 0.0f),
-                                               outputNode);
+    hasSpatialVarying |= _filters.BuildNodes(
+        graph.get(), outputNode, lightContainer, DomeRotation(_object, 0.0f));
 
     /* The light's texture and the images of the filters' networks: UDIM tiles, .rat, op: and USDZ
      * files. */

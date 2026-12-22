@@ -16,7 +16,9 @@
 #include "util/colorspace.h"
 #include "util/path.h"
 
+#include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/tf/stringUtils.h>
+#include <pxr/base/vt/value.h>
 #include <pxr/imaging/hd/light.h>
 #include <pxr/imaging/hd/lightSchema.h>
 #include <pxr/imaging/hd/materialConnectionSchema.h>
@@ -30,7 +32,9 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <tuple>
+#include <utility>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -88,6 +92,34 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (contrast)
 );
 // clang-format on
+
+/* A filter as read (Sync). */
+struct HdCyclesLightFilter {
+  SdfPath path;
+  TfToken id;
+  /* Authored values over the schema defaults. */
+  std::map<TfToken, VtValue> params;
+  /* Connected inputs: upstream node and output. */
+  std::map<TfToken, std::pair<TfToken, TfToken>> links;
+  /* Material network of the filter and its prim, for the connected inputs. */
+  HdContainerDataSourceHandle network, primDs;
+  /* A blocker's space: the world transform of the prim its shape is in. */
+  GfMatrix4d space = GfMatrix4d(1.0);
+  /* Linked to objects (filterLink): the link category (HdsiLightLinkingSceneIndex, empty for
+   * all objects), its bit of Object::filter_link_bits (Sync, -1 for all objects) and
+   * the filter's constant part as a factor of the light (ApplyColor). */
+  TfToken linkCategory;
+  int linkBit = -1;
+  float3 linkFactor = one_float3();
+};
+
+/* Cylinder lights (HdCyclesCylinderLight) and geometry lights (HdCyclesGeometryLight) are emissive
+ * meshes: no attenuation, constant tints and intensities, no cone and no barn doors of their own.
+ */
+static bool IsEmissiveMesh(const TfToken &lightType)
+{
+  return lightType == HdPrimTypeTokens->cylinderLight || lightType == HdPrimTypeTokens->meshLight;
+}
 
 /* The inputs of Karma's gobo, gel, barndoor, blocker and attenuation light filters with their
  * schema defaults: only authored inputs reach Hydra. The barndoor's sides and edges default to 0
@@ -220,17 +252,14 @@ static std::string FilterString(const HdCyclesLightFilter &filter, const TfToken
  * order. Other filters (RenderMan's) are warned about and left out. The filter prims are not
  * synced: they stay in the scene index as "lightFilter" prims, with the filter as the
  * "lightFilter" terminal of their "kma" material network. */
-std::vector<HdCyclesLightFilter> ReadLightFilters(
+static std::vector<HdCyclesLightFilter> ReadLightFilters(
     HdSceneDelegate *sceneDelegate,
     const HdContainerDataSourceHandle &lightDs,
     const SdfPath &id,
     const TfToken &lightType)
 {
   std::vector<HdCyclesLightFilter> filters;
-  /* Cylinder lights (HdCyclesCylinderLight) and geometry lights (HdCyclesGeometryLight): no
-   * attenuation, constant tints and intensities. */
-  const bool cylinder = lightType == HdPrimTypeTokens->cylinderLight ||
-                        lightType == HdPrimTypeTokens->meshLight;
+  const bool emissiveMesh = IsEmissiveMesh(lightType);
   for (const SdfPath &path : LightFilterPaths(lightDs)) {
     const auto warn = [&](const std::string &message) {
       MaterialWarning("Light filter " + path.GetString() + ": " + message,
@@ -261,10 +290,10 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
            " is not supported, ignored");
       continue;
     }
-    /* Their distance is infinite (dome, distant) or not in the mesh's shader (cylinder). */
+    /* Their distance is infinite (dome, distant) or not in the mesh's shader. */
     if (filterId == _tokens->attenuation &&
-        (lightType == HdPrimTypeTokens->domeLight ||
-         lightType == HdPrimTypeTokens->distantLight || cylinder))
+        (lightType == HdPrimTypeTokens->domeLight || lightType == HdPrimTypeTokens->distantLight ||
+         emissiveMesh))
     {
       warn("an attenuation of a dome, distant, cylinder or geometry light is ignored");
       continue;
@@ -307,8 +336,8 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
 
     for (const auto &link : filter.links) {
 #ifdef WITH_HYDRA_MATERIALX
-      /* MaterialX nodes in the light shader (PopulateShaderGraph). */
-      if ((link.first == _tokens->tint || link.first == _tokens->intensity) && !cylinder &&
+      /* MaterialX nodes in the light shader (BuildNodes). */
+      if ((link.first == _tokens->tint || link.first == _tokens->intensity) && !emissiveMesh &&
           filterId != _tokens->blocker)
       {
         continue;
@@ -367,9 +396,9 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
         warn("attenuation style " + style + " is not supported, the light is unchanged");
       }
     }
-    /* Other lights scale their diffuse and glossy reflection. A dome light warns once in Sync(),
-     * on the product with its own multipliers. */
-    if (cylinder) {
+    /* Other lights scale their diffuse and glossy reflection. A dome light warns once in its
+     * Sync(), on the product with its own multipliers. */
+    if (emissiveMesh) {
       for (const TfToken &name : {_tokens->diffuse, _tokens->specular}) {
         if (FilterFloat(filter, name) != 1.0f) {
           warn("a " + name.GetString() +
@@ -409,27 +438,44 @@ std::vector<HdCyclesLightFilter> ReadLightFilters(
   return filters;
 }
 
-void LinkLightFilters(HdCyclesSession *session,
-                      const std::string &light,
-                      const TfToken &sprimType,
-                      std::vector<HdCyclesLightFilter> &filters)
+HdCyclesLightFilters::HdCyclesLightFilters() = default;
+
+HdCyclesLightFilters::~HdCyclesLightFilters() = default;
+
+void HdCyclesLightFilters::Sync(HdCyclesSession *session,
+                                HdSceneDelegate *sceneDelegate,
+                                const SdfPath &id,
+                                const TfToken &lightType,
+                                const HdContainerDataSourceHandle &light)
 {
+  _lightType = lightType;
+  _filters = ReadLightFilters(sceneDelegate, light, id, lightType);
+
   std::vector<TfToken> categories;
-  for (const HdCyclesLightFilter &filter : filters) {
+  for (const HdCyclesLightFilter &filter : _filters) {
     categories.push_back(filter.linkCategory);
   }
-  const std::vector<int> bits = session->SetFilterLinks(light, sprimType, categories);
-  for (size_t i = 0; i < filters.size(); ++i) {
-    filters[i].linkBit = bits[i];
+  /* A geometry light is no sprim. */
+  const std::vector<int> bits = session->SetFilterLinks(
+      id.GetString(),
+      lightType == HdPrimTypeTokens->meshLight ? TfToken() : lightType,
+      categories);
+  for (size_t i = 0; i < _filters.size(); ++i) {
+    _filters[i].linkBit = bits[i];
   }
   if (session->session->params.shadingsystem == SHADINGSYSTEM_OSL &&
       std::any_of(bits.begin(), bits.end(), [](const int bit) { return bit >= 0; }))
   {
-    MaterialWarning("Light " + light +
+    MaterialWarning("Light " + id.GetString() +
                         ": light filter linking needs SVM shading, with OSL linked filters apply "
                         "to all objects",
                     "light filter linking osl");
   }
+}
+
+bool HdCyclesLightFilters::IsEmpty() const
+{
+  return _filters.empty();
 }
 
 /* The light (color times intensity and exposure, in USD units) through the constant parts of the
@@ -481,14 +527,14 @@ static float3 ApplyFilterColors(float3 light,
   return light;
 }
 
-float3 ApplyLightFilterColor(const float3 light, std::vector<HdCyclesLightFilter> &filters)
+float3 HdCyclesLightFilters::ApplyColor(const float3 light)
 {
-  const float3 unlinked = ApplyFilterColors(light, filters, nullptr);
-  for (HdCyclesLightFilter &filter : filters) {
+  const float3 unlinked = ApplyFilterColors(light, _filters, nullptr);
+  for (HdCyclesLightFilter &filter : _filters) {
     if (filter.linkBit >= 0) {
       /* shortcut: exact for tints, intensities and exposures; a gel's gamma, contrast, saturation
        * and brightness as the factor they make of this light, 0 where it is 0 without them. */
-      const float3 linked = ApplyFilterColors(light, filters, &filter);
+      const float3 linked = ApplyFilterColors(light, _filters, &filter);
       filter.linkFactor = make_float3(unlinked.x != 0.0f ? linked.x / unlinked.x : 0.0f,
                                       unlinked.y != 0.0f ? linked.y / unlinked.y : 0.0f,
                                       unlinked.z != 0.0f ? linked.z / unlinked.z : 0.0f);
@@ -497,10 +543,10 @@ float3 ApplyLightFilterColor(const float3 light, std::vector<HdCyclesLightFilter
   return unlinked;
 }
 
-std::vector<std::string> ShaderLightFilters(const std::vector<HdCyclesLightFilter> &filters)
+std::vector<std::string> HdCyclesLightFilters::GetShaderFilters() const
 {
   std::vector<std::string> paths;
-  for (const HdCyclesLightFilter &filter : filters) {
+  for (const HdCyclesLightFilter &filter : _filters) {
     if (filter.id == _tokens->gobo || filter.id == _tokens->barndoor ||
         filter.id == _tokens->blocker || filter.id == _tokens->attenuation ||
         !filter.links.empty() || filter.linkBit >= 0)
@@ -511,11 +557,9 @@ std::vector<std::string> ShaderLightFilters(const std::vector<HdCyclesLightFilte
   return paths;
 }
 
-float LightFilterMultiplier(const std::vector<HdCyclesLightFilter> &filters,
-                                   const TfToken &name,
-                                   float value)
+float HdCyclesLightFilters::ApplyMultiplier(const TfToken &name, float value) const
 {
-  for (const HdCyclesLightFilter &filter : filters) {
+  for (const HdCyclesLightFilter &filter : _filters) {
     value *= max(FilterFloat(filter, name), 0.0f);
   }
   return value;
@@ -618,7 +662,7 @@ class LightFilterTargets {
 
 /* Karma's gobo light filter: its map projected from the light (kma_light_projection with the
  * light's cone, or 45 degrees), inverted and scaled by its effect, multiplies the light color. Its
- * tint, intensity and exposure are in the light strength (ApplyLightFilterColor). `local`: the
+ * tint, intensity and exposure are in the light strength (ApplyColor). `local`: the
  * point or direction to project in the light's space, else the shading point. */
 static void BuildGoboNodes(ShaderGraph *graph,
                            const HdCyclesLightFilter &filter,
@@ -965,9 +1009,11 @@ static void BuildBlockerNodes(ShaderGraph *graph,
   SpliceColorMultiply(graph, outputNode, factor->output("Vector"));
 }
 
-void BuildCylinderLightFilterNodes(ShaderGraph *graph,
-                                   const std::vector<HdCyclesLightFilter> &filters,
-                                   ShaderNode *emissionNode)
+/* The gobo, barndoor and blocker filters of a cylinder or geometry light as nodes that multiply
+ * the color of its emission node: as for a light without a cone, along its -Z. */
+static void BuildCylinderLightFilterNodes(ShaderGraph *graph,
+                                          const std::vector<HdCyclesLightFilter> &filters,
+                                          ShaderNode *emissionNode)
 {
   LightFilterTargets target(graph, emissionNode);
   for (const HdCyclesLightFilter &filter : filters) {
@@ -1129,22 +1175,23 @@ static void BuildAttenuationNodes(ShaderGraph *graph,
   SpliceColorMultiply(graph, outputNode, scale);
 }
 
-bool BuildLightFilterNodes(ShaderGraph *graph,
-                                  const std::vector<HdCyclesLightFilter> &filters,
-                                  const TfToken &lightType,
-                                  const HdContainerDataSourceHandle &lightContainer,
-                                  const Transform &rotation,
-                                  ShaderNode *outputNode)
+bool HdCyclesLightFilters::BuildNodes(ShaderGraph *graph,
+                                      ShaderNode *outputNode,
+                                      const HdContainerDataSourceHandle &light,
+                                      const Transform &rotation) const
 {
+  if (IsEmissiveMesh(_lightType)) {
+    BuildCylinderLightFilterNodes(graph, _filters, outputNode);
+    return false;
+  }
   bool hasSpatialVarying = false;
-  const float coneAngle = GetTypedValue<float>(
-      lightContainer, HdLightTokens->shapingConeAngle, 90.0f);
+  const float coneAngle = GetTypedValue<float>(light, HdLightTokens->shapingConeAngle, 90.0f);
   LightFilterTargets target(graph, outputNode);
   /* Gobos project from the cone angle, or 45 degrees for none. Distant lights take barndoors
    * only: a door cuts the part of the sun's disc beyond it (Karma: left .5 halves the light). */
-  if (lightType != HdPrimTypeTokens->domeLight) {
-    for (const HdCyclesLightFilter &filter : filters) {
-      if (filter.id == _tokens->gobo && lightType != HdPrimTypeTokens->distantLight) {
+  if (_lightType != HdPrimTypeTokens->domeLight) {
+    for (const HdCyclesLightFilter &filter : _filters) {
+      if (filter.id == _tokens->gobo && _lightType != HdPrimTypeTokens->distantLight) {
         BuildGoboNodes(graph, filter, coneAngle < 90.0f ? coneAngle : 45.0f, target(filter));
         hasSpatialVarying = true;
       }
@@ -1164,11 +1211,11 @@ bool BuildLightFilterNodes(ShaderGraph *graph,
      * parameters, unverified; check with a Light LOP's barn doors (lightfilters_s38 T8). */
     barndoor(
         [&](const std::string &name) {
-          return GetTypedValue<float>(lightContainer, TfToken("barndoor" + name), 0.0f);
+          return GetTypedValue<float>(light, TfToken("barndoor" + name), 0.0f);
         },
         false,
         outputNode);
-    for (const HdCyclesLightFilter &filter : filters) {
+    for (const HdCyclesLightFilter &filter : _filters) {
       if (filter.id == _tokens->barndoor) {
         barndoor([&](const std::string &name) { return FilterFloat(filter, TfToken(name)); },
                  FilterFloat(filter, _tokens->invert) != 0.0f,
@@ -1182,8 +1229,8 @@ bool BuildLightFilterNodes(ShaderGraph *graph,
   }
   /* A dome light's gobo projects the direction from the light, in the light's space, like the
    * shading point of other lights: seen toward the light's +Z (Karma, test/lfilt_s59 VP). */
-  if (lightType == HdPrimTypeTokens->domeLight) {
-    for (const HdCyclesLightFilter &filter : filters) {
+  if (_lightType == HdPrimTypeTokens->domeLight) {
+    for (const HdCyclesLightFilter &filter : _filters) {
       if (filter.id != _tokens->gobo) {
         continue;
       }
@@ -1204,7 +1251,7 @@ bool BuildLightFilterNodes(ShaderGraph *graph,
     }
   }
   /* No hasSpatialVarying: the blocker's transform is in the nodes, the light's is not. */
-  for (const HdCyclesLightFilter &filter : filters) {
+  for (const HdCyclesLightFilter &filter : _filters) {
     if (filter.id == _tokens->blocker) {
       BuildBlockerNodes(graph, filter, target(filter));
     }
@@ -1213,7 +1260,7 @@ bool BuildLightFilterNodes(ShaderGraph *graph,
 #ifdef WITH_HYDRA_MATERIALX
   /* Connected tints and intensities of the light filters: MaterialX nodes of the filter's
    * network (noise, kma_light_projection, ...) that multiply the light color. */
-  for (const HdCyclesLightFilter &filter : filters) {
+  for (const HdCyclesLightFilter &filter : _filters) {
     std::shared_ptr<MaterialXLinkCache> cache;
     for (const auto &[name, link] : filter.links) {
       if (name != _tokens->tint && name != _tokens->intensity) {
@@ -1231,8 +1278,8 @@ bool BuildLightFilterNodes(ShaderGraph *graph,
                             link.second,
                             value->input("Vector1"),
                             cache,
-                            lightType == HdPrimTypeTokens->domeLight ||
-                                    lightType == HdPrimTypeTokens->distantLight ?
+                            _lightType == HdPrimTypeTokens->domeLight ||
+                                    _lightType == HdPrimTypeTokens->distantLight ?
                                 -1.0f :
                                 coneAngle))
       {
@@ -1247,7 +1294,7 @@ bool BuildLightFilterNodes(ShaderGraph *graph,
     }
   }
 #endif
-  target.Finish(filters);
+  target.Finish(_filters);
   return hasSpatialVarying;
 }
 

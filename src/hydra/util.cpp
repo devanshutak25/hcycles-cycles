@@ -650,21 +650,39 @@ float KarmaWidthScale(const HdPrimvarsSchema &primvars)
       VtValue::Cast<float>(ReadPrimvar(primvars, widthScale)).GetWithDefault(1.0f), 0.0f);
 }
 
-void WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value, const SdfPath &id)
+static const TfToken &KarmaCullBackface()
 {
-  static const TfToken cullBackface("karma:object:cull_backface");
-  static const TfToken thinWall("karma:object:thinwallatrefractlimit");
-  if (name == cullBackface &&
-           KarmaMenuIndex(value, {"Off", "Cull Backface", "Cull Frontface"}) > 0)
+  static const TfToken name("karma:object:cull_backface");
+  return name;
+}
+
+static const TfToken &KarmaThinWallAtLimit()
+{
+  static const TfToken name("karma:object:thinwallatrefractlimit");
+  return name;
+}
+
+bool IsUnsupportedKarmaSetting(const TfToken &name)
+{
+  return name == KarmaCullBackface() || name == KarmaThinWallAtLimit();
+}
+
+bool WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value, const SdfPath &id)
+{
+  if (name == KarmaCullBackface() &&
+      KarmaMenuIndex(value, {"Off", "Cull Backface", "Cull Frontface"}) > 0)
   {
     KarmaObjectWarning(id, "cull_backface", "Karma Cull Backface is not supported: ignored");
+    return true;
   }
-  else if (name == thinWall && !value.IsEmpty() && !id.IsEmpty()) {
+  if (name == KarmaThinWallAtLimit() && !value.IsEmpty() && !id.IsEmpty()) {
     KarmaObjectWarning(id,
                        "thinwallatrefractlimit",
                        "Karma Thinwall at Refract Limit per object is not supported: the render "
                        "setting applies to all objects");
+    return true;
   }
+  return false;
 }
 
 unsigned int KarmaTraceSetBits(const VtValue &names)

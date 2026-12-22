@@ -326,7 +326,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
             if (pv.name == karmaCaustics) {
               return false; /* Fake caustics on or off per instance (UpdateObjectSettings). */
             }
-            if (pv.elements.empty() || pv.constant) {
+            if (pv.elements.empty() || pv.constant || IsUnsupportedKarmaSetting(pv.name)) {
               return true;
             }
             /* Object settings and categories: one value for all instances. The instances of a
@@ -806,13 +806,16 @@ void HdCyclesGeometry<Base, CyclesBase>::UpdateObjectSettings(
     if (std::find(ownSettings.begin(), ownSettings.end(), pv.name) != ownSettings.end()) {
       continue;
     }
-    if (!TfStringStartsWith(pv.name.GetString(), prefix)) {
-      const auto set = std::find_if(pv.elements.begin(),
-                                    pv.elements.end(),
-                                    [](const VtValue &value) { return !value.IsEmpty(); });
-      if (set != pv.elements.end()) {
-        WarnUnsupportedKarmaSetting(pv.name, *set, Base::GetId());
+    if (IsUnsupportedKarmaSetting(pv.name)) {
+      /* Once, for the first instance that has it on. */
+      for (const VtValue &value : pv.elements) {
+        if (WarnUnsupportedKarmaSetting(pv.name, value, Base::GetId())) {
+          break;
+        }
       }
+      continue;
+    }
+    if (!TfStringStartsWith(pv.name.GetString(), prefix)) {
       karmaInstanceSettings.push_back(&pv);
       instanceRays |= pv.name == karmaVisibility;
       instancePriority |= pv.name == karmaPriority;

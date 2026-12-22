@@ -270,10 +270,12 @@ float KarmaWidthScale(const PXR_NS::HdPrimvarsSchema &primvars);
  * without a Cycles counterpart, when it is not at Karma's default: Cull Backface
  * (karma:object:cull_backface). Thinwall at Refract Limit
  * (karma:object:thinwallatrefractlimit) warns when authored on a prim, Cycles' being a render
- * setting. Other settings are ignored. */
-void WarnUnsupportedKarmaSetting(const PXR_NS::TfToken &name,
+ * setting. Other settings are ignored. Returns whether the value is such a setting. */
+bool WarnUnsupportedKarmaSetting(const PXR_NS::TfToken &name,
                                  const PXR_NS::VtValue &value,
                                  const PXR_NS::SdfPath &id = PXR_NS::SdfPath());
+/* The settings it warns about, which change no object. */
+bool IsUnsupportedKarmaSetting(const PXR_NS::TfToken &name);
 
 /* Cycles trace set bits (Object::trace_set_membership, trace_set_mask of the AO, Bevel and Raycast
  * nodes) of Karma trace set names: a string, token or array of them, each a list separated by

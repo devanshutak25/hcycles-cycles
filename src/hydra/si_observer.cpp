@@ -536,6 +536,14 @@ bool HdCyclesSceneIndexObserver::Process()
           {
             bits |= HdChangeTracker::DirtyInstancer;
           }
+          /* An edit of a parent's visibility, or a frame change when it is animated, dirties all
+           * instancers below: no sync of all their instances when they stay as they are. */
+          if (phase == INSTANCERS && bits == HdChangeTracker::DirtyVisibility &&
+              !static_cast<HdCyclesInstancer *>(it->second.instancer.get())
+                   ->IsVisibilityModified())
+          {
+            bits = HdChangeTracker::Clean;
+          }
           it->second.dirtyBits |= bits;
           if (bits) {
             _dirty[phase].insert(event.path);

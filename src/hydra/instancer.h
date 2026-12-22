@@ -56,8 +56,12 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
             PXR_NS::HdRenderParam *renderParam,
             PXR_NS::HdDirtyBits *dirtyBits) override;
 
+  /* Whether the visibility in the scene index is no longer the one of the last Sync(). */
+  bool IsVisibilityModified() const;
+
   /* Transforms of the instances of a prototype, through all parent instancers: at each of the
    * motion `times` when the instances move over the shutter, else only at the current frame.
+   * No instances when one of these instancers is invisible.
    * With `primvars`, also the per-instance primvars of all these instancers, in the same instance
    * order: values only of the names `wanted` accepts (all without it), read from the scene index
    * now, so unused primvars cost no memory. */
@@ -83,6 +87,7 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
   };
 
   void SyncPrimvars();
+  bool ReadVisibility() const;
 
   /* The scene index the instancer reads: the render index's, else the observer's. */
   const PXR_NS::HdSceneIndexBase *GetSceneIndex() const;
@@ -96,6 +101,7 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
   const std::vector<Sample> &GetSamples(const std::vector<float> &times);
 
   const HdCyclesSceneIndexObserver *_observer = nullptr;
+  bool _visible = true;
   std::vector<float> _sampleTimes;
   double _sampleFps = 0.0;
   std::vector<Sample> _samples;

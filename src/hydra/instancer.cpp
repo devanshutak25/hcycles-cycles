@@ -22,6 +22,7 @@
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
 #include <pxr/imaging/hd/sceneGlobalsSchema.h>
+#include <pxr/imaging/hd/visibilitySchema.h>
 #include <pxr/imaging/hd/xformSchema.h>
 
 #include <algorithm>
@@ -105,6 +106,21 @@ std::vector<VtValue> HdCyclesInstancer::ReadInstanceSetting(const SdfPath &proto
   return values;
 }
 
+bool HdCyclesInstancer::ReadVisibility() const
+{
+  const HdSceneIndexBase *const sceneIndex = GetSceneIndex();
+  const HdBoolDataSourceHandle visibility =
+      sceneIndex ? HdVisibilitySchema::GetFromParent(sceneIndex->GetPrim(GetId()).dataSource)
+                       .GetVisibility() :
+                   nullptr;
+  return !visibility || visibility->GetTypedValue(0.0f);
+}
+
+bool HdCyclesInstancer::IsVisibilityModified() const
+{
+  return ReadVisibility() != _visible;
+}
+
 const TfToken &HdCyclesInstancer::CategoriesPrimvar()
 {
   static const TfToken name("__categories");
@@ -120,6 +136,8 @@ void HdCyclesInstancer::Sync(HdSceneDelegate *sceneDelegate,
   if (sceneDelegate) {
     _UpdateInstancer(sceneDelegate, dirtyBits);
   }
+
+  _visible = ReadVisibility();
 
   /* Sampled again for the prototypes, the transform or the instance transforms changed. */
   _samples.clear();
@@ -414,6 +432,12 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
   const SdfPath &id = GetId();
   const HdSceneIndexBase *const sceneIndex = GetSceneIndex();
   const HdSceneIndexPrim prim = sceneIndex ? sceneIndex->GetPrim(id) : HdSceneIndexPrim();
+
+  /* An invisible instancer has no instances, like in Storm (HdStInstancer) and Karma: Hydra keeps
+   * its visibility on the instancer, the prototypes do not inherit it. */
+  if (!_visible) {
+    return {VtMatrix4dArray()};
+  }
 
   HdInstancerTopologySchema topology = HdInstancerTopologySchema::GetFromParent(prim.dataSource);
   const VtIntArray instanceIndices = topology ?

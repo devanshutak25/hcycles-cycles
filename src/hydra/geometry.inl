@@ -618,6 +618,9 @@ void HdCyclesGeometry<Base, CyclesBase>::SetRenderTagVisible(Scene *scene, const
     return;
   }
   _renderTagVisible = visible;
+  if (_instances.empty()) {
+    return; /* Not synced yet: there is no session either. */
+  }
   ApplyObjectVisibility(_session, Base::GetId(), IsDrawn(), _settings, _instances);
   for (Object *instance : _instances) {
     instance->tag_update(scene);

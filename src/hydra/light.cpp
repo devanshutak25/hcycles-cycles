@@ -556,6 +556,33 @@ float3 ApplyLightFilterColor(const float3 light, std::vector<HdCyclesLightFilter
   return unlinked;
 }
 
+/* The paths of the filters that are nodes in the light's shader. */
+static std::vector<std::string> ShaderLightFilters(const std::vector<HdCyclesLightFilter> &filters)
+{
+  std::vector<std::string> paths;
+  for (const HdCyclesLightFilter &filter : filters) {
+    if (filter.id == _tokens->gobo || filter.id == _tokens->barndoor ||
+        filter.id == _tokens->blocker || filter.id == _tokens->attenuation ||
+        !filter.links.empty() || filter.linkBit >= 0)
+    {
+      paths.push_back(filter.path.GetString());
+    }
+  }
+  return paths;
+}
+
+/* The product of a filter input (diffuse or specular) over the filters, for the light's
+ * multiplier of that name. */
+static float LightFilterMultiplier(const std::vector<HdCyclesLightFilter> &filters,
+                                   const TfToken &name,
+                                   float value)
+{
+  for (const HdCyclesLightFilter &filter : filters) {
+    value *= max(FilterFloat(filter, name), 0.0f);
+  }
+  return value;
+}
+
 /* The colorSpace metadata of a light's texture:file, which UsdImaging passes with the parameters
  * of the light's shader network, as for the asset inputs of materials. Empty when not authored. */
 static std::string LightTextureColorSpace(const HdContainerDataSourceHandle &primDs)
@@ -639,13 +666,8 @@ static void WarnMaterialReplacesShading(const HdContainerDataSourceHandle &light
   if (!GetTypedValue<std::string>(lightDs, _tokens->falloff, "").empty()) {
     ignored.push_back("falloff");
   }
-  for (const HdCyclesLightFilter &filter : filters) {
-    if (filter.id == _tokens->gobo || filter.id == _tokens->barndoor ||
-        filter.id == _tokens->blocker || filter.id == _tokens->attenuation ||
-        !filter.links.empty() || filter.linkBit >= 0)
-    {
-      ignored.push_back("light filter " + filter.path.GetString());
-    }
+  for (const std::string &filter : ShaderLightFilters(filters)) {
+    ignored.push_back("light filter " + filter);
   }
   if (!ignored.empty()) {
     MaterialWarning("Light " + id.GetString() + ": a Cycles material is bound, its " +
@@ -807,12 +829,14 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
      * mixed material converges to its own factor. Only when both are 0 the light turns off its
      * diffuse and glossy rays instead (exact without a scaled lobe left, no kernel feature). The
      * world has no multipliers: 0 turns off its rays, other values are 1. */
-    float diffuse = max(GetTypedValue<float>(lightDs, HdLightTokens->diffuse, 1.0f), 0.0f);
-    float specular = max(GetTypedValue<float>(lightDs, HdLightTokens->specular, 1.0f), 0.0f);
-    for (const HdCyclesLightFilter &filter : _filters) {
-      diffuse *= max(FilterFloat(filter, _tokens->diffuse), 0.0f);
-      specular *= max(FilterFloat(filter, _tokens->specular), 0.0f);
-    }
+    float diffuse = LightFilterMultiplier(
+        _filters,
+        HdLightTokens->diffuse,
+        max(GetTypedValue<float>(lightDs, HdLightTokens->diffuse, 1.0f), 0.0f));
+    float specular = LightFilterMultiplier(
+        _filters,
+        HdLightTokens->specular,
+        max(GetTypedValue<float>(lightDs, HdLightTokens->specular, 1.0f), 0.0f));
     const bool dome = _lightType == HdPrimTypeTokens->domeLight;
     if (dome &&
         ((diffuse != 0.0f && diffuse != 1.0f) || (specular != 0.0f && specular != 1.0f)))
@@ -1983,6 +2007,131 @@ static void BuildAttenuationNodes(ShaderGraph *graph,
   SpliceColorMultiply(graph, outputNode, scale);
 }
 
+/* The light filters of a light other than a cylinder or geometry light as nodes that multiply the
+ * color of `outputNode`, and the light's own barn doors. `rotation` is a dome light's. True when
+ * the light then varies over its surface or direction (Shader::has_surface_spatial_varying). */
+static bool BuildLightFilterNodes(ShaderGraph *graph,
+                                  const std::vector<HdCyclesLightFilter> &filters,
+                                  const TfToken &lightType,
+                                  const HdContainerDataSourceHandle &lightContainer,
+                                  const Transform &rotation,
+                                  ShaderNode *outputNode)
+{
+  bool hasSpatialVarying = false;
+  const float coneAngle = GetTypedValue<float>(
+      lightContainer, HdLightTokens->shapingConeAngle, 90.0f);
+  LightFilterTargets target(graph, outputNode);
+  /* Gobos project from the cone angle, or 45 degrees for none. Distant lights take barndoors
+   * only: a door cuts the part of the sun's disc beyond it (Karma: left .5 halves the light). */
+  if (lightType != HdPrimTypeTokens->domeLight) {
+    for (const HdCyclesLightFilter &filter : filters) {
+      if (filter.id == _tokens->gobo && lightType != HdPrimTypeTokens->distantLight) {
+        BuildGoboNodes(graph, filter, coneAngle < 90.0f ? coneAngle : 45.0f, target(filter));
+        hasSpatialVarying = true;
+      }
+    }
+    /* Barndoors: the light's own (HoudiniLightBarnDoorAPI), then each barndoor filter. */
+    const auto barndoor = [&](const auto &value, const bool invert, ShaderNode *node) {
+      static const char *const sides[] = {"left", "right", "top", "bottom"};
+      std::array<float, 8> doors;
+      for (int i = 0; i < 4; ++i) {
+        doors[2 * i] = value(std::string(sides[i]));
+        doors[2 * i + 1] = value(std::string(sides[i]) + "edge");
+      }
+      /* No hasSpatialVarying: the nodes read the light's transform when rendering. */
+      BuildBarndoorNodes(graph, doors, invert, coneAngle, node);
+    };
+    /* shortcut: assumes Houdini's barn door API adapter gives barndoor<side> as light
+     * parameters, unverified; check with a Light LOP's barn doors (lightfilters_s38 T8). */
+    barndoor(
+        [&](const std::string &name) {
+          return GetTypedValue<float>(lightContainer, TfToken("barndoor" + name), 0.0f);
+        },
+        false,
+        outputNode);
+    for (const HdCyclesLightFilter &filter : filters) {
+      if (filter.id == _tokens->barndoor) {
+        barndoor([&](const std::string &name) { return FilterFloat(filter, TfToken(name)); },
+                 FilterFloat(filter, _tokens->invert) != 0.0f,
+                 target(filter));
+      }
+      /* No hasSpatialVarying either: only the distance to the light. */
+      if (filter.id == _tokens->attenuation) {
+        BuildAttenuationNodes(graph, filter, target(filter));
+      }
+    }
+  }
+  /* A dome light's gobo projects the direction from the light, in the light's space, like the
+   * shading point of other lights: seen toward the light's +Z (Karma, test/lfilt_s59 VP). */
+  if (lightType == HdPrimTypeTokens->domeLight) {
+    for (const HdCyclesLightFilter &filter : filters) {
+      if (filter.id != _tokens->gobo) {
+        continue;
+      }
+      GeometryNode *geometry = graph->create_node<GeometryNode>();
+      CombineXYZNode *local = graph->create_node<CombineXYZNode>();
+      for (int i = 0; i < 3; ++i) {
+        VectorMathNode *dot = graph->create_node<VectorMathNode>();
+        dot->set_math_type(NODE_VECTOR_MATH_DOT_PRODUCT);
+        dot->set_vector2(transform_get_column(&rotation, i));
+        graph->connect(geometry->output("Incoming"), dot->input("Vector1"));
+        graph->connect(dot->output("Value"), local->input(i == 0 ? "X" : i == 1 ? "Y" : "Z"));
+      }
+      /* Karma's field is narrower than for other lights without a cone: the map spans a
+       * tangent of +-0.5 (VP: measured +-0.49 at its edges). */
+      BuildGoboNodes(
+          graph, filter, GfRadiansToDegrees(atanf(0.5f)), target(filter), local->output("Vector"));
+      hasSpatialVarying = true;
+    }
+  }
+  /* No hasSpatialVarying: the blocker's transform is in the nodes, the light's is not. */
+  for (const HdCyclesLightFilter &filter : filters) {
+    if (filter.id == _tokens->blocker) {
+      BuildBlockerNodes(graph, filter, target(filter));
+    }
+  }
+
+#ifdef WITH_HYDRA_MATERIALX
+  /* Connected tints and intensities of the light filters: MaterialX nodes of the filter's
+   * network (noise, kma_light_projection, ...) that multiply the light color. */
+  for (const HdCyclesLightFilter &filter : filters) {
+    std::shared_ptr<MaterialXLinkCache> cache;
+    for (const auto &[name, link] : filter.links) {
+      if (name != _tokens->tint && name != _tokens->intensity) {
+        continue;
+      }
+      VectorMathNode *value = graph->create_node<VectorMathNode>();
+      value->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
+      value->set_vector1(one_float3());
+      value->set_vector2(one_float3());
+      if (LinkMaterialXNode(graph,
+                            filter.path,
+                            HdMaterialNetworkSchema(filter.network),
+                            filter.primDs,
+                            link.first,
+                            link.second,
+                            value->input("Vector1"),
+                            cache,
+                            lightType == HdPrimTypeTokens->domeLight ||
+                                    lightType == HdPrimTypeTokens->distantLight ?
+                                -1.0f :
+                                coneAngle))
+      {
+        SpliceColorMultiply(graph, target(filter), value->output("Vector"));
+        hasSpatialVarying = true;
+      }
+      else {
+        MaterialWarning("Light filter " + filter.path.GetString() + ": the " + name.GetString() +
+                            " connection could not be translated, it is ignored",
+                        filter.path.GetString() + "\nlink " + name.GetString());
+      }
+    }
+  }
+#endif
+  target.Finish(filters);
+  return hasSpatialVarying;
+}
+
 void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &lightContainer,
                                         HdRenderParam *renderParam)
 {
@@ -2212,121 +2361,12 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
       }
     }
 
-    LightFilterTargets target(graph.get(), outputNode);
-    /* Gobos project from the cone angle, or 45 degrees for none. Distant lights take barndoors
-     * only: a door cuts the part of the sun's disc beyond it (Karma: left .5 halves the light). */
-    if (_lightType != HdPrimTypeTokens->domeLight) {
-      for (const HdCyclesLightFilter &filter : _filters) {
-        if (filter.id == _tokens->gobo && _lightType != HdPrimTypeTokens->distantLight) {
-          BuildGoboNodes(
-              graph.get(), filter, coneAngle < 90.0f ? coneAngle : 45.0f, target(filter));
-          hasSpatialVarying = true;
-        }
-      }
-      /* Barndoors: the light's own (HoudiniLightBarnDoorAPI), then each barndoor filter. */
-      const auto barndoor = [&](const auto &value, const bool invert, ShaderNode *node) {
-        static const char *const sides[] = {"left", "right", "top", "bottom"};
-        std::array<float, 8> doors;
-        for (int i = 0; i < 4; ++i) {
-          doors[2 * i] = value(std::string(sides[i]));
-          doors[2 * i + 1] = value(std::string(sides[i]) + "edge");
-        }
-        /* No hasSpatialVarying: the nodes read the light's transform when rendering. */
-        BuildBarndoorNodes(graph.get(), doors, invert, coneAngle, node);
-      };
-      /* shortcut: assumes Houdini's barn door API adapter gives barndoor<side> as light
-       * parameters, unverified; check with a Light LOP's barn doors (lightfilters_s38 T8). */
-      barndoor(
-          [&](const std::string &name) {
-            return GetTypedValue<float>(lightContainer, TfToken("barndoor" + name), 0.0f);
-          },
-          false,
-          outputNode);
-      for (const HdCyclesLightFilter &filter : _filters) {
-        if (filter.id == _tokens->barndoor) {
-          barndoor([&](const std::string &name) { return FilterFloat(filter, TfToken(name)); },
-                   FilterFloat(filter, _tokens->invert) != 0.0f,
-                   target(filter));
-        }
-        /* No hasSpatialVarying either: only the distance to the light. */
-        if (filter.id == _tokens->attenuation) {
-          BuildAttenuationNodes(graph.get(), filter, target(filter));
-        }
-      }
-    }
-    /* A dome light's gobo projects the direction from the light, in the light's space, like the
-     * shading point of other lights: seen toward the light's +Z (Karma, test/lfilt_s59 VP). */
-    if (_lightType == HdPrimTypeTokens->domeLight) {
-      for (const HdCyclesLightFilter &filter : _filters) {
-        if (filter.id != _tokens->gobo) {
-          continue;
-        }
-        const Transform rotation = DomeRotation(_object, 0.0f);
-        GeometryNode *geometry = graph->create_node<GeometryNode>();
-        CombineXYZNode *local = graph->create_node<CombineXYZNode>();
-        for (int i = 0; i < 3; ++i) {
-          VectorMathNode *dot = graph->create_node<VectorMathNode>();
-          dot->set_math_type(NODE_VECTOR_MATH_DOT_PRODUCT);
-          dot->set_vector2(transform_get_column(&rotation, i));
-          graph->connect(geometry->output("Incoming"), dot->input("Vector1"));
-          graph->connect(dot->output("Value"), local->input(i == 0 ? "X" : i == 1 ? "Y" : "Z"));
-        }
-        /* Karma's field is narrower than for other lights without a cone: the map spans a
-         * tangent of +-0.5 (VP: measured +-0.49 at its edges). */
-        BuildGoboNodes(graph.get(),
-                       filter,
-                       GfRadiansToDegrees(atanf(0.5f)),
-                       target(filter),
-                       local->output("Vector"));
-        hasSpatialVarying = true;
-      }
-    }
-    /* No hasSpatialVarying: the blocker's transform is in the nodes, the light's is not. */
-    for (const HdCyclesLightFilter &filter : _filters) {
-      if (filter.id == _tokens->blocker) {
-        BuildBlockerNodes(graph.get(), filter, target(filter));
-      }
-    }
-
-#ifdef WITH_HYDRA_MATERIALX
-    /* Connected tints and intensities of the light filters: MaterialX nodes of the filter's
-     * network (noise, kma_light_projection, ...) that multiply the light color. */
-    for (const HdCyclesLightFilter &filter : _filters) {
-      std::shared_ptr<MaterialXLinkCache> cache;
-      for (const auto &[name, link] : filter.links) {
-        if (name != _tokens->tint && name != _tokens->intensity) {
-          continue;
-        }
-        VectorMathNode *value = graph->create_node<VectorMathNode>();
-        value->set_math_type(NODE_VECTOR_MATH_MULTIPLY);
-        value->set_vector1(one_float3());
-        value->set_vector2(one_float3());
-        if (LinkMaterialXNode(graph.get(),
-                              filter.path,
-                              HdMaterialNetworkSchema(filter.network),
-                              filter.primDs,
-                              link.first,
-                              link.second,
-                              value->input("Vector1"),
-                              cache,
-                              _lightType == HdPrimTypeTokens->domeLight ||
-                                      _lightType == HdPrimTypeTokens->distantLight ?
-                                  -1.0f :
-                                  coneAngle))
-        {
-          SpliceColorMultiply(graph.get(), target(filter), value->output("Vector"));
-          hasSpatialVarying = true;
-        }
-        else {
-          MaterialWarning("Light filter " + filter.path.GetString() + ": the " +
-                              name.GetString() +
-                              " connection could not be translated, it is ignored",
-                          filter.path.GetString() + "\nlink " + name.GetString());
-        }
-      }
-    }
-#endif
-    target.Finish(_filters);
+    hasSpatialVarying |= BuildLightFilterNodes(graph.get(),
+                                               _filters,
+                                               _lightType,
+                                               lightContainer,
+                                               DomeRotation(_object, 0.0f),
+                                               outputNode);
 
     /* The light's texture and the images of the filters' networks: UDIM tiles, .rat, op: and USDZ
      * files. */

@@ -1117,7 +1117,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                                  _worldStrength,
                                  _worldSaturation,
                                  true,
-                                 _lightType});
+                                 _lightType,
+                                 _light->get_strength() != zero_float3()});
     }
     else {
       /* The material's shader as the light's, like Blender's light node tree: the light's color,

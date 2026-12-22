@@ -981,6 +981,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     bool world = true;
     // The light's sprim type, to sync it again when the material's shader is created
     PXR_NS::TfToken sprimType;
+    // Whether the light is on: its own world is that of the material's shader
+    bool visible = true;
   };
   void SetWorldMaterial(CCL_NS::Light *light, const WorldMaterial &world);
   void RemoveWorldMaterial(CCL_NS::Light *light);
@@ -989,8 +991,11 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   /* Sync the world materials again, in the same sync as the lights: one synced after them shows
    * its old strength for a moment. */
   void ResyncWorldMaterials();
-  // The world of the dome light that uses the material as world, nullptr when no light does
-  const WorldMaterial *GetWorldOf(const std::string &material) const;
+  /* The dome lights that use the material as world, the visible ones first, then by path. The
+   * material's shader is the world of the first, the others have a world source of their own
+   * (SetWorldSource) for the combined world. */
+  std::vector<std::pair<CCL_NS::Light *, WorldMaterial>> GetWorldsOf(
+      const std::string &material) const;
   // Whether a non-dome light uses the material as its shader
   bool IsLightMaterial(const std::string &material) const;
   /* Sync again the lights using the material: once its shader exists (not the dome lights, which
@@ -1021,8 +1026,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void ExpandDomeTextures(CCL_NS::ShaderGraph *graph, const WorldMaterial &world);
   // Copy of a world shader's graph (a dome light's own shader or a world material) before
   // Cycles finalizes it, to add several dome lights into one world. Called with the scene locked.
-  void SetWorldSource(CCL_NS::Shader *shader, CCL_NS::ShaderGraph &graph);
-  void RemoveWorldSource(CCL_NS::Shader *shader);
+  void SetWorldSource(const CCL_NS::Node *shader, CCL_NS::ShaderGraph &graph);
+  void RemoveWorldSource(const CCL_NS::Node *shader);
   // The dome light's Multiple Importance setting. Only the first dome light samples the world,
   // UpdateScene() applies it.
   void SetDomeUseMis(CCL_NS::Light *light, bool useMis);
@@ -1318,7 +1323,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     std::shared_ptr<CCL_NS::ShaderGraph> graph;
     uint64_t version;
   };
-  std::map<const CCL_NS::Shader *, WorldSource> _worldSources;
+  // By shader, and by light for the dome lights that share a world material (GetWorldsOf)
+  std::map<const CCL_NS::Node *, WorldSource> _worldSources;
   // World materials with Dome Texture nodes: rebuilt when their dome light's shader changes
   std::set<std::string> _domeTextureMaterials;
   uint64_t _worldSourceVersion = 0;

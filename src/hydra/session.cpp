@@ -1431,11 +1431,16 @@ void HdCyclesSession::SetWorldMaterial(Light *light, const WorldMaterial &world)
   if (it != _worldMaterials.end() && it->second.material == material &&
       (material.empty() ||
        (it->second.rotation == world.rotation && it->second.strength == world.strength &&
-        it->second.saturation == world.saturation)))
+        it->second.saturation == world.saturation &&
+        (it->second.visible == world.visible || GetWorldsOf(material).size() < 2))))
   {
+    it->second.visible = world.visible;
     return;
   }
   const std::string oldMaterial = it != _worldMaterials.end() ? it->second.material : "";
+  if (material != oldMaterial) {
+    RemoveWorldSource(light);
+  }
   _worldMaterials[light] = world;
   lightsChanged = true;
   /* Materials orient their sky and environment textures by the light they are the world of:
@@ -1452,6 +1457,7 @@ void HdCyclesSession::RemoveWorldMaterial(Light *light)
   }
   RequestMaterialResync(it->second.material);
   RemoveWorldSource(it->second.lightShader);
+  RemoveWorldSource(light);
   _domeUseMis.erase(light);
   _worldMaterials.erase(it);
   lightsChanged = true;
@@ -1515,15 +1521,20 @@ void HdCyclesSession::SetLightShader(Light *light, Shader *shader)
   light->tag_update(session->scene.get());
 }
 
-const HdCyclesSession::WorldMaterial *HdCyclesSession::GetWorldOf(
+std::vector<std::pair<Light *, HdCyclesSession::WorldMaterial>> HdCyclesSession::GetWorldsOf(
     const std::string &material) const
 {
+  std::vector<std::pair<Light *, WorldMaterial>> worlds;
   for (const auto &[light, world] : _worldMaterials) {
     if (world.world && world.material == material) {
-      return &world;
+      worlds.emplace_back(light, world);
     }
   }
-  return nullptr;
+  std::sort(worlds.begin(), worlds.end(), [](const auto &a, const auto &b) {
+    return a.second.visible != b.second.visible ? a.second.visible :
+                                                  a.first->name.string() < b.first->name.string();
+  });
+  return worlds;
 }
 
 bool HdCyclesSession::IsLightMaterial(const std::string &material) const
@@ -1809,7 +1820,7 @@ void HdCyclesSession::RemoveStencilShaders(Shader *shader, const bool keepNodes)
   _stencils.erase(it);
 }
 
-void HdCyclesSession::SetWorldSource(Shader *shader, ShaderGraph &graph)
+void HdCyclesSession::SetWorldSource(const Node *shader, ShaderGraph &graph)
 {
   auto copy = std::make_shared<ShaderGraph>();
   const auto [surface, volume] = CopyGraphNodes(graph, copy.get());
@@ -1874,7 +1885,7 @@ void HdCyclesSession::ExpandDomeTextures(ShaderGraph *graph, const WorldMaterial
   }
 }
 
-void HdCyclesSession::RemoveWorldSource(Shader *shader)
+void HdCyclesSession::RemoveWorldSource(const Node *shader)
 {
   if (_worldSources.erase(shader)) {
     lightsChanged = true;
@@ -1957,7 +1968,14 @@ Shader *HdCyclesSession::UpdateCombinedWorld(const std::vector<Light *> &domes)
   std::vector<ShaderGraph *> sources;
   for (Light *light : domes) {
     const Shader *const shader = GetWorldShader(light);
-    const auto source = _worldSources.find(shader);
+    /* Domes that share a world material have a source each (GetWorldsOf), but for the first. */
+    const auto world = _worldMaterials.find(light);
+    auto source = world != _worldMaterials.end() && shader != world->second.lightShader ?
+                      _worldSources.find(light) :
+                      _worldSources.end();
+    if (source == _worldSources.end()) {
+      source = _worldSources.find(shader);
+    }
     key.push_back(uint64_t(uintptr_t(shader)));
     key.push_back(source != _worldSources.end() ? source->second.version : 0);
     if (source != _worldSources.end()) {

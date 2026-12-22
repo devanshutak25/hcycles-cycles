@@ -21,6 +21,7 @@
 #ifdef WITH_OSL
 #  include "scene/osl.h"
 #endif
+#include "scene/light.h"
 #include "scene/scene.h"
 #include "scene/shader.h"
 // After shader.h, so that Background::set_shader uses the correct set()
@@ -3879,8 +3880,16 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       session->DeferSyncLightsOf(id.GetString(), true);
     }
 
-    const HdCyclesSession::WorldMaterial *const world = session->GetWorldOf(id.GetString());
+    const auto worlds = session->GetWorldsOf(id.GetString());
+    const HdCyclesSession::WorldMaterial *const world = worlds.empty() ? nullptr :
+                                                                         &worlds[0].second;
     const Transform *const worldRotation = world ? &world->rotation : nullptr;
+    const auto adjustWorld = [&](ShaderGraph *worldGraph,
+                                 const HdCyclesSession::WorldMaterial &dome) {
+      OrientWorldTextures(worldGraph, dome.rotation);
+      HdCyclesSession::AdjustWorld(worldGraph, dome.strength, dome.saturation);
+      session->ExpandDomeTextures(worldGraph, dome);
+    };
 
     /* The cycles:material_override render setting: surfaces render as clay or as another
      * material, like Blender's View Layer Material Override. World and light materials and
@@ -3939,9 +3948,16 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
 
     SetUdimTiles(graph.get());
     if (worldRotation) {
-      OrientWorldTextures(graph.get(), *worldRotation);
-      HdCyclesSession::AdjustWorld(graph.get(), world->strength, world->saturation);
-      session->ExpandDomeTextures(graph.get(), *world);
+      adjustWorld(graph.get(), *world);
+      session->RemoveWorldSource(worlds[0].first);
+    }
+    /* The other dome lights with this world material turn and scale it on their own. */
+    for (size_t i = 1; i < worlds.size(); ++i) {
+      if (unique_ptr<ShaderGraph> domeGraph = buildGraph(id, network, prim.dataSource)) {
+        SetUdimTiles(domeGraph.get());
+        adjustWorld(domeGraph.get(), worlds[i].second);
+        session->SetWorldSource(worlds[i].first, *domeGraph);
+      }
     }
     AddIdAOVs(graph.get());
     AddPrimvarAOVs(graph.get(),

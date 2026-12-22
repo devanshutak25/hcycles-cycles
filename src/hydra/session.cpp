@@ -883,6 +883,14 @@ void HdCyclesSession::FlushDeletedNodes()
     for (const auto &[shader, path] : _deletedShaders) {
       shaders.insert(shader);
     }
+    set<const Geometry *> geometryLights;
+    if (meshLights > 0) {
+      for (const Object *object : scene->objects) {
+        if (object->get_is_geometry_light()) {
+          geometryLights.insert(object->get_geometry());
+        }
+      }
+    }
     for (Geometry *geom : scene->geometry) {
       const array<Node *> &used = geom->get_used_shaders();
       if (std::none_of(used.begin(), used.end(), [&](Node *node) {
@@ -895,10 +903,15 @@ void HdCyclesSession::FlushDeletedNodes()
                                geom->is_volume() ? scene->default_volume :
                                                    scene->default_surface;
       array<Node *> usedShaders = used;
+      /* Without its material a geometry light emits its own light. */
+      bool sync = geometryLights.count(geom) != 0;
       for (Node *&node : usedShaders) {
         const auto it = _deletedShaders.find(static_cast<Shader *>(node));
         if (it != _deletedShaders.end()) {
           node = fallback;
+          /* The mesh keeps the displaced points until it reads them again. */
+          sync |= it->first->has_displacement &&
+                  it->first->get_displacement_method() != DISPLACE_BUMP;
           /* Hydra may not sync the binding either when the material is back (an undo), which it
            * can be already while the commit was deferred. */
           if (SdfPath::IsValidPathString(it->second) &&
@@ -910,6 +923,9 @@ void HdCyclesSession::FlushDeletedNodes()
                               HdCyclesMaterialUsers::MATERIAL_MISSING);
           }
         }
+      }
+      if (sync && SdfPath::IsValidPathString(geom->name.string())) {
+        RequestRebind(SdfPath(geom->name.string()));
       }
       fallback->tag_used(scene);
       geom->set_used_shaders(usedShaders);

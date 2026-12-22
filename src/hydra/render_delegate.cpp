@@ -1852,6 +1852,7 @@ void HdCyclesDelegate::SetSyncThread(const std::thread::id thread)
   std::unique_lock<std::recursive_mutex> lock(_syncMutex);
   std::vector<std::pair<TfToken, VtValue>> settings;
   settings.swap(_syncSettings);
+  const bool reload = std::exchange(_syncReload, false);
   /* At the end of a sync other threads wait until these are applied: else a newer value of the
    * same setting could be applied before the one kept here. At the start they keep theirs. */
   if (thread == std::this_thread::get_id()) {
@@ -1859,6 +1860,9 @@ void HdCyclesDelegate::SetSyncThread(const std::thread::id thread)
   }
   for (const auto &[key, value] : settings) {
     ApplyRenderSetting(key, value);
+  }
+  if (reload) {
+    InvokeCommand(_tokens->reloadTextures, HdCommandArgs());
   }
   _syncThread = thread;
 }
@@ -3990,6 +3994,14 @@ bool HdCyclesDelegate::InvokeCommand(const TfToken &command, const HdCommandArgs
 {
   if (command != _tokens->reloadTextures) {
     return false;
+  }
+
+  /* After a sync that runs on another thread, like SetRenderSetting(). */
+  const std::lock_guard<std::recursive_mutex> syncLock(_syncMutex);
+  const std::thread::id syncThread = _syncThread;
+  if (syncThread != std::thread::id() && syncThread != std::this_thread::get_id()) {
+    _syncReload = true;
+    return true;
   }
 
   /* Shaders add their images again when compiled without an image handle, and the image manager

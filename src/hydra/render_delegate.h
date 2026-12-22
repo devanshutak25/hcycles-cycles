@@ -317,6 +317,8 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   std::recursive_mutex _syncMutex;
   std::atomic<std::thread::id> _syncThread = std::thread::id();
   std::vector<std::pair<PXR_NS::TfToken, PXR_NS::VtValue>> _syncSettings;
+  /* Reload Textures arrived meanwhile. */
+  bool _syncReload = false;
   /* The settings map between SetRenderSetting() and GetRenderSetting(), nothing else is locked
    * meanwhile. */
   mutable std::mutex _settingsMutex;

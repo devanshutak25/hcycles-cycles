@@ -108,8 +108,6 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     (houdiniFieldAsset)
     (reloadTextures)
     ((houdiniCopTextureChanged, "houdini:cop_texture_changed"))
-    (delegateRenderProducts)
-    ((karmaDcmExcludeHoldouts, "karma:global:dcm_excludeholdouts"))
 );
 // clang-format on
 
@@ -164,17 +162,6 @@ const TfTokenVector kSupportedBPrimTypes = {
 #endif
 };
 
-/* Houdini's viewport Lighting buttons, the lighting_mode setting (HUSD_LightingMode: 0 Disable
- * Lighting, 1 Headlight Only, 2 Dome Light Only, 3 Physical Sky Only, 4 Three Point Only, 5-7
- * Normal and High Quality), as the closest Override Lighting mode: Emissive Objects, Headlight,
- * Dome Light, Dome Light, Headlight, else off. */
-int ViewportLightingMode(const VtValue &value)
-{
-  static const int modes[] = {1, 2, 3, 3, 2};
-  const int lighting = VtValue::Cast<int>(value).GetWithDefault(5);
-  return lighting >= 0 && lighting < 5 ? modes[lighting] : 0;
-}
-
 /* The delegates alive, for SetViewportLightMix(). */
 std::mutex &LiveDelegatesMutex()
 {
@@ -216,36 +203,23 @@ std::map<std::string, float> ParseLightMixWeights(const std::string &text)
   return weights;
 }
 
-/* The cycles:viewport_studio_* settings (rm76): one of Blender's studio HDRIs (installed in
- * studiolights/world), a file, or white (no file). Unset ones at their defaults. */
-HdCyclesSession::StudioLight GetStudioLight(const HdRenderSettingsMap &settings)
+/* One of Blender's studio HDRIs (installed in studiolights/world), a file, or white (no file). */
+HdCyclesSession::StudioLight GetStudioLight(const ResolvedSettings::StudioLight &settings)
 {
-  const auto find = [&](const TfToken &key) {
-    const auto it = settings.find(key);
-    return it == settings.end() ? VtValue() : it->second;
-  };
   static const char *const studioLights[] = {
       "city", "courtyard", "forest", "interior", "night", "studio", "sunrise", "sunset"};
   HdCyclesSession::StudioLight light;
-  const std::string name = GetStringSetting(
-      find(HdCyclesRenderSettingsTokens->viewportStudioLight), "forest");
-  if (name == "file") {
-    light.file = ResolveImageFile(
-        GetStringSetting(find(HdCyclesRenderSettingsTokens->viewportStudioFile), ""));
+  if (settings.light == "file") {
+    light.file = ResolveImageFile(settings.file);
   }
-  else if (std::find(std::begin(studioLights), std::end(studioLights), name) !=
+  else if (std::find(std::begin(studioLights), std::end(studioLights), settings.light) !=
            std::end(studioLights))
   {
-    light.file = path_get("studiolights/world/" + name + ".exr");
+    light.file = path_get("studiolights/world/" + settings.light + ".exr");
   }
-  const auto read = [&](float &member, const TfToken &key) {
-    member = VtValue::Cast<float>(find(key)).GetWithDefault(member);
-  };
-  read(light.strength, HdCyclesRenderSettingsTokens->viewportStudioStrength);
-  read(light.opacity, HdCyclesRenderSettingsTokens->viewportStudioOpacity);
-  float degrees = 0.0f;
-  read(degrees, HdCyclesRenderSettingsTokens->viewportStudioRotation);
-  light.rotation = degrees * (M_PI_F / 180.0f);
+  light.strength = settings.strength;
+  light.opacity = settings.opacity;
+  light.rotation = settings.rotation * (M_PI_F / 180.0f);
   return light;
 }
 
@@ -902,12 +876,9 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
       ApplyResolvedSetting(key, value);
     }
   }
-  UpdateKarmaObjectStyles();
   /* The defaults of settings that are not authored (Automatic sampling pattern). */
   UpdateSampling();
   ApplySettings(ResolveRenderSettings(_settingsMap), true);
-  /* The default studio HDRI (forest), unless set above. */
-  _renderParam->SetStudioLight(GetStudioLight(_resolved.values));
 
   const std::lock_guard<std::mutex> lock(LiveDelegatesMutex());
   LiveDelegates().insert(this);
@@ -2255,7 +2226,6 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
       ApplyResolvedSetting(fallback.cycles, cycles);
     }
   }
-  UpdateKarmaObjectStyles();
   ApplySettings(resolved);
 }
 
@@ -2289,30 +2259,7 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
     }
   }
   if (TfStringStartsWith(key.GetString(), "karma:")) {
-    static const TfToken imageFilter("karma:global:imagefilter");
-    if (key == imageFilter) {
-      const KarmaImageFilters filters = ParseKarmaImageFilters(GetStringSetting(value, ""));
-      /* Karma Texture Baker's normal ranges and world space axes. Output only: restart the render,
-       * so a finished one gets them too. */
-      if (_renderParam->SetBakeShifts(filters.bakeShifts)) {
-        ++_settingsVersion;
-      }
-      if (_renderParam->holdoutShadowAlpha.exchange(filters.holdoutShadowAlpha) !=
-          filters.holdoutShadowAlpha)
-      {
-        /* Read when the passes are made. */
-        _renderParam->denoiseAovsChanged = true;
-      }
-      _renderParam->SetDenoiseAovs(filters.denoiseAovs);
-    }
     WarnUnsupportedKarmaSetting(key, value);
-    /* Karma's Exclude Holdouts of deep output, also when set after the products. */
-    if (key == _tokens->karmaDcmExcludeHoldouts) {
-      const auto products = _resolved.values.find(_tokens->delegateRenderProducts);
-      if (products != _resolved.values.end()) {
-        ApplyResolvedSetting(_tokens->delegateRenderProducts, VtValue(products->second));
-      }
-    }
     return;
   }
   if (!value.IsEmpty()) {
@@ -2380,11 +2327,6 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
     SetSampleSubset(session, _resolved.values);
     _settingsVersion += changed;
   }
-  else if (key == HdCyclesRenderSettingsTokens->dataWindowNDC) {
-    /* Houdini's Render Region tool sets it in the viewport: render the new region (the render
-     * pass reads it). */
-    _settingsVersion += changed;
-  }
   else if (key == HdCyclesRenderSettingsTokens->viewerMouseClick) {
     /* Click-to-focus (Houdini's Render Region tool): the clicked pixel, none when unset.
      * shortcut: the value type and pixel convention are unverified (GfVec2i of the render
@@ -2432,17 +2374,6 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
       }
     }
   }
-  else if (key == HdCyclesRenderSettingsTokens->houdiniFps) {
-    const double fps = _renderParam->GetFramesPerSecond();
-    _renderParam->SetFramesPerSecond(VtValue::Cast<double>(value).GetWithDefault(0.0));
-    /* Velocities move points by the frame rate. */
-    if (HdCyclesResyncSceneIndexPtr resyncSceneIndex = GetResyncSceneIndex()) {
-      resyncSceneIndex->SetTimeCodesPerSecond(_renderParam->GetFramesPerSecond());
-    }
-    if (_renderParam->GetFramesPerSecond() != fps) {
-      _renderParam->RequestResync(false, true);
-    }
-  }
   else if (key == HdCyclesRenderSettingsTokens->disableMotionBlur ||
            key == HdCyclesRenderSettingsTokens->instantaneousShutter)
   {
@@ -2454,32 +2385,8 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
     _renderParam->SetMotionBlurDisabled(get(HdCyclesRenderSettingsTokens->disableMotionBlur) ||
                                         get(HdCyclesRenderSettingsTokens->instantaneousShutter));
   }
-  else if (key == HdCyclesRenderSettingsTokens->disableDepthOfField) {
-    const bool disabled = VtValue::Cast<bool>(value).GetWithDefault(false);
-    /* Camera only: restart the render, so a finished one gets it too. */
-    if (_renderParam->depthOfFieldDisabled.exchange(disabled) != disabled) {
-      ++_settingsVersion;
-    }
-  }
   else if (key == HdCyclesRenderSettingsTokens->motionSteps) {
     _renderParam->SetMotionSteps(VtValue::Cast<int>(value).GetWithDefault(1));
-  }
-  else if (key == HdCyclesRenderSettingsTokens->instanceArrays ||
-           key == HdCyclesRenderSettingsTokens->instanceArrayMin)
-  {
-    const auto get = [&](const TfToken &setting, const auto fallback) {
-      const auto it = _resolved.values.find(setting);
-      return it == _resolved.values.end() ?
-                 fallback :
-                 VtValue::Cast<decltype(fallback)>(it->second).GetWithDefault(fallback);
-    };
-    /* The prototypes build their objects again in the other kind. */
-    if (_renderParam->SetInstanceArrays(
-            get(HdCyclesRenderSettingsTokens->instanceArrays, true),
-            std::max(1, get(HdCyclesRenderSettingsTokens->instanceArrayMin, 1024))))
-    {
-      _renderParam->RequestResync(false, true);
-    }
   }
   else if (key == HdCyclesRenderSettingsTokens->samplingPattern ||
            key == HdCyclesRenderSettingsTokens->scramblingDistance ||
@@ -2494,9 +2401,6 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
   {
     /* Set from all of them by UpdateSampling() below. */
   }
-  else if (key == HdCyclesRenderSettingsTokens->denoisingTemporal) {
-    /* Set with the frame below. */
-  }
   else if (key == HdCyclesRenderSettingsTokens->denoisingDlssFinal ||
            key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscale ||
            IsUpscalerSetting(key))
@@ -2506,46 +2410,6 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
   else if (key == HdCyclesRenderSettingsTokens->denoisingDlssFinalUpscaleFilter) {
     /* Read by HdCyclesRenderPass with the jitter of each frame. */
   }
-  else if (key == HdCyclesRenderSettingsTokens->viewportLightMix) {
-    /* On or off makes or removes the light group passes: one restart. */
-    if (_renderParam->SetLightMix(VtValue::Cast<bool>(value).GetWithDefault(false))) {
-      ++_settingsVersion;
-    }
-  }
-  else if (key == HdCyclesRenderSettingsTokens->viewportLightMixWeights) {
-    /* No restart now: the render pass shows them (HdCyclesSession::LightMixPending), and gives
-     * them to the lights once the edits settle (one restart, ApplyLightMixScene). */
-    _renderParam->SetLightMixWeights(ParseLightMixWeights(GetStringSetting(value, "")));
-  }
-  else if (TfStringStartsWith(key.GetString(), "cycles:viewport_studio_")) {
-    _renderParam->SetStudioLight(GetStudioLight(_resolved.values));
-    _settingsVersion += changed;
-  }
-  else if (key == HdCyclesRenderSettingsTokens->overrideLighting ||
-           key == HdCyclesRenderSettingsTokens->lightingMode)
-  {
-    const auto it = std::find(std::begin(OverrideLightingModes),
-                              std::end(OverrideLightingModes),
-                              GetStringSetting(value, ""));
-    /* Or the mode's index, as cycles:fake_caustics and Karma's int. */
-    const int index = VtValue::Cast<int>(value).GetWithDefault(0);
-    const int mode = it != std::end(OverrideLightingModes) ?
-                         int(it - std::begin(OverrideLightingModes)) :
-                     index >= 0 && index < 4 ? index :
-                                               0;
-    const bool wasOff = _renderParam->GetOverrideLighting() == 0;
-    if (key == HdCyclesRenderSettingsTokens->lightingMode) {
-      _renderParam->SetViewportLighting(ViewportLightingMode(value));
-      _settingsVersion += changed;
-    }
-    else {
-      _renderParam->SetOverrideLighting(mode);
-    }
-    /* The lights read the mode in their sync (zero strength while overridden). */
-    if (wasOff != (_renderParam->GetOverrideLighting() == 0)) {
-      ResyncLights();
-    }
-  }
   else if (key == HdCyclesRenderSettingsTokens->shutterOpen ||
            key == HdCyclesRenderSettingsTokens->shutterClose)
   {
@@ -2554,28 +2418,8 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
         value.IsEmpty() ? std::nullopt :
                           std::optional<float>(VtValue::Cast<double>(value).GetWithDefault(0.0)));
   }
-  else if (key == _tokens->delegateRenderProducts) {
-    const auto karmaExclude = _resolved.values.find(_tokens->karmaDcmExcludeHoldouts);
-    const DelegateRenderProducts products = ParseDelegateRenderProducts(
-        value,
-        karmaExclude != _resolved.values.end() &&
-            VtValue::Cast<bool>(karmaExclude->second).GetWithDefault(false));
-    _renderParam->SetCheckpoint(products.checkpoint);
-    const HdCyclesSession::DeepOutput &deep = products.deep;
-    /* The output driver writes the file at the end of a render: a frame of a sequence in which
-     * nothing else changes needs one too. */
-    if (deep.slots > 0 && !_renderParam->IsViewport() &&
-        deep.path != _renderParam->GetDeepOutput().path)
-    {
-      ++_settingsVersion;
-    }
-    _renderParam->SetDeepOutput(deep);
-  }
   else if (key == HdCyclesRenderSettingsTokens->transparentBackground) {
-    _renderParam->SetTransparentBackground(
-        value.IsEmpty() ? std::nullopt :
-                          std::optional<bool>(VtValue::Cast<bool>(value).GetWithDefault(false)));
-    _settingsVersion += changed;
+    /* Not the socket of the background: ApplySettings(). */
   }
   else if (key == HdCyclesRenderSettingsTokens->fastGi ||
            key == HdCyclesRenderSettingsTokens->fastGiMethod ||
@@ -2791,46 +2635,7 @@ void HdCyclesDelegate::ApplyResolvedSetting(const TfToken &key, const VtValue &v
     ++_settingsVersion;
   }
 
-  /* OptiX temporal denoising of frame sequences: the render pass hands the frame to the
-   * denoiser, which keeps the result of the frame before (HdCyclesSession::UseTemporalDenoise). */
-  if (key == HdCyclesRenderSettingsTokens->denoisingTemporal ||
-      key == HdCyclesRenderSettingsTokens->houdiniFrame)
-  {
-    _renderParam->temporalDenoise = VtValue::Cast<bool>(
-                                        GetRenderSetting(
-                                            HdCyclesRenderSettingsTokens->denoisingTemporal))
-                                        .GetWithDefault(false);
-    const VtValue frame = VtValue::Cast<double>(
-        GetRenderSetting(HdCyclesRenderSettingsTokens->houdiniFrame));
-    _renderParam->temporalDenoiseFrame = frame.IsEmpty() ?
-                                             INT_MIN :
-                                             int(std::lround(frame.UncheckedGet<double>()));
-    _renderParam->temporalDenoiseBetweenFrames =
-        !frame.IsEmpty() && std::abs(frame.UncheckedGet<double>() -
-                                     std::round(frame.UncheckedGet<double>())) > 1e-4;
-  }
-  /* Houdini's viewport sends the same frame again on each redraw. */
-  if (key == HdCyclesRenderSettingsTokens->houdiniFrame && value != _frame) {
-    _frame = value;
-    _frameChanged = true;
-  }
-
   SendResync();
-}
-
-void HdCyclesDelegate::UpdateKarmaObjectStyles()
-{
-  const auto find = [&](const TfToken &key) {
-    const auto it = _settingsMap.find(key);
-    return it != _settingsMap.end() ? it->second : VtValue();
-  };
-  const bool cyclesShape = _settingsMap.count(HdCyclesRenderSettingsTokens->curveShape) != 0;
-  if (_renderParam->SetKarmaObjectStyles(
-          cyclesShape ? VtValue() : find(TfToken("karma:object:curve_style")),
-          find(TfToken("karma:object:point_style"))))
-  {
-    SendResync();
-  }
 }
 
 void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const bool all)
@@ -2869,6 +2674,105 @@ void HdCyclesDelegate::ApplySettings(const ResolvedSettings &settings, const boo
   }
   if (differs(&ResolvedSettings::outlines)) {
     _renderParam->SetOutlines(settings.outlines);
+  }
+
+  const bool overridden = _renderParam->GetOverrideLighting() != 0;
+  if (differs(&ResolvedSettings::overrideLighting)) {
+    _renderParam->SetOverrideLighting(settings.overrideLighting);
+  }
+  if (differs(&ResolvedSettings::viewportLighting)) {
+    _renderParam->SetViewportLighting(settings.viewportLighting);
+    ++_settingsVersion;
+  }
+  /* The lights read the mode in their sync (zero strength while overridden). */
+  if (overridden != (_renderParam->GetOverrideLighting() != 0)) {
+    ResyncLights();
+  }
+  if (differs(&ResolvedSettings::studioLight)) {
+    _renderParam->SetStudioLight(GetStudioLight(settings.studioLight));
+    ++_settingsVersion;
+  }
+  /* On or off makes or removes the light group passes: one restart. */
+  if (differs(&ResolvedSettings::lightMix) && _renderParam->SetLightMix(settings.lightMix)) {
+    ++_settingsVersion;
+  }
+  /* No restart now: the render pass shows them (HdCyclesSession::LightMixPending), and gives
+   * them to the lights once the edits settle (one restart, ApplyLightMixScene). */
+  if (differs(&ResolvedSettings::lightMixWeights)) {
+    _renderParam->SetLightMixWeights(ParseLightMixWeights(settings.lightMixWeights));
+  }
+  if (differs(&ResolvedSettings::transparentBackground)) {
+    _renderParam->SetTransparentBackground(settings.transparentBackground);
+    ++_settingsVersion;
+  }
+
+  /* Camera only: restart the render, so a finished one gets it too. */
+  if (differs(&ResolvedSettings::depthOfFieldDisabled)) {
+    _renderParam->depthOfFieldDisabled = settings.depthOfFieldDisabled;
+    ++_settingsVersion;
+  }
+  /* The prototypes build their objects again in the other kind. */
+  if ((differs(&ResolvedSettings::instanceArrays) ||
+       differs(&ResolvedSettings::instanceArrayMin)) &&
+      _renderParam->SetInstanceArrays(settings.instanceArrays, settings.instanceArrayMin))
+  {
+    _renderParam->RequestResync(false, true);
+  }
+  if (differs(&ResolvedSettings::framesPerSecond)) {
+    _renderParam->SetFramesPerSecond(settings.framesPerSecond);
+    /* Velocities move points by the frame rate. */
+    if (HdCyclesResyncSceneIndexPtr resyncSceneIndex = GetResyncSceneIndex()) {
+      resyncSceneIndex->SetTimeCodesPerSecond(_renderParam->GetFramesPerSecond());
+    }
+    _renderParam->RequestResync(false, true);
+  }
+  _renderParam->SetKarmaObjectStyles(settings.karmaCurveStyle, settings.karmaPointStyle);
+
+  /* Houdini's Render Region tool sets it in the viewport: render the new region (the render pass
+   * reads it). */
+  if (differs(&ResolvedSettings::dataWindow)) {
+    ++_settingsVersion;
+  }
+  if (differs(&ResolvedSettings::imageFilters)) {
+    const KarmaImageFilters filters = ParseKarmaImageFilters(settings.imageFilters);
+    /* Karma Texture Baker's normal ranges and world space axes. Output only: restart the render,
+     * so a finished one gets them too. */
+    if (_renderParam->SetBakeShifts(filters.bakeShifts)) {
+      ++_settingsVersion;
+    }
+    if (_renderParam->holdoutShadowAlpha.exchange(filters.holdoutShadowAlpha) !=
+        filters.holdoutShadowAlpha)
+    {
+      /* Read when the passes are made. */
+      _renderParam->denoiseAovsChanged = true;
+    }
+    _renderParam->SetDenoiseAovs(filters.denoiseAovs);
+  }
+  if (differs(&ResolvedSettings::renderProducts) ||
+      differs(&ResolvedSettings::deepExcludeHoldouts))
+  {
+    const DelegateRenderProducts products = ParseDelegateRenderProducts(
+        settings.renderProducts, settings.deepExcludeHoldouts);
+    _renderParam->SetCheckpoint(products.checkpoint);
+    const HdCyclesSession::DeepOutput &deep = products.deep;
+    /* The output driver writes the file at the end of a render: a frame of a sequence in which
+     * nothing else changes needs one too. */
+    if (deep.slots > 0 && !_renderParam->IsViewport() &&
+        deep.path != _renderParam->GetDeepOutput().path)
+    {
+      ++_settingsVersion;
+    }
+    _renderParam->SetDeepOutput(deep);
+  }
+
+  /* OptiX temporal denoising of frame sequences: the render pass hands the frame to the
+   * denoiser, which keeps the result of the frame before (HdCyclesSession::UseTemporalDenoise). */
+  _renderParam->temporalDenoise = settings.temporalDenoise;
+  _renderParam->temporalDenoiseFrame = settings.denoiseFrame;
+  _renderParam->temporalDenoiseBetweenFrames = settings.denoiseBetweenFrames;
+  /* Houdini's viewport sends the same frame again on each redraw. */
+  if (differs(&ResolvedSettings::frame)) {
+    _frameChanged = true;
   }
 
   SendResync();
@@ -3189,7 +3093,7 @@ std::string HdCyclesDelegate::GetCheckpointSettings() const
       continue;
     }
     const std::string text = TfStringify(value);
-    if (key != _tokens->delegateRenderProducts && text.find("' @ ") == std::string::npos) {
+    if (name != "delegateRenderProducts" && text.find("' @ ") == std::string::npos) {
       settings[name] = text;
     }
   }

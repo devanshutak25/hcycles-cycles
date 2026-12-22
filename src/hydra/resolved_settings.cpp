@@ -183,6 +183,30 @@ HdCyclesSession::FakeCausticsSettings ResolveFakeCaustics(const HdRenderSettings
   return result;
 }
 
+/* Override Lighting, a menu token or the mode's index, as cycles:fake_caustics and Karma's int. */
+int ResolveOverrideLighting(const VtValue &value)
+{
+  const auto mode = std::find(std::begin(OverrideLightingModes),
+                              std::end(OverrideLightingModes),
+                              GetStringSetting(value, ""));
+  if (mode != std::end(OverrideLightingModes)) {
+    return int(mode - std::begin(OverrideLightingModes));
+  }
+  const int index = VtValue::Cast<int>(value).GetWithDefault(0);
+  return index >= 0 && index < 4 ? index : 0;
+}
+
+/* Houdini's viewport Lighting buttons, the lighting_mode setting (HUSD_LightingMode: 0 Disable
+ * Lighting, 1 Headlight Only, 2 Dome Light Only, 3 Physical Sky Only, 4 Three Point Only, 5-7
+ * Normal and High Quality), as the closest Override Lighting mode: Emissive Objects, Headlight,
+ * Dome Light, Dome Light, Headlight, else off. */
+int ViewportLightingMode(const VtValue &value)
+{
+  static const int modes[] = {1, 2, 3, 3, 2};
+  const int lighting = VtValue::Cast<int>(value).GetWithDefault(5);
+  return lighting >= 0 && lighting < 5 ? modes[lighting] : 0;
+}
+
 }  // namespace
 
 HdRenderSettingsMap ResolveKarmaSettings(const HdRenderSettingsMap &authored)
@@ -219,6 +243,46 @@ ResolvedSettings ResolveRenderSettings(const HdRenderSettingsMap &authored)
   Read(result.materialOverride, values, HdCyclesRenderSettingsTokens->materialOverride);
   result.fakeCaustics = ResolveFakeCaustics(values);
   result.outlines = ResolveOutlines(values);
+
+  result.overrideLighting = ResolveOverrideLighting(
+      Find(values, HdCyclesRenderSettingsTokens->overrideLighting));
+  result.viewportLighting = ViewportLightingMode(
+      Find(values, HdCyclesRenderSettingsTokens->lightingMode));
+  Read(result.studioLight.light, values, HdCyclesRenderSettingsTokens->viewportStudioLight);
+  Read(result.studioLight.file, values, HdCyclesRenderSettingsTokens->viewportStudioFile);
+  Read(result.studioLight.strength, values, HdCyclesRenderSettingsTokens->viewportStudioStrength);
+  Read(result.studioLight.rotation, values, HdCyclesRenderSettingsTokens->viewportStudioRotation);
+  Read(result.studioLight.opacity, values, HdCyclesRenderSettingsTokens->viewportStudioOpacity);
+  Read(result.lightMix, values, HdCyclesRenderSettingsTokens->viewportLightMix);
+  Read(result.lightMixWeights, values, HdCyclesRenderSettingsTokens->viewportLightMixWeights);
+  if (const VtValue value = Find(values, HdCyclesRenderSettingsTokens->transparentBackground);
+      !value.IsEmpty())
+  {
+    result.transparentBackground = VtValue::Cast<bool>(value).GetWithDefault(false);
+  }
+
+  Read(result.depthOfFieldDisabled, values, HdCyclesRenderSettingsTokens->disableDepthOfField);
+  Read(result.instanceArrays, values, HdCyclesRenderSettingsTokens->instanceArrays);
+  Read(result.instanceArrayMin, values, HdCyclesRenderSettingsTokens->instanceArrayMin);
+  result.instanceArrayMin = std::max(1, result.instanceArrayMin);
+  Read(result.framesPerSecond, values, HdCyclesRenderSettingsTokens->houdiniFps);
+  if (!authored.count(HdCyclesRenderSettingsTokens->curveShape)) {
+    result.karmaCurveStyle = Find(values, TfToken("karma:object:curve_style"));
+  }
+  result.karmaPointStyle = Find(values, TfToken("karma:object:point_style"));
+
+  result.dataWindow = Find(values, HdCyclesRenderSettingsTokens->dataWindowNDC);
+  Read(result.imageFilters, values, TfToken("karma:global:imagefilter"));
+  result.renderProducts = Find(values, TfToken("delegateRenderProducts"));
+  Read(result.deepExcludeHoldouts, values, TfToken("karma:global:dcm_excludeholdouts"));
+
+  Read(result.temporalDenoise, values, HdCyclesRenderSettingsTokens->denoisingTemporal);
+  result.frame = Find(values, HdCyclesRenderSettingsTokens->houdiniFrame);
+  if (const VtValue frame = VtValue::Cast<double>(result.frame); !frame.IsEmpty()) {
+    const double number = frame.UncheckedGet<double>();
+    result.denoiseFrame = int(std::lround(number));
+    result.denoiseBetweenFrames = std::abs(number - std::round(number)) > 1e-4;
+  }
   return result;
 }
 

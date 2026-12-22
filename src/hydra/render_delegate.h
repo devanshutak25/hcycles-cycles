@@ -334,11 +334,6 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
    * every group, for a session without settings. */
   void ApplySettings(const ResolvedSettings &settings, bool all = false);
 
-  /* Set the session's Karma Render Curves As and Render Points As render settings, the default
-   * of curves and points without their own. An authored Cycles Curve Shape wins over Karma's
-   * Render Curves As, as for the scene's shape. */
-  void UpdateKarmaObjectStyles();
-
   /* Farm aborts of GetRenderStats: the texture files last checked, the first of them missing,
    * and whether the abort was reported. */
   mutable std::mutex _abortMutex;
@@ -384,7 +379,6 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
 
   /* houdini:frame changed: the next Update() looks for animated geometry subset indices, when
    * the stage has the new time. */
-  PXR_NS::VtValue _frame;
   std::atomic<bool> _frameChanged = false;
 };
 

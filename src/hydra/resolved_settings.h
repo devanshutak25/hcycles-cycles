@@ -11,6 +11,8 @@
 #include <pxr/imaging/hd/renderDelegate.h>
 
 #include <array>
+#include <climits>
+#include <optional>
 #include <string>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -37,6 +39,46 @@ struct ResolvedSettings {
   std::string materialOverride;
   HdCyclesSession::FakeCausticsSettings fakeCaustics;
   OutlineSettings outlines;
+
+  /* HdCyclesSession::GetOverrideLighting modes, and Houdini's viewport Lighting buttons as one. */
+  int overrideLighting = 0;
+  int viewportLighting = 0;
+  /* The light of the viewport's Dome Light Only: a studio HDRI, "file" or "white". */
+  struct StudioLight {
+    std::string light = "forest";
+    std::string file;
+    float strength = 1.0f;
+    float rotation = 0.0f; /* Degrees. */
+    float opacity = 0.0f;
+    bool operator==(const StudioLight &other) const = default;
+  };
+  StudioLight studioLight;
+  bool lightMix = false;
+  /* As text: bad entries warn when it is parsed. */
+  std::string lightMixWeights;
+  /* No value: transparent without a dome light. */
+  std::optional<bool> transparentBackground;
+
+  bool depthOfFieldDisabled = false;
+  bool instanceArrays = true;
+  int instanceArrayMin = 1024;
+  double framesPerSecond = 0.0;
+  /* Karma's Render Curves As and Render Points As, empty when a Cycles Curve Shape counts. */
+  PXR_NS::VtValue karmaCurveStyle;
+  PXR_NS::VtValue karmaPointStyle;
+
+  PXR_NS::VtValue dataWindow;
+  /* Karma's image filters as text (ParseKarmaImageFilters). */
+  std::string imageFilters;
+  /* husk's products (ParseDelegateRenderProducts). */
+  PXR_NS::VtValue renderProducts;
+  bool deepExcludeHoldouts = false;
+
+  bool temporalDenoise = false;
+  PXR_NS::VtValue frame;
+  /* HdCyclesSession::temporalDenoiseFrame and temporalDenoiseBetweenFrames. */
+  int denoiseFrame = INT_MIN;
+  bool denoiseBetweenFrames = false;
 };
 
 /* The settings with a Cycles value for each of Karma's (GetKarmaFallbacks). An authored Cycles

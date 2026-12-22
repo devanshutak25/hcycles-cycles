@@ -2400,6 +2400,9 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
 #endif
     target.Finish(_filters);
 
+    /* The image textures of the filters' networks: UDIM tiles, .rat, op: and USDZ files. */
+    HdCyclesMaterial::SetUdimTiles(graph.get());
+
     if (auto ds = GetTypedDataSource<float>(lightContainer, HdLightTokens->shapingFocus)) {
       const float focusShaping = ds->GetTypedValue(0.0f);
 

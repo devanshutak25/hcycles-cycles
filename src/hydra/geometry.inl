@@ -170,29 +170,33 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       HdChangeTracker::IsInstancerDirty(*dirtyBits, id))
   {
     const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(primDs);
-    /* Without the Cycles setting, Karma's Enable Motion Blur (Render Geometry Settings LOP). */
-    static const TfToken cyclesMotionBlur("cycles:object:use_motion_blur");
-    static const TfToken karmaMotionBlur("karma:object:mblur");
-    VtValue useMotionBlurValue = GetObjectSetting(primvars, "use_motion_blur");
-    if (useMotionBlurValue.IsEmpty()) {
-      useMotionBlurValue = ReadPrimvar(primvars, karmaMotionBlur);
-    }
-    /* Else the instancer's, on a point instancer or one value per instance on native instances
-     * (UsdImaging moves those of instanceable prims to their instancer): off when off for all.
+    /* The Cycles setting of the prim or else of its instancer (on a point instancer, or one value
+     * per instance on native instances: UsdImaging moves those of instanceable prims to their
+     * instancer), then Karma's Enable Motion Blur (Render Geometry Settings LOP) in the same
+     * order, like in UpdateObjectSettings. Values per instance: off when off for all.
      * shortcut: instances that differ all keep their blur; the instances share the deformation,
      * so an instance without blur would need its own geometry. */
-    if (useMotionBlurValue.IsEmpty() && !Base::GetInstancerId().IsEmpty()) {
-      const HdPrimvarsSchema instancerPrimvars = HdPrimvarsSchema::GetFromParent(
-          GetPrim(sceneDelegate, Base::GetInstancerId()).dataSource);
-      useMotionBlurValue = ReadPrimvar(instancerPrimvars, cyclesMotionBlur);
+    static const TfToken motionBlurSettings[] = {TfToken("cycles:object:use_motion_blur"),
+                                                 TfToken("karma:object:mblur")};
+    const HdPrimvarsSchema instancerPrimvars =
+        Base::GetInstancerId().IsEmpty() ?
+            HdPrimvarsSchema(nullptr) :
+            HdPrimvarsSchema::GetFromParent(
+                GetPrim(sceneDelegate, Base::GetInstancerId()).dataSource);
+    VtValue useMotionBlurValue;
+    for (const TfToken &name : motionBlurSettings) {
+      useMotionBlurValue = ReadPrimvar(primvars, name);
       if (useMotionBlurValue.IsEmpty()) {
-        useMotionBlurValue = ReadPrimvar(instancerPrimvars, karmaMotionBlur);
+        useMotionBlurValue = ReadPrimvar(instancerPrimvars, name);
       }
-      if (useMotionBlurValue.IsHolding<VtBoolArray>()) {
-        const VtBoolArray &values = useMotionBlurValue.UncheckedGet<VtBoolArray>();
-        useMotionBlurValue = VtValue(values.empty() ||
-                                     std::find(values.begin(), values.end(), true) != values.end());
+      if (!useMotionBlurValue.IsEmpty()) {
+        break;
       }
+    }
+    if (useMotionBlurValue.IsHolding<VtBoolArray>()) {
+      const VtBoolArray &values = useMotionBlurValue.UncheckedGet<VtBoolArray>();
+      useMotionBlurValue = VtValue(values.empty() ||
+                                   std::find(values.begin(), values.end(), true) != values.end());
     }
     const bool useMotionBlur = VtValue::Cast<bool>(useMotionBlurValue).GetWithDefault(true);
     /* Number of samples from the Cycles setting, else Karma's (0: not authored). */

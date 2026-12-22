@@ -3290,6 +3290,13 @@ void HdCyclesDelegate::ApplyRenderSetting(const TfToken &key, const VtValue &val
               .GetWithDefault(karmaExclude != _settingsMap.end() &&
                               VtValue::Cast<bool>(karmaExclude->second).GetWithDefault(false));
     }
+    /* The output driver writes the file at the end of a render: a frame of a sequence in which
+     * nothing else changes needs one too. */
+    if (deep.slots > 0 && !_renderParam->IsViewport() &&
+        deep.path != _renderParam->GetDeepOutput().path)
+    {
+      ++_settingsVersion;
+    }
     _renderParam->SetDeepOutput(deep);
   }
   else if (key == HdCyclesRenderSettingsTokens->transparentBackground) {

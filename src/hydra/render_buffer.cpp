@@ -171,13 +171,6 @@ struct UInt8Conversion {
     return isnan_safe(value) ? 0 : float_to_byte(value);
   }
 };
-struct SInt8Conversion {
-  static int8_t convert(const float value)
-  {
-    return isnan_safe(value) ? 0 :
-                               static_cast<int8_t>(std::lround(clamp(value, -1.0f, 1.0f) * 127.f));
-  }
-};
 struct UInt16Conversion {
   static uint16_t convert(const float value)
   {
@@ -234,19 +227,12 @@ void HdCyclesRenderBuffer::WritePixels(const float *srcPixels,
   dstPixels += srcOffset[1] * (formatSize * _width) + srcOffset[0] * formatSize;
 
   switch (_format) {
+    /* husk reads the signed formats as unsigned, and Karma writes both alike: 0 to 255 (16 bits:
+     * 65535) for 0 to 1. */
     case HdFormatUNorm8:
     case HdFormatUNorm8Vec2:
     case HdFormatUNorm8Vec3:
     case HdFormatUNorm8Vec4:
-      writePixels(srcPixels,
-                  srcDims,
-                  srcChannels,
-                  dstPixels,
-                  GfVec2i(_width, _height),
-                  1 + (_format - HdFormatUNorm8),
-                  UInt8Conversion());
-      break;
-
     case HdFormatSNorm8:
     case HdFormatSNorm8Vec2:
     case HdFormatSNorm8Vec3:
@@ -256,11 +242,10 @@ void HdCyclesRenderBuffer::WritePixels(const float *srcPixels,
                   srcChannels,
                   dstPixels,
                   GfVec2i(_width, _height),
-                  1 + (_format - HdFormatSNorm8),
-                  SInt8Conversion());
+                  int(HdGetComponentCount(_format)),
+                  UInt8Conversion());
       break;
 
-    /* husk reads both as unsigned, and Karma writes them alike: 0 to 65535 for 0 to 1. */
     case HdFormatInt16:
     case HdFormatInt16Vec2:
     case HdFormatInt16Vec3:

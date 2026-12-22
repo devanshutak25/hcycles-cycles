@@ -525,6 +525,12 @@ bool HdCyclesSession::IsHoldoutShadow(const HdRenderPassAovBinding &aovBinding)
          !prefix.empty();
 }
 
+bool HdCyclesSession::IsMotionPass(const PassType type)
+{
+  return type == PASS_MOTION || type == PASS_DENOISING_BACKWARD_MOTION ||
+         type == PASS_DENOISING_SPECULAR_MOTION;
+}
+
 PassType HdCyclesSession::GetPassType(const TfToken &aovName)
 {
   const auto hydraAov = kAovToPass.find(aovName);
@@ -2729,11 +2735,8 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
         TF_WARN("Motion pass %s needs a 4 channel format", aovBinding.aovName.GetText());
         continue;
       }
-      motionPassBound = true;
     }
-    /* The denoising motion vectors need the motion samples too. */
-    motionPassBound |= type == PASS_DENOISING_BACKWARD_MOTION ||
-                       type == PASS_DENOISING_SPECULAR_MOTION;
+    motionPassBound |= IsMotionPass(type);
 
     string lightgroup;
     LightgroupOf(sourceName, sceneLightgroups, lightgroup);

@@ -133,6 +133,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   // Cycles pass for a Hydra AOV or Cycles pass name, PASS_NONE if there is none
   static CCL_NS::PassType GetPassType(const PXR_NS::TfToken &aovName);
+  /* Passes that need the scene at the motion times: the motion pass, and the denoising motion
+   * vectors. */
+  static bool IsMotionPass(CCL_NS::PassType type);
   // Source name of a render var (its AOV name without one)
   static PXR_NS::TfToken GetAovSourceName(const PXR_NS::HdRenderPassAovBinding &aovBinding);
   // Karma's holdout shadow LPE ("holdouts;shadow;CDL", or "holdout;shadow;X")

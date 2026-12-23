@@ -39,6 +39,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((threads, "cycles:threads")) \
     ((shadingSystem, "cycles:shading_system")) \
     ((useResolutionDivider, "cycles:use_resolution_divider")) \
+    ((navigationResolution, "cycles:navigation_resolution")) \
     ((curveShape, "cycles:curve_shape")) \
     ((useTextureCache, "cycles:use_texture_cache")) \
     ((autoTextureCache, "cycles:auto_texture_cache")) \

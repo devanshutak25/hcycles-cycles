@@ -382,6 +382,7 @@ bool IsSessionSetting(const TfToken &key)
          key == HdCyclesRenderSettingsTokens->gpuDevices ||
          key == HdCyclesRenderSettingsTokens->shadingSystem ||
          key == HdCyclesRenderSettingsTokens->useResolutionDivider ||
+         key == HdCyclesRenderSettingsTokens->navigationResolution ||
          key == HdCyclesRenderSettingsTokens->curveShape ||
          key == HdCyclesRenderSettingsTokens->useTextureCache ||
          key == HdCyclesRenderSettingsTokens->autoTextureCache ||
@@ -451,6 +452,12 @@ SessionParams GetSessionParams(const HdRenderSettingsMap &settings)
   it = settings.find(HdCyclesRenderSettingsTokens->useResolutionDivider);
   if (it != settings.end()) {
     params.use_resolution_divider = VtValue::Cast<bool>(it->second).GetWithDefault(true);
+  }
+  it = settings.find(HdCyclesRenderSettingsTokens->navigationResolution);
+  if (viewport && it != settings.end()) {
+    /* 0 for "auto". */
+    params.navigation_resolution_divider = std::max(
+        0, std::atoi(GetStringSetting(it->second, "auto").c_str()));
   }
 
   // Get the Cycles device from settings or environment, defaulting to the best available GPU
@@ -2220,12 +2227,13 @@ void HdCyclesDelegate::ApplySettings(const Apply apply)
 
 void HdCyclesDelegate::OutdateSession(const ResolvedSettings &settings)
 {
-  /* A session setting that changed. Pixel Size and Simplify's Texture Resolution differ in the
-   * viewport. */
+  /* A session setting that changed. Pixel Size, Navigation Resolution and Simplify's Texture
+   * Resolution differ in the viewport. */
   TfToken changed;
   if (settings.viewport != _resolved.viewport) {
-    for (const TfToken &key :
-         {HdCyclesRenderSettingsTokens->pixelSize, HdCyclesRenderSettingsTokens->useSimplify})
+    for (const TfToken &key : {HdCyclesRenderSettingsTokens->pixelSize,
+                               HdCyclesRenderSettingsTokens->navigationResolution,
+                               HdCyclesRenderSettingsTokens->useSimplify})
     {
       if (settings.values.count(key)) {
         changed = key;
@@ -2829,6 +2837,10 @@ VtValue HdCyclesDelegate::GetRenderSetting(const TfToken &key) const
   }
   if (key == HdCyclesRenderSettingsTokens->useResolutionDivider) {
     return VtValue(session->params.use_resolution_divider);
+  }
+  if (key == HdCyclesRenderSettingsTokens->navigationResolution) {
+    const int divider = session->params.navigation_resolution_divider;
+    return VtValue(TfToken(divider == 0 ? "auto" : std::to_string(divider)));
   }
   if (key == HdCyclesRenderSettingsTokens->curveShape) {
     return VtValue(TfToken(scene->params.hair_shape == CURVE_THICK        ? "thick" :

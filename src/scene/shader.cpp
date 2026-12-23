@@ -104,6 +104,7 @@ Shader::Shader() : Node(get_node_type())
   has_volume_spatial_varying = false;
   has_volume_attribute_dependency = false;
   has_volume_connected = false;
+  refraction = SHADER_REFRACTION_NONE;
   prev_has_surface_shadow_transparency = false;
   prev_volume_step_rate = 0.0f;
   has_light_path_node = false;
@@ -337,6 +338,7 @@ void Shader::set_graph(unique_ptr<ShaderGraph> &&graph_)
   /* Store info here before graph optimization to make sure that
    * nodes that get optimized away still count. */
   has_volume_connected = graph->has_volume_connected();
+  refraction = graph->get_refraction();
 }
 
 bool Shader::has_surface_shadow_transparency() const

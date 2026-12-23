@@ -40,6 +40,15 @@ class MD5Hash;
 
 enum ShaderBump { SHADER_BUMP_NONE, SHADER_BUMP_CENTER, SHADER_BUMP_DX, SHADER_BUMP_DY };
 
+/* How a closure refracts light, by whether manifold next event estimation finds a path through it
+ * (kernel_path_mnee_sample). Not through thin walls, nor through reflection and refraction in two
+ * closures: it takes the first, which is the reflection. */
+enum ShaderRefraction : int {
+  SHADER_REFRACTION_NONE,
+  SHADER_REFRACTION_PATH_TRACED,
+  SHADER_REFRACTION_MANIFOLD,
+};
+
 /* Identifiers for some special node types.
  *
  * The graph needs to identify these in the clean function.
@@ -188,6 +197,10 @@ class ShaderNode : public Node {
   virtual bool has_dispersion()
   {
     return false;
+  }
+  virtual ShaderRefraction get_refraction()
+  {
+    return SHADER_REFRACTION_NONE;
   }
   virtual bool has_bump()
   {
@@ -374,6 +387,7 @@ class ShaderGraph : public NodeOwner {
   void simplify(Scene *scene);
   void finalize(Scene *scene, bool do_bump = false, bool bump_in_object_space = false);
   bool has_volume_connected();
+  ShaderRefraction get_refraction();
 
   int get_num_closures();
 

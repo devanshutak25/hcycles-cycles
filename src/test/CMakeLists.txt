@@ -44,6 +44,7 @@ set(SRC
   scene_light_emission_test.cpp
   scene_light_tree_test.cpp
   scene_mesh_test.cpp
+  scene_shader_refraction_test.cpp
   session_buffers_test.cpp
   session_tile_test.cpp
   util_aligned_malloc_test.cpp

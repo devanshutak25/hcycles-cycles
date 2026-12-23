@@ -3141,6 +3141,16 @@ bool OpenPBRBsdfNode::has_dispersion()
          is_possibly_nonzero("Transmission Weight");
 }
 
+ShaderRefraction OpenPBRBsdfNode::get_refraction()
+{
+  if (!is_possibly_nonzero("Transmission Weight") ||
+      (!input("Base Metalness")->link && base_metalness >= 1.0f))
+  {
+    return SHADER_REFRACTION_NONE;
+  }
+  return is_thin_wall() ? SHADER_REFRACTION_PATH_TRACED : SHADER_REFRACTION_MANIFOLD;
+}
+
 bool OpenPBRBsdfNode::has_bump()
 {
   /* Detect if anything is plugged into the normal input besides the default */
@@ -3585,6 +3595,23 @@ bool PrincipledBsdfNode::has_dispersion()
 
   return is_possibly_nonnegligible("Transmission Dispersion Scale") &&
          is_possibly_nonnegligible("Transmission Weight");
+}
+
+ShaderRefraction PrincipledBsdfNode::get_refraction()
+{
+  if (!is_possibly_nonnegligible("Transmission Weight") ||
+      (!input("Metallic")->link && metallic >= 1.0f))
+  {
+    return SHADER_REFRACTION_NONE;
+  }
+  /* A Transmission Roughness of its own gives the refraction a second closure. */
+  const ShaderInput *own = input("Transmission Roughness");
+  const bool own_roughness = own->link ? own->link != input("Roughness")->link :
+                                         transmission_roughness >= 0.0f &&
+                                             (input("Roughness")->link ||
+                                              transmission_roughness != roughness);
+  return is_thin_wall() || own_roughness ? SHADER_REFRACTION_PATH_TRACED :
+                                           SHADER_REFRACTION_MANIFOLD;
 }
 
 void PrincipledBsdfNode::attributes(Shader *shader, AttributeRequestSet *attributes)

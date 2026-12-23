@@ -618,6 +618,7 @@ class OpenPBRBsdfNode : public BsdfBaseNode {
   bool has_surface_emission() override;
   bool has_surface_bssrdf() override;
   bool has_dispersion() override;
+  ShaderRefraction get_refraction() override;
   void simplify_settings(Scene *scene) override;
   void expand(ShaderGraph *graph) override;
   bool has_bump() override;
@@ -696,6 +697,7 @@ class PrincipledBsdfNode : public BsdfBaseNode {
   bool has_surface_transparent() override;
   bool has_surface_emission() override;
   bool has_dispersion() override;
+  ShaderRefraction get_refraction() override;
 
  protected:
   /* Checks whether the given weight input is potentially non-zero. */
@@ -864,6 +866,10 @@ class GlassBsdfNode : public BsdfNode {
 
   bool is_isotropic();
   bool has_dispersion() override;
+  ShaderRefraction get_refraction() override
+  {
+    return SHADER_REFRACTION_MANIFOLD;
+  }
 };
 
 class RefractionBsdfNode : public BsdfNode {
@@ -878,6 +884,11 @@ class RefractionBsdfNode : public BsdfNode {
   NODE_SOCKET_API(float, roughness)
   NODE_SOCKET_API(float, IOR)
   NODE_SOCKET_API(ClosureType, distribution)
+
+  ShaderRefraction get_refraction() override
+  {
+    return SHADER_REFRACTION_MANIFOLD;
+  }
 };
 
 class ToonBsdfNode : public BsdfNode {

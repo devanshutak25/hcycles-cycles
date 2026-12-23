@@ -12,6 +12,7 @@
 #include <pxr/imaging/hd/primvarsSchema.h>
 #include <pxr/usd/sdf/path.h>
 
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -83,6 +84,11 @@ class HdCyclesObjectSettings {
     int instanceKarma = -1;
     bool varies = false;
   };
+
+  /* Sets the ray visibility and culling of object i. */
+  std::function<void(CCL_NS::Object *object, size_t i)> VisibilitySetter(HdCyclesSession *session,
+                                                                         const PXR_NS::SdfPath &id,
+                                                                         bool visible) const;
 
   static const std::vector<Row> &Rows();
   const Source *Find(const Row &row) const;

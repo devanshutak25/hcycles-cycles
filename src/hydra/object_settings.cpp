@@ -452,11 +452,8 @@ static bool IsBakePrim(const std::string &object, const SdfPath &id)
   return !object.empty() && (id.GetString() == object || UsdPrimPath(id.GetString()) == object);
 }
 
-void ApplyObjectVisibility(HdCyclesSession *session,
-                           const SdfPath &id,
-                           const bool visible,
-                           const HdCyclesObjectSettings &settings,
-                           const std::vector<Object *> &objects)
+std::function<void(Object *, size_t)> HdCyclesObjectSettings::VisibilitySetter(
+    HdCyclesSession *session, const SdfPath &id, const bool visible) const
 {
   /* Selected to Active, like Blender: the bake target (the baked instance) and the cage are
    * hidden from all rays, so they do not shadow or occlude the sources. The kernel shades the
@@ -471,35 +468,45 @@ void ApplyObjectVisibility(HdCyclesSession *session,
   }
 
   uint visibility = visible ? PATH_RAY_VISIBILITY_OBJECT_ALL : 0;
-  std::vector<const HdCyclesObjectSettings::Source *> perInstance;
-  for (const HdCyclesObjectSettings::Source &source : settings._sources) {
+  std::vector<const Source *> perInstance;
+  for (const Source &source : _sources) {
     if (source.row->ray == 0) {
       continue;
     }
     if (source.varies) {
       perInstance.push_back(&source);
     }
-    else if (!IsOn(settings.At(source, 0), true)) {
+    else if (!IsOn(At(source, 0), true)) {
       visibility &= ~source.row->ray;
     }
   }
   /* Blender's object Culling settings (HdCyclesSession::CullObjects). */
-  const HdCyclesObjectSettings::Source *const cameraCull = settings.Find(
-      _tokens->cyclesCameraCull);
-  const HdCyclesObjectSettings::Source *const distanceCull = settings.Find(
-      _tokens->cyclesDistanceCull);
+  const Source *const cameraCull = Find(_tokens->cyclesCameraCull);
+  const Source *const distanceCull = Find(_tokens->cyclesDistanceCull);
 
-  for (size_t i = 0; i < objects.size(); ++i) {
+  return [=, this](Object *object, const size_t i) {
     uint rays = int(i) == bakeHidden ? 0 : visibility;
-    for (const HdCyclesObjectSettings::Source *source : perInstance) {
-      if ((rays & source->row->ray) && !IsOn(settings.At(*source, i), true)) {
+    for (const Source *source : perInstance) {
+      if ((rays & source->row->ray) && !IsOn(At(*source, i), true)) {
         rays &= ~source->row->ray;
       }
     }
-    session->SetObjectVisibility(objects[i],
+    session->SetObjectVisibility(object,
                                  rays,
-                                 cameraCull && IsOn(settings.At(*cameraCull, i), false),
-                                 distanceCull && IsOn(settings.At(*distanceCull, i), false));
+                                 cameraCull && IsOn(At(*cameraCull, i), false),
+                                 distanceCull && IsOn(At(*distanceCull, i), false));
+  };
+}
+
+void ApplyObjectVisibility(HdCyclesSession *session,
+                           const SdfPath &id,
+                           const bool visible,
+                           const HdCyclesObjectSettings &settings,
+                           const std::vector<Object *> &objects)
+{
+  const auto setVisibility = settings.VisibilitySetter(session, id, visible);
+  for (size_t i = 0; i < objects.size(); ++i) {
+    setVisibility(objects[i], i);
   }
 }
 
@@ -548,6 +555,8 @@ void ApplyObjectSettings(HdCyclesSession *session,
                               bake.instance :
                               -1;
 
+  /* All in one loop: with many instances each pass over the objects costs cache misses. */
+  const auto setVisibility = settings.VisibilitySetter(session, id, visible);
   Scene *const scene = session->session->scene.get();
   const Object defaults;
   for (size_t i = 0; i < objects.size(); ++i) {
@@ -572,8 +581,8 @@ void ApplyObjectSettings(HdCyclesSession *session,
     if (int(i) == bakeCatcher) {
       object->set_is_shadow_catcher(true);
     }
+    setVisibility(object, i);
   }
-  ApplyObjectVisibility(session, id, visible, settings, objects);
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

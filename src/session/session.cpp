@@ -173,6 +173,8 @@ void Session::run_main_render_loop()
   path_trace_->zero_display();
 
   while (true) {
+    run_wait_for_navigation();
+
     RenderWork render_work = run_update_for_next_iteration();
     unique_ptr<RenderBuffers> checkpoint;
 
@@ -480,6 +482,20 @@ RenderWork Session::run_update_for_next_iteration()
   }
 
   return render_work;
+}
+
+void Session::run_wait_for_navigation()
+{
+  const double wait_time = render_scheduler_.get_navigation_wait_time();
+  if (wait_time <= 0.0) {
+    return;
+  }
+
+  /* A reset is the next step of the navigation. */
+  thread_scoped_lock pause_lock(pause_mutex_);
+  pause_cond_.wait_for(pause_lock, std::chrono::duration<double>(wait_time), [this] {
+    return delayed_reset_.do_reset || progress.get_cancel();
+  });
 }
 
 bool Session::run_wait_for_work(const RenderWork &render_work)

@@ -181,6 +181,11 @@ class RenderScheduler {
    * extra work needs to be scheduled to denoise and write final result. */
   bool done() const;
 
+  /* hdCycles: Time in seconds to keep showing the lower resolution before the full resolution
+   * starts, because the user may still be navigating. Only with a fixed navigation resolution:
+   * otherwise images of both resolutions would alternate in scenes which render fast. */
+  double get_navigation_wait_time() const;
+
   /* Get total number of samples rendered since the last scheduling reset, including all rendered
    * samples across frames with an active real-time denoiser. */
   int get_total_rendered_samples() const;
@@ -404,6 +409,8 @@ class RenderScheduler {
 
   struct {
     bool user_is_navigating = false;
+    /* Point in time of the last reset. */
+    double reset_time = 0.0;
 
     int resolution_divider = 1;
 
@@ -524,6 +531,9 @@ class RenderScheduler {
    * information available yet.
    * It is also what defines the upper limit of the automatically calculated resolution divider. */
   int default_start_resolution_divider_ = 1;
+
+  /* Fixed resolution divider during navigation, zero to calculate it from the render time. */
+  int navigation_resolution_divider_ = 0;
 
   /* Initial resolution divider which will be used on render scheduler reset. */
   int start_resolution_divider_ = 0;

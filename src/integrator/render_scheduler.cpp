@@ -23,7 +23,8 @@ RenderScheduler::RenderScheduler(TileManager &tile_manager, const SessionParams 
       background_(params.background),
       pixel_size_(params.pixel_size),
       tile_manager_(tile_manager),
-      default_start_resolution_divider_(params.use_resolution_divider ? pixel_size_ * 8 : 0)
+      default_start_resolution_divider_(params.use_resolution_divider ? pixel_size_ * 8 : 0),
+      navigation_resolution_divider_(params.navigation_resolution_divider)
 {
   use_progressive_noise_floor_ = !background_;
 }
@@ -137,6 +138,7 @@ int RenderScheduler::get_total_rendered_samples() const
 void RenderScheduler::reset(const BufferParams &buffer_params)
 {
   buffer_params_ = buffer_params;
+  state_.reset_time = time_dt();
 
   update_start_resolution_divider();
 
@@ -323,6 +325,20 @@ bool RenderScheduler::done() const
   }
 
   return get_total_rendered_samples() >= get_num_samples();
+}
+
+double RenderScheduler::get_navigation_wait_time() const
+{
+  /* Longer than the time between two steps of a navigation, also when the host is busy. */
+  static const double kNavigationEndInSeconds = 0.25;
+
+  if (navigation_resolution_divider_ == 0 || state_.user_is_navigating ||
+      state_.resolution_divider == pixel_size_)
+  {
+    return 0.0;
+  }
+
+  return max(0.0, state_.reset_time + kNavigationEndInSeconds - time_dt());
 }
 
 RenderWork RenderScheduler::get_render_work()
@@ -1266,6 +1282,12 @@ void RenderScheduler::update_start_resolution_divider()
    * above our preferred minimum axis size (128). */
   const int long_viewport_axis = max(buffer_params_.width, buffer_params_.height);
   const int max_res_divider_for_desired_size = long_viewport_axis / 128;
+
+  if (navigation_resolution_divider_ != 0) {
+    start_resolution_divider_ = max(
+        min(navigation_resolution_divider_, max_res_divider_for_desired_size), pixel_size_);
+    return;
+  }
 
   if (start_resolution_divider_ == 0) {
     /* Resolution divider has never been calculated before: start with a high resolution divider so

@@ -74,6 +74,9 @@ class SessionParams {
   int tile_size;
 
   bool use_resolution_divider;
+  /* hdCycles: Resolution divider of the lower resolution start, which then stays until the user
+   * stops navigating. Zero picks a divider from the render time. */
+  int navigation_resolution_divider;
 
   ShadingSystem shadingsystem;
 
@@ -101,6 +104,7 @@ class SessionParams {
     tile_size = 2048;
 
     use_resolution_divider = true;
+    navigation_resolution_divider = 0;
 
     shadingsystem = SHADINGSYSTEM_SVM;
   }
@@ -115,6 +119,7 @@ class SessionParams {
              threads == params.threads && use_profiling == params.use_profiling &&
              use_auto_tile == params.use_auto_tile && tile_size == params.tile_size &&
              use_resolution_divider == params.use_resolution_divider &&
+             navigation_resolution_divider == params.navigation_resolution_divider &&
              shadingsystem == params.shadingsystem);
   }
 };
@@ -236,6 +241,7 @@ class Session {
    * The `render_work` is the work which was scheduled by the render scheduler right before
    * checking the pause. */
   bool run_wait_for_work(const RenderWork &render_work);
+  void run_wait_for_navigation();
 
   void run_main_render_loop();
 

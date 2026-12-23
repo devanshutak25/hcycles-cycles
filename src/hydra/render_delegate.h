@@ -111,6 +111,7 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
     ((abortMissingTexture, "cycles:abort_missing_texture")) \
     ((materialOverride, "cycles:material_override")) \
     ((fakeCaustics, "cycles:fake_caustics")) \
+    ((shadowCaustics, "cycles:shadow_caustics")) \
     ((overrideLighting, "cycles:override_lighting")) \
     ((lightingMode, "lighting_mode")) \
     ((viewportStudioLight, "cycles:viewport_studio_light")) \

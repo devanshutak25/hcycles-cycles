@@ -341,6 +341,33 @@ inline void add_corner_normals_towards_winding(Mesh *geom,
   }
 }
 
+/* Whether the stored normals show flat faces that meet at hard edges, as those of a box. Not a
+ * single plane. */
+inline bool is_faceted(const Mesh &mesh)
+{
+  const Attribute *attr_cN = mesh.attributes.find(ATTR_STD_CORNER_NORMAL);
+  const Attribute *attr_N = attr_cN ? attr_cN : mesh.attributes.find(ATTR_STD_VERTEX_NORMAL);
+  if (!attr_N) {
+    return false;
+  }
+  const packed_normal *const normals = attr_N->data<packed_normal>();
+  const array<int> &tris = mesh.get_triangles();
+  const auto normal = [&](const size_t corner) {
+    return normals[attr_cN ? corner : tris[corner]].decode();
+  };
+  /* Well above the precision of a packed normal, below 0.02 degrees. */
+  const auto differ = [](const float3 a, const float3 b) { return len_squared(a - b) > 1e-7f; };
+  bool hard_edges = false;
+  for (size_t c = 0; c < tris.size(); c += 3) {
+    const float3 n = normal(c);
+    if (differ(n, normal(c + 1)) || differ(n, normal(c + 2))) {
+      return false;
+    }
+    hard_edges |= differ(n, normal(0));
+  }
+  return hard_edges;
+}
+
 /* The same for one normal per vertex, also in `step_normals`, which returns those of step 0 a
  * second time when asked.
  *

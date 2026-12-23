@@ -412,7 +412,10 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     else {
       _light->set_use_mis(useMis);
     }
-    _light->set_use_caustics(GetTypedValue<bool>(lightDs, _tokens->useCaustics, false));
+    _light->set_use_caustics(
+        GetTypedValue<bool>(lightDs,
+                            _tokens->useCaustics,
+                            static_cast<HdCyclesSession *>(renderParam)->shadowCaustics));
     _light->set_max_bounces(GetTypedValue<int>(lightDs, _tokens->maxBounces, 1024));
 
     const std::string lightgroup = LightGroupName(lightDs);

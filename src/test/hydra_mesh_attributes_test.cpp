@@ -331,6 +331,31 @@ TEST(HydraMeshAttributes, cusped_normals)
   }
 }
 
+TEST(HydraMeshAttributes, faceted)
+{
+  std::vector<int> start, corners;
+  /* Two flat faces that meet at a hard edge. */
+  Mesh hinge;
+  set_hinge(hinge, {0.0f, 90.0f});
+  EXPECT_FALSE(is_faceted(hinge)); /* No normals yet: Cycles computes smooth ones. */
+  EXPECT_TRUE(add_cusped_normals(&hinge, 60.0f, start, corners));
+  EXPECT_TRUE(is_faceted(hinge));
+
+  /* A smooth edge beside the hard one. */
+  Mesh mixed;
+  set_hinge(mixed, {0.0f, 40.0f, 130.0f});
+  start.clear();
+  corners.clear();
+  EXPECT_TRUE(add_cusped_normals(&mixed, 60.0f, start, corners));
+  EXPECT_FALSE(is_faceted(mixed));
+
+  /* A single plane. */
+  Mesh plane;
+  set_hinge(plane, {0.0f, 0.0f});
+  plane.add_vertex_normals();
+  EXPECT_FALSE(is_faceted(plane));
+}
+
 /* A triangle without area has no normal: it neither cusps nor changes the others. */
 TEST(HydraMeshAttributes, cusped_normals_degenerate)
 {

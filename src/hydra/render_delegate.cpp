@@ -2419,6 +2419,10 @@ void HdCyclesDelegate::ApplyGroups(const ResolvedSettings &settings, const Apply
   if (differs(&ResolvedSettings::fakeCaustics)) {
     _renderParam->SetFakeCaustics(settings.fakeCaustics);
   }
+  if (_renderParam->shadowCaustics.exchange(settings.shadowCaustics) != settings.shadowCaustics) {
+    _renderParam->RequestResync(false, true);
+    ResyncLights();
+  }
   if (differs(&ResolvedSettings::outlines)) {
     _renderParam->SetOutlines(settings.outlines);
   }

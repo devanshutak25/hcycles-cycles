@@ -501,7 +501,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       HdChangeTracker::IsInstancerDirty(*dirtyBits, id) ||
       (*dirtyBits & HdChangeTracker::DirtyPrimvar))
   {
-    ApplyObjectSettings(session, id, IsDrawn(), _settings, _instances);
+    ApplyObjectSettings(session, id, IsDrawn(), _settings, _shadowCaustics, _instances);
   }
 
   /* Karma's Stencil Map and Stencil Threshold (Render Geometry Settings, polygon meshes only like
@@ -567,16 +567,19 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
    * motion steps freed. */
   rebuild |= _geom->motion_steps_is_modified() || _geom->use_motion_blur_is_modified();
 
-  if (_light.Sync(static_cast<HdCyclesSession *>(renderParam),
-                  lock.scene,
-                  sceneDelegate,
-                  id,
-                  primDs,
-                  _geom,
-                  _instances,
-                  _settings))
-  {
-    ApplyObjectSettings(session, id, IsDrawn(), _settings, _instances);
+  const bool lightChanged = _light.Sync(static_cast<HdCyclesSession *>(renderParam),
+                                        lock.scene,
+                                        sceneDelegate,
+                                        id,
+                                        primDs,
+                                        _geom,
+                                        _instances,
+                                        _settings);
+  /* After Populate() and the light, which set the smooth faces and the shaders. */
+  const HdCyclesShadowCaustics shadowCaustics = GetShadowCaustics(session, _geom);
+  if (lightChanged || shadowCaustics != _shadowCaustics) {
+    _shadowCaustics = shadowCaustics;
+    ApplyObjectSettings(session, id, IsDrawn(), _settings, _shadowCaustics, _instances);
   }
 
   if (_geom->is_modified() || rebuild) {

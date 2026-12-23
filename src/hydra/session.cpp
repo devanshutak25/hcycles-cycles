@@ -1624,6 +1624,7 @@ Shader *HdCyclesSession::StencilShader(Shader *shader,
     graph->connect(graph->create_node<TransparentBsdfNode>()->output("BSDF"),
                    graph->output()->input("Surface"));
     copy->set_graph(std::move(graph));
+    copy->refraction = shader->refraction;
     copy->tag_update(scene);
     return copy;
   }
@@ -3067,12 +3068,15 @@ void HdCyclesSession::UpdateDefaultSurface(unique_ptr<ShaderGraph> graph,
   HdCyclesMaterial::FinishGraph(
       graph.get(), *this, HdCyclesMaterial::GraphRole::SURFACE, fakeCaustics);
   const AttributeRequestSet attributes = scene->default_surface->attributes;
+  const ShaderRefraction refraction = scene->default_surface->refraction;
   scene->default_surface->set_graph(std::move(graph));
   scene->default_surface->tag_update(scene);
   UpdateStencilShaders(scene->default_surface);
 
   /* Geometry only exports the primvars that shaders read when it is synced. */
-  if (scene->default_surface->attributes.modified(attributes)) {
+  if (scene->default_surface->attributes.modified(attributes) ||
+      (shadowCaustics && scene->default_surface->refraction != refraction))
+  {
     RequestResync(false, true);
   }
 }

@@ -14,6 +14,7 @@
 #include "hydra/dome_texture.h"
 #include "hydra/graph_util.h"
 #include "hydra/node_util.h"
+#include "hydra/normal_map.h"
 #include "hydra/outline.h"
 #include "hydra/parallax_occlusion.h"
 #include "hydra/session.h"
@@ -916,19 +917,19 @@ class UsdToCyclesPreviewSurface : public UsdToCyclesMapping {
     }
 
     /* normal is in tangent space in [-1, 1] (a normal map unpacked with the texture's scale and
-     * bias), the Principled Normal in world space: convert with a Normal Map node, which reads
-     * the normal packed into [0, 1]. */
+     * bias), the Principled Normal in world space. */
     ShaderInput *normal = bsdf->input("Normal");
     if (ShaderOutput *link = normal->link) {
-      VectorMathNode *pack = graph->create_node<VectorMathNode>();
-      pack->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
-      pack->set_vector2(make_float3(0.5f));
-      pack->set_vector3(make_float3(0.5f));
-      NormalMapNode *normalMap = graph->create_node<NormalMapNode>();
+      const TangentFrame frame = uv_tangent_frame(graph);
       graph->disconnect(normal);
-      graph->connect(link, pack->input("Vector1"));
-      graph->connect(pack->output("Vector"), normalMap->input("Color"));
-      graph->connect(normalMap->output("Normal"), normal);
+      graph->connect(
+          tangent_normal_map(graph,
+                             vector_math(graph, NODE_VECTOR_MATH_MULTIPLY_ADD, link, 0.5f, 0.5f),
+                             1.0f,
+                             frame.tangent,
+                             frame.bitangent,
+                             frame.normal),
+          normal);
     }
   }
 };

@@ -5,6 +5,7 @@
 #include "hydra/materialx.h"
 #include "hydra/material.h"
 #include "hydra/node_util.h"
+#include "hydra/normal_map.h"
 #include "hydra/util.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
@@ -284,6 +285,9 @@ class Translator {
   std::set<std::tuple<const Scope *, const mx::Element *, std::string, bool>> _evaluating;
   bool _thin = false;
   std::map<ShaderOutput *, ShaderNode *> _separated;
+  std::optional<TangentFrame> _uvFrame;
+  /* Height and scale of the heighttonormal nodes, by their output. */
+  std::map<ShaderOutput *, std::pair<Val, Val>> _heights;
   /* kma_curvature amounts, see AtomicKarma. */
   std::map<std::tuple<const mx::Element *,
                       bool,
@@ -1970,43 +1974,44 @@ class Translator {
       const Val b0 = v138 ? Val() : input("bitangent");
       const bool uniform = scale.kind == Kind::Float ||
                            (scale.isConstant() && scale.c.x == scale.c.y);
-      if (!object &&
-          (!n.geomDefault || !t0.geomDefault || (!v138 && !b0.geomDefault) || !uniform))
-      {
-        /* A frame of its own, or a scale per axis: normalize(T x sx + B y sy + N z) of the
-         * decoded map, as MaterialX's GLSL. The defaults are the UV map's frame, as Cycles'
-         * Normal Map node's. */
-        const Val t = t0.geomDefault ? UvTangent() : t0;
-        const Val b = !v138 && !b0.geomDefault ? b0 :
-                      t0.geomDefault          ? UvBitangent(n, t) :
-                                                VMath("cross_product", n, t);
-        const Val m = VMath(
-            "multiply_add", input("in"), Const(2.0f, 2.0f, 2.0f), Const(-1.0f, -1.0f, -1.0f));
-        return VMath("normalize",
-                     RowTimes({Math("multiply", Component(m, 0), Component(scale, 0)),
-                               Math("multiply", Component(m, 1), Component(scale, 1)),
-                               Component(m, 2)},
-                              Matrix(Kind::Mat3, {t, b, n})));
+      const Val map = Cast(input("in"), Kind::Vec3);
+      if (object) {
+        ShaderNode *normalMap = Create("normal_map");
+        SetEnum(normalMap, "space", "object");
+        Link(map, In(normalMap, "Color"));
+        return Of(Out(normalMap, "Normal"), Kind::Vec3);
       }
-      ShaderNode *normalMap = Create("normal_map");
-      SetEnum(normalMap, "space", object ? "object" : "tangent");
-      if (!object) {
-        Link(Component(scale, 0), In(normalMap, "Strength"));
+      const bool uvFrame = n.geomDefault && t0.geomDefault && (v138 || b0.geomDefault);
+      const auto height = _heights.find(map.out);
+      if (uvFrame && uniform && height != _heights.end()) {
+        /* A bump map (heighttonormal and normalmap, or the bump node): no way through a tangent
+         * space is needed, which curves do not have. */
+        return Bump(height->second.first,
+                    Math("multiply", height->second.second, Component(scale, 0)));
       }
-      Link(Cast(input("in"), Kind::Vec3), In(normalMap, "Color"));
-      return Of(Out(normalMap, "Normal"), Kind::Vec3);
+      /* normalize(T x sx + B y sy + N z) of the decoded map, as MaterialX's GLSL and Karma. The
+       * Strength of the Normal Map node is not this scale, below 1 it flattens Z too. */
+      const Val t = t0.geomDefault ? Of(UvFrame().tangent, Kind::Vec3) : t0;
+      const Val b = !v138 && !b0.geomDefault ? b0 :
+                    uvFrame                  ? Of(UvFrame().bitangent, Kind::Vec3) :
+                    t0.geomDefault           ? UvBitangent(n, t) :
+                                               VMath("cross_product", n, t);
+      return TangentNormal(map, scale, t, b, n);
     }
     if (category == "heighttonormal") {
-      ShaderNode *bump = Create("bump");
-      Link(Cast(input("in"), Kind::Float), In(bump, "Height"));
-      Link(Cast(input("scale"), Kind::Float), In(bump, "Distance"));
+      const Val height = input("in"), scale = Cast(input("scale"), Kind::Float);
       /* MaterialX's output is a tangent space normal encoded to 0..1 (flat = 0.5, 0.5, 1), made
        * for a normalmap node: express the bumped normal in the UV frame normalmap decodes with. */
-      const Val nb = Of(Out(bump, "Normal"), Kind::Vec3), n = Geometry("Normal"), t = UvTangent();
-      return VMath("multiply_add",
-                   Combine(Dot(nb, t), Dot(nb, UvBitangent(n, t)), Dot(nb, n)),
-                   Const(0.5f, 0.5f, 0.5f),
-                   Const(0.5f, 0.5f, 0.5f));
+      const Val nb = Bump(height, scale);
+      const TangentFrame &frame = UvFrame();
+      const Val encoded = VMath("multiply_add",
+                                Combine(Dot(nb, Of(frame.tangent, Kind::Vec3)),
+                                        Dot(nb, Of(frame.bitangent, Kind::Vec3)),
+                                        Dot(nb, Of(frame.normal, Kind::Vec3))),
+                                Const(0.5f, 0.5f, 0.5f),
+                                Const(0.5f, 0.5f, 0.5f));
+      _heights.emplace(encoded.out, std::make_pair(height, scale));
+      return encoded;
     }
     if (category == "noise2d" || category == "noise3d" || category == "fractal3d" ||
         category == "fractal2d")
@@ -3268,6 +3273,39 @@ class Translator {
     Link(Cast(axis, Kind::Vec3), In(node, "Axis"));
     Link(Cast(angle, Kind::Float), In(node, "Angle"));
     return Of(Out(node, "Vector"), Kind::Vec3);
+  }
+
+  /* The normal bumped by a height in world units, as Karma's. */
+  Val Bump(const Val &height, const Val &scale)
+  {
+    ShaderNode *bump = Create("bump");
+    Link(Cast(height, Kind::Float), In(bump, "Height"));
+    Link(Cast(scale, Kind::Float), In(bump, "Distance"));
+    return Of(Out(bump, "Normal"), Kind::Vec3);
+  }
+
+  /* The frame in which Karma decodes tangent space normal maps. */
+  const TangentFrame &UvFrame()
+  {
+    if (!_uvFrame) {
+      _uvFrame = uv_tangent_frame(_graph);
+    }
+    return *_uvFrame;
+  }
+
+  Val TangentNormal(const Val &map, const Val &scale, const Val &t, const Val &b, const Val &n)
+  {
+    const auto value = [](const Val &v) {
+      return v.out ? CCL_NS::Value(v.out) : CCL_NS::Value(make_float3(v.c.x, v.c.y, v.c.z));
+    };
+    return Of(
+        tangent_normal_map(_graph,
+                           value(map),
+                           value(Combine(Component(scale, 0), Component(scale, 1), Const(1.0f))),
+                           value(t),
+                           value(b),
+                           value(n)),
+        Kind::Vec3);
   }
 
   /* The tangent of the UV map, along which normal maps are oriented. */
@@ -5008,10 +5046,12 @@ class Translator {
      * Principled Normal in world space. A constant keeps the shading normal, as on the USD path. */
     const Val normal = input("normal");
     if (!normal.isConstant()) {
-      ShaderNode *normalMap = Create("normal_map");
-      SetEnum(normalMap, "space", "tangent");
-      Link(VMath("multiply_add", normal, Const(0.5f), Const(0.5f)), In(normalMap, "Color"));
-      p.normal = Of(Out(normalMap, "Normal"), Kind::Vec3);
+      const TangentFrame &frame = UvFrame();
+      p.normal = TangentNormal(VMath("multiply_add", normal, Const(0.5f), Const(0.5f)),
+                               Const(1.0f),
+                               Of(frame.tangent, Kind::Vec3),
+                               Of(frame.bitangent, Kind::Vec3),
+                               Of(frame.normal, Kind::Vec3));
     }
     return CreatePrincipled(p);
   }

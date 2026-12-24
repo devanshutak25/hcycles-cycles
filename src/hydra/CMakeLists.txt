@@ -48,6 +48,7 @@ set(SRC_HD_CYCLES_HEADERS
   output_driver.h
   deep_output.h
   deep_samples.h
+  normal_map.h
   parallax_occlusion.h
   pointcloud.h
   render_buffer.h
@@ -98,6 +99,7 @@ set(SRC_HD_CYCLES
   outline.cpp
   output_driver.cpp
   deep_output.cpp
+  normal_map.cpp
   parallax_occlusion.cpp
   pointcloud.cpp
   render_buffer.cpp

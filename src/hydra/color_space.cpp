@@ -155,7 +155,7 @@ bool DrivesColor(const ShaderOutput *output, std::set<const ShaderNode *> &visit
       });
     };
     if (node->special_type == SHADER_SPECIAL_TYPE_OUTPUT ||
-        node->special_type == SHADER_SPECIAL_TYPE_BUMP ||
+        node->special_type == SHADER_SPECIAL_TYPE_BUMP || input->type() == SocketType::NORMAL ||
         node->type == NormalMapNode::get_node_type() ||
         node->type == DisplacementNode::get_node_type() ||
         node->type == VectorDisplacementNode::get_node_type())

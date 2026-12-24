@@ -868,7 +868,7 @@ class GlassBsdfNode : public BsdfNode {
   bool has_dispersion() override;
   ShaderRefraction get_refraction() override
   {
-    return SHADER_REFRACTION_MANIFOLD;
+    return has_dispersion() ? SHADER_REFRACTION_PATH_TRACED : SHADER_REFRACTION_MANIFOLD;
   }
 };
 

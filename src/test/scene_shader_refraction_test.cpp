@@ -81,6 +81,23 @@ TEST(ShaderRefraction, openpbr)
   EXPECT_EQ(graph.get_refraction(), SHADER_REFRACTION_PATH_TRACED);
 }
 
+TEST(ShaderRefraction, dispersion)
+{
+  ShaderGraph graph;
+  PrincipledBsdfNode *node = graph.create_node<PrincipledBsdfNode>();
+  connect_surface(graph, node, "BSDF");
+  node->set_transmission_weight(1.0f);
+  node->set_transmission_dispersion_scale(1.0f);
+  EXPECT_EQ(graph.get_refraction(), SHADER_REFRACTION_PATH_TRACED);
+
+  ShaderGraph glass_graph;
+  GlassBsdfNode *glass = glass_graph.create_node<GlassBsdfNode>();
+  connect_surface(glass_graph, glass, "BSDF");
+  EXPECT_EQ(glass_graph.get_refraction(), SHADER_REFRACTION_MANIFOLD);
+  glass->set_dispersion_scale(1.0f);
+  EXPECT_EQ(glass_graph.get_refraction(), SHADER_REFRACTION_PATH_TRACED);
+}
+
 TEST(ShaderRefraction, strongest_of_mixed_closures)
 {
   ShaderGraph graph;

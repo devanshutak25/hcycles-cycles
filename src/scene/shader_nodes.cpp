@@ -3148,7 +3148,8 @@ ShaderRefraction OpenPBRBsdfNode::get_refraction()
   {
     return SHADER_REFRACTION_NONE;
   }
-  return is_thin_wall() ? SHADER_REFRACTION_PATH_TRACED : SHADER_REFRACTION_MANIFOLD;
+  return is_thin_wall() || has_dispersion() ? SHADER_REFRACTION_PATH_TRACED :
+                                              SHADER_REFRACTION_MANIFOLD;
 }
 
 bool OpenPBRBsdfNode::has_bump()
@@ -3610,8 +3611,8 @@ ShaderRefraction PrincipledBsdfNode::get_refraction()
                                          transmission_roughness >= 0.0f &&
                                              (input("Roughness")->link ||
                                               transmission_roughness != roughness);
-  return is_thin_wall() || own_roughness ? SHADER_REFRACTION_PATH_TRACED :
-                                           SHADER_REFRACTION_MANIFOLD;
+  return is_thin_wall() || own_roughness || has_dispersion() ? SHADER_REFRACTION_PATH_TRACED :
+                                                               SHADER_REFRACTION_MANIFOLD;
 }
 
 void PrincipledBsdfNode::attributes(Shader *shader, AttributeRequestSet *attributes)

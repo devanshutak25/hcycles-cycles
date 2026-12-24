@@ -42,7 +42,7 @@ enum ShaderBump { SHADER_BUMP_NONE, SHADER_BUMP_CENTER, SHADER_BUMP_DX, SHADER_B
 
 /* How a closure refracts light, by whether manifold next event estimation finds a path through it
  * (kernel_path_mnee_sample). Not through thin walls, nor through reflection and refraction in two
- * closures: it takes the first, which is the reflection. */
+ * closures: it takes the first, which is the reflection. With dispersion the caustics are tinted. */
 enum ShaderRefraction : int {
   SHADER_REFRACTION_NONE,
   SHADER_REFRACTION_PATH_TRACED,

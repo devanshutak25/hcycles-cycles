@@ -333,27 +333,39 @@ TEST(HydraMeshAttributes, cusped_normals)
 
 TEST(HydraMeshAttributes, faceted)
 {
+  /* Two flat faces, with normals and without. */
   std::vector<int> start, corners;
-  /* Two flat faces that meet at a hard edge. */
   Mesh hinge;
   set_hinge(hinge, {0.0f, 90.0f});
-  EXPECT_FALSE(is_faceted(hinge)); /* No normals yet: Cycles computes smooth ones. */
+  EXPECT_FALSE(has_flat_normals(hinge));
+  EXPECT_TRUE(has_large_facets(hinge));
   EXPECT_TRUE(add_cusped_normals(&hinge, 60.0f, start, corners));
-  EXPECT_TRUE(is_faceted(hinge));
-
-  /* A smooth edge beside the hard one. */
-  Mesh mixed;
-  set_hinge(mixed, {0.0f, 40.0f, 130.0f});
-  start.clear();
-  corners.clear();
-  EXPECT_TRUE(add_cusped_normals(&mixed, 60.0f, start, corners));
-  EXPECT_FALSE(is_faceted(mixed));
+  EXPECT_TRUE(has_flat_normals(hinge));
 
   /* A single plane. */
   Mesh plane;
   set_hinge(plane, {0.0f, 0.0f});
   plane.add_vertex_normals();
   EXPECT_FALSE(is_faceted(plane));
+
+  /* A curved surface: every triangle has a direction of its own. */
+  std::vector<float> angles;
+  for (int i = 0; i < 300; i++) {
+    angles.push_back(i * 1.0f);
+  }
+  Mesh curved;
+  set_hinge(curved, angles);
+  EXPECT_FALSE(is_faceted(curved));
+
+  /* The same with many triangles in few directions beside it: a cut gem with bevels. */
+  angles.resize(100);
+  for (int i = 0; i < 150; i++) {
+    angles.push_back(120.0f + 60.0f * (i % 3));
+  }
+  Mesh gem;
+  set_hinge(gem, angles);
+  EXPECT_FALSE(has_flat_normals(gem));
+  EXPECT_TRUE(is_faceted(gem));
 }
 
 /* A triangle without area has no normal: it neither cusps nor changes the others. */

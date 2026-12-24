@@ -518,6 +518,15 @@ bool ImageMetaData::oiio_load_metadata(OIIO::string_view filepath, OIIO::ImageSp
 
   detect_tiles(*in, spec, filepath);
 
+  /* TIFF files do not keep the color space tag make_tx writes. Its name for linear images is in the
+   * description, else a 16-bit image that its file tagged linear is decoded as sRGB. */
+  if (!tile_need_conform &&
+      spec.get_string_attribute("DocumentName").find("(colorspace: scene_linear,") !=
+          std::string::npos)
+  {
+    colorspace_file_hint = u_colorspace_scene_linear.string();
+  }
+
   LOG_DEBUG << "Image " << OIIO::Filesystem::filename(filepath) << ", " << width << "x" << height
             << ", " << (tile_size ? "tiled" : "untiled");
 

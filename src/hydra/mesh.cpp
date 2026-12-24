@@ -116,21 +116,96 @@ VtVec2fArray ComputeFaceVaryingUV(const VtVec2fArray &uv,
   return result;
 }
 
-VtValue ComputeTriangulatedFaceVaryingPrimvar(VtValue value,
-                                              const HdType valueType,
-                                              HdMeshUtil &meshUtil)
+/* Call setCorner(triangle corner, face corner) for the triangles of the concave polygons, with the
+ * indices into the corners of all triangles and into the face vertex indices. */
+template<typename SetCorner>
+void ForEachConcaveCorner(const std::vector<ConcavePolygon> &polygons,
+                          const VtIntArray &primitiveParams,
+                          const bool leftHanded,
+                          const SetCorner &setCorner)
 {
-  if (meshUtil.ComputeTriangulatedFaceVaryingPrimvar(
-          HdGetValueData(value), value.GetArraySize(), valueType, &value)
+  for (const ConcavePolygon &polygon : polygons) {
+    /* The triangles are in the order of the faces. Hole faces have none. */
+    const auto first = std::ranges::lower_bound(
+        primitiveParams, int(polygon.face), {}, HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam);
+    if (first == primitiveParams.end() ||
+        HdMeshUtil::DecodeFaceIndexFromCoarseFaceParam(*first) != int(polygon.face))
+    {
+      continue;
+    }
+    const size_t triangleCorner = size_t(first - primitiveParams.begin()) * 3;
+    for (size_t i = 0; i < polygon.corners.size(); ++i) {
+      /* HdMeshUtil swaps the last two corners of left-handed triangles. */
+      const size_t swapped = (leftHanded && i % 3 != 0) ? (i % 3 == 1 ? i + 1 : i - 1) : i;
+      setCorner(triangleCorner + i, polygon.start + polygon.corners[swapped]);
+    }
+  }
+}
+
+/* How the polygons of the mesh are cut into triangles. */
+struct Triangulation {
+  HdMeshUtil &util;
+  const VtIntArray &primitiveParams;
+  const std::vector<ConcavePolygon> &concavePolygons;
+  bool leftHanded;
+};
+
+template<typename T>
+void SetConcaveCorners(const VtValue &source,
+                       const Triangulation &triangulation,
+                       VtValue &triangulated)
+{
+  const T &input = source.UncheckedGet<T>();
+  T output = triangulated.UncheckedRemove<T>();
+  auto *const data = output.data();
+  ForEachConcaveCorner(triangulation.concavePolygons,
+                       triangulation.primitiveParams,
+                       triangulation.leftHanded,
+                       [&](const size_t triangleCorner, const size_t faceCorner) {
+                         if (triangleCorner < output.size() && faceCorner < input.size()) {
+                           data[triangleCorner] = input.cdata()[faceCorner];
+                         }
+                       });
+  triangulated = VtValue::Take(output);
+}
+
+VtValue ComputeTriangulatedFaceVaryingPrimvar(const VtValue &value,
+                                              const HdType valueType,
+                                              const Triangulation &triangulation)
+{
+  VtValue triangulated = value;
+  if (triangulation.util.ComputeTriangulatedFaceVaryingPrimvar(
+          HdGetValueData(value), value.GetArraySize(), valueType, &triangulated)
 #if PXR_VERSION >= 2511
-      != HdMeshComputationResult::Error
+      == HdMeshComputationResult::Error
+#else
+      == false
 #endif
   )
   {
-    return value;
+    return VtValue();
   }
-
-  return VtValue();
+  if (triangulation.concavePolygons.empty()) {
+    return triangulated;
+  }
+  switch (valueType) {
+    case HdTypeFloat:
+      SetConcaveCorners<VtFloatArray>(value, triangulation, triangulated);
+      break;
+    case HdTypeFloatVec2:
+      SetConcaveCorners<VtVec2fArray>(value, triangulation, triangulated);
+      break;
+    case HdTypeFloatVec3:
+      SetConcaveCorners<VtVec3fArray>(value, triangulation, triangulated);
+      break;
+    case HdTypeFloatVec4:
+      SetConcaveCorners<VtVec4fArray>(value, triangulation, triangulated);
+      break;
+    default:
+      TF_RUNTIME_ERROR("Unsupported attribute type %d", static_cast<int>(valueType));
+      return VtValue();
+  }
+  return triangulated;
 }
 
 /* Topology from the scene: negative counts or indices, or counts that do not add up to the
@@ -192,9 +267,9 @@ void ReverseFaceCorners(const VtIntArray &vertCounts,
 void PopulateIslandAttributes(Mesh *mesh,
                               Scene *scene,
                               const HdMeshTopology &topology,
-                              const VtIntArray &primitiveParams,
-                              HdMeshUtil &meshUtil)
+                              const Triangulation &triangulation)
 {
+  const VtIntArray &primitiveParams = triangulation.primitiveParams;
   const bool subdivision = mesh->get_subdivision_type() != Mesh::SUBDIVISION_NONE;
   AttributeSet &attributes = subdivision ? mesh->subd_attributes : mesh->attributes;
   attributes.remove(ATTR_STD_POINTINESS);
@@ -244,7 +319,7 @@ void PopulateIslandAttributes(Mesh *mesh,
     }
     const VtValue value = subdivision ? VtValue(corners) :
                                         ComputeTriangulatedFaceVaryingPrimvar(
-                                            VtValue(corners), HdTypeFloatVec2, meshUtil);
+                                            VtValue(corners), HdTypeFloatVec2, triangulation);
     if (!value.IsEmpty()) {
       ApplyPrimvars(attributes, hitUv, value, ATTR_ELEMENT_CORNER, ATTR_STD_NONE);
       Attribute *const attr = attributes.find(hitUv);
@@ -295,7 +370,7 @@ void PopulateIslandAttributes(Mesh *mesh,
       nonQuads = 0;
     }
     const VtValue uv = ComputeTriangulatedFaceVaryingPrimvar(
-        VtValue(corners), HdTypeFloatVec2, meshUtil);
+        VtValue(corners), HdTypeFloatVec2, triangulation);
     if (uv.IsHolding<VtVec2fArray>() &&
         uv.UncheckedGet<VtVec2fArray>().size() == primitiveParams.size() * 3)
     {
@@ -454,6 +529,18 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
     }
   }
 
+  /* The triangles follow the shape: moved points that need other ones are a new topology, so that
+   * a frame does not depend on the frames before it. */
+  if ((dirtyBits & HdChangeTracker::DirtyPoints) &&
+      !HdChangeTracker::IsTopologyDirty(dirtyBits, GetId()) &&
+      _geom->get_subdivision_type() == Mesh::SUBDIVISION_NONE &&
+      FindConcavePolygons(HdPrimvarsSchema::GetFromParent(
+          GetPrim(sceneDelegate, GetId()).dataSource)) != _concavePolygons)
+  {
+    dirtyBits |= HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyNormals |
+                 HdChangeTracker::DirtyPrimvar;
+  }
+
   const bool topologyDirty = HdChangeTracker::IsTopologyDirty(dirtyBits, GetId());
   if (topologyDirty) {
     PopulateTopology(sceneDelegate);
@@ -476,8 +563,13 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
   /* Moved points change the pointiness, and shader changes resync the primvars. Before the
    * attribute-only update is tagged. */
   if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyPrimvar)) {
-    PopulateIslandAttributes(
-        _geom, (Scene *)_geom->get_owner(), _topology, _primitiveParams, _util);
+    PopulateIslandAttributes(_geom,
+                             (Scene *)_geom->get_owner(),
+                             _topology,
+                             {_util,
+                              _primitiveParams,
+                              _concavePolygons,
+                              _topology.GetOrientation() == HdTokens->leftHanded});
   }
 
   const bool attributesDirty = dirtyBits &
@@ -629,6 +721,10 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
     TF_VERIFY(normals.size() == static_cast<size_t>(_topology.GetNumFaceVaryings()));
   }
 
+  const Triangulation triangulation = {_util,
+                                       _primitiveParams,
+                                       _concavePolygons,
+                                       _topology.GetOrientation() == HdTokens->leftHanded};
   /* Normals as the triangles need them: per vertex, or per corner in the order of the triangles.
    * Empty when they do not fit. */
   const auto expand = [&](const VtValue &value) -> VtVec3fArray {
@@ -639,7 +735,7 @@ void HdCyclesMesh::PopulateNormals(HdSceneDelegate *sceneDelegate)
       return value.UncheckedGet<VtVec3fArray>();
     }
     const VtValue triangulated = ComputeTriangulatedFaceVaryingPrimvar(
-        value, HdTypeFloatVec3, _util);
+        value, HdTypeFloatVec3, triangulation);
     return triangulated.IsHolding<VtVec3fArray>() &&
                    triangulated.GetArraySize() == _geom->num_triangles() * 3 ?
                triangulated.UncheckedGet<VtVec3fArray>() :
@@ -782,7 +878,13 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
           }
         }
         else if (primvarInterpolation == HdInterpolationFaceVarying) {
-          value = ComputeTriangulatedFaceVaryingPrimvar(value, valueType, _util);
+          value = ComputeTriangulatedFaceVaryingPrimvar(
+              value,
+              valueType,
+              {_util,
+               _primitiveParams,
+               _concavePolygons,
+               _topology.GetOrientation() == HdTokens->leftHanded});
           if (value.IsEmpty()) {
             continue;
           }
@@ -907,12 +1009,36 @@ void HdCyclesMesh::PopulateSubsets(HdSceneDelegate *sceneDelegate, const HdDirty
   _geom->set_used_shaders(usedShaders);
 }
 
+std::vector<ConcavePolygon> HdCyclesMesh::FindConcavePolygons(
+    const HdPrimvarsSchema &primvars) const
+{
+  const VtValue value = ReadPrimvar(primvars, HdTokens->points);
+  if (!value.IsHolding<VtVec3fArray>() || value.GetArraySize() < size_t(_topology.GetNumPoints()))
+  {
+    return {}; /* PopulatePoints collapses the mesh. */
+  }
+  static_assert(sizeof(GfVec3f) == sizeof(packed_float3));
+  const PolygonMesh polygons = {
+      reinterpret_cast<const packed_float3 *>(value.UncheckedGet<VtVec3fArray>().cdata()),
+      _topology.GetNumPoints(),
+      _topology.GetFaceVertexCounts().cdata(),
+      _topology.GetFaceVertexCounts().size(),
+      _topology.GetFaceVertexIndices().cdata(),
+      false};
+  std::vector<ConcavePolygon> result;
+  /* Isolated: while waiting, this thread must not run another prim's sync, which would wait for
+   * the scene lock this one holds. */
+  isolate_task([&] { result = find_concave_polygons(polygons); });
+  return result;
+}
+
 void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
 {
   // Clear geometry before populating it again with updated topology
   _geom->clear(true);
   _vertexCornersStart.clear();
   _vertexCorners.clear();
+  _concavePolygons.clear();
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdLegacyDisplayStyleSchema displayStyleSchema = HdLegacyDisplayStyleSchema::GetFromParent(
@@ -1059,6 +1185,14 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
       geom_indices[i * 3 + 1] = triangle[1];
       geom_indices[i * 3 + 2] = triangle[2];
     }
+
+    _concavePolygons = FindConcavePolygons(primvars);
+    ForEachConcaveCorner(_concavePolygons,
+                         _primitiveParams,
+                         orientation == HdTokens->leftHanded,
+                         [&](const size_t triangleCorner, const size_t faceCorner) {
+                           geom_indices[triangleCorner] = vertIndx.cdata()[faceCorner];
+                         });
 
     int *shader = _geom->get_shader().data();
     for (size_t i = 0; i < _primitiveParams.size(); ++i) {
@@ -1245,6 +1379,7 @@ void HdCyclesMesh::Finalize(PXR_NS::HdRenderParam *renderParam)
 {
   _topology = HdMeshTopology();
   _primitiveParams.clear();
+  _concavePolygons.clear();
 
   HdCyclesGeometry<PXR_NS::HdMesh, Mesh>::Finalize(renderParam);
 }

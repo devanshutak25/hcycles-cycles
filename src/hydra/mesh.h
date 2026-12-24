@@ -7,6 +7,7 @@
 
 #include "hydra/config.h"
 #include "hydra/geometry.h"
+#include "hydra/triangulate.h"
 
 #include <pxr/imaging/hd/mesh.h>
 #include <pxr/imaging/hd/meshUtil.h>
@@ -38,6 +39,9 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   void PopulatePrimvars(PXR_NS::HdSceneDelegate *sceneDelegate);
 
   void PopulateTopology(PXR_NS::HdSceneDelegate *sceneDelegate);
+  /* The faces the triangles of HdMeshUtil are wrong for, with the positions of the prim. */
+  std::vector<CCL_NS::ConcavePolygon> FindConcavePolygons(
+      const PXR_NS::HdPrimvarsSchema &primvars) const;
   // Blender's Adaptive Subdivision setting of the object
   bool IsAdaptiveSubdivision(PXR_NS::HdSceneDelegate *sceneDelegate) const;
 
@@ -55,6 +59,8 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   PXR_NS::HdGeomSubsets _geomSubsets;
   std::vector<int> _subsetShaders;
   PXR_NS::VtIntArray _primitiveParams;
+  /* Their triangles replace those of _util everywhere. */
+  std::vector<CCL_NS::ConcavePolygon> _concavePolygons;
   /* The triangle corners of each vertex, for cusped normals. Empty until a topology needs them. */
   std::vector<int> _vertexCornersStart;
   std::vector<int> _vertexCorners;

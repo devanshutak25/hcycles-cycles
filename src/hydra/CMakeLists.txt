@@ -58,6 +58,7 @@ set(SRC_HD_CYCLES_HEADERS
   resync_scene_index.h
   session.h
   si_observer.h
+  triangulate.h
   util.h
   volume.h
   aov_nodes.h

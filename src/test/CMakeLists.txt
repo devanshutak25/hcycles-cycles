@@ -36,6 +36,7 @@ set(SRC
   hydra_deep_samples_test.cpp
   hydra_int_pixel_test.cpp
   hydra_mesh_attributes_test.cpp
+  hydra_triangulate_test.cpp
   kernel_camera_projection_test.cpp
   kernel_light_candidate_test.cpp
   kernel_microfacet_glint_test.cpp

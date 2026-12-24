@@ -15,7 +15,6 @@
 #include "scene/object.h"
 #include "scene/scene.h"
 #include "scene/shader.h"
-#include "util/colorspace.h"
 #include "util/md5.h"
 
 #include <pxr/base/gf/half.h>
@@ -39,7 +38,6 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
-#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -531,58 +529,6 @@ static bool KarmaRayVisible(const std::string &pattern, const std::string &ray)
   return false;
 }
 
-ustring UsdImageColorSpace(const std::string &colorSpace)
-{
-  if (colorSpace.empty() || colorSpace == "auto") {
-    return u_colorspace_auto;
-  }
-  /* Cycles' builtin sRGB transform (__builtin_srgb, not an OCIO color space) for float images,
-   * which automatic detection reads as linear. Byte images keep automatic detection. */
-  if (colorSpace == "sRGB") {
-    return u_colorspace_srgb_float;
-  }
-  /* "Non-Color" is Blender's name, which Houdini's configurations do not have. */
-  if (colorSpace == "raw" || colorSpace == "identity" || colorSpace == "Non-Color") {
-    return u_colorspace_data;
-  }
-  /* USD's standard names (UsdColorSpaceAPI): aliases in Houdini's configurations, Cycles' own
-   * spaces in configurations without them (else OpenColorIO reads them as scene linear). */
-  if (!ColorSpaceManager::colorspace_exists(colorSpace.c_str())) {
-    if (colorSpace == "srgb_rec709_scene") {
-      return u_colorspace_srgb;
-    }
-    if (colorSpace == "unknown") {
-      return u_colorspace_auto;
-    }
-    if (colorSpace == "lin_rec709_scene") {
-      /* No conversion: right only when scene linear is Rec.709. */
-      if (std::string(ColorSpaceManager::get_scene_linear_interop_id()) != colorSpace) {
-        static std::once_flag warned;
-        std::call_once(warned, [] {
-          TF_WARN("Image color space lin_rec709_scene is not in the OpenColorIO configuration, "
-                  "whose scene linear is not Rec.709: read as scene linear");
-        });
-      }
-      return u_colorspace_scene_linear;
-    }
-    if (colorSpace == "lin_ap1_scene" && ColorSpaceManager::colorspace_exists("ACEScg")) {
-      return ustring("ACEScg");
-    }
-    /* The other standard names (lin_ap0_scene, g22_rec709_scene, ...), once per name. */
-    if (colorSpace.size() > 6 && colorSpace.compare(colorSpace.size() - 6, 6, "_scene") == 0) {
-      static std::mutex mutex;
-      static std::set<std::string> warned;
-      const std::lock_guard lock(mutex);
-      if (warned.insert(colorSpace).second) {
-        TF_WARN("Image color space %s is not in the OpenColorIO configuration: read as scene "
-                "linear",
-                colorSpace.c_str());
-      }
-    }
-  }
-  return ustring(colorSpace);
-}
-
 unsigned int KarmaRenderVisibility(const std::string &pattern)
 {
   static const std::pair<const char *, unsigned int> rays[] = {
@@ -954,6 +900,15 @@ std::string ResolveImageFile(const std::string &filename)
   return HdCycles::ResolveHoudiniImage(file);
 #else
   return file;
+#endif
+}
+
+std::string ImageFileSource(const std::string &filename)
+{
+#ifdef WITH_HOUDINI_IMAGES
+  return HdCycles::HoudiniImageSource(filename);
+#else
+  return filename;
 #endif
 }
 

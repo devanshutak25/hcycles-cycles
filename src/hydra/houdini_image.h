@@ -25,6 +25,9 @@ std::string HoudiniImageWrap(const std::string &filename);
  * keep their version on frame changes). */
 void ForgetHoudiniOpImages();
 
+/* The .rat file or op: path a converted file is of, other names as they are. */
+std::string HoudiniImageSource(const std::string &filename);
+
 /* An op: path, or the converted file of one. */
 bool IsHoudiniOpImage(const std::string &filename);
 

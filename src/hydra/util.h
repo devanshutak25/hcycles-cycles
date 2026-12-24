@@ -250,11 +250,9 @@ inline int KarmaDielectricPriority(const int priority)
   return std::max(1, 1000 - priority);
 }
 
-/* Cycles color space of an image from its USD color space (colorSpace metadata, UsdUVTexture's
- * sourceColorSpace): empty and "auto" are automatic detection, which reads 8-bit images as sRGB,
- * "sRGB" is also automatic for byte images and Cycles' builtin sRGB for float images, "raw" is
- * data, other names are OCIO color spaces. */
-CCL_NS::ustring UsdImageColorSpace(const std::string &colorSpace);
+/* The .rat file or op: path that ResolveImageFile() made `filename` from, else `filename`: file
+ * rules and formats go by the name in the scene. */
+std::string ImageFileSource(const std::string &filename);
 
 /* Karma's Velocity Blur (karma:object:vblur, karma:object:instance_vblur): 0 none, 1 velocity,
  * 2 acceleration blur, from the menu index (geometry settings) or its label (render settings);

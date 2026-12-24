@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/mesh_light.h"
+#include "hydra/color_space.h"
 #include "hydra/light.h"
 #include "hydra/material.h"
 #include "hydra/session.h"
@@ -392,12 +393,12 @@ bool HdCyclesGeometryLight::Sync(HdCyclesSession *session,
   /* The child light also has the light link categories (HdCyclesGeometryLightSceneIndex). */
   HdContainerDataSourceHandle lightDs = HdLightSchema::GetFromParent(primDs).GetContainer();
   if (lightDs) {
+    const HdContainerDataSourceHandle childPrimDs =
+        GetPrim(sceneDelegate, id.AppendChild(_tokens->childName)).dataSource;
     if (HdContainerDataSourceHandle childDs =
-            HdLightSchema::GetFromParent(
-                GetPrim(sceneDelegate, id.AppendChild(_tokens->childName)).dataSource)
-                .GetContainer())
+            HdLightSchema::GetFromParent(childPrimDs).GetContainer())
     {
-      lightDs = std::move(childDs);
+      lightDs = SceneLinearLight(childPrimDs, childDs);
     }
   }
 

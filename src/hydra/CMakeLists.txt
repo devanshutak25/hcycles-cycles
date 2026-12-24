@@ -23,6 +23,7 @@ cycles_external_libraries_append(LIB)
 
 set(SRC_HD_CYCLES_HEADERS
   camera.h
+  color_space.h
   config.h
   curves.h
   field.h
@@ -85,6 +86,7 @@ set(SRC_HD_CYCLES
   implicit_mesh.cpp
   instancer.cpp
   bake.cpp
+  color_space.cpp
   cylinder_light.cpp
   dome_texture.cpp
   light.cpp

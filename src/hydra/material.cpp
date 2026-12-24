@@ -10,6 +10,7 @@
 #ifdef WITH_HOUDINI_IMAGES
 #  include "hydra/houdini_image.h"
 #endif
+#include "hydra/color_space.h"
 #include "hydra/dome_texture.h"
 #include "hydra/graph_util.h"
 #include "hydra/node_util.h"
@@ -3592,7 +3593,9 @@ void HdCyclesMaterial::ResolveTextures(ShaderGraph *graph)
   /* Files inside USDZ packages and Houdini's .rat textures, as files OpenImageIO reads (before the
    * UDIM tiles are listed). */
   const auto resolve = [](auto *node) {
-    node->set_filename(ustring(ResolveImageFile(node->get_filename().string())));
+    const string filename = node->get_filename().string();
+    node->set_filename(ustring(ResolveImageFile(filename)));
+    ResolveAutoColorSpace(node, ImageFileSource(filename), node->get_filename().string());
   };
   for (ShaderNode *node : graph->nodes) {
     if (node->type == ImageTextureNode::get_node_type()) {
@@ -3802,7 +3805,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
 
   if (dirtyResource || dirtyParams) {
     /* Prefer cycles network if it exists, then MaterialX, otherwise use universal network. */
-    const auto getNetwork = [](const HdMaterialSchema &matSchema) {
+    const auto getNetwork = [&id](const HdMaterialSchema &matSchema) {
       HdMaterialNetworkSchema network = matSchema.GetMaterialNetwork(CyclesMaterialTokens->cycles);
       /* The USD Cycles Material Builder authors its displacement on the universal terminal
        * (outputs:displacement), which UsdImaging lists in the universal network only: the Cycles
@@ -3841,7 +3844,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       if (!network) {
         network = matSchema.GetMaterialNetwork();
       }
-      return network;
+      return SceneLinearColors(network, id);
     };
 
     const HdSceneIndexPrim prim = GetPrim(sceneDelegate, id);

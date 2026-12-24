@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/light.h"
+#include "hydra/color_space.h"
 #include "hydra/instancer.h"
 #include "hydra/material.h"
 #include "hydra/session.h"
@@ -256,7 +257,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, id);
   const HdContainerDataSourceHandle &primDs = prim.dataSource;
-  const HdContainerDataSourceHandle lightDs = HdLightSchema::GetFromParent(primDs).GetContainer();
+  const HdContainerDataSourceHandle lightDs = SceneLinearLight(
+      primDs, HdLightSchema::GetFromParent(primDs).GetContainer());
 
   _instances.Sync(sceneDelegate, id, primDs, dirtyBits);
   if (*dirtyBits & DirtyBits::DirtyTransform) {

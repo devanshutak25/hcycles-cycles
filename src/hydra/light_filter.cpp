@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/light_filter.h"
+#include "hydra/color_space.h"
 #include "hydra/material.h"
 #ifdef WITH_HYDRA_MATERIALX
 #  include "hydra/materialx.h"
@@ -271,8 +272,10 @@ static std::vector<HdCyclesLightFilter> ReadLightFilters(
       warn("not found, ignored (a filter of " + id.GetString() + ")");
       continue;
     }
-    const HdMaterialNetworkSchema network = HdMaterialSchema::GetFromParent(prim.dataSource)
-                                                .GetMaterialNetwork(TfTokenVector{_tokens->kma});
+    const HdMaterialNetworkSchema network = SceneLinearColors(
+        HdMaterialSchema::GetFromParent(prim.dataSource)
+            .GetMaterialNetwork(TfTokenVector{_tokens->kma}),
+        path);
     const HdTokenDataSourceHandle nodePath =
         network.GetTerminals().Get(HdMaterialTerminalTokens->lightFilter).GetUpstreamNodePath();
     const HdMaterialNodeSchema node = network.GetNodes().Get(

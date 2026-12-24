@@ -242,15 +242,16 @@ bool IsHoudiniOpImage(const std::string &filename)
   return it != sources.end() && it->second.rfind("op:", 0) == 0;
 }
 
+std::string HoudiniImageSource(const std::string &filename)
+{
+  const std::lock_guard<std::mutex> lock(sourcesMutex);
+  const auto it = sources.find(filename);
+  return it != sources.end() ? it->second : filename;
+}
+
 std::string ResolveHoudiniImage(const std::string &filename)
 {
-  std::string source = filename;
-  {
-    const std::lock_guard<std::mutex> lock(sourcesMutex);
-    if (const auto it = sources.find(filename); it != sources.end()) {
-      source = it->second;
-    }
-  }
+  const std::string source = HoudiniImageSource(filename);
   const std::string resolved = ResolveSource(source);
   if (resolved != source) {
     const std::lock_guard<std::mutex> lock(sourcesMutex);

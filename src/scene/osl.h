@@ -107,6 +107,7 @@ class OSLManager {
   map<string, OSLShaderInfo> loaded_shaders;
 
   map<DeviceType, std::shared_ptr<OSL::ShadingSystem>> ss_map;
+  string ss_colorspace_interop_id;
 
   bool need_update_;
 #endif

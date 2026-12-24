@@ -184,6 +184,9 @@ class ImageManager {
 
   bool set_animation_frame_update(const int frame);
 
+  /* Read the image files again on the next update: the color spaces changed. */
+  void reload_files();
+
   void evict_unused(Device *device, Scene *scene);
 
   void collect_statistics(RenderStats *stats, Scene *scene);

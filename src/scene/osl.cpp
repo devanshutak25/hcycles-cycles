@@ -405,12 +405,34 @@ void OSLManager::free_textures(Scene *scene)
   });
 }
 
+static void set_colorspace(OSL::ShadingSystem *ss, const string &colorspace_interop_id)
+{
+  /* OSL doesn't accept an arbitrary space, so support a few specific spaces. */
+  if (colorspace_interop_id == "lin_rec709_scene") {
+    ss->attribute("colorspace", OSL::Strings::Rec709);
+  }
+  else if (colorspace_interop_id == "lin_rec2020_scene") {
+    ss->attribute("colorspace", OSL::Strings::HDTV);
+  }
+  else if (colorspace_interop_id == "lin_ap1_scene") {
+    ss->attribute("colorspace", OSL::Strings::ACEScg);
+  }
+}
+
 void OSLManager::shading_system_init(const string &colorspace_interop_id)
 {
   /* No need to do anything if we already have shading systems. */
   if (!ss_map.empty()) {
+    /* Except when the host changed the scene linear color space. */
+    if (colorspace_interop_id != ss_colorspace_interop_id) {
+      ss_colorspace_interop_id = colorspace_interop_id;
+      for (auto &[device_type, ss] : ss_map) {
+        set_colorspace(ss.get(), colorspace_interop_id);
+      }
+    }
     return;
   }
+  ss_colorspace_interop_id = colorspace_interop_id;
 
   /* create shading system, shared between different renders to reduce memory usage */
   const thread_scoped_lock lock(ss_shared_mutex);
@@ -449,16 +471,7 @@ void OSLManager::shading_system_init(const string &colorspace_interop_id)
       ss->attribute("searchpath:shader", shader_path);
       ss->attribute("greedyjit", 1);
 
-      /* OSL doesn't accept an arbitrary space, so support a few specific spaces. */
-      if (colorspace_interop_id == "lin_rec709_scene") {
-        ss->attribute("colorspace", OSL::Strings::Rec709);
-      }
-      else if (colorspace_interop_id == "lin_rec2020_scene") {
-        ss->attribute("colorspace", OSL::Strings::HDTV);
-      }
-      else if (colorspace_interop_id == "lin_ap1_scene") {
-        ss->attribute("colorspace", OSL::Strings::ACEScg);
-      }
+      set_colorspace(ss.get(), colorspace_interop_id);
 
       const char *groupdata_alloc_str = getenv("CYCLES_OSL_GROUPDATA_ALLOC");
       if (groupdata_alloc_str) {

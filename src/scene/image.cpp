@@ -256,6 +256,26 @@ bool ImageManager::set_animation_frame_update(const int frame)
   return false;
 }
 
+void ImageManager::reload_files()
+{
+  {
+    const thread_scoped_lock images_lock(images_mutex);
+    for (ImageSingle *img : images) {
+      if (img && !img->builtin) {
+        const thread_scoped_lock image_lock(img->mutex);
+        img->need_metadata = true;
+        img->need_reload = !img->need_load;
+      }
+    }
+    for (ImageUDIM *udim : image_udims) {
+      if (udim) {
+        udim->conformed = false;
+      }
+    }
+  }
+  tag_update();
+}
+
 void ImageManager::load_image_metadata(ImageSingle *img, Progress &progress)
 {
   if (!img->need_metadata) {

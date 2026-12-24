@@ -1808,23 +1808,40 @@ class UsdToCyclesVexPrincipled : public UsdToCyclesMapping {
       if (!map) {
         return nullptr;
       }
-      /* Karma's tangent space has the opposite X of Cycles' (a normal map tilting along U
-       * lights the other side of its stripes), so X is inverted unless Flip X is on. Flip Y
-       * inverts the green channel. */
-      const bool invertX = GetParameter(params, TfToken(layer + "Normal_flipX"), 0) == 0;
-      const bool invertY = GetParameter(params, TfToken(layer + "Normal_flipY"), 0) != 0;
-      if (invertX || invertY) {
-        VectorMathNode *flip = graph->create_node<VectorMathNode>();
-        flip->set_math_type(NODE_VECTOR_MATH_MULTIPLY_ADD);
-        flip->set_vector2(make_float3(invertX ? -1.0f : 1.0f, invertY ? -1.0f : 1.0f, 1.0f));
-        flip->set_vector3(make_float3(invertX ? 1.0f : 0.0f, invertY ? 1.0f : 0.0f, 0.0f));
-        graph->connect(map, flip->input("Vector1"));
-        map = flip->output("Vector");
+      /* A missing file is black, which leaves the normal, instead of Cycles' pink. */
+      static_cast<ImageTextureNode *>(map->parent)->set_missing(zero_float3());
+      /* The VEX tangent changes side with mirrored UVs and on mirrored objects, the bitangent does
+       * not (vop_computeTangents() in voplib.h). */
+      const TangentFrame frame = uv_tangent_frame(graph);
+      ShaderOutput *const tangent = vector_math(
+          graph,
+          NODE_VECTOR_MATH_SCALE,
+          frame.tangent,
+          0.0f,
+          0.0f,
+          math(graph, NODE_MATH_MULTIPLY, frame.uv_sign, frame.object_sign));
+      /* Effect Scale blends with the smooth normal, above 1 it scales the slope. */
+      const float scale = GetParameter(params, TfToken(layer + "Normal_scale"), 1.0f);
+      const float slope = max(scale, 1.0f);
+      const bool flipX = GetParameter(params, TfToken(layer + "Normal_flipX"), 0) != 0;
+      const bool flipY = GetParameter(params, TfToken(layer + "Normal_flipY"), 0) != 0;
+      ShaderOutput *normal = tangent_normal_map(
+          graph,
+          map,
+          make_float3(flipX ? -slope : slope, flipY ? -slope : slope, 1.0f),
+          tangent,
+          frame.bitangent,
+          frame.normal);
+      if (scale < 1.0f) {
+        ShaderOutput *smooth = vector_math(
+            graph, NODE_VECTOR_MATH_SCALE, frame.normal, 0.0f, 0.0f, 1.0f - scale);
+        normal = vector_math(
+            graph,
+            NODE_VECTOR_MATH_NORMALIZE,
+            vector_math(graph, NODE_VECTOR_MATH_MULTIPLY_ADD, normal, scale, smooth),
+            0.0f);
       }
-      NormalMapNode *normalMap = graph->create_node<NormalMapNode>();
-      normalMap->set_strength(GetParameter(params, TfToken(layer + "Normal_scale"), 1.0f));
-      graph->connect(map, normalMap->input("Color"));
-      return normalMap->output("Normal");
+      return normal;
     }
     ShaderOutput *map = image(graph,
                               params,
@@ -1952,12 +1969,12 @@ class UsdToCyclesVexPrincipledDisplacement : public UsdToCyclesVexPrincipled {
     return displacement;
   }
 
-  /* A Vector Displacement node in the VOP's Vector Space (uvtangent, object, world) with midlevel 0
-   * and scale 1. In UV tangent space the VOP's X, Y, Z run along the U tangent, the V tangent and
-   * the normal, Cycles' X, Y, Z along the tangent, the normal and the bitangent: Y and Z swap, and
-   * X is flipped like the VEX normal maps (bumpOrNormal()). Channel Order XZY swaps Y and Z first.
-   * shortcut: X flip from the normal map tests (rightHanded meshes); in tangent space Cycles
-   * scales the offset with the object, the VOP does not. */
+  /* A Vector Displacement node in the VOP's Vector Space (uvtangent, object, world) with midlevel
+   * 0 and scale 1. In UV tangent space the VOP's X, Y, Z run along the U tangent, the V tangent
+   * and the normal, Cycles' X, Y, Z along the tangent, the normal and the bitangent: Y and Z swap,
+   * and X is flipped. Channel Order XZY swaps Y and Z first. shortcut: X flip as tested on
+   * mirrored UVs, normal maps flip only there; in tangent space Cycles scales the offset with the
+   * object, the VOP does not. */
   static VectorDisplacementNode *vectorDisplacement(ShaderGraph *graph,
                                                     const string &space,
                                                     const string &order,

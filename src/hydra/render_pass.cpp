@@ -264,6 +264,11 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
     return;  // Something went wrong and cannot continue without recreating the session
   }
 
+  /* husk's configuration does not change. */
+  if (!session->params.background) {
+    static_cast<HdCyclesDelegate *>(GetRenderIndex()->GetRenderDelegate())->RefreshColorConfig();
+  }
+
   if (scene->mutex.try_lock()) {
     auto *const renderDelegate = static_cast<HdCyclesDelegate *>(
         GetRenderIndex()->GetRenderDelegate());

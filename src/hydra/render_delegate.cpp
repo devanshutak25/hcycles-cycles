@@ -35,6 +35,7 @@
 #include "scene/camera.h"
 #include "scene/film.h"
 #include "scene/hair.h"
+#include "scene/image.h"
 #include "scene/integrator.h"
 #include "scene/light.h"
 #include "scene/mesh.h"
@@ -45,6 +46,8 @@
 #include "scene/shader.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
+#include "session/session.h"
+#include "util/colorspace.h"
 #include "util/hash.h"
 #include "util/log.h"
 #include "util/murmurhash.h"
@@ -56,7 +59,6 @@
 #include "util/time.h"
 #include "util/version.h"
 #include "util/windows.h"
-#include "session/session.h"
 
 #include <array>
 #include <atomic>
@@ -620,6 +622,7 @@ SceneParams GetSceneParams(const HdRenderSettingsMap &settings, const SessionPar
   if (it != settings.end()) {
     params.use_texture_cache = VtValue::Cast<bool>(it->second).GetWithDefault(true);
   }
+  params.texture_cache_per_color_config = true;
   it = settings.find(HdCyclesRenderSettingsTokens->autoTextureCache);
   if (it != settings.end()) {
     params.auto_texture_cache = VtValue::Cast<bool>(it->second).GetWithDefault(false);
@@ -828,6 +831,7 @@ HdCyclesDelegate::HdCyclesDelegate(const HdRenderSettingsMap &settingsMap,
       _settingsMap[key] = value;
     }
   }
+  _colorConfig = ColorSpaceManager::get_config_id();
   const ResolvedSettings settings = ResolveRenderSettings(_settingsMap);
   if (session_) {
     _renderParam = std::make_unique<HdCyclesSession>(session_, keep_nodes);
@@ -2946,6 +2950,29 @@ bool HdCyclesDelegate::InvokeCommand(const TfToken &command, const HdCommandArgs
   /* Restart the render, see Update(). */
   ++_settingsVersion;
   return true;
+}
+
+void HdCyclesDelegate::RefreshColorConfig()
+{
+  const string config = ColorSpaceManager::get_config_id();
+  if (config == _colorConfig) {
+    return;
+  }
+  const std::lock_guard<std::recursive_mutex> syncLock(_syncMutex);
+  if (SyncsElsewhere()) {
+    return; /* The next execute. */
+  }
+  _colorConfig = config;
+  {
+    const SceneLock lock(_renderParam.get());
+    lock.scene->shader_manager->init_xyz_transforms();
+    lock.scene->image_manager->reload_files();
+    _renderParam->StudioLightChanged();
+  }
+  InvokeCommand(_tokens->reloadTextures, HdCommandArgs());
+  /* Constant colors, the color spaces of images, and splats are converted when they sync. */
+  _renderParam->RequestResync(true, true);
+  ResyncLights();
 }
 
 HDCYCLES_NAMESPACE_CLOSE_SCOPE

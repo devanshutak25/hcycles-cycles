@@ -278,6 +278,10 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   PXR_NS::HdCommandDescriptors GetCommandDescriptors() const override;
   bool InvokeCommand(const PXR_NS::TfToken &command, const PXR_NS::HdCommandArgs &args) override;
 
+  /* Read colors and images again when the host changed the OpenColorIO configuration (Houdini's
+   * OCIO settings). Called without the scene lock. */
+  void RefreshColorConfig();
+
  private:
   PXR_NS::Hgi *_hgi = nullptr;
   std::unique_ptr<HdCyclesSession> _renderParam;
@@ -385,6 +389,8 @@ class HdCyclesDelegate final : public PXR_NS::HdRenderDelegate {
   std::recursive_mutex _syncMutex;
   std::atomic<std::thread::id> _syncThread = std::thread::id();
   std::vector<std::pair<PXR_NS::TfToken, PXR_NS::VtValue>> _syncSettings;
+  /* The OpenColorIO configuration the scene was synced with. */
+  std::string _colorConfig;
   /* Reload Textures arrived meanwhile. */
   bool _syncReload = false;
   /* The resolved values between SetRenderSetting() and GetRenderSetting(), nothing else is locked

@@ -888,13 +888,19 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     return _stageUpAxis;
   }
 
+  /* Build the studio light again. Called with the scene locked. */
+  void StudioLightChanged()
+  {
+    _studioBuilt = StudioLight(); /* Never equal to a light in use, which has a file. */
+    lightsChanged = true;
+  }
+
   void SetStageUpAxis(const PXR_NS::TfToken stageUpAxis)
   {
     if (stageUpAxis != _stageUpAxis) {
       const SceneLock lock(this);
       _stageUpAxis = stageUpAxis;
-      _studioBuilt = StudioLight(); /* Never equal to a light in use, which has a file. */
-      lightsChanged = true;
+      StudioLightChanged();
     }
   }
 

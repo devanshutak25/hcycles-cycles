@@ -1249,6 +1249,7 @@ void HdCyclesSession::UpdateStudioLight(Scene *scene, const bool enable)
   coords->set_use_transform(true);
   EnvironmentTextureNode *texture = graph->create_node<EnvironmentTextureNode>();
   texture->set_filename(ustring(_studioLight.file));
+  texture->set_colorspace(u_colorspace_auto);
   graph->connect(coords->output("Object"), texture->input("Vector"));
   /* strength + is_camera * strength * (opacity - 1) */
   LightPathNode *lightPath = graph->create_node<LightPathNode>();
@@ -1261,6 +1262,7 @@ void HdCyclesSession::UpdateStudioLight(Scene *scene, const bool enable)
   graph->connect(texture->output("Color"), background->input("Color"));
   graph->connect(strength->output("Value"), background->input("Strength"));
   graph->connect(background->output("Background"), graph->output()->input("Surface"));
+  HdCyclesMaterial::ResolveTextures(graph.get());
 
   if (!_studioWorld) {
     _studioWorld = scene->create_node<Shader>();

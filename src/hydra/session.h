@@ -622,11 +622,6 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     }
   }
 
-  /* The cycles:shadow_caustics render setting: lights and objects without their own shadow
-   * caustics settings take part (GetShadowCaustics). Set outside of syncs, read by light, rprim
-   * and material syncs. */
-  std::atomic<bool> shadowCaustics = false;
-
   /* Karma's Render Curves As and Render Points As render settings (karma:object:curve_style,
    * point_style): the shape of the curves and points without their own. Set outside of syncs
    * (empty when not used), read by rprim syncs. Returns whether they changed. */

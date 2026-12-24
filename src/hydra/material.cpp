@@ -4051,7 +4051,6 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
     const auto oldStaticBvhInputs = staticBvhInputs(_shader);
     /* Prototypes with a volume are not instance arrays (HdCyclesGeometry::Sync). */
     const bool oldVolume = _shader->has_volume_connected;
-    const ShaderRefraction oldRefraction = _shader->refraction;
     /* Before the graph: set_graph() hashes the displacement for the displacement method. */
     ApplyMaterialSettings(static_cast<HdCyclesSession *>(renderParam),
                           _shader,
@@ -4078,14 +4077,12 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
      * geometry whose transform was applied is synced again when it gains or loses displacement or
      * SSS (HdCyclesGeometry::Sync), which no rprim dirty bit reports. A changed true displacement
      * starts again from the authored points and normals (HdCyclesMesh::Populate), like Blender
-     * exports the mesh again: Cycles would evaluate it on the displaced points and normals. With
-     * the cycles:shadow_caustics render setting, its refraction decides about its objects. */
+     * exports the mesh again: Cycles would evaluate it on the displaced points and normals. */
     const bool background =
         static_cast<HdCyclesSession *>(renderParam)->session->params.background;
     if (existed &&
         (_shader->attributes.modified(attributes) || _shader->need_update_displacement ||
          _shader->has_volume_connected != oldVolume ||
-         (session->shadowCaustics && _shader->refraction != oldRefraction) ||
          (background && staticBvhInputs(_shader) != oldStaticBvhInputs)))
     {
       static_cast<HdCyclesSession *>(renderParam)->RequestResync(false, true);

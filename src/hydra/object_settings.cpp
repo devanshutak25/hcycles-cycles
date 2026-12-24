@@ -4,16 +4,11 @@
 
 #include "hydra/object_settings.h"
 #include "hydra/bake.h"
-#include "hydra/mesh_attributes.h"
 #include "hydra/node_util.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
-#include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/scene.h"
-#include "scene/shader.h"
-#include "scene/shader_graph.h"
-#include "scene/shader_nodes.h"
 #include "session/session.h"
 
 #include <pxr/base/tf/diagnostic.h>
@@ -511,32 +506,6 @@ std::function<void(Object *, size_t)> HdCyclesObjectSettings::VisibilitySetter(
   };
 }
 
-HdCyclesShadowCaustics GetShadowCaustics(const HdCyclesSession *session, const Geometry *geom)
-{
-  if (!session->shadowCaustics) {
-    return {};
-  }
-  bool manifold = false;
-  bool surface = false;
-  ShaderRefraction refraction = SHADER_REFRACTION_NONE;
-  for (const Node *node : geom->get_used_shaders()) {
-    const Shader *const shader = static_cast<const Shader *>(node);
-    manifold |= shader->refraction == SHADER_REFRACTION_MANIFOLD && !shader->has_volume_connected;
-    surface |= shader->graph && shader->graph->output()->input("Surface")->link;
-    refraction = std::max(refraction, shader->refraction);
-  }
-  bool caster = false;
-  if (geom->is_mesh()) {
-    /* All faces have the same. */
-    const Mesh *const mesh = static_cast<const Mesh *>(geom);
-    const array<bool> &faces = mesh->get_subdivision_type() == Mesh::SUBDIVISION_NONE ?
-                                   mesh->get_smooth() :
-                                   mesh->get_subd_smooth();
-    caster = manifold && !faces.empty() && faces[0] && !is_faceted(*mesh);
-  }
-  return {true, caster, surface && refraction == SHADER_REFRACTION_NONE};
-}
-
 void ApplyObjectVisibility(HdCyclesSession *session,
                            const SdfPath &id,
                            const bool visible,
@@ -553,7 +522,6 @@ void ApplyObjectSettings(HdCyclesSession *session,
                          const SdfPath &id,
                          const bool visible,
                          const HdCyclesObjectSettings &settings,
-                         const HdCyclesShadowCaustics &shadowCaustics,
                          const std::vector<Object *> &objects)
 {
   /* While Karma priorities are used, dielectrics without one take Karma's default 0, the highest
@@ -599,20 +567,15 @@ void ApplyObjectSettings(HdCyclesSession *session,
   /* All in one loop: with many instances each pass over the objects costs cache misses. */
   const auto setVisibility = settings.VisibilitySetter(session, id, visible);
   Scene *const scene = session->session->scene.get();
-  Object defaults;
-  defaults.set_is_caustics_receiver(shadowCaustics.receiver);
-  Object casterDefaults;
-  casterDefaults.set_is_caustics_caster(true);
+  const Object defaults;
   for (size_t i = 0; i < objects.size(); ++i) {
     Object *const object = objects[i];
-    const bool caster = shadowCaustics.caster &&
-                        IsOn(settings.Get(_tokens->karmaCaustics, i), true);
     for (const SocketValue &socket : sockets) {
       const VtValue own = socket.perInstance ? settings.At(*socket.perInstance, i) : VtValue();
       const VtValue &value = socket.perInstance ? own : socket.value;
       if (value.IsEmpty()) {
         /* Not set_default_value(), which does not mark a change. */
-        object->set_value(*socket.socket, caster ? casterDefaults : defaults, *socket.socket);
+        object->set_value(*socket.socket, defaults, *socket.socket);
       }
       else {
         SetNodeValue(object, *socket.socket, value);
@@ -622,12 +585,8 @@ void ApplyObjectSettings(HdCyclesSession *session,
     object->set_trace_set_membership(settings._traceSets);
     object->set_sss_trace_set(settings._sssTraceSet);
 
-    SetFakeCausticsAttribute(scene,
-                             object,
-                             shadowCaustics.enable && object->get_is_caustics_caster() ?
-                                 std::optional(1.0f) :
-                             fakeCausticsVary ? settings.FakeCaustics(i) :
-                                                fakeCaustics);
+    SetFakeCausticsAttribute(
+        scene, object, fakeCausticsVary ? settings.FakeCaustics(i) : fakeCaustics);
     if (int(i) == bakeCatcher) {
       object->set_is_shadow_catcher(true);
     }

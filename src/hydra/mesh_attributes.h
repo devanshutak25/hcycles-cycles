@@ -22,12 +22,9 @@
 #include "util/types.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
-#include <functional>
-#include <map>
 #include <numeric>
 #include <unordered_map>
 #include <unordered_set>
@@ -342,78 +339,6 @@ inline void add_corner_normals_towards_winding(Mesh *geom,
       });
     });
   }
-}
-
-/* Whether few flat faces that point in different directions make up half of the area, as those of
- * a box or a cut gem, also with smooth bevels between them. Not a single plane, nor a curved
- * surface, where every triangle has a direction of its own. */
-inline bool has_large_facets(const Mesh &mesh)
-{
-  const size_t max_facets = 64;
-  const Attribute *attr_P = mesh.attributes.find(ATTR_STD_POSITION);
-  if (!attr_P) {
-    return false;
-  }
-  const packed_float3 *const verts = attr_P->data<packed_float3>();
-  const array<int> &tris = mesh.get_triangles();
-  /* Rounded, so that the triangles of one polygon have the same direction. */
-  std::map<std::array<int, 3>, double> areas;
-  double total = 0.0;
-  for (size_t c = 0; c < tris.size(); c += 3) {
-    const float3 P0 = float3(verts[tris[c]]);
-    const float3 cr = cross(float3(verts[tris[c + 1]]) - P0, float3(verts[tris[c + 2]]) - P0);
-    const float area = len(cr);
-    if (!(area > 0.0f)) {
-      continue;
-    }
-    const float3 n = cr / area * 256.0f;
-    areas[{int(lroundf(n.x)), int(lroundf(n.y)), int(lroundf(n.z))}] += area;
-    total += area;
-  }
-  if (areas.size() < 2) {
-    return false;
-  }
-  std::vector<double> sorted;
-  for (const auto &[direction, area] : areas) {
-    sorted.push_back(area);
-  }
-  const size_t num = std::min(max_facets, sorted.size());
-  std::partial_sort(sorted.begin(), sorted.begin() + num, sorted.end(), std::greater<>());
-  return sorted[0] < 0.95 * total &&
-         std::accumulate(sorted.begin(), sorted.begin() + num, 0.0) > 0.5 * total;
-}
-
-/* Whether the stored normals show flat faces that meet at hard edges, however many, as those of
- * a box. Not a single plane. */
-inline bool has_flat_normals(const Mesh &mesh)
-{
-  const Attribute *attr_cN = mesh.attributes.find(ATTR_STD_CORNER_NORMAL);
-  const Attribute *attr_N = attr_cN ? attr_cN : mesh.attributes.find(ATTR_STD_VERTEX_NORMAL);
-  if (!attr_N) {
-    return false;
-  }
-  const packed_normal *const normals = attr_N->data<packed_normal>();
-  const array<int> &tris = mesh.get_triangles();
-  const auto normal = [&](const size_t corner) {
-    return normals[attr_cN ? corner : tris[corner]].decode();
-  };
-  /* Well above the precision of a packed normal, below 0.02 degrees. */
-  const auto differ = [](const float3 a, const float3 b) { return len_squared(a - b) > 1e-7f; };
-  bool hard_edges = false;
-  for (size_t c = 0; c < tris.size(); c += 3) {
-    const float3 n = normal(c);
-    if (differ(n, normal(c + 1)) || differ(n, normal(c + 2))) {
-      return false;
-    }
-    hard_edges |= differ(n, normal(0));
-  }
-  return hard_edges;
-}
-
-/* Manifold next event estimation finds hardly any path through such a mesh. */
-inline bool is_faceted(const Mesh &mesh)
-{
-  return has_flat_normals(mesh) || has_large_facets(mesh);
 }
 
 /* The same for one normal per vertex, also in `step_normals`, which returns those of step 0 a

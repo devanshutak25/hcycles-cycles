@@ -543,10 +543,6 @@ ResolvedSettings ResolveRenderSettings(const HdRenderSettingsMap &authored)
 
   Read(result.materialOverride, values, HdCyclesRenderSettingsTokens->materialOverride);
   result.fakeCaustics = ResolveFakeCaustics(values);
-  /* The menu token, or its index (0 Manual, 1 On). */
-  const VtValue shadowCaustics = Find(values, HdCyclesRenderSettingsTokens->shadowCaustics);
-  result.shadowCaustics = GetStringSetting(shadowCaustics, "") == "on" ||
-                          VtValue::Cast<int>(shadowCaustics).GetWithDefault(0) == 1;
   result.outlines = ResolveOutlines(values);
 
   result.overrideLighting = ResolveOverrideLighting(

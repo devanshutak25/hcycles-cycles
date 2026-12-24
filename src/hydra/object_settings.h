@@ -18,22 +18,6 @@
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
-/* What the cycles:shadow_caustics render setting gives the objects of a geometry that author no
- * shadow caustics settings. */
-struct HdCyclesShadowCaustics {
-  bool enable = false;
-  bool caster = false;
-  bool receiver = false;
-  bool operator==(const HdCyclesShadowCaustics &other) const = default;
-};
-
-/* Casters are what manifold next event estimation can solve: smooth meshes with a refractive
- * material that has no interior volume, whose absorption it does not see. Elsewhere it finds
- * little or nothing and only takes the path traced caustic away. A refractive surface is no
- * receiver: that hides lights seen through it. With the scene locked, after the shaders and faces are set. */
-HdCyclesShadowCaustics GetShadowCaustics(const HdCyclesSession *session,
-                                         const CCL_NS::Geometry *geom);
-
 /* The object settings ("cycles:object:*" and "karma:object:*" primvars) of a geometry prim and of
  * its instances, and the one rule between them: a Cycles setting beats a Karma one, wherever each
  * is authored. Between two of the same kind the one closer to the geometry wins: the prim, then
@@ -82,7 +66,6 @@ class HdCyclesObjectSettings {
                                   const PXR_NS::SdfPath &id,
                                   bool visible,
                                   const HdCyclesObjectSettings &settings,
-                                  const HdCyclesShadowCaustics &shadowCaustics,
                                   const std::vector<CCL_NS::Object *> &objects);
   friend void ApplyObjectVisibility(HdCyclesSession *session,
                                     const PXR_NS::SdfPath &id,
@@ -129,15 +112,13 @@ class HdCyclesObjectSettings {
 
 /* Writes the settings to the Cycles objects of the prim `id`, object i being instance i or the
  * only object an instance array of all of them, and tells the session which of Karma's settings
- * the prim uses. With `shadowCaustics` enabled no caster has fake caustics, and Karma's Caustics
- * Enable off on an object keeps it from becoming one. `visible` is false when the prim is not
- * drawn. Call after a change of the settings, the objects, the visibility or the bake. The light
- * group of a geometry light is written after this (HdCyclesGeometryLight::Sync). */
+ * the prim uses. `visible` is false when the prim is not drawn. Call after a change of the
+ * settings, the objects, the visibility or the bake. The light group of a geometry light is
+ * written after this (HdCyclesGeometryLight::Sync). */
 void ApplyObjectSettings(HdCyclesSession *session,
                          const PXR_NS::SdfPath &id,
                          bool visible,
                          const HdCyclesObjectSettings &settings,
-                         const HdCyclesShadowCaustics &shadowCaustics,
                          const std::vector<CCL_NS::Object *> &objects);
 
 /* The same, only for the ray visibility and culling. The caller calls tag_update() of the objects

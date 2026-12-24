@@ -118,7 +118,6 @@ struct ResolvedSettings {
 
   std::string materialOverride;
   HdCyclesSession::FakeCausticsSettings fakeCaustics;
-  bool shadowCaustics = false;
   OutlineSettings outlines;
 
   /* HdCyclesSession::GetOverrideLighting modes, and Houdini's viewport Lighting buttons as one. */

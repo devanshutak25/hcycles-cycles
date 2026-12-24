@@ -35,7 +35,6 @@ class Mesh;
 class Progress;
 class Scene;
 class ShaderGraph;
-enum ShaderRefraction : int;
 struct float3;
 
 enum ShadingSystem { SHADINGSYSTEM_OSL, SHADINGSYSTEM_SVM };
@@ -115,9 +114,6 @@ class Shader : public Node {
    * Therefore, has_volume_connected stores whether some volume sub-tree
    * was connected before optimization. */
   bool has_volume_connected;
-
-  /* The most refractive closure of the surface, also stored before optimization. */
-  ShaderRefraction refraction;
 
   /* information about shader after compiling */
   bool has_surface;

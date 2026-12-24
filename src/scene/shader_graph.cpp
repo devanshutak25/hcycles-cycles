@@ -1262,28 +1262,6 @@ bool ShaderGraph::has_volume_connected()
   return has_volume;
 }
 
-/* The strongest refraction of the closures that reach this input. */
-static ShaderRefraction get_input_refraction(const ShaderInput *input)
-{
-  if (!input->link) {
-    return SHADER_REFRACTION_NONE;
-  }
-
-  ShaderNode *node = input->link->parent;
-  ShaderRefraction refraction = node->get_refraction();
-  for (const ShaderInput *closure : node->inputs) {
-    if (closure->type() == SocketType::CLOSURE) {
-      refraction = std::max(refraction, get_input_refraction(closure));
-    }
-  }
-  return refraction;
-}
-
-ShaderRefraction ShaderGraph::get_refraction()
-{
-  return get_input_refraction(output()->input("Surface"));
-}
-
 int ShaderGraph::get_num_closures()
 {
   assert(finalized);

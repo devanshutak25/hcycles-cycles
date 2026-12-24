@@ -145,7 +145,6 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
 
   // Object settings of the prim and its instances, from the last sync of their primvars
   HdCyclesObjectSettings _settings;
-  HdCyclesShadowCaustics _shadowCaustics;
   // The instance primvars allow an instance array: no per-instance settings, the same light
   // link categories for all instances
   bool _instancePrimvarsAllowArray = false;

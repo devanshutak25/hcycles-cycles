@@ -1,13 +1,13 @@
-Cycles for hcycles
+Cycles for hCycles
 ==================
 
-This is the Cycles fork used by [hcycles](https://projects.blender.org/cjhosken/hcycles) (branch `houdini-22`),
+This is the Cycles fork used by [hCycles](https://github.com/devanshutak25/hcycles) (branch `houdini-22`),
 the Cycles renderer for SideFX Houdini. It carries two patch series on top of Blender's Cycles `main`:
 
 - `hc/core`: Cycles core and kernel changes.
 - `hc/hydra`: Hydra render delegate changes, on top of `hc/core`.
 
-The Houdini plugin (package, shader nodes, render settings, documentation) lives in hcycles, which builds this
+The Houdini plugin (package, shader nodes, render settings, documentation) lives in hCycles, which builds this
 repository as its `cycles` submodule. Start there to build or use the renderer.
 
 Cycles Renderer

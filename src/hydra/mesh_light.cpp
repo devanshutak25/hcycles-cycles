@@ -7,6 +7,7 @@
 #include "hydra/light.h"
 #include "hydra/material.h"
 #include "hydra/session.h"
+#include "hydra/triangulate.h"
 #include "hydra/util.h"
 #include "kernel/types.h"
 #include "scene/geometry.h"
@@ -181,13 +182,30 @@ float WorldArea(const Geometry *geom, const Transform &tfm, const HdContainerDat
     return 0.5f * len(cross(point(b) - pa, point(c) - pa));
   };
   float area = 0.0f;
+  /* Hole faces and the faces of the control cage are not triangles yet. */
+  const auto addPolygon = [&](const int *corners, const int count) {
+    if (std::any_of(
+            corners, corners + count, [&](const int i) { return i < 0 || size_t(i) >= numVerts; }))
+    {
+      return;
+    }
+    const std::vector<int> triangles = triangulate_polygon(verts, corners, count);
+    for (size_t i = 0; i < triangles.size(); i += 3) {
+      area += triangleArea(
+          corners[triangles[i]], corners[triangles[i + 1]], corners[triangles[i + 2]]);
+    }
+    if (triangles.empty()) {
+      for (int c = 2; c < count; ++c) {
+        area += triangleArea(corners[0], corners[c - 1], corners[c]);
+      }
+    }
+  };
   if (!subdivision) {
     const array<int> &triangles = mesh->get_triangles();
     for (size_t i = 0; i + 2 < triangles.size(); i += 3) {
       area += triangleArea(triangles[i], triangles[i + 1], triangles[i + 2]);
     }
-    /* The triangulation left the hole faces out: add them, a fan per face (the points are the
-     * mesh vertices). */
+    /* The triangulation left the hole faces out: add them (the points are the mesh vertices). */
     const HdMeshTopologySchema topo = HdMeshSchema::GetFromParent(primDs).GetTopology();
     const auto holesDs = topo.GetHoleIndices();
     const VtIntArray holes = holesDs ? holesDs->GetTypedValue(0.0f) : VtIntArray();
@@ -207,22 +225,16 @@ float WorldArea(const Geometry *geom, const Transform &tfm, const HdContainerDat
       if (f < 0 || size_t(f) >= counts.size()) {
         continue;
       }
-      for (size_t c = start[f] + 2; c < start[f + 1]; ++c) {
-        area += triangleArea(indices[start[f]], indices[c - 1], indices[c]);
-      }
+      addPolygon(indices.cdata() + start[f], std::max(0, counts[f]));
     }
     return area;
   }
-  /* The control cage of subdivision meshes, a fan per face. Hole faces count too: Karma
-   * normalizes by the area with the holes, so a hole does not brighten the rest of the light. */
+  /* The control cage of subdivision meshes. Hole faces count too: Karma normalizes by
+   * the area with the holes, so a hole does not brighten the rest of the light. */
   const array<int> &corners = mesh->get_subd_face_corners();
   for (size_t f = 0; f < mesh->get_num_subd_faces(); ++f) {
     const Mesh::SubdFace face = mesh->get_subd_face(f);
-    for (int c = 2; c < face.num_corners; ++c) {
-      area += triangleArea(corners[face.start_corner],
-                           corners[face.start_corner + c - 1],
-                           corners[face.start_corner + c]);
-    }
+    addPolygon(corners.data() + face.start_corner, face.num_corners);
   }
   return area;
 }

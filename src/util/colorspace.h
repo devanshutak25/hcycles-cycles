@@ -22,6 +22,8 @@ extern ustring u_colorspace_srgb;
 /* sRGB for float images, automatic detection for byte images (USD's "sRGB" source color space,
  * which automatic detection already reads as sRGB for byte images). */
 extern ustring u_colorspace_srgb_float;
+/* Linear Rec.709, also for OpenColorIO configurations without a color space of that name. */
+extern ustring u_colorspace_rec709;
 
 class ColorSpaceProcessor;
 struct Transform;
@@ -71,6 +73,9 @@ class ColorSpaceManager {
   static Transform get_xyz_to_acescg();
   /* Compute unique string for texture cache hashing and metadata. */
   static string get_xyz_to_scene_linear_rgb_string();
+
+  /* Identifies the content of the OpenColorIO configuration, empty without a valid one. */
+  static string get_config_id();
   /* Determine if scene linear is a common known space. */
   static const char *get_scene_linear_interop_id(const bool srgb_encoded = false);
 

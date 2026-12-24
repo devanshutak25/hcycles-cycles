@@ -28,6 +28,7 @@ ustring u_colorspace_scene_linear("scene_linear");
 ustring u_colorspace_scene_linear_srgb("scene_linear_srgb");
 ustring u_colorspace_srgb("__builtin_srgb");
 ustring u_colorspace_srgb_float("__builtin_srgb_float");
+ustring u_colorspace_rec709("__builtin_lin_rec709");
 
 /* Cached data. */
 static thread_mutex cache_xyz_to_scene_linear_mutex;
@@ -68,12 +69,14 @@ static void check_invalidate_caches()
     return;
   }
 
+  /* Without the role (no OCIO variable) the name is empty: the caches of a configuration that had
+   * it are not valid either. */
   const OCIO::ConstColorSpaceRcPtr scene_linear_colorspace = config->getColorSpace("scene_linear");
-  if (scene_linear_colorspace &&
-      (cache_config != config || cache_scene_linear_name != scene_linear_colorspace->getName()))
-  {
+  const string scene_linear_name = scene_linear_colorspace ? scene_linear_colorspace->getName() :
+                                                             "";
+  if (cache_config != config || cache_scene_linear_name != scene_linear_name) {
     cache_config = config;
-    cache_scene_linear_name = scene_linear_colorspace->getName();
+    cache_scene_linear_name = scene_linear_name;
     {
       const thread_scoped_lock cache_processors_lock(cache_processors_mutex);
       cache_processors.clear();
@@ -128,7 +131,7 @@ ColorSpaceProcessor *ColorSpaceManager::get_processor(ustring colorspace)
   const thread_scoped_lock cache_processors_lock(cache_processors_mutex);
   if (!cache_processors.contains(colorspace)) {
     try {
-      if (colorspace == u_colorspace_srgb) {
+      if (colorspace == u_colorspace_srgb || colorspace == u_colorspace_rec709) {
         /* The sRGB transfer function is handled separately in to_scene_linear, here
          * we only need the matrix transform from Linear Rec.709 to scene_linear. */
         if (strcmp(scene_linear_interop_id, "lin_rec709_scene") == 0) {
@@ -200,7 +203,7 @@ bool ColorSpaceManager::colorspace_is_data(ustring colorspace)
   }
   if (colorspace == u_colorspace_auto || colorspace == u_colorspace_scene_linear ||
       colorspace == u_colorspace_scene_linear_srgb || colorspace == u_colorspace_srgb ||
-      colorspace == u_colorspace_srgb_float)
+      colorspace == u_colorspace_srgb_float || colorspace == u_colorspace_rec709)
   {
     return false;
   }
@@ -241,6 +244,9 @@ const char *ColorSpaceManager::colorspace_interop_id(ustring colorspace)
   }
   if (colorspace == u_colorspace_srgb) {
     return "srgb_rec709_scene";
+  }
+  if (colorspace == u_colorspace_rec709) {
+    return "lin_rec709_scene";
   }
   if (colorspace == u_colorspace_scene_linear) {
     const char *interop_id = get_scene_linear_interop_id(false);
@@ -317,6 +323,7 @@ ustring ColorSpaceManager::detect_known_colorspace(ustring colorspace,
                                                    const char * /*file_format*/,
                                                    bool is_float)
 {
+  const bool is_srgb_byte = colorspace == u_colorspace_srgb_float && !is_float;
   if (colorspace == u_colorspace_srgb_float) {
     colorspace = is_float ? u_colorspace_srgb : u_colorspace_auto;
   }
@@ -370,7 +377,11 @@ ustring ColorSpaceManager::detect_known_colorspace(ustring colorspace,
 #  endif
       /* OpenColorIO returns an empty name for roles the configuration does not have (like
        * Houdini's ACES configuration). Byte images are sRGB then, by its interop ID. */
-      if (role_colorspace && role_colorspace[0]) {
+      /* OpenColorIO's configuration without an OCIO variable only has a raw default role, which
+       * images known to be sRGB are not. */
+      if (role_colorspace && role_colorspace[0] &&
+          !(is_srgb_byte && colorspace_is_data(ustring(role_colorspace))))
+      {
         colorspace = role_colorspace;
       }
       else if (!is_float && config->getColorSpace("srgb_rec709_scene")) {
@@ -398,9 +409,16 @@ ustring ColorSpaceManager::detect_known_colorspace(ustring colorspace,
     }
   }
 
+  if (colorspace == u_colorspace_rec709 &&
+      strcmp(get_scene_linear_interop_id(), "lin_rec709_scene") == 0)
+  {
+    return u_colorspace_scene_linear;
+  }
+
   /* Builtin colorspaces. */
-  if (colorspace == u_colorspace_srgb || colorspace == u_colorspace_scene_linear ||
-      colorspace == u_colorspace_scene_linear_srgb || colorspace == u_colorspace_data)
+  if (colorspace == u_colorspace_rec709 || colorspace == u_colorspace_srgb ||
+      colorspace == u_colorspace_scene_linear || colorspace == u_colorspace_scene_linear_srgb ||
+      colorspace == u_colorspace_data)
   {
     return colorspace;
   }
@@ -941,6 +959,21 @@ std::string ColorSpaceManager::get_xyz_to_scene_linear_rgb_string()
   }
 
   return cache_xyz_to_scene_linear_hash;
+}
+
+std::string ColorSpaceManager::get_config_id()
+{
+#ifdef WITH_OCIO
+  try {
+    if (const OCIO::ConstConfigRcPtr config = OCIO::GetCurrentConfig()) {
+      return config->getCacheID();
+    }
+  }
+  catch (const OCIO::Exception &exception) {
+    LOG_DEBUG << "OCIO config error: " << exception.what();
+  }
+#endif
+  return "";
 }
 
 const char *ColorSpaceManager::get_scene_linear_interop_id(const bool srgb_encoded)

@@ -372,7 +372,8 @@ static std::string unique_filename_tx(const string &filepath,
                                       const ImageAlphaType alpha_type,
                                       const bool decode_srgb,
                                       const ImageFormatType format_type,
-                                      const bool absolute_texture_cache)
+                                      const bool absolute_texture_cache,
+                                      const string &color_config)
 {
   /* NOTE: Be careful not to change existing hashes if at all possible, as this
    * will cause all texture files to be regenerated with significantly increased
@@ -405,6 +406,10 @@ static std::string unique_filename_tx(const string &filepath,
 
   md5.append("format:" + format_type_string(format_type));
 
+  if (!color_config.empty()) {
+    md5.append("config:" + color_config);
+  }
+
   /* For absolute texture cache path, include the full file path. This requires
    * a matching directory structure though. */
   /* TODO: Can we use a relative path? The problem is that we can not automatically
@@ -426,7 +431,8 @@ bool resolve_tx(const string &filepath,
                 const bool decode_srgb,
                 const ImageFormatType format_type,
                 string &out_filepath,
-                ImageMetaData &out_metadata)
+                ImageMetaData &out_metadata,
+                const string &color_config)
 {
 
   /* Nothing to do if file doesn't even exist. */
@@ -445,7 +451,8 @@ bool resolve_tx(const string &filepath,
                                                   alpha_type,
                                                   decode_srgb,
                                                   format_type,
-                                                  absolute_cache_path);
+                                                  absolute_cache_path,
+                                                  color_config);
     const string tx_filepath = path_join(
         absolute_cache_path ? string(texture_cache_path) : path_join(filedir, texture_cache_path),
         tx_filename);
@@ -462,8 +469,14 @@ bool resolve_tx(const string &filepath,
   /* Check in the default location. */
   const char *default_texture_cache_dir = "blender_tx";
   if (texture_cache_path != default_texture_cache_dir) {
-    const string tx_filename = unique_filename_tx(
-        filepath, texture_cache_path, colorspace, alpha_type, decode_srgb, format_type, false);
+    const string tx_filename = unique_filename_tx(filepath,
+                                                  texture_cache_path,
+                                                  colorspace,
+                                                  alpha_type,
+                                                  decode_srgb,
+                                                  format_type,
+                                                  false,
+                                                  color_config);
     const string tx_default_filepath = path_join(path_join(filedir, default_texture_cache_dir),
                                                  tx_filename);
     if (!texture_cache_file_outdated(filepath, tx_default_filepath)) {

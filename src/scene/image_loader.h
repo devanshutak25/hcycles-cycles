@@ -24,6 +24,8 @@ struct ImageLoaderParams {
   ImageAlphaType alpha_type;
   /* Decode sRGB on load: a tile of a UDIM set where another tile is decoded. */
   bool decode_srgb = false;
+  /* Identifies the OpenColorIO configuration in the names of tx files, if not empty. */
+  string color_config;
 
   /* Error reporting. */
   std::atomic<int> &load_failure_num;

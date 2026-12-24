@@ -53,7 +53,8 @@ bool OIIOImageLoader::load_metadata(ImageMetaData &metadata,
                                   params.decode_srgb,
                                   IMAGE_FORMAT_PLAIN,
                                   texture_cache_filepath_,
-                                  metadata);
+                                  metadata,
+                                  params.color_config);
 
     if (found) {
       return true;

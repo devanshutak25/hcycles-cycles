@@ -21,6 +21,8 @@ CCL_NAMESPACE_BEGIN
 
 #define TX_FILE_FORMAT_VERSION 0
 
+/* `color_config`: identifies the OpenColorIO configuration in the name of the tx file, when given,
+ * so that files converted with another one are not used. */
 bool resolve_tx(const string &filepath,
                 const string &texture_cache_path,
                 ustring colorspace,
@@ -28,7 +30,8 @@ bool resolve_tx(const string &filepath,
                 bool decode_srgb,
                 const ImageFormatType format_type,
                 std::string &out_filepath,
-                ImageMetaData &out_metadata);
+                ImageMetaData &out_metadata,
+                const string &color_config = "");
 
 bool make_tx(const string &filepath,
              const string &out_filepath,

@@ -220,6 +220,7 @@ class ImageManager {
   bool use_texture_cache = true;
   bool auto_texture_cache = false;
   std::string texture_cache_path;
+  bool texture_cache_per_color_config = false;
 
   std::atomic<int> load_failure_num = 0;
   std::atomic<int> tx_failure_num = 0;

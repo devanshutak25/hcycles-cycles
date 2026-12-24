@@ -87,6 +87,9 @@ class SceneParams {
   bool auto_texture_cache = false;
   /* Relative (to the image file) or absolute directory for auto generating tx files. */
   std::string texture_cache_path;
+  /* Tx files are only used with the OpenColorIO configuration they were made with, for hosts whose
+   * configuration changes. Not only with the same scene linear color space. */
+  bool texture_cache_per_color_config = false;
 
   bool background;
 
@@ -118,7 +121,8 @@ class SceneParams {
         texture_resolution == params.texture_resolution && texture_limit == params.texture_limit &&
         use_texture_cache == params.use_texture_cache &&
         auto_texture_cache == params.auto_texture_cache &&
-        texture_cache_path == params.texture_cache_path);
+        texture_cache_path == params.texture_cache_path &&
+        texture_cache_per_color_config == params.texture_cache_per_color_config);
   }
 
   int curve_subdivisions()

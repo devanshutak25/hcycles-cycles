@@ -529,13 +529,19 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
     }
   }
 
+  /* Read once, large arrays take a while. A new topology always comes with DirtyPoints. */
+  VtValue points;
+  if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyTopology)) {
+    points = ReadPrimvar(
+        HdPrimvarsSchema::GetFromParent(GetPrim(sceneDelegate, GetId()).dataSource),
+        HdTokens->points);
+  }
   /* The triangles follow the shape: moved points that need other ones are a new topology, so that
    * a frame does not depend on the frames before it. */
   if ((dirtyBits & HdChangeTracker::DirtyPoints) &&
       !HdChangeTracker::IsTopologyDirty(dirtyBits, GetId()) &&
       _geom->get_subdivision_type() == Mesh::SUBDIVISION_NONE &&
-      FindConcavePolygons(HdPrimvarsSchema::GetFromParent(
-          GetPrim(sceneDelegate, GetId()).dataSource)) != _concavePolygons)
+      FindConcavePolygons(points) != _concavePolygons)
   {
     dirtyBits |= HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyNormals |
                  HdChangeTracker::DirtyPrimvar;
@@ -543,11 +549,11 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
 
   const bool topologyDirty = HdChangeTracker::IsTopologyDirty(dirtyBits, GetId());
   if (topologyDirty) {
-    PopulateTopology(sceneDelegate);
+    PopulateTopology(sceneDelegate, points);
   }
 
   if (dirtyBits & HdChangeTracker::DirtyPoints) {
-    PopulatePoints(sceneDelegate);
+    PopulatePoints(sceneDelegate, points);
   }
 
   // Must happen after topology update, so that normals attribute size can be calculated. Moved
@@ -601,11 +607,10 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
             (_geom->subd_face_corners_is_modified());
 }
 
-void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate)
+void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, const VtValue &value)
 {
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, GetId());
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
-  const VtValue value = ReadPrimvar(primvars, HdTokens->points);
 
   /* Missing points are no points: the topology allocated the positions already. */
   const bool valid = value.IsHolding<VtVec3fArray>();
@@ -1009,17 +1014,16 @@ void HdCyclesMesh::PopulateSubsets(HdSceneDelegate *sceneDelegate, const HdDirty
   _geom->set_used_shaders(usedShaders);
 }
 
-std::vector<ConcavePolygon> HdCyclesMesh::FindConcavePolygons(
-    const HdPrimvarsSchema &primvars) const
+std::vector<ConcavePolygon> HdCyclesMesh::FindConcavePolygons(const VtValue &points) const
 {
-  const VtValue value = ReadPrimvar(primvars, HdTokens->points);
-  if (!value.IsHolding<VtVec3fArray>() || value.GetArraySize() < size_t(_topology.GetNumPoints()))
+  if (!points.IsHolding<VtVec3fArray>() ||
+      points.GetArraySize() < size_t(_topology.GetNumPoints()))
   {
     return {}; /* PopulatePoints collapses the mesh. */
   }
   static_assert(sizeof(GfVec3f) == sizeof(packed_float3));
   const PolygonMesh polygons = {
-      reinterpret_cast<const packed_float3 *>(value.UncheckedGet<VtVec3fArray>().cdata()),
+      reinterpret_cast<const packed_float3 *>(points.UncheckedGet<VtVec3fArray>().cdata()),
       _topology.GetNumPoints(),
       _topology.GetFaceVertexCounts().cdata(),
       _topology.GetFaceVertexCounts().size(),
@@ -1032,7 +1036,7 @@ std::vector<ConcavePolygon> HdCyclesMesh::FindConcavePolygons(
   return result;
 }
 
-void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
+void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate, const VtValue &points)
 {
   // Clear geometry before populating it again with updated topology
   _geom->clear(true);
@@ -1089,9 +1093,8 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
   const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(prim.dataSource);
   /* Hydra's triangulation checks the indices against their count only, and the mesh allocates
    * as many vertices as the largest index asks for. An empty mesh instead. */
-  _invalidTopology = !ValidPolygons(faceVertexCounts,
-                                    faceVertexIndices,
-                                    int(ReadPrimvar(primvars, HdTokens->points).GetArraySize()));
+  _invalidTopology = !ValidPolygons(
+      faceVertexCounts, faceVertexIndices, int(points.GetArraySize()));
   if (_invalidTopology) {
     TF_WARN("Invalid topology for %s", GetId().GetText());
     faceVertexCounts = VtIntArray();
@@ -1186,7 +1189,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate)
       geom_indices[i * 3 + 2] = triangle[2];
     }
 
-    _concavePolygons = FindConcavePolygons(primvars);
+    _concavePolygons = FindConcavePolygons(points);
     ForEachConcaveCorner(_concavePolygons,
                          _primitiveParams,
                          orientation == HdTokens->leftHanded,

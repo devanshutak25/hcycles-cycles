@@ -33,15 +33,14 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   void PopulateSubsets(PXR_NS::HdSceneDelegate *sceneDelegate,
                        PXR_NS::HdDirtyBits dirtyBits) override;
 
-  void PopulatePoints(PXR_NS::HdSceneDelegate *sceneDelegate);
+  void PopulatePoints(PXR_NS::HdSceneDelegate *sceneDelegate, const PXR_NS::VtValue &points);
   void PopulateNormals(PXR_NS::HdSceneDelegate *sceneDelegate);
 
   void PopulatePrimvars(PXR_NS::HdSceneDelegate *sceneDelegate);
 
-  void PopulateTopology(PXR_NS::HdSceneDelegate *sceneDelegate);
-  /* The faces the triangles of HdMeshUtil are wrong for, with the positions of the prim. */
-  std::vector<CCL_NS::ConcavePolygon> FindConcavePolygons(
-      const PXR_NS::HdPrimvarsSchema &primvars) const;
+  void PopulateTopology(PXR_NS::HdSceneDelegate *sceneDelegate, const PXR_NS::VtValue &points);
+  /* The faces the triangles of HdMeshUtil are wrong for, with these positions. */
+  std::vector<CCL_NS::ConcavePolygon> FindConcavePolygons(const PXR_NS::VtValue &points) const;
   // Blender's Adaptive Subdivision setting of the object
   bool IsAdaptiveSubdivision(PXR_NS::HdSceneDelegate *sceneDelegate) const;
 

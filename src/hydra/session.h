@@ -520,25 +520,40 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // every material renders as. Set outside of syncs, read by material syncs.
   void SetMaterialOverride(const std::string &materialOverride)
   {
+    bool toggled = false;
     {
       const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
       if (materialOverride == _materialOverride) {
         return;
       }
+      toggled = materialOverride.empty() != _materialOverride.empty();
       _materialOverride = materialOverride;
     }
+    bool objects = false;
     {
       /* Prims without a material render with the default surface (the override material's sync
        * sets its graph there). */
       const SceneLock lock(this);
       UpdateDefaultSurface();
+      objects = toggled && !_hideOnMaterialOverridePrims.empty();
     }
-    RequestResync(true, false);
+    RequestResync(true, objects);
   }
   std::string GetMaterialOverride() const
   {
     const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
     return _materialOverride;
+  }
+  /* Whether an rprim or its instances author cycles:object:hide_on_material_override: the rprims
+   * are synced again when the override is turned on or off. Called with the scene locked. */
+  void SetHideOnMaterialOverride(const PXR_NS::SdfPath &id, const bool authored)
+  {
+    if (authored) {
+      _hideOnMaterialOverridePrims.insert(id);
+    }
+    else {
+      _hideOnMaterialOverridePrims.erase(id);
+    }
   }
 
   /* Fake caustics render settings (rm41): the cycles:fake_caustics mode and Karma's fake
@@ -1440,6 +1455,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   FakeCausticsSettings _fakeCaustics;
   OutlineSettings _outlines;
   std::set<PXR_NS::SdfPath> _fakeCausticsPrims;
+  std::set<PXR_NS::SdfPath> _hideOnMaterialOverridePrims;
   PXR_NS::VtValue _karmaCurveStyle;
   PXR_NS::VtValue _karmaPointStyle;
   std::atomic<int> _overrideLighting = 0;

@@ -34,6 +34,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((cyclesCaster, "cycles:object:is_caustics_caster"))
     ((cyclesCameraCull, "cycles:object:use_camera_cull"))
     ((cyclesDistanceCull, "cycles:object:use_distance_cull"))
+    ((cyclesOverrideHide, "cycles:object:hide_on_material_override"))
 );
 // clang-format on
 
@@ -196,6 +197,7 @@ const std::vector<HdCyclesObjectSettings::Row> &HdCyclesObjectSettings::Rows()
 
     rows.push_back({_tokens->cyclesCameraCull});
     rows.push_back({_tokens->cyclesDistanceCull});
+    rows.push_back({_tokens->cyclesOverrideHide});
     rows.push_back({TfToken(), _tokens->karmaCaustics, KarmaCausticsEnable});
     return rows;
   }();
@@ -488,9 +490,15 @@ std::function<void(Object *, size_t)> HdCyclesObjectSettings::VisibilitySetter(
   /* Blender's object Culling settings (HdCyclesSession::CullObjects). */
   const Source *const cameraCull = Find(_tokens->cyclesCameraCull);
   const Source *const distanceCull = Find(_tokens->cyclesDistanceCull);
+  /* Glass in front of the camera would cover the image with the override material. */
+  const Source *const overrideHide = session->GetMaterialOverride().empty() ?
+                                         nullptr :
+                                         Find(_tokens->cyclesOverrideHide);
 
   return [=, this](Object *object, const size_t i) {
-    uint rays = int(i) == bakeHidden ? 0 : visibility;
+    const bool hidden = int(i) == bakeHidden ||
+                        (overrideHide && IsOn(At(*overrideHide, i), false));
+    uint rays = hidden ? 0 : visibility;
     for (const Source *source : perInstance) {
       if ((rays & source->row->ray) && !IsOn(At(*source, i), true)) {
         rays &= ~source->row->ray;
@@ -552,6 +560,7 @@ void ApplyObjectSettings(HdCyclesSession *session,
    * priority, as in Karma. */
   session->SetKarmaDielectricPriority(id, settings._karmaPriority);
   session->SetKarmaFakeCaustics(id, settings._fakeCaustics);
+  session->SetHideOnMaterialOverride(id, settings.Find(_tokens->cyclesOverrideHide) != nullptr);
   if (settings._traceSets) {
     session->WarnIfTraceSetsIgnored();
   }

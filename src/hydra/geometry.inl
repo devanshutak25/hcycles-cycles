@@ -961,6 +961,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Finalize(HdRenderParam *renderParam)
   static_cast<HdCyclesSession *>(renderParam)->RemoveLinking(Base::GetId().GetString());
   static_cast<HdCyclesSession *>(renderParam)->SetKarmaDielectricPriority(Base::GetId(), false);
   static_cast<HdCyclesSession *>(renderParam)->SetKarmaFakeCaustics(Base::GetId(), false);
+  static_cast<HdCyclesSession *>(renderParam)->SetHideOnMaterialOverride(Base::GetId(), false);
   static_cast<HdCyclesSession *>(renderParam)->materialUsers.Remove(Base::GetId());
   _light.Finalize(static_cast<HdCyclesSession *>(renderParam), keep_nodes);
 

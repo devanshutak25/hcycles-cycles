@@ -368,6 +368,10 @@ class ShaderGraph : public NodeOwner {
   /* If shader nodes has volume node created from a surface BSDF, and the surface output is already
    * connected to the volume input. */
   bool interior_medium_connected;
+  /* The bump from displacement measures the surface in world space, like the heights, also when
+   * the shader asks for object space: the slope does not depend on the scale of the object. Only
+   * for materials translated from other renderers, Blender's depends on it. */
+  bool world_space_displacement_bump = false;
   string displacement_hash;
 
   ShaderGraph();

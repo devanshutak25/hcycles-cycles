@@ -5894,6 +5894,9 @@ unique_ptr<ShaderGraph> BuildMaterialXShaderGraph(const SdfPath &materialId,
     }
     if (result.out) {
       graph->connect(result.out, graph->output()->input(graphInput));
+      if (terminalName == MaterialXTokens->displacement) {
+        graph->world_space_displacement_bump = true;
+      }
       anyLinked = true;
     }
   }

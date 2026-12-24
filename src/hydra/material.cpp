@@ -4648,6 +4648,9 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
                                       terminalName.GetText(),
                                       nameIt->second.GetText()));
       }
+      else if (string(graphInput) == "Displacement") {
+        graph->world_space_displacement_bump = true;
+      }
       continue;
     }
 
@@ -4753,6 +4756,9 @@ unique_ptr<ShaderGraph> HdCyclesMaterial::BuildShaderGraph(
     }
 
     graph->connect(output, input);
+    if (nodeIt->second.mapping && string(inputName) == "Displacement") {
+      graph->world_space_displacement_bump = true;
+    }
   }
 
   expand_parallax_occlusion(graph.get());

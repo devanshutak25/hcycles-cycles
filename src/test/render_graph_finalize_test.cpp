@@ -1636,4 +1636,36 @@ TEST_F(RenderGraph, stochastic_sample_principled_volume_mix)
   log.correct_info_message("Volume attribute node Attribute uses stochastic sampling");
 }
 
+/*
+ * Tests:
+ *  - The bump from displacement is in the space of the shader, or always in world space with
+ *    world_space_displacement_bump.
+ */
+TEST_F(RenderGraph, displacement_bump_space)
+{
+  const auto bump_in_object_space = [&](const bool shader_object_space, const bool world_space) {
+    ShaderGraph graph;
+    UVMapNode *uv = graph.create_node<UVMapNode>();
+    SeparateXYZNode *separate = graph.create_node<SeparateXYZNode>();
+    DisplacementNode *displacement = graph.create_node<DisplacementNode>();
+    DiffuseBsdfNode *bsdf = graph.create_node<DiffuseBsdfNode>();
+    graph.connect(uv->output("UV"), separate->input("Vector"));
+    graph.connect(separate->output("X"), displacement->input("Height"));
+    graph.connect(displacement->output("Displacement"), graph.output()->input("Displacement"));
+    graph.connect(bsdf->output("BSDF"), graph.output()->input("Surface"));
+    graph.world_space_displacement_bump = world_space;
+    graph.finalize(scene.get(), true, shader_object_space);
+    for (ShaderNode *node : graph.nodes) {
+      if (node->special_type == SHADER_SPECIAL_TYPE_BUMP) {
+        return static_cast<BumpNode *>(node)->get_use_object_space();
+      }
+    }
+    ADD_FAILURE() << "no bump node";
+    return false;
+  };
+  EXPECT_TRUE(bump_in_object_space(true, false));
+  EXPECT_FALSE(bump_in_object_space(false, false));
+  EXPECT_FALSE(bump_in_object_space(true, true));
+}
+
 CCL_NAMESPACE_END

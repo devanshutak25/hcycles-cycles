@@ -390,7 +390,7 @@ void ShaderGraph::finalize(Scene *scene, bool do_bump, bool bump_in_object_space
     simplify(scene);
 
     if (do_bump) {
-      bump_from_displacement(bump_in_object_space);
+      bump_from_displacement(bump_in_object_space && !world_space_displacement_bump);
     }
 
     ShaderInput *surface_in = output()->input("Surface");

@@ -37,6 +37,28 @@ TEST(SceneMesh, clear_removes_creases)
   EXPECT_EQ(mesh.get_subd_vert_creases_weight()[0], 0.5f);
 }
 
+/* An edit from 0 to -0 is a change, as in the hashes of the values, but padding is not. */
+TEST(SceneMesh, socket_signed_zero)
+{
+  Mesh mesh;
+  mesh.set_subd_dicing_rate(0.0f);
+  mesh.clear_modified();
+  mesh.set_subd_dicing_rate(0.0f);
+  EXPECT_FALSE(mesh.subd_dicing_rate_is_modified());
+  mesh.set_subd_dicing_rate(-0.0f);
+  EXPECT_TRUE(mesh.subd_dicing_rate_is_modified());
+
+  Transform tfm = transform_identity();
+  mesh.set_subd_objecttoworld(tfm);
+  mesh.clear_modified();
+  mesh.set_subd_objecttoworld(tfm);
+  EXPECT_FALSE(mesh.subd_objecttoworld_is_modified());
+  /* From an integer, fast math drops the assignment of a constant that compares equal. */
+  tfm.x.w = __uint_as_float(0x80000000u);
+  mesh.set_subd_objecttoworld(tfm);
+  EXPECT_TRUE(mesh.subd_objecttoworld_is_modified());
+}
+
 /* A square of 1 x 1 units with n x n faces, in waves. */
 static void make_grid(Mesh &mesh, const Mesh::SubdivisionType type, const int n)
 {

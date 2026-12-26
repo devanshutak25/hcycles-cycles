@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "graph/node.h"
+
+#include <cstring>
 #include "graph/node_type.h"
 
 #include "util/md5.h"
@@ -10,6 +12,37 @@
 #include "util/transform.h"
 
 CCL_NAMESPACE_BEGIN
+
+namespace {
+/* Keep socket change detection consistent with the existing raw-bit hashes and
+ * default-value comparison. Shader operations such as White Noise distinguish
+ * signed zero; numeric equality would discard an authored update. */
+template<typename T> bool socket_value_equal(const T &a, const T &b)
+{
+  if constexpr (std::is_same_v<T, float>) {
+    return std::memcmp(&a, &b, sizeof(float)) == 0;
+  }
+  else if constexpr (std::is_same_v<T, float2>) {
+    return socket_value_equal(a.x, b.x) && socket_value_equal(a.y, b.y);
+  }
+  else if constexpr (std::is_same_v<T, float3> || std::is_same_v<T, packed_float3>) {
+    /* The fourth float3 component is padding, and is not hashed. */
+    return socket_value_equal(a.x, b.x) && socket_value_equal(a.y, b.y) &&
+           socket_value_equal(a.z, b.z);
+  }
+  else if constexpr (std::is_same_v<T, float4>) {
+    return socket_value_equal(a.x, b.x) && socket_value_equal(a.y, b.y) &&
+           socket_value_equal(a.z, b.z) && socket_value_equal(a.w, b.w);
+  }
+  else if constexpr (std::is_same_v<T, Transform>) {
+    return socket_value_equal(a.x, b.x) && socket_value_equal(a.y, b.y) &&
+           socket_value_equal(a.z, b.z);
+  }
+  else {
+    return a == b;
+  }
+}
+}  // namespace
 
 /* Node Type */
 
@@ -488,7 +521,7 @@ static bool is_value_equal(const Node *node, const Node *other, const SocketType
 {
   const T *a = (const T *)(((char *)node) + socket.struct_offset);
   const T *b = (const T *)(((char *)other) + socket.struct_offset);
-  return *a == *b;
+  return socket_value_equal(*a, *b);
 }
 
 bool Node::equals_value(const Node &other, const SocketType &socket) const
@@ -837,7 +870,7 @@ void Node::clear_modified()
 
 template<typename T> void Node::set_if_different(const SocketType &input, T value)
 {
-  if (get_socket_value<T>(this, input) == value) {
+  if (socket_value_equal(get_socket_value<T>(this, input), value)) {
     return;
   }
 

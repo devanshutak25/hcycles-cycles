@@ -572,14 +572,17 @@ class AttributeTableBuilder {
     }
   }
 
-  /* Instance array attribute, one value per row and motion step. 0 components: unsupported type,
-   * size or motion steps. */
+  /* Steps to upload per row: only the center one when they are not those of the geometry. */
+  static int num_instance_steps(const Object &object, const Object::InstanceAttribute &attr)
+  {
+    return attr.steps == int(object.get_geometry()->get_motion_steps()) ? attr.steps : 1;
+  }
+
+  /* Instance array attribute, one value per row and motion step. 0 components: unsupported type or
+   * size. */
   static int instance_attribute_components(const Object &object,
                                            const Object::InstanceAttribute &attr)
   {
-    if (attr.steps != 1 && attr.steps != int(object.get_geometry()->get_motion_steps())) {
-      return 0;
-    }
     const TypeDesc type = attr.type;
     const int components = (type == TypeFloat)                      ? 1 :
                            (type == TypeFloat2)                     ? 2 :
@@ -593,7 +596,7 @@ class AttributeTableBuilder {
 
   void reserve_instance(const Object &object, const Object::InstanceAttribute &attr)
   {
-    const size_t rows = object.num_rows() * attr.steps;
+    const size_t rows = object.num_rows() * num_instance_steps(object, attr);
     switch (instance_attribute_components(object, attr)) {
       case 1:
         attr_float.reserve(rows);
@@ -615,7 +618,8 @@ class AttributeTableBuilder {
                     TypeDesc &type,
                     AttributeDescriptor &desc)
   {
-    const size_t rows = object.num_rows() * attr.steps;
+    const int steps = num_instance_steps(object, attr);
+    const size_t rows = object.num_rows() * steps;
     const int components = instance_attribute_components(object, attr);
     if (components == 0) {
       desc.element = ATTR_ELEMENT_NONE;
@@ -625,6 +629,15 @@ class AttributeTableBuilder {
 
     /* Given again every update, like other object attributes. */
     const float *v = attr.values.data();
+    vector<float> center_values;
+    if (steps != attr.steps) {
+      center_values.reserve(rows * components);
+      for (size_t k = 0; k < rows; k++) {
+        const float *row = v + k * attr.steps * components;
+        center_values.insert(center_values.end(), row, row + components);
+      }
+      v = center_values.data();
+    }
     switch (components) {
       case 1:
         desc.offset = attr_float.add(v, rows, true);
@@ -649,7 +662,7 @@ class AttributeTableBuilder {
         break;
     }
     desc.element = AttributeElement(ATTR_ELEMENT_OBJECT | ATTR_ELEMENT_IS_INSTANCED |
-                                    (attr.steps > 1 ? ATTR_ELEMENT_IS_MOTION : 0));
+                                    (steps > 1 ? ATTR_ELEMENT_IS_MOTION : 0));
   }
 
   /* From here on object attributes, which are given again at every update: without this a moved

@@ -239,6 +239,11 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     static const TfToken motionDisplacement("cycles:object:motion_displacement");
     motion.primvars = readSwitch(motionPrimvars).value_or(false);
     motion.displacement = readSwitch(motionDisplacement).value_or(false);
+    /* Also when switched off by an instancer, whose edits dirty no primvars of the prototype: they
+     * would keep their motion steps. */
+    if (motion.primvars != _motion.primvars) {
+      *dirtyBits |= HdChangeTracker::DirtyPrimvar;
+    }
     if (useMotionBlur != _useMotionBlur || motion != _motion) {
       _useMotionBlur = useMotionBlur;
       _motion = motion;
@@ -311,13 +316,15 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     const bool baking = !session->GetBakeObject().empty();
     _instancerVisible = !baking || !instancer || instancer->IsVisible();
     /* Instance primvars blur like the prim's own, at the motion steps of its points. */
-    const std::vector<float> primvarTimes =
-        _motion.primvars && lock.scene->integrator->get_motion_blur() ?
-            GetObjectMotionTimes(HdPrimvarsSchema::GetFromParent(primDs)
-                                     .GetPrimvar(HdTokens->points)
-                                     .GetPrimvarValue(),
-                                 true) :
-            std::vector<float>();
+    std::vector<float> primvarTimes;
+    if (_motion.primvars && lock.scene->integrator->get_motion_blur()) {
+      /* Gaussian splats have "positions", see SetPositions(). */
+      static const TfToken splatPositions("positions");
+      const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(primDs);
+      const TfToken &name = primvars.GetPrimvar(HdTokens->points) ? HdTokens->points :
+                                                                    splatPositions;
+      primvarTimes = GetObjectMotionTimes(primvars.GetPrimvar(name).GetPrimvarValue(), true);
+    }
     const auto computeTransforms = [&] {
       if (instancer) {
         stepTransforms = instancer->ComputeInstanceTransforms(

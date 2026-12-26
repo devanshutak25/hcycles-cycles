@@ -236,7 +236,9 @@ void HdCyclesPoints::PopulatePointRandom(HdSceneDelegate *sceneDelegate)
                                         _geom->num_points() ?
                                 &value.UncheckedGet<VtInt64Array>() :
                                 nullptr;
-  float *random = _geom->attributes.add(ATTR_STD_POINT_RANDOM)->data_for_write<float>();
+  Attribute *const attr = _geom->attributes.add(ATTR_STD_POINT_RANDOM);
+  float *random = attr->data_for_write<float>();
+  attr->modified = true;
   for (size_t i = 0; i < _geom->num_points(); ++i) {
     random[i] = hash_uint2_to_float(ids ? uint((*ids)[i]) : uint(i), 0);
   }

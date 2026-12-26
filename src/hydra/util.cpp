@@ -425,6 +425,8 @@ void ApplyPrimvars(AttributeSet &attributes,
 
   assert(size == attr->data_sizeof() * attr->size);
   std::memcpy(attr->data_for_write(), data, size);
+  /* Also when the attribute existed: a write does not mark it for the upload. */
+  attr->modified = true;
 }
 
 float3 LightRadiance(const HdContainerDataSourceHandle &light,

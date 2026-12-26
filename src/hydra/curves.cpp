@@ -188,6 +188,11 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
     rebuild = true;
     _geom->tag_modified();
   }
+  /* An attribute-only edit changes no socket, so Sync would not tag the geometry. It needs no BVH
+   * update, like a mesh's. */
+  if ((dirtyBits & HdChangeTracker::DirtyPrimvar) && !_geom->is_modified()) {
+    _geom->tag_update((Scene *)_geom->get_owner(), false);
+  }
 }
 
 /* Curves Info Intercept, Length and Random, like Blender: the key's length along the curve
@@ -201,7 +206,9 @@ void HdCyclesCurves::PopulateCurveAttributes()
   float *data[3] = {};
   for (int i = 0; i < 3; ++i) {
     if (_geom->need_attribute(scene, standards[i])) {
-      data[i] = _geom->attributes.add(standards[i])->data_for_write<float>();
+      Attribute *const attr = _geom->attributes.add(standards[i]);
+      data[i] = attr->data_for_write<float>();
+      attr->modified = true;
     }
     else {
       _geom->attributes.remove(standards[i]);

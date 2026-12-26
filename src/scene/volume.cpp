@@ -391,7 +391,7 @@ struct Vec3Stats {
   double avg[3] = {0.0, 0.0, 0.0};
   double var[3] = {0.0, 0.0, 0.0};
   uint size = 0;
-  /* Largest absolute values of the inactive voxels. */
+  /* Largest absolute values of the inactive voxels and tiles. */
   double max_off[3] = {0.0, 0.0, 0.0};
 
   void add_off(const nanovdb::Vec3f &value)
@@ -455,6 +455,15 @@ template<typename ChildT> static Vec3Stats compute_stats(const nanovdb::LeafNode
   return stats;
 }
 
+template<typename NodeT> static void add_inactive_tiles(const NodeT &node, Vec3Stats &stats)
+{
+  for (auto tile_it = node.cbeginValueAll(); tile_it; ++tile_it) {
+    if (!tile_it.isActive()) {
+      stats.add_off(*tile_it);
+    }
+  }
+}
+
 template<typename ChildT> static Vec3Stats compute_stats(const nanovdb::InternalNode<ChildT> &node)
 {
   const uint32_t num_leaf = node.mChildMask.countOn();
@@ -479,7 +488,9 @@ template<typename ChildT> static Vec3Stats compute_stats(const nanovdb::Internal
 
   const tbb::blocked_range<uint32_t> range(0, num_leaf);
 
-  return parallel_reduce(range, Vec3Stats(), reduction_func, join_func);
+  Vec3Stats stats = parallel_reduce(range, Vec3Stats(), reduction_func, join_func);
+  add_inactive_tiles(node, stats);
+  return stats;
 }
 
 /** \} */
@@ -508,6 +519,7 @@ static int estimate_required_velocity_padding(const nanovdb::GridHandle<> &grid,
   for (auto internal = typed_grid->tree().root().cbeginChild(); internal; ++internal) {
     stats.add(compute_stats(*internal));
   }
+  add_inactive_tiles(typed_grid->tree().root(), stats);
   stats.finalize();
 
   /* A standard score of 2.32635 makes sure only 1% of the values are above `avg + score * std`. */

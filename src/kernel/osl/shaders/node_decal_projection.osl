@@ -48,8 +48,8 @@ shader node_decal_projection(matrix tfm = matrix(1.0),
       point axes[3] = {point(1.0, 0.0, 0.0), point(0.0, 1.0, 0.0), point(0.0, 0.0, 1.0)};
       getattribute("geom:center_axes", axes);
       float side = backfacing() ? -1.0 : 1.0;
-      Tangent = side * normalize(T[0] * axes[0] + T[1] * axes[1] + T[2] * axes[2]);
-      Bitangent = side * normalize(B[0] * axes[0] + B[1] * axes[1] + B[2] * axes[2]);
+      Tangent = side * normalize((vector)(T[0] * axes[0] + T[1] * axes[1] + T[2] * axes[2]));
+      Bitangent = side * normalize((vector)(B[0] * axes[0] + B[1] * axes[1] + B[2] * axes[2]));
     }
   }
 }

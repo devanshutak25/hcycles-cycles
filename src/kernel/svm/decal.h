@@ -13,6 +13,12 @@ CCL_NAMESPACE_BEGIN
 
 /* Decal Projection Node */
 
+/* smoothstep() is not defined for equal edges on Metal. */
+ccl_device_inline float decal_fade(const float edge0, const float edge1, const float x)
+{
+  return (x >= edge1) ? 1.0f : (x <= edge0) ? 0.0f : smoothstep(edge0, edge1, x);
+}
+
 /* Amount of a decal inside of its box, where the depth goes from 0 to 1. `cos_angle` is the cosine
  * between the surface normal and the direction to the projector. */
 ccl_device_inline float decal_mask(const float depth,
@@ -22,8 +28,8 @@ ccl_device_inline float decal_mask(const float depth,
                                    const float cos_full,
                                    const bool both_sides)
 {
-  return smoothstep(0.0f, depth_fade, min(depth, 1.0f - depth)) *
-         smoothstep(cos_limit, cos_full, both_sides ? fabsf(cos_angle) : cos_angle);
+  return decal_fade(0.0f, depth_fade, min(depth, 1.0f - depth)) *
+         decal_fade(cos_limit, cos_full, both_sides ? fabsf(cos_angle) : cos_angle);
 }
 
 /* The axes of the decal image on a surface, perpendicular to its normal. */

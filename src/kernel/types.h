@@ -1025,7 +1025,7 @@ struct AttributeMap {
 #endif
 
 /* Media of nested dielectrics a path can be inside of at once, plus the terminator. */
-#define MAX_DIELECTRIC_STACK_SIZE 4
+#define MAX_DIELECTRIC_STACK_SIZE 8
 
 #define MAX_VOLUME_CLOSURE 8  // NOLINT
 /* Set the maximal resolution to be 128 (2^7) to limit traversing overhead. */

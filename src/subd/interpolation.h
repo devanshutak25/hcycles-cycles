@@ -69,10 +69,12 @@ class SubdAttributeInterpolation {
   template<typename T>
   void setup_attribute_corner_smooth(Attribute &mesh_attr,
                                      const int channel,
-                                     const vector<char> &merged_values);
+                                     const vector<char> &merged_values,
+                                     const int attr_step);
 #endif
 
-  template<typename T> void setup_attribute_face(const Attribute &subd_attr, Attribute &mesh_attr);
+  template<typename T>
+  void setup_attribute_face(const Attribute &subd_attr, Attribute &mesh_attr, const int attr_step);
 
   template<typename T> void setup_attribute_type(const Attribute &subd_attr, Attribute &mesh_attr);
 };

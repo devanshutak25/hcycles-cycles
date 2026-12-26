@@ -1704,6 +1704,7 @@ struct KernelObject {
       int normal_offset;
       /* Ribbons facing the ray shade with the normal of their plane, not rounded normals. */
       int flat_normals;
+      int num_curves;
     } curve;
   };
 

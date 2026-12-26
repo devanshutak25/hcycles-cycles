@@ -456,7 +456,8 @@ void SubdAttributeInterpolation::setup_attribute_corner_linear(const Attribute &
 template<typename T>
 void SubdAttributeInterpolation::setup_attribute_corner_smooth(Attribute &mesh_attr,
                                                                const int channel,
-                                                               const vector<char> &merged_values)
+                                                               const vector<char> &merged_values,
+                                                               const int attr_step)
 {
   SubdAttribute attr;
 
@@ -497,7 +498,7 @@ void SubdAttributeInterpolation::setup_attribute_corner_smooth(Attribute &mesh_a
 
   /* Evaluate patches at limit. */
   const typename T::AccumType *subd_data = refined_data;
-  typename T::Type *mesh_data = reinterpret_cast<typename T::Type *>(mesh_attr.data_for_write());
+  typename T::Type *mesh_data = mesh_attr.data_for_write<typename T::Type>(attr_step);
 
   assert(mesh_data != nullptr);
 
@@ -543,12 +544,13 @@ void SubdAttributeInterpolation::setup_attribute_corner_smooth(Attribute &mesh_a
 
 template<typename T>
 void SubdAttributeInterpolation::setup_attribute_face(const Attribute &subd_attr,
-                                                      Attribute &mesh_attr)
+                                                      Attribute &mesh_attr,
+                                                      const int attr_step)
 {
   /* Copy value from face to triangle. */
   SubdAttribute attr;
-  const typename T::Type *subd_data = reinterpret_cast<const typename T::Type *>(subd_attr.data());
-  typename T::Type *mesh_data = reinterpret_cast<typename T::Type *>(mesh_attr.data_for_write());
+  const typename T::Type *subd_data = subd_attr.data<typename T::Type>(attr_step);
+  typename T::Type *mesh_data = mesh_attr.data_for_write<typename T::Type>(attr_step);
 
   assert(mesh_data != nullptr);
 
@@ -575,7 +577,9 @@ void SubdAttributeInterpolation::setup_attribute_type(const Attribute &subd_attr
     case ATTR_ELEMENT_MESH: {
       /* Uniform attributes don't need interpolation, just copy data. */
       assert(mesh_attr.size == subd_attr.size);
-      memcpy(mesh_attr.data_for_write(), subd_attr.data(), subd_attr.data_sizeof());
+      for (int step = 0; step < subd_attr.num_motion_steps(); step++) {
+        memcpy(mesh_attr.data_for_write(step), subd_attr.data(step), subd_attr.data_sizeof());
+      }
       break;
     }
     case ATTR_ELEMENT_VERTEX:
@@ -607,7 +611,12 @@ void SubdAttributeInterpolation::setup_attribute_type(const Attribute &subd_attr
       if (subd_attr.has_motion()) {
         for (int step = 0; step < subd_attr.motion.size(); step++) {
 #ifdef WITH_OPENSUBDIV
-          if (mesh.get_subdivision_type() == Mesh::SUBDIVISION_CATMULL_CLARK) {
+          /* Like the center step. */
+          if (mesh.get_subdivision_type() == Mesh::SUBDIVISION_CATMULL_CLARK &&
+              (subd_attr.std == ATTR_STD_POSITION || subd_attr.std == ATTR_STD_GENERATED ||
+               subd_attr.std == ATTR_STD_POSITION_UNDEFORMED ||
+               subd_attr.std == ATTR_STD_POSITION_UNDISPLACED))
+          {
             setup_attribute_vertex_smooth<T>(subd_attr, mesh_attr, step);
           }
           else
@@ -624,14 +633,19 @@ void SubdAttributeInterpolation::setup_attribute_type(const Attribute &subd_attr
     case ATTR_ELEMENT_CORNER_NORMAL: {
 #ifdef WITH_OPENSUBDIV
       if (osd_mesh.use_smooth_fvar(subd_attr)) {
+        bool smooth = false;
         for (const auto &merged_fvar : osd_mesh.merged_fvars) {
           if (&merged_fvar.attr == &subd_attr) {
             if constexpr (std::is_same_v<typename T::Type, float2> ||
                           std::is_same_v<typename T::Type, packed_float3>) {
-              setup_attribute_corner_smooth<T>(mesh_attr, merged_fvar.channel, merged_fvar.values);
-              return;
+              setup_attribute_corner_smooth<T>(
+                  mesh_attr, merged_fvar.channel, merged_fvar.values, merged_fvar.step);
+              smooth = true;
             }
           }
+        }
+        if (smooth) {
+          return;
         }
       }
 #endif
@@ -645,7 +659,9 @@ void SubdAttributeInterpolation::setup_attribute_type(const Attribute &subd_attr
       break;
     }
     case ATTR_ELEMENT_FACE: {
-      setup_attribute_face<T>(subd_attr, mesh_attr);
+      for (int step = 0; step < subd_attr.num_motion_steps(); step++) {
+        setup_attribute_face<T>(subd_attr, mesh_attr, step);
+      }
       break;
     }
     default:

@@ -1890,11 +1890,13 @@ void ObjectManager::device_update_geom_offsets(Device * /*unused*/,
                                         .offset :
                                     ATTR_STD_NOT_FOUND;
       const int flat_normals = static_cast<Hair *>(geom)->curve_flat_normals;
+      const int num_curves = static_cast<Hair *>(geom)->num_curves();
       if (kobject.curve.normal_offset != normal_offset ||
-          kobject.curve.flat_normals != flat_normals)
+          kobject.curve.flat_normals != flat_normals || kobject.curve.num_curves != num_curves)
       {
         kobject.curve.normal_offset = normal_offset;
         kobject.curve.flat_normals = flat_normals;
+        kobject.curve.num_curves = num_curves;
         update = true;
       }
     }

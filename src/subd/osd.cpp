@@ -145,7 +145,7 @@ static void merge_smooth_fvar(const Mesh &mesh,
   const int num_base_faces = mesh.get_num_subd_faces();
   const int *subd_face_corners = mesh.get_subd_face_corners().data();
 
-  const T *values = reinterpret_cast<const T *>(subd_attr.data());
+  const T *values = subd_attr.data<T>(merged_fvar.step);
 
   merged_fvar.values.resize(num_base_verts * sizeof(T));
 
@@ -206,42 +206,44 @@ bool TopologyRefinerFactory<OsdMesh>::assignFaceVaryingTopology(TopologyRefiner 
       continue;
     }
 
-    // Created merged FVar, for use in subdivide_attribute_corner_smooth.
-    OsdMesh::MergedFVar merged_fvar{subd_attr};
+    for (int step = 0; step < subd_attr.num_motion_steps(); step++) {
+      // Created merged FVar, for use in subdivide_attribute_corner_smooth.
+      OsdMesh::MergedFVar merged_fvar{subd_attr, step};
 
-    vector<int> merged_next;
-    vector<int> merged_face_corners;
+      vector<int> merged_next;
+      vector<int> merged_face_corners;
 
-    if (subd_attr.element == ATTR_ELEMENT_CORNER_BYTE) {
-      merge_smooth_fvar<uchar4>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
-    }
-    else if (Attribute::same_storage(subd_attr.type, TypeFloat)) {
-      merge_smooth_fvar<float>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
-    }
-    else if (Attribute::same_storage(subd_attr.type, TypeFloat2)) {
-      merge_smooth_fvar<float2>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
-    }
-    else if (Attribute::same_storage(subd_attr.type, TypeVector)) {
-      merge_smooth_fvar<packed_float3>(
-          mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
-    }
-    else if (Attribute::same_storage(subd_attr.type, TypeFloat4)) {
-      merge_smooth_fvar<float4>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
-    }
-
-    // Create FVar channel and topology for OpenUSD.
-    merged_fvar.channel = createBaseFVarChannel(refiner, merged_next.size());
-
-    const int num_base_faces = mesh.get_num_subd_faces();
-    for (int f = 0, i = 0; f < num_base_faces; f++) {
-      Far::IndexArray dst_face_uvs = getBaseFaceFVarValues(refiner, f, merged_fvar.channel);
-      const int num_corners = dst_face_uvs.size();
-      for (int corner = 0; corner < num_corners; corner++) {
-        dst_face_uvs[corner] = merged_face_corners[i++];
+      if (subd_attr.element == ATTR_ELEMENT_CORNER_BYTE) {
+        merge_smooth_fvar<uchar4>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
       }
-    }
+      else if (Attribute::same_storage(subd_attr.type, TypeFloat)) {
+        merge_smooth_fvar<float>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
+      }
+      else if (Attribute::same_storage(subd_attr.type, TypeFloat2)) {
+        merge_smooth_fvar<float2>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
+      }
+      else if (Attribute::same_storage(subd_attr.type, TypeVector)) {
+        merge_smooth_fvar<packed_float3>(
+            mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
+      }
+      else if (Attribute::same_storage(subd_attr.type, TypeFloat4)) {
+        merge_smooth_fvar<float4>(mesh, subd_attr, merged_fvar, merged_next, merged_face_corners);
+      }
 
-    merged_fvars.push_back(std::move(merged_fvar));
+      // Create FVar channel and topology for OpenUSD.
+      merged_fvar.channel = createBaseFVarChannel(refiner, merged_next.size());
+
+      const int num_base_faces = mesh.get_num_subd_faces();
+      for (int f = 0, i = 0; f < num_base_faces; f++) {
+        Far::IndexArray dst_face_uvs = getBaseFaceFVarValues(refiner, f, merged_fvar.channel);
+        const int num_corners = dst_face_uvs.size();
+        for (int corner = 0; corner < num_corners; corner++) {
+          dst_face_uvs[corner] = merged_face_corners[i++];
+        }
+      }
+
+      merged_fvars.push_back(std::move(merged_fvar));
+    }
   }
 
   return true;

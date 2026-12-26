@@ -36,7 +36,7 @@ ccl_device_forceinline T primitive_surface_attribute(KernelGlobals kg,
   using BaseT = dual_base_t<T>;
 
   if (desc.element & (ATTR_ELEMENT_OBJECT | ATTR_ELEMENT_MESH)) {
-    return T(attribute_data_fetch<BaseT>(kg, desc.element, desc.offset));
+    return T(attribute_data_fetch_motion<BaseT>(kg, sd, desc, 0, 1));
   }
 
   if (sd->type & PRIMITIVE_TRIANGLE) {

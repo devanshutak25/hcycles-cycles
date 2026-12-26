@@ -335,6 +335,70 @@ ccl_device_template_spec Quaternion attribute_data_fetch(KernelGlobals kg,
   return kernel_data_fetch(attributes_quaternion, offset);
 }
 
+/* Attributes with motion steps are stored like the positions: the center step first, then the
+ * other ones in the order of time, `stride` values apart. Positions, radii and normals of motion
+ * primitives have their own readers. */
+
+struct AttributeMotionSteps {
+  /* Offsets of the two steps around the time, and the weight of the second one. */
+  int first, second;
+  float t;
+};
+
+ccl_device_inline AttributeMotionSteps attribute_motion_steps(KernelGlobals kg,
+                                                              const ccl_private ShaderData *sd,
+                                                              const int stride)
+{
+  const int maxstep = kernel_object(sd->object).num_geom_steps - 1;
+  const int center = maxstep / 2;
+  const float time = (sd->time < 0.0f ? 0.5f : min(sd->time, 1.0f)) * maxstep;
+  const int step = min((int)time, maxstep - 1);
+  const int next = step + 1;
+
+  AttributeMotionSteps steps;
+  steps.first = (step == center ? 0 : step < center ? step + 1 : step) * stride;
+  steps.second = (next == center ? 0 : next < center ? next + 1 : next) * stride;
+  steps.t = time - step;
+  return steps;
+}
+
+template<typename T>
+ccl_device_inline T attribute_data_fetch_motion(KernelGlobals kg,
+                                                const ccl_private ShaderData *sd,
+                                                const AttributeDescriptor desc,
+                                                const int index,
+                                                const int stride)
+{
+  if (!(desc.element & ATTR_ELEMENT_IS_MOTION)) {
+    return attribute_data_fetch<T>(kg, desc.element, desc.offset + index);
+  }
+  const AttributeMotionSteps steps = attribute_motion_steps(kg, sd, stride);
+  const T first = attribute_data_fetch<T>(kg, desc.element, desc.offset + index + steps.first);
+  const T second = attribute_data_fetch<T>(kg, desc.element, desc.offset + index + steps.second);
+  return attribute_select_constant(
+      first, second, second, first, (1.0f - steps.t) * first + steps.t * second);
+}
+
+template<typename T>
+ccl_device_inline void attribute_data_fetch_3_motion(KernelGlobals kg,
+                                                     const ccl_private ShaderData *sd,
+                                                     const AttributeDescriptor desc,
+                                                     const int i0,
+                                                     const int i1,
+                                                     const int i2,
+                                                     const int stride,
+                                                     ccl_private T f[3])
+{
+  const AttributeMotionSteps steps = attribute_motion_steps(kg, sd, stride);
+  T second[3];
+  attribute_data_fetch_3<T>(kg, desc.element, desc.offset + steps.first, i0, i1, i2, f);
+  attribute_data_fetch_3<T>(kg, desc.element, desc.offset + steps.second, i0, i1, i2, second);
+  for (int i = 0; i < 3; i++) {
+    f[i] = attribute_select_constant(
+        f[i], second[i], second[i], f[i], (1.0f - steps.t) * f[i] + steps.t * second[i]);
+  }
+}
+
 /* Transform matrix attribute on meshes */
 
 ccl_device Transform primitive_attribute_matrix(KernelGlobals kg, const AttributeDescriptor desc)

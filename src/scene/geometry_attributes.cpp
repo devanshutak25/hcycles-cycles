@@ -345,6 +345,25 @@ static int num_device_steps(const Attribute &attr)
   return attr.std == ATTR_STD_POSITION_UNDISPLACED ? 1 : attr.num_motion_steps();
 }
 
+/* Whether shaders read the attribute at the ray time, see `attribute_data_fetch_motion()`. The
+ * others with motion have their own readers. */
+static bool has_shading_motion(const Geometry &geom, const Attribute &attr)
+{
+  switch (attr.std) {
+    case ATTR_STD_NONE:
+    case ATTR_STD_UV:
+    case ATTR_STD_UV_TANGENT:
+    case ATTR_STD_UV_TANGENT_SIGN:
+    case ATTR_STD_UV_TANGENT_UNDISPLACED:
+    case ATTR_STD_UV_TANGENT_SIGN_UNDISPLACED:
+    case ATTR_STD_VERTEX_COLOR:
+      /* The kernel only knows the number of steps of the geometry. */
+      return attr.has_motion() && attr.num_motion_steps() == int(geom.get_motion_steps());
+    default:
+      return false;
+  }
+}
+
 class AttributeTableBuilder {
  public:
   AttributeTableBuilder(DeviceScene *dscene)
@@ -403,6 +422,9 @@ class AttributeTableBuilder {
 
     /* Store element and type. */
     desc.element = mattr->element;
+    if (has_shading_motion(*geom, *mattr)) {
+      desc.element = AttributeElement(desc.element | ATTR_ELEMENT_IS_MOTION);
+    }
     type = mattr->type;
 
     /* Store attribute data in arrays, including possible motion steps. */
@@ -847,7 +869,7 @@ void GeometryManager::device_update_attributes(Device *device,
                              attr->size :
                              Attribute::element_size(geom, attr->element, ATTR_PRIM_GEOMETRY);
     const int steps = combined ? (attr->has_motion() ? geom->get_motion_steps() : 1) :
-                                num_device_steps(*attr);
+                                 num_device_steps(*attr);
     next_layout[index].push_back(
         {owner, attr->std, attr->name, attr->type, attr->element, count, steps});
   };

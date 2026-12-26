@@ -64,6 +64,8 @@ class OsdMesh {
    * merged attribute values are stored here, in a generic buffer used for different data types. */
   struct MergedFVar {
     const Attribute &attr;
+    /* Attribute step, each one has its own channel: the seams can differ. */
+    int step = 0;
     int channel = -1;
     vector<char> values;
   };

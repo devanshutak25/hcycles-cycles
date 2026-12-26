@@ -391,6 +391,15 @@ struct Vec3Stats {
   double avg[3] = {0.0, 0.0, 0.0};
   double var[3] = {0.0, 0.0, 0.0};
   uint size = 0;
+  /* Largest absolute values of the inactive voxels. */
+  double max_off[3] = {0.0, 0.0, 0.0};
+
+  void add_off(const nanovdb::Vec3f &value)
+  {
+    for (int i = 0; i < 3; i++) {
+      max_off[i] = max(max_off[i], double(std::fabs(value[i])));
+    }
+  }
 
   /* Numerically stable way of computing online mean and variance, from Donald Knuth in “The Art
    * Of Computer Programming” (1998). */
@@ -406,6 +415,9 @@ struct Vec3Stats {
 
   void add(const Vec3Stats &other)
   {
+    for (int i = 0; i < 3; i++) {
+      max_off[i] = max(max_off[i], other.max_off[i]);
+    }
     if (other.size > 0) {
       const double denom = 1.0 / (double(size + other.size));
       for (int i = 0; i < 3; i++) {
@@ -436,6 +448,9 @@ template<typename ChildT> static Vec3Stats compute_stats(const nanovdb::LeafNode
   for (auto value_it = leaf.cbeginValueOn(); value_it; ++value_it) {
     const double value[3] = {(*value_it)[0], (*value_it)[1], (*value_it)[2]};
     stats.add(value);
+  }
+  for (auto value_it = leaf.cbeginValueOff(); value_it; ++value_it) {
+    stats.add_off(*value_it);
   }
   return stats;
 }
@@ -468,6 +483,9 @@ template<typename ChildT> static Vec3Stats compute_stats(const nanovdb::Internal
 }
 
 /** \} */
+
+/* Limits the memory and time to pad the volume mesh for extreme velocities. */
+static const int VOLUME_MAX_VELOCITY_PADDING = 128;
 
 static int estimate_required_velocity_padding(const nanovdb::GridHandle<> &grid,
                                               const float velocity_scale)
@@ -504,6 +522,21 @@ static int estimate_required_velocity_padding(const nanovdb::GridHandle<> &grid,
     estimated_padding = max(
         min(max_dist_in_voxel, 0.5 * double(typed_grid->tree().bbox().dim()[i])),
         estimated_padding);
+  }
+
+  /* The estimate is enough where the velocity is active, as those voxels are part of the volume
+   * mesh already. A velocity outside of them (the background value of the grid) moves the volume
+   * by its full length. */
+  stats.add_off(typed_grid->tree().background());
+  for (int i = 0; i < 3; i++) {
+    const double max_dist_in_voxel = stats.max_off[i] * std::fabs(double(velocity_scale)) /
+                                     voxel_size[i];
+    if (max_dist_in_voxel > VOLUME_MAX_VELOCITY_PADDING) {
+      LOG_WARNING << "Volume velocity moves the volume by " << max_dist_in_voxel
+                  << " voxels, it is cut off after " << VOLUME_MAX_VELOCITY_PADDING;
+    }
+    estimated_padding = max(min(max_dist_in_voxel, double(VOLUME_MAX_VELOCITY_PADDING)),
+                            estimated_padding);
   }
 
   return static_cast<int>(std::ceil(estimated_padding));

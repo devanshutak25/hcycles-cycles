@@ -221,6 +221,23 @@ string string_to_lower(const string &s)
   return r;
 }
 
+string string_escape_json(const string &s)
+{
+  string r;
+  for (const char c : s) {
+    if (c == '"' || c == '\\') {
+      r += '\\';
+    }
+    if (uint8_t(c) < 0x20) {
+      r += string_printf("\\u%04x", uint(c));
+    }
+    else {
+      r += c;
+    }
+  }
+  return r;
+}
+
 string string_remove_gpu_from_cpu_name(const string &s)
 {
   if (s.find("AMD") == std::string::npos) {

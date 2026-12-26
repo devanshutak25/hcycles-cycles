@@ -49,6 +49,9 @@ class Object : public Node {
   NODE_SOCKET_API(float3, color)
   NODE_SOCKET_API(float, alpha)
   NODE_SOCKET_API(ustring, asset_name)
+  /* Names in the Cryptomatte passes instead of the name and asset_name, empty for those. */
+  NODE_SOCKET_API(ustring, cryptomatte_name)
+  NODE_SOCKET_API(ustring, cryptomatte_asset)
   vector<ParamValue> attributes;
   NODE_SOCKET_API(uint, visibility)
   NODE_SOCKET_API_ARRAY(array<Transform>, motion)

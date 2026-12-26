@@ -53,6 +53,7 @@ NODE_DEFINE(Shader)
   SOCKET_BOOLEAN(use_transparent_shadow, "Use Transparent Shadow", true);
   SOCKET_BOOLEAN(use_bump_map_correction, "Bump Map Correction", true);
   SOCKET_BOOLEAN(use_cryptomatte_pass_through, "Cryptomatte Pass Through", true);
+  SOCKET_STRING(cryptomatte_name, "Cryptomatte Name", ustring());
 
   static NodeEnum volume_sampling_method_enum;
   volume_sampling_method_enum.insert("distance", VOLUME_SAMPLING_DISTANCE);
@@ -697,6 +698,11 @@ void ShaderManager::tag_lights_for_compiled_shaders(Scene *scene)
   }
 }
 
+static ustring cryptomatte_shader_name(const Shader *shader)
+{
+  return shader->get_cryptomatte_name().empty() ? shader->name : shader->get_cryptomatte_name();
+}
+
 void ShaderManager::device_update_common(Device * /*device*/,
                                          DeviceScene *dscene,
                                          Scene *scene,
@@ -791,8 +797,9 @@ void ShaderManager::device_update_common(Device * /*device*/,
       flag |= SD_REQUIRES_WAVELENGTH;
     }
 
+    const ustring cryptomatte = cryptomatte_shader_name(shader);
     const uint32_t cryptomatte_id = util_murmur_hash3(
-        shader->name.c_str(), shader->name.length(), 0);
+        cryptomatte.c_str(), cryptomatte.length(), 0);
 
     /* regular shader */
     kshader->flags = flag;
@@ -1042,13 +1049,13 @@ string ShaderManager::get_cryptomatte_materials(Scene *scene)
   }
   unordered_set<ustring> materials;
   for (Shader *shader : scene->shaders) {
-    if (!used.contains(shader) || materials.contains(shader->name)) {
+    const ustring name = cryptomatte_shader_name(shader);
+    if (!used.contains(shader) || !materials.insert(name).second) {
       continue;
     }
-    materials.insert(shader->name);
-    const uint32_t cryptomatte_id = util_murmur_hash3(
-        shader->name.c_str(), shader->name.length(), 0);
-    manifest += string_printf("\"%s\":\"%08x\",", shader->name.c_str(), cryptomatte_id);
+    const uint32_t cryptomatte_id = util_murmur_hash3(name.c_str(), name.length(), 0);
+    manifest += string_printf(
+        "\"%s\":\"%08x\",", string_escape_json(name.string()).c_str(), cryptomatte_id);
   }
   /* Drop the trailing comma; an empty list must still be valid JSON. */
   if (manifest.back() == ',') {

@@ -320,4 +320,14 @@ TEST(string_endswith, basic)
   EXPECT_FALSE(string_endswith("Hello", "WorldHello"));
 }
 
+TEST(string_escape_json, basic)
+{
+  EXPECT_EQ("", string_escape_json(""));
+  EXPECT_EQ("/geo/box_1", string_escape_json("/geo/box_1"));
+  EXPECT_EQ("a \\\"b\\\" \\\\ c", string_escape_json("a \"b\" \\ c"));
+  EXPECT_EQ("line\\u000atab\\u0009", string_escape_json("line\ntab\t"));
+  /* UTF-8 bytes are no control characters. */
+  EXPECT_EQ("\xc3\xa9", string_escape_json("\xc3\xa9"));
+}
+
 CCL_NAMESPACE_END

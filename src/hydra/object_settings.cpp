@@ -191,6 +191,8 @@ const std::vector<HdCyclesObjectSettings::Row> &HdCyclesObjectSettings::Rows()
     addSocket("lightgroup", TfToken("karma:object:lpetag"), KarmaLpeTag);
     addSocket("pass_id");
     addSocket("dielectric_priority", _tokens->karmaPriority, KarmaPriority);
+    addSocket("cryptomatte_name");
+    addSocket("cryptomatte_asset");
 
     rows.push_back({_tokens->cyclesCameraCull});
     rows.push_back({_tokens->cyclesDistanceCull});

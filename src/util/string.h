@@ -49,6 +49,9 @@ string to_string(const char *str);
 string to_string(const float2 &v);
 string to_string(const float4 &v);
 string string_to_lower(const string &s);
+
+/* For use between the quotes of a JSON string. */
+string string_escape_json(const string &s);
 string string_remove_gpu_from_cpu_name(const string &s);
 
 /* Wide char strings are only used on Windows to deal with non-ASCII

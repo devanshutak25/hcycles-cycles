@@ -89,6 +89,8 @@ class Shader : public Node {
   /* The refracted Cryptomatte sees through this shader's transmission and transparency
    * (film/cryptomatte_refract.h). Off, the surface keeps its own ID there. */
   NODE_SOCKET_API(bool, use_cryptomatte_pass_through)
+  /* Name in the Cryptomatte passes, empty for the name of the shader. */
+  NODE_SOCKET_API(ustring, cryptomatte_name)
   NODE_SOCKET_API(VolumeSampling, volume_sampling_method)
   NODE_SOCKET_API(int, volume_interpolation_method)
   NODE_SOCKET_API(float, volume_step_rate)

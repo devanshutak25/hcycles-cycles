@@ -3372,6 +3372,7 @@ static void ApplyMaterialSettings(HdCyclesSession *session,
                                          "use_transparent_shadow",
                                          "use_bump_map_correction",
                                          "use_cryptomatte_pass_through",
+                                         "cryptomatte_name",
                                          "volume_sampling_method",
                                          "volume_interpolation_method",
                                          "volume_step_rate"};

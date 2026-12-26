@@ -128,6 +128,8 @@ NODE_DEFINE(Object)
   SOCKET_FLOAT(shadow_terminator_shading_offset, "Shadow Terminator Shading Offset", 0.0f);
   SOCKET_FLOAT(shadow_terminator_geometry_offset, "Shadow Terminator Geometry Offset", 0.1f);
   SOCKET_STRING(asset_name, "Asset Name", ustring());
+  SOCKET_STRING(cryptomatte_name, "Cryptomatte Name", ustring());
+  SOCKET_STRING(cryptomatte_asset, "Cryptomatte Asset", ustring());
 
   SOCKET_BOOLEAN(is_shadow_catcher, "Shadow Catcher", false);
 
@@ -667,6 +669,16 @@ static float object_volume_density(const Transform &tfm, Geometry *geom)
   return 1.0f;
 }
 
+static ustring cryptomatte_object_name(const Object *ob)
+{
+  return ob->get_cryptomatte_name().empty() ? ob->name : ob->get_cryptomatte_name();
+}
+
+static ustring cryptomatte_asset_name(const Object *ob)
+{
+  return ob->get_cryptomatte_asset().empty() ? ob->get_asset_name() : ob->get_cryptomatte_asset();
+}
+
 static int object_num_motion_verts(Geometry *geom)
 {
   return (geom->is_mesh() || geom->is_volume()) ? static_cast<Mesh *>(geom)->num_verts() :
@@ -854,10 +866,13 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
   }
   kobject.attribute_map_offset = 0;
 
-  if (ob->asset_name_is_modified() || update_all) {
-    const uint32_t hash_name = util_murmur_hash3(ob->name.c_str(), ob->name.length(), 0);
-    const uint32_t hash_asset = util_murmur_hash3(
-        ob->asset_name.c_str(), ob->asset_name.length(), 0);
+  if (ob->asset_name_is_modified() || ob->cryptomatte_name_is_modified() ||
+      ob->cryptomatte_asset_is_modified() || update_all)
+  {
+    const ustring name = cryptomatte_object_name(ob);
+    const ustring asset = cryptomatte_asset_name(ob);
+    const uint32_t hash_name = util_murmur_hash3(name.c_str(), name.length(), 0);
+    const uint32_t hash_asset = util_murmur_hash3(asset.c_str(), asset.length(), 0);
     kobject.cryptomatte_object = util_hash_to_float(hash_name);
     kobject.cryptomatte_asset = util_hash_to_float(hash_asset);
   }
@@ -2134,12 +2149,13 @@ string ObjectManager::get_cryptomatte_objects(Scene *scene)
 
   unordered_set<ustring> objects;
   for (Object *object : scene->objects) {
-    if (object_is_light(object) || objects.contains(object->name)) {
+    const ustring name = cryptomatte_object_name(object);
+    if (object_is_light(object) || !objects.insert(name).second) {
       continue;
     }
-    objects.insert(object->name);
-    const uint32_t hash_name = util_murmur_hash3(object->name.c_str(), object->name.length(), 0);
-    manifest += string_printf("\"%s\":\"%08x\",", object->name.c_str(), hash_name);
+    const uint32_t hash_name = util_murmur_hash3(name.c_str(), name.length(), 0);
+    manifest += string_printf(
+        "\"%s\":\"%08x\",", string_escape_json(name.string()).c_str(), hash_name);
   }
   /* Drop the trailing comma; an empty list must still be valid JSON. */
   if (manifest.back() == ',') {
@@ -2153,13 +2169,13 @@ string ObjectManager::get_cryptomatte_assets(Scene *scene)
   string manifest = "{";
   unordered_set<ustring> assets;
   for (Object *ob : scene->objects) {
-    if (object_is_light(ob) || assets.contains(ob->asset_name)) {
+    const ustring name = cryptomatte_asset_name(ob);
+    if (object_is_light(ob) || !assets.insert(name).second) {
       continue;
     }
-    assets.insert(ob->asset_name);
-    const uint32_t hash_asset = util_murmur_hash3(
-        ob->asset_name.c_str(), ob->asset_name.length(), 0);
-    manifest += string_printf("\"%s\":\"%08x\",", ob->asset_name.c_str(), hash_asset);
+    const uint32_t hash_asset = util_murmur_hash3(name.c_str(), name.length(), 0);
+    manifest += string_printf(
+        "\"%s\":\"%08x\",", string_escape_json(name.string()).c_str(), hash_asset);
   }
   /* Drop the trailing comma; an empty list must still be valid JSON. */
   if (manifest.back() == ',') {

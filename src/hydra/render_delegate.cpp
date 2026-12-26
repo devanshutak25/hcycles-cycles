@@ -1102,6 +1102,11 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
     _observer->SyncMaterials();
     _observer->SyncGeometry();
   }
+  /* When no geometry synced after a decal changed. */
+  if (_renderParam->defaultSurfaceStale) {
+    const SceneLock lock(_renderParam.get());
+    _renderParam->UpdateStaleDefaultSurface();
+  }
 
   /* HD_CYCLES_TIMING_LOCK: the scene lock waits of the prim syncs since the last commit. */
   static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);

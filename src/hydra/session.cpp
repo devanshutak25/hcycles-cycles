@@ -3101,11 +3101,11 @@ void HdCyclesSession::SetDecal(const SdfPath &id, std::optional<HdCyclesDecal> &
     }
   }
   if (rebuild) {
-    {
-      const SceneLock lock(this);
-      UpdateDefaultSurface();
+    defaultSurfaceStale = true;
+    /* Not in the first sync, whose materials come after the cameras. */
+    if (decalsTranslated) {
+      RequestResync(true, false);
     }
-    RequestResync(true, false);
   }
   else if (moved) {
     UpdateDecals();
@@ -3146,6 +3146,7 @@ void HdCyclesSession::UpdateDefaultSurface(unique_ptr<ShaderGraph> graph,
     return;  // The application owns the scene and its default shaders
   }
 
+  defaultSurfaceStale = false;
   Scene *const scene = session->scene.get();
   if (!graph) {
     graph = make_unique<ShaderGraph>();

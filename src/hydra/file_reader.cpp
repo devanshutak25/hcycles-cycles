@@ -190,6 +190,12 @@ bool HdCyclesFileReader::read(Session *session, const char *filepath, const bool
     const auto cameraAt = [&](const SdfPath &path) {
       return path.IsEmpty() ? UsdGeomCamera() : UsdGeomCamera(stage->GetPrimAtPath(path));
     };
+    /* The projectors of decals are cameras too, but not to render through. */
+    const auto isDecal = [](const UsdPrim &prim) {
+      bool enable = false;
+      const UsdAttribute attribute = prim.GetAttribute(TfToken("primvars:cycles:decal:enable"));
+      return attribute && attribute.Get(&enable) && enable;
+    };
     const auto relTarget = [](const UsdPrim &prim) {
       SdfPathVector targets;
       if (prim) {
@@ -224,11 +230,14 @@ bool HdCyclesFileReader::read(Session *session, const char *filepath, const bool
         camera = cameraAt(relTarget(settings));
       }
     }
+    if (camera && isDecal(camera.GetPrim())) {
+      camera = UsdGeomCamera();
+    }
     for (const UsdPrim &prim : stage->Traverse()) {
       if (camera) {
         break;
       }
-      if (prim.IsA<UsdGeomCamera>()) {
+      if (prim.IsA<UsdGeomCamera>() && !isDecal(prim)) {
         camera = UsdGeomCamera(prim);
       }
     }

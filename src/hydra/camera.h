@@ -95,6 +95,12 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
    * notice for that attribute, the render pass checks it. */
   bool UseLensShaderChanged(const PXR_NS::HdSceneIndexBaseRefPtr &sceneIndex) const;
 
+  /* The camera projects a decal, also one that does not show. */
+  bool IsDecal() const
+  {
+    return _isDecal;
+  }
+
   PXR_NS::HdDirtyBits GetInitialDirtyBitsMask() const override;
 
   void Sync(PXR_NS::HdSceneDelegate *sceneDelegate,
@@ -141,6 +147,7 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
   CyclesSettings _settings;
   float _exposureScale = 1.0f;
   bool _useLensShader = false;
+  bool _isDecal = false;
   PXR_NS::GfCamera _data;
   PXR_NS::HdTimeSampleArray<PXR_NS::GfMatrix4d, 2> _transformSamples;
   /* Zoom blur, focus pulls, iris and lens changes over the motion steps. */

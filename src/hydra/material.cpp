@@ -2462,6 +2462,7 @@ class UsdToCyclesVexClassic : public UsdToCyclesVexPrincipled {
      * fine for the usual smooth coats, a microfacet Fresnel would need a kernel closure. */
     if (flag("refl_enable2", 0)) {
       GlossyBsdfNode *coat = graph->create_node<GlossyBsdfNode>();
+      coat->name = ustring(kAboveDecals);
       coat->set_distribution(CLOSURE_BSDF_MICROFACET_GGX_ID);
       coat->set_roughness(roughness("spec_model2", "ggx", value("spec_rough2", 0.0f)));
       ShaderInput *alpha = bsdf->input("Alpha");
@@ -4040,6 +4041,7 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
     session->materialUsers.MaterialSynced(id, hasCyclesNetwork);
+    session->decalsTranslated = true;
 
     const AttributeRequestSet attributes = _shader->attributes;
     /* What makes a static BVH (final renders) skip applying the transform of the geometry. */

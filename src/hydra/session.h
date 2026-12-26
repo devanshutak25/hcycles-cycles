@@ -618,6 +618,17 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   }
   /* Set the projection of the decals in the shaders, at the center of the shutter. */
   void UpdateDecals();
+  /* A material was translated with the decals of now: a later change needs a resync. */
+  std::atomic<bool> decalsTranslated = false;
+  /* Rebuild the default surface once for all decals that changed, with the scene locked. Before
+   * geometry uses it, which exports the primvars it reads, and at the end of a sync. */
+  std::atomic<bool> defaultSurfaceStale = false;
+  void UpdateStaleDefaultSurface()
+  {
+    if (defaultSurfaceStale) {
+      UpdateDefaultSurface();
+    }
+  }
 
   /* With the scene locked. */
   FakeCausticsSettings GetFakeCaustics() const

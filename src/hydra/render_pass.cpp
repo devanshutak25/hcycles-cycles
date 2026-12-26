@@ -439,15 +439,26 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
 
     /* A final render whose render settings camera does not exist (husk then sends none) looked
      * through an identity view with inverted clipping: every image and AOV black. Like Karma,
-     * render through a camera of the scene instead (the first by path), with a warning. */
-    if (!renderPassState->GetCamera() && !_renderParam->IsViewport()) {
-      const SdfPathVector cameras = renderIndex->GetSprimSubtree(HdPrimTypeTokens->camera,
-                                                                 SdfPath::AbsoluteRootPath());
+     * render through a camera of the scene instead (the first by path), with a warning. Decals are
+     * projected by cameras too, but never rendered through in final renders. */
+    const auto isDecal = [](const HdSprim *camera) {
+      return camera && static_cast<const HdCyclesCamera *>(camera)->IsDecal();
+    };
+    if (!_renderParam->IsViewport() &&
+        (!renderPassState->GetCamera() || isDecal(renderPassState->GetCamera())))
+    {
+      SdfPathVector cameras = renderIndex->GetSprimSubtree(HdPrimTypeTokens->camera,
+                                                           SdfPath::AbsoluteRootPath());
+      std::erase_if(cameras, [&](const SdfPath &path) {
+        return isDecal(renderIndex->GetSprim(HdPrimTypeTokens->camera, path));
+      });
       if (!cameras.empty()) {
+        const std::string message = std::string("The render camera ") +
+                                    (renderPassState->GetCamera() ? "is a decal" :
+                                                                    "does not exist") +
+                                    ": rendering through " + cameras.front().GetString();
         renderPassState->SetCamera(static_cast<const HdCamera *>(
             renderIndex->GetSprim(HdPrimTypeTokens->camera, cameras.front())));
-        const std::string message = "The render camera does not exist: rendering through " +
-                                    cameras.front().GetString();
         if (_renderParam->AddMaterialWarning("Render camera", message, message)) {
           TF_WARN("%s", message.c_str());
           /* husk hides TF warnings, the Cycles log reaches its output. */

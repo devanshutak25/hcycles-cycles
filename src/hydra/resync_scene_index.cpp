@@ -25,6 +25,7 @@
 #include <pxr/imaging/hd/volumeFieldBindingSchema.h>
 #include <pxr/imaging/hd/volumeFieldSchema.h>
 #include <pxr/imaging/hdsi/renderSettingsFilteringSceneIndex.h>
+#include <pxr/imaging/hd/visibilitySchema.h>
 #include <pxr/imaging/hdsi/velocityMotionResolvingSceneIndex.h>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -471,6 +472,16 @@ void HdCyclesResyncSceneIndex::_PrimsDirtied(
         (*mapped)[i].dirtyLocators.insert(camera ? HdCameraSchema::GetDefaultLocator() :
                                                    HdLightSchema::GetDefaultLocator());
       }
+    }
+    /* Nor the visibility of cameras, which shows and hides decals. */
+    if (locators.Intersects(HdVisibilitySchema::GetDefaultLocator()) &&
+        _GetInputSceneIndex()->GetPrim(entries[i].primPath).primType == HdPrimTypeTokens->camera)
+    {
+      if (!mapped) {
+        mapped = entries;
+      }
+      (*mapped)[i].dirtyLocators.insert(HdCameraSchema::GetDefaultLocator());
+      continue;
     }
     if (!locators.Intersects(HdPrimvarsSchema::GetDefaultLocator())) {
       continue;

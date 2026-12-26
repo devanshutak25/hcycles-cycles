@@ -137,6 +137,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       usedShaders[0] = material->GetCyclesShader();
     }
     else {
+      session->UpdateStaleDefaultSurface();
       usedShaders[0] = GetDefaultShader(lock.scene);
     }
 

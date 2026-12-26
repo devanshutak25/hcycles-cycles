@@ -52,7 +52,10 @@ struct HdCyclesDecal {
     bool operator==(const Look &other) const = default;
   };
 
-  /* The decal of a camera, none for other cameras and decals that change nothing. */
+  /* Whether a camera is a decal. */
+  static bool IsDecal(const HdContainerDataSourceHandle &primDs);
+
+  /* The decal of a camera, none for other cameras, hidden decals and those that change nothing. */
   static std::optional<HdCyclesDecal> Read(const SdfPath &id,
                                            const HdContainerDataSourceHandle &primDs);
 
@@ -69,10 +72,10 @@ struct HdCyclesDecal {
 
 using HdCyclesDecals = std::map<SdfPath, HdCyclesDecal>;
 
-/* Whether a camera is a decal. */
-bool IsDecal(const HdContainerDataSourceHandle &primDs);
+/* Name of the BSDF nodes that translated materials have above their decals, such as coats. */
+inline constexpr const char *kAboveDecals = "hdcycles:above_decals";
 
-/* Put the decals over the surface of a translated graph. */
+/* Put the decals over the surface of a translated graph. Hair takes none. */
 void AddDecals(CCL_NS::ShaderGraph *graph, const HdCyclesDecals &decals);
 
 /* Set the projection of the decals in a finished graph. Returns whether it changed. */

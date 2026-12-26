@@ -12,6 +12,7 @@
 
 #include <pxr/imaging/hd/cameraSchema.h>
 #include <pxr/imaging/hd/primvarsSchema.h>
+#include <pxr/imaging/hd/visibilitySchema.h>
 #include <pxr/imaging/hd/xformSchema.h>
 #include <pxr/usd/sdf/assetPath.h>
 
@@ -142,8 +143,10 @@ DecalNodes AddNodes(ShaderGraph *graph,
                           AddImage(graph, nodes.projection, look.roughnessMap, u_colorspace_data));
   }
   if (look.normalStrength != 0.0f && !look.normalMap.empty()) {
-    nodes.normalMap =
-        AddImage(graph, nodes.projection, look.normalMap, u_colorspace_data)->output("Color");
+    ImageTextureNode *image = AddImage(graph, nodes.projection, look.normalMap, u_colorspace_data);
+    /* A missing file is black, which leaves the normal. */
+    image->set_missing(zero_float3());
+    nodes.normalMap = image->output("Color");
   }
   return nodes;
 }
@@ -225,7 +228,7 @@ void MixFloat(ShaderGraph *graph, ShaderInput *input, ShaderOutput *factor, cons
 
 }  // namespace
 
-bool IsDecal(const HdContainerDataSourceHandle &primDs)
+bool HdCyclesDecal::IsDecal(const HdContainerDataSourceHandle &primDs)
 {
   bool enable = false;
   ReadSetting(primDs, "enable", enable);
@@ -235,7 +238,9 @@ bool IsDecal(const HdContainerDataSourceHandle &primDs)
 std::optional<HdCyclesDecal> HdCyclesDecal::Read(const SdfPath &id,
                                                  const HdContainerDataSourceHandle &primDs)
 {
-  if (!IsDecal(primDs)) {
+  const HdBoolDataSourceHandle visibility =
+      HdVisibilitySchema::GetFromParent(primDs).GetVisibility();
+  if (!IsDecal(primDs) || (visibility && !visibility->GetTypedValue(0.0f))) {
     return std::nullopt;
   }
 
@@ -318,7 +323,13 @@ void AddDecals(ShaderGraph *graph, const HdCyclesDecals &decals)
   }
   std::vector<std::pair<ShaderNode *, const BsdfInputs *>> bsdfs;
   for (ShaderNode *node : graph->nodes) {
-    if (const BsdfInputs *inputs = FindInputs(node)) {
+    /* Hair materials add Diffuse and Glossy BSDFs for some of their lobes. */
+    if (node->type == PrincipledHairBsdfNode::get_node_type() ||
+        node->type == HairBsdfNode::get_node_type())
+    {
+      return;
+    }
+    if (const BsdfInputs *inputs = node->name == kAboveDecals ? nullptr : FindInputs(node)) {
       bsdfs.emplace_back(node, inputs);
     }
   }

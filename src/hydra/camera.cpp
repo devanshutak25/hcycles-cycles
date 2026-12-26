@@ -657,7 +657,8 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
   auto *const session = static_cast<HdCyclesSession *>(renderParam);
   std::optional<HdCyclesDecal> decal = HdCyclesDecal::Read(id, primDs);
   /* Decals are not rendered from: their shutter is not that of the scene. */
-  if (!IsDecal(primDs)) {
+  _isDecal = HdCyclesDecal::IsDecal(primDs);
+  if (!_isDecal) {
     const std::vector<float> motionTimes = session->GetMotionTimes();
     session->SetCameraShutter(shutterOpen, shutterClose);
     if (session->GetMotionTimes() != motionTimes) {

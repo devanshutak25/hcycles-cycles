@@ -377,25 +377,56 @@ ccl_device_inline void dielectric_stack_init_from_camera(KernelGlobals kg, Integ
 }
 
 #ifdef __VOLUME__
+/* Whether crossing the front of the surface enters a medium. Object and default priorities only
+ * apply to dielectrics, see above. Thin-walled surfaces set a medium IOR of 0: a sheet has no
+ * inside to enter, whatever its priority. */
+ccl_device_inline bool dielectric_surface_has_medium(KernelGlobals kg,
+                                                     const ccl_private ShaderData *sd)
+{
+  return sd->medium_ior != 0.0f &&
+         (sd->medium_ior != 1.0f ||
+          kernel_data_fetch(shaders, (sd->shader & SHADER_MASK)).volume_stack_priority > 0);
+}
+
 /* Where media overlap only the one of the highest priority is there, so take the volumes of the
  * others off the volume stack, and put them back when the path leaves that medium. Volumes that
- * are not on the dielectric stack, like fog, stay. */
-ccl_device void dielectric_stack_update_volumes(KernelGlobals kg, IntegratorState state)
+ * are not on the dielectric stack, like fog, stay.
+ *
+ * `volume_state` holds the volume stack, of the path or of a shadow ray. The dielectric stack is
+ * the one of the path. A shadow ray has none, so for one that starts through the surface `sd` the
+ * medium of that surface is entered or left here. */
+template<const bool shadow, typename IntegratorGenericState>
+ccl_device void dielectric_stack_update_volumes(KernelGlobals kg,
+                                                ConstIntegratorState state,
+                                                IntegratorGenericState volume_state,
+                                                const ccl_private ShaderData *sd)
 {
   if (!(kernel_data.kernel_features & KERNEL_FEATURE_VOLUME)) {
     return;
   }
 
+  int left_object = OBJECT_NONE;
+  int left_shader = SHADER_NONE;
   int active_priority = 0;
+  if (sd != nullptr) {
+    if (sd->runtime_flag & SR_BACKFACING) {
+      left_object = sd->object;
+      left_shader = sd->shader;
+    }
+    else if (dielectric_surface_has_medium(kg, sd)) {
+      active_priority = dielectric_priority(kg, sd->object, sd->shader);
+    }
+  }
+
   for (int i = 0; i < MAX_DIELECTRIC_STACK_SIZE; i++) {
+    const int object = INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, object);
     const int shader = INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, shader);
     if (shader == SHADER_NONE) {
       break;
     }
-    active_priority = max(
-        active_priority,
-        dielectric_priority(
-            kg, INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, object), shader));
+    if (!(object == left_object && shader == left_shader)) {
+      active_priority = max(active_priority, dielectric_priority(kg, object, shader));
+    }
   }
 
   for (int i = 0; i < MAX_DIELECTRIC_STACK_SIZE; i++) {
@@ -403,6 +434,9 @@ ccl_device void dielectric_stack_update_volumes(KernelGlobals kg, IntegratorStat
                                 INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, shader)};
     if (medium.shader == SHADER_NONE) {
       break;
+    }
+    if (medium.object == left_object && medium.shader == left_shader) {
+      continue;
     }
     /* As in volume_stack_enter_exit(). */
     if (!(kernel_data_fetch(shaders, (medium.shader & SHADER_MASK)).flags & SD_HAS_VOLUME) ||
@@ -413,19 +447,19 @@ ccl_device void dielectric_stack_update_volumes(KernelGlobals kg, IntegratorStat
 
     const bool masked = dielectric_priority(kg, medium.object, medium.shader) < active_priority;
     uint slot = 0;
-    VolumeStack entry = volume_stack_read<false>(state, slot);
+    VolumeStack entry = volume_stack_read<shadow>(volume_state, slot);
     while (entry.shader != SHADER_NONE &&
            !(entry.object == medium.object && entry.shader == medium.shader))
     {
-      entry = volume_stack_read<false>(state, ++slot);
+      entry = volume_stack_read<shadow>(volume_state, ++slot);
     }
 
     if (masked && entry.shader != SHADER_NONE) {
-      volume_stack_exit<false>(state, slot);
+      volume_stack_exit<shadow>(volume_state, slot);
     }
     else if (!masked && entry.shader == SHADER_NONE && slot < kernel_data.volume_stack_size - 1) {
-      volume_stack_write<false>(state, slot, medium);
-      volume_stack_write<false>(state, slot + 1, {OBJECT_NONE, SHADER_NONE});
+      volume_stack_write<shadow>(volume_state, slot, medium);
+      volume_stack_write<shadow>(volume_state, slot + 1, {OBJECT_NONE, SHADER_NONE});
     }
   }
 }
@@ -443,14 +477,15 @@ ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
   if (dielectric_priority(kg, sd->object, sd->shader) == 0) {
     return;
   }
-  /* Object and default priorities only apply to dielectrics, see above. Entering through the
-   * transparency of a masked surface still enters, to leave it again on the other side. Only
-   * entries are gated: an exit without an entry is ignored, and an entry whose dielectric has no
-   * weight at the exit (a mix driven by a texture or the ray type) must still leave. */
+  /* Object and default priorities do not count when the path passes through transparency. Entering
+   * through the transparency of a masked surface still enters, to leave it again on the other
+   * side. Only entries are gated: an exit without an entry is ignored, and an entry whose
+   * dielectric has no weight at the exit (a mix driven by a texture or the ray type) must still
+   * leave. */
   if (!(sd->runtime_flag & SR_BACKFACING) &&
-      kernel_data_fetch(shaders, (sd->shader & SHADER_MASK)).volume_stack_priority <= 0 &&
-      (sd->medium_ior == 1.0f ||
-       ((label & LABEL_TRANSPARENT) && !(sd->runtime_flag & SR_PRIORITY_MASKED))))
+      (!dielectric_surface_has_medium(kg, sd) ||
+       (kernel_data_fetch(shaders, (sd->shader & SHADER_MASK)).volume_stack_priority <= 0 &&
+        (label & LABEL_TRANSPARENT) && !(sd->runtime_flag & SR_PRIORITY_MASKED))))
   {
     return;
   }
@@ -483,9 +518,7 @@ ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
       INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, last, shader) = SHADER_NONE;
     }
   }
-  /* Thin-walled surfaces set a medium IOR of 0: a sheet has no inside to enter, whatever its
-   * priority. */
-  else if (found == -1 && size < MAX_DIELECTRIC_STACK_SIZE - 1 && sd->medium_ior != 0.0f) {
+  else if (found == -1 && size < MAX_DIELECTRIC_STACK_SIZE - 1) {
     INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size, object) = sd->object;
     INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size, shader) = sd->shader;
     INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size, ior) = sd->medium_ior;
@@ -493,7 +526,7 @@ ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
   }
 
 #ifdef __VOLUME__
-  dielectric_stack_update_volumes(kg, state);
+  dielectric_stack_update_volumes<false>(kg, state, state, nullptr);
 #endif
 }
 

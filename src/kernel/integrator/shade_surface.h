@@ -792,6 +792,9 @@ ccl_device
   if (is_transmission) {
 #ifdef __VOLUME__
     volume_stack_enter_exit<true>(kg, shadow_state, sd);
+    if (kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY) {
+      dielectric_stack_update_volumes<true>(kg, state, shadow_state, sd);
+    }
 #endif
   }
 

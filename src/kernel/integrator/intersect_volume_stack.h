@@ -226,7 +226,7 @@ ccl_device void integrator_volume_stack_init(KernelGlobals kg, IntegratorState s
   integrator_state_write_volume_stack(state, stack_index, new_entry);
 
   if (kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY) {
-    dielectric_stack_update_volumes(kg, state);
+    dielectric_stack_update_volumes<false>(kg, state, state, nullptr);
   }
 #endif
 }

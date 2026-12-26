@@ -429,8 +429,17 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       if (names.empty()) {
         continue;
       }
+      std::vector<VtValue> steps = std == ATTR_STD_VERTEX_NORMAL ?
+                                       std::vector<VtValue>() :
+                                       ReadPrimvarSteps(primvars, primvarName);
+      if (!steps.empty()) {
+        value = steps[steps.size() / 2];
+      }
       if (std == ATTR_STD_UV) {
         value = PrimvarAsFloat2(value); /* Cycles stores UVs as float2. */
+        for (VtValue &step : steps) {
+          step = PrimvarAsFloat2(step);
+        }
       }
 
       for (const ustring &name : names) {
@@ -438,7 +447,9 @@ void HdCyclesPoints::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
                             name,
                             value,
                             interpolation.second,
-                            name == ownName ? std : ATTR_STD_NONE);
+                            name == ownName ? std : ATTR_STD_NONE,
+                            false,
+                            steps);
       }
     }
   }

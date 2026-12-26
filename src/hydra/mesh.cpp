@@ -901,24 +901,27 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         continue;
       }
 
-      HdInterpolation primvarInterpolation = interpolation.first;
-      AttributeElement elem = interpolation.second;
       /* The bake UV map is read like the UV map: float2 per face corner (bake.cpp). */
-      if (std == ATTR_STD_UV || bakeUV) {
-        const VtVec2fArray uv = ComputeFaceVaryingUV(
-            PrimvarAsFloat2(value), primvarInterpolation, _topology);
-        if (uv.empty()) {
-          continue;
+      const bool isUV = std == ATTR_STD_UV || bakeUV;
+      const HdInterpolation primvarInterpolation = isUV ? HdInterpolationFaceVarying :
+                                                          interpolation.first;
+      const AttributeElement elem = isUV ? ATTR_ELEMENT_CORNER : interpolation.second;
+
+      /* The values as the attribute stores them, empty when they do not fit. */
+      const auto convert = [&](VtValue value) -> VtValue {
+        if (isUV) {
+          const VtVec2fArray uv = ComputeFaceVaryingUV(
+              PrimvarAsFloat2(value), interpolation.first, _topology);
+          if (uv.empty()) {
+            return {};
+          }
+          value = uv;
         }
-        value = uv;
-        primvarInterpolation = HdInterpolationFaceVarying;
-        elem = ATTR_ELEMENT_CORNER;
-      }
-
-      const HdType valueType = HdGetValueTupleType(value).type;
-
-      if (!subdivision) {
+        if (subdivision) {
+          return value;
+        }
         // Adjust attributes for polygons that were triangulated
+        const HdType valueType = HdGetValueTupleType(value).type;
         if (primvarInterpolation == HdInterpolationUniform) {
           /* Read per face, a short array would be read out of bounds. */
           if (value.GetArraySize() != size_t(_topology.GetNumFaces())) {
@@ -926,25 +929,28 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
                     primvarName.GetText(),
                     value.GetArraySize(),
                     _topology.GetNumFaces());
-            continue;
+            return {};
           }
-          value = ComputeTriangulatedUniformPrimvar(value, valueType, _primitiveParams);
-          if (value.IsEmpty()) {
-            continue;
-          }
+          return ComputeTriangulatedUniformPrimvar(value, valueType, _primitiveParams);
         }
-        else if (primvarInterpolation == HdInterpolationFaceVarying) {
-          value = ComputeTriangulatedFaceVaryingPrimvar(
+        if (primvarInterpolation == HdInterpolationFaceVarying) {
+          return ComputeTriangulatedFaceVaryingPrimvar(
               value,
               valueType,
               {_util,
                _primitiveParams,
                _concavePolygons,
                _topology.GetOrientation() == HdTokens->leftHanded});
-          if (value.IsEmpty()) {
-            continue;
-          }
         }
+        return value;
+      };
+      std::vector<VtValue> steps = ReadPrimvarSteps(primvars, primvarName);
+      for (VtValue &step : steps) {
+        step = convert(step);
+      }
+      value = steps.empty() ? convert(value) : steps[steps.size() / 2];
+      if (value.IsEmpty()) {
+        continue;
       }
 
       /* A value for every point: the mesh only has the points up to the last one its faces use
@@ -961,17 +967,24 @@ void HdCyclesMesh::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
             attributes.remove(name);
           }
         }
-        SetPrimvarAttribute(
-            attributes, name, value, elem, name == ownName ? std : ATTR_STD_NONE, unusedPoints);
+        SetPrimvarAttribute(attributes,
+                            name,
+                            value,
+                            elem,
+                            name == ownName ? std : ATTR_STD_NONE,
+                            unusedPoints,
+                            steps);
         if (subdivision && elem == ATTR_ELEMENT_CORNER &&
             _topology.GetOrientation() == HdTokens->leftHanded)
         {
           /* The face corners were reversed in PopulateTopology. */
           if (Attribute *const attr = attributes.find(name)) {
-            ReverseFaceCorners(_topology.GetFaceVertexCounts(),
-                               static_cast<char *>(attr->data_for_write<void>()),
-                               attr->data_sizeof(),
-                               _geom->get_subd_face_corners().size());
+            for (int step = 0; step < attr->num_motion_steps(); ++step) {
+              ReverseFaceCorners(_topology.GetFaceVertexCounts(),
+                                 static_cast<char *>(attr->data_for_write<void>(step)),
+                                 attr->data_sizeof(),
+                                 _geom->get_subd_face_corners().size());
+            }
           }
         }
         /* Copies of the UV map under other names subdivide smoothly like the UV map. */

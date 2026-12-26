@@ -411,14 +411,14 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       if (value.IsEmpty()) {
         continue;
       }
-      if (interpolation.first == HdInterpolationVertex) {
-        value = _vertexMap.Apply(value);
-      }
-      else if (interpolation.first != HdInterpolationUniform &&
-               interpolation.first != HdInterpolationConstant)
-      {
-        value = _varyingMap.Apply(value);
-      }
+      const auto toKeys = [&](const VtValue &controlPoints) {
+        return interpolation.first == HdInterpolationVertex ? _vertexMap.Apply(controlPoints) :
+               interpolation.first == HdInterpolationUniform ||
+                       interpolation.first == HdInterpolationConstant ?
+                                                              controlPoints :
+                                                              _varyingMap.Apply(controlPoints);
+      };
+      value = toKeys(value);
 
       AttributeStandard std = PrimvarStandard(primvars, primvarName, uvName);
       /* Oriented ribbons face their normals, varying ones too. */
@@ -449,17 +449,35 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
         continue;
       }
 
+      std::vector<VtValue> steps = std == ATTR_STD_VERTEX_NORMAL ?
+                                       std::vector<VtValue>() :
+                                       ReadPrimvarSteps(primvars, primvarName);
+      for (VtValue &step : steps) {
+        step = toKeys(step);
+      }
+      if (!steps.empty()) {
+        value = steps[steps.size() / 2];
+      }
+
       AttributeElement elem = interpolation.second;
       if (std == ATTR_STD_VERTEX_NORMAL) {
         elem = ATTR_ELEMENT_CURVE_KEY_NORMAL;
       }
       else if (std == ATTR_STD_UV) {
         value = PrimvarAsFloat2(value); /* Cycles stores UVs as float2. */
+        for (VtValue &step : steps) {
+          step = PrimvarAsFloat2(step);
+        }
       }
 
       for (const ustring &name : names) {
-        SetPrimvarAttribute(
-            _geom->attributes, name, value, elem, name == ownName ? std : ATTR_STD_NONE);
+        SetPrimvarAttribute(_geom->attributes,
+                            name,
+                            value,
+                            elem,
+                            name == ownName ? std : ATTR_STD_NONE,
+                            false,
+                            steps);
       }
     }
   }

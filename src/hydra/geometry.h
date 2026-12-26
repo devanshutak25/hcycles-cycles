@@ -70,13 +70,19 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   /* Object alpha of every instance, from a constant displayOpacity value. */
   void SetInstanceAlpha(const PXR_NS::VtValue &value);
 
-  /* Export a primvar as the attribute `name`, see ApplyPrimvars. */
+  /* Export a primvar as the attribute `name`, see ApplyPrimvars. With `steps` (ReadPrimvarSteps(),
+   * converted like the value) also its motion steps, unless they do not fit the attribute. */
   void SetPrimvarAttribute(CCL_NS::AttributeSet &attributes,
                            const CCL_NS::ustring &name,
                            const PXR_NS::VtValue &value,
                            CCL_NS::AttributeElement elem,
                            CCL_NS::AttributeStandard std,
-                           bool dropExtraValues = false);
+                           bool dropExtraValues = false,
+                           const std::vector<PXR_NS::VtValue> &steps = {});
+  /* The primvar at the motion steps in the order of time, as floats, when it blurs (the object's
+   * Primvar Motion setting) and moves over the shutter, else empty. */
+  std::vector<PXR_NS::VtValue> ReadPrimvarSteps(const PXR_NS::HdPrimvarsSchema &primvars,
+                                                const PXR_NS::TfToken &name) const;
   /* After the last primvar: remove the attributes of the previous sync that this one did not
    * export again, because their primvar is gone, blocked or has a wrong number of values. */
   void RemoveStalePrimvarAttributes(CCL_NS::AttributeSet &attributes);
@@ -166,12 +172,16 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
     int velocityBlur = -1;
     // USD motion:blurScale: scales the motion over the shutter, 0 is none
     float blurScale = 1.0f;
+    // Primvars and true displacement at the motion steps
+    bool primvars = false;
+    bool displacement = false;
     bool operator!=(const MotionSettings &other) const
     {
       return steps != other.steps || transformSamples != other.transformSamples ||
              deformSamples != other.deformSamples || instanceSamples != other.instanceSamples ||
              fromStage != other.fromStage || velocityBlur != other.velocityBlur ||
-             blurScale != other.blurScale;
+             blurScale != other.blurScale || primvars != other.primvars ||
+             displacement != other.displacement;
     }
   };
   bool _useMotionBlur = true;

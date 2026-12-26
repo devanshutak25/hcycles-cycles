@@ -31,6 +31,8 @@
 #include <pxr/imaging/hd/xformSchema.h>
 #include <pxr/usd/sdf/assetPath.h>
 
+#include <cstring>
+#include <optional>
 #include <type_traits>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
@@ -187,8 +189,7 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                                                  TfToken("karma:object:mblur")};
     const HdCyclesInstancer *const instancer = FindInstancer(&sceneDelegate->GetRenderIndex(),
                                                              Base::GetInstancerId());
-    bool useMotionBlur = true;
-    for (const TfToken &name : motionBlurSettings) {
+    const auto readSwitch = [&](const TfToken &name) -> std::optional<bool> {
       std::vector<VtValue> values;
       if (const VtValue value = ReadPrimvar(primvars, name); !value.IsEmpty()) {
         values.push_back(value);
@@ -196,10 +197,17 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       else if (instancer) {
         values = instancer->ReadInstanceSetting(id, name);
       }
-      if (!values.empty()) {
-        useMotionBlur = std::ranges::any_of(values, [](const VtValue &value) {
-          return VtValue::Cast<bool>(value).GetWithDefault(true);
-        });
+      if (values.empty()) {
+        return std::nullopt;
+      }
+      return std::ranges::any_of(values, [](const VtValue &value) {
+        return VtValue::Cast<bool>(value).GetWithDefault(true);
+      });
+    };
+    bool useMotionBlur = true;
+    for (const TfToken &name : motionBlurSettings) {
+      if (const std::optional<bool> value = readSwitch(name)) {
+        useMotionBlur = *value;
         break;
       }
     }
@@ -227,6 +235,10 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     motion.blurScale = std::max(
         0.0f,
         VtValue::Cast<float>(ReadPrimvar(primvars, HdTokens->blurScale)).GetWithDefault(1.0f));
+    static const TfToken motionPrimvars("cycles:object:motion_primvars");
+    static const TfToken motionDisplacement("cycles:object:motion_displacement");
+    motion.primvars = readSwitch(motionPrimvars).value_or(false);
+    motion.displacement = readSwitch(motionDisplacement).value_or(false);
     if (useMotionBlur != _useMotionBlur || motion != _motion) {
       _useMotionBlur = useMotionBlur;
       _motion = motion;
@@ -557,6 +569,11 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                   HdChangeTracker::DirtyPrimvar;
   }
 
+  /* The primvars blur at the motion steps of the points, which can have changed. */
+  if (_motion.primvars && (*dirtyBits & HdChangeTracker::DirtyPoints)) {
+    *dirtyBits |= HdChangeTracker::DirtyPrimvar;
+  }
+
   // Must happen after material ID update, so that attribute decisions can be made
   // based on it (e.g. check whether an attribute is actually needed)
   bool rebuild = false;
@@ -793,14 +810,65 @@ void HdCyclesGeometry<Base, CyclesBase>::SetPrimvarAttribute(AttributeSet &attri
                                                              const VtValue &value,
                                                              const AttributeElement elem,
                                                              const AttributeStandard std,
-                                                             const bool dropExtraValues)
+                                                             const bool dropExtraValues,
+                                                             const std::vector<VtValue> &steps)
 {
   /* ApplyPrimvars writes nothing for other sizes. */
   const size_t size = Attribute::element_size(_geom, elem, attributes.prim);
-  if (value.GetArraySize() == size || (dropExtraValues && value.GetArraySize() > size)) {
+  const bool fits = value.GetArraySize() == size ||
+                    (dropExtraValues && value.GetArraySize() > size);
+  if (fits) {
     _newPrimvarAttributes.emplace_back(name, std);
   }
+
+  /* Normals have readers of their own, without motion. */
+  const HdType type = HdGetValueTupleType(value).type;
+  const bool motion = fits && !steps.empty() && std != ATTR_STD_VERTEX_NORMAL &&
+                      std::ranges::all_of(steps, [&](const VtValue &step) {
+                        return HdGetValueTupleType(step).type == type &&
+                               step.GetArraySize() == value.GetArraySize();
+                      });
+  /* Another number of steps is a new attribute, so that the attribute map is built again. */
+  if (const Attribute *const previous = attributes.find(name);
+      previous && previous->num_motion_steps() != (motion ? int(steps.size()) : 1))
+  {
+    attributes.remove(name);
+  }
   ApplyPrimvars(attributes, name, value, elem, std, dropExtraValues);
+
+  Attribute *const attr = motion ? attributes.find(name) : nullptr;
+  if (!attr) {
+    return;
+  }
+  attr->add_motion(_geom);
+  for (int step = 0; step < int(steps.size()); ++step) {
+    const int attrStep = attr->time_step_to_attr_step(step, int(steps.size()));
+    if (attrStep != 0) {
+      std::memcpy(attr->data_for_write(attrStep),
+                  HdGetValueData(steps[step]),
+                  attr->size * attr->data_sizeof());
+    }
+  }
+}
+
+template<typename Base, typename CyclesBase>
+std::vector<VtValue> HdCyclesGeometry<Base, CyclesBase>::ReadPrimvarSteps(
+    const HdPrimvarsSchema &primvars, const TfToken &name) const
+{
+  std::vector<VtValue> steps;
+  if (!_motion.primvars || _positionTimes.size() != _geom->get_motion_steps()) {
+    return steps;
+  }
+  const HdSampledDataSourceHandle ds = primvars.GetPrimvar(name).GetFlattenedPrimvarValue();
+  if (MovesOver(ds, _positionTimes)) {
+    for (const float time : _positionTimes) {
+      steps.push_back(PrimvarAsFloats(ds->GetValue(time)));
+      if (steps.back().IsEmpty() || steps.back().GetArraySize() != steps.front().GetArraySize()) {
+        return {}; /* No numbers, or a changing topology. */
+      }
+    }
+  }
+  return steps;
 }
 
 template<typename Base, typename CyclesBase>
@@ -853,10 +921,23 @@ void HdCyclesGeometry<Base, CyclesBase>::SetPositions(
     }
   }
 
-  /* Like Blender, the motion pass only needs the positions, motion blur also the motion BVH. */
-  _geom->set_use_motion_blur(!motionPoints.empty() &&
-                             _session->session->scene->integrator->get_motion_blur());
-  _geom->set_motion_steps(uint(motionPoints.size()));
+  const bool motionBlur = _session->session->scene->integrator->get_motion_blur();
+  if constexpr (std::is_same_v<CyclesBase, Mesh>) {
+    /* The offsets can differ over the shutter without moving points: animated primvars, a texture
+     * in world space on a moving object. */
+    const bool motionDisplacement = motionBlur && _motion.displacement &&
+                                    _positionTimes.size() > 1 && _geom->has_true_displacement();
+    _geom->set_motion_displacement(motionDisplacement);
+    if (motionDisplacement && motionPoints.empty()) {
+      motionPoints.assign(_positionTimes.size(), points);
+    }
+  }
+
+  /* Like Blender, the motion pass only needs the positions, motion blur also the motion BVH.
+   * Primvars that blur have the same steps, also when the positions do not move. */
+  _geom->set_use_motion_blur(!motionPoints.empty() && motionBlur);
+  _geom->set_motion_steps(uint(motionBlur && _motion.primvars ? _positionTimes.size() :
+                                                                motionPoints.size()));
   if (motionPoints.empty()) {
     attr_P->remove_motion();
   }

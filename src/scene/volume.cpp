@@ -455,15 +455,6 @@ template<typename ChildT> static Vec3Stats compute_stats(const nanovdb::LeafNode
   return stats;
 }
 
-template<typename NodeT> static void add_inactive_tiles(const NodeT &node, Vec3Stats &stats)
-{
-  for (auto tile_it = node.cbeginValueAll(); tile_it; ++tile_it) {
-    if (!tile_it.isActive()) {
-      stats.add_off(*tile_it);
-    }
-  }
-}
-
 template<typename ChildT> static Vec3Stats compute_stats(const nanovdb::InternalNode<ChildT> &node)
 {
   const uint32_t num_leaf = node.mChildMask.countOn();
@@ -489,7 +480,12 @@ template<typename ChildT> static Vec3Stats compute_stats(const nanovdb::Internal
   const tbb::blocked_range<uint32_t> range(0, num_leaf);
 
   Vec3Stats stats = parallel_reduce(range, Vec3Stats(), reduction_func, join_func);
-  add_inactive_tiles(node, stats);
+  /* Not with the value iterator of the node, its isActive() does not compile. */
+  for (auto it = node.mChildMask.beginOff(); it; ++it) {
+    if (!node.mValueMask.isOn(*it)) {
+      stats.add_off(node.data()->getValue(*it));
+    }
+  }
   return stats;
 }
 
@@ -567,7 +563,11 @@ static VelocityPadding estimate_required_velocity_padding(const nanovdb::GridHan
   for (auto internal = typed_grid->tree().root().cbeginChild(); internal; ++internal) {
     stats.add(compute_stats(*internal));
   }
-  add_inactive_tiles(typed_grid->tree().root(), stats);
+  for (auto tile_it = typed_grid->tree().root().cbeginValueAll(); tile_it; ++tile_it) {
+    if (!tile_it.isActive()) {
+      stats.add_off(*tile_it);
+    }
+  }
   stats.finalize();
 
   /* The estimate is enough where the velocity is active, as those voxels are part of the volume

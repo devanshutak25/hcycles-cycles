@@ -344,8 +344,10 @@ ccl_device T triangle_attribute(KernelGlobals kg,
   }
 
   if (desc.element & ATTR_ELEMENT_FACE) {
-    return T(attribute_data_fetch_motion<BaseT>(
-        kg, sd, desc, sd->prim, kernel_object(sd->object).mesh_volume.num_prims));
+    const int stride = (desc.element & ATTR_ELEMENT_IS_MOTION) ?
+                           kernel_object(sd->object).mesh_volume.num_prims :
+                           0;
+    return T(attribute_data_fetch_motion<BaseT>(kg, sd, desc, sd->prim, stride));
   }
   return make_zero<T>();
 }

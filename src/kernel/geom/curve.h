@@ -59,7 +59,9 @@ ccl_device T curve_attribute(KernelGlobals kg,
     const int k0 = curve.first_key + PRIMITIVE_UNPACK_SEGMENT(sd->type);
     const int k1 = k0 + 1;
 
-    const int stride = kernel_object(sd->object).numverts;
+    const int stride = (desc.element & ATTR_ELEMENT_IS_MOTION) ?
+                           kernel_object(sd->object).numverts :
+                           0;
     const BaseT f0 = attribute_data_fetch_motion<BaseT>(kg, sd, desc, k0, stride);
     const BaseT f1 = attribute_data_fetch_motion<BaseT>(kg, sd, desc, k1, stride);
     const BaseT value = attribute_select_constant(f0, f1, f1, f0, mix(f0, f1, sd->u));
@@ -84,8 +86,10 @@ ccl_device T curve_attribute(KernelGlobals kg,
    * could be computed somehow? */
 
   if (desc.element & ATTR_ELEMENT_CURVE) {
-    return T(attribute_data_fetch_motion<BaseT>(
-        kg, sd, desc, sd->prim, kernel_object(sd->object).curve.num_curves));
+    const int stride = (desc.element & ATTR_ELEMENT_IS_MOTION) ?
+                           kernel_object(sd->object).curve.num_curves :
+                           0;
+    return T(attribute_data_fetch_motion<BaseT>(kg, sd, desc, sd->prim, stride));
   }
   return make_zero<T>();
 }

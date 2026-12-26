@@ -282,8 +282,8 @@ ccl_device VolumeSampleMethod volume_stack_sample_method(KernelGlobals kg, Integ
  * a medium of higher priority, the dielectric closures of lower priority surfaces become
  * transparent, and the other surfaces refract with the IOR relative to the medium on the other
  * side. Priority 0 (the default) disables this for a shader. This follows Blender PR #118478,
- * but uses its own small stack instead of the volume stack, so volume rendering is unchanged
- * (volumes of masked media still render where media overlap).
+ * but uses its own small stack instead of the volume stack, which it only updates so that masked
+ * media have no volume.
  *
  * An object priority of 0 or more overrides the one of its shaders (as in Karma, where geometry
  * properties beat material properties). Surfaces with neither take the scene default priority.
@@ -359,6 +359,61 @@ ccl_device_inline void dielectric_stack_setup_surface(KernelGlobals kg,
   }
 }
 
+#ifdef __VOLUME__
+/* Where media overlap only the one of the highest priority is there, so take the volumes of the
+ * others off the volume stack, and put them back when the path leaves that medium. Volumes that
+ * are not on the dielectric stack, like fog, stay. */
+ccl_device void dielectric_stack_update_volumes(KernelGlobals kg, IntegratorState state)
+{
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_VOLUME)) {
+    return;
+  }
+
+  int active_priority = 0;
+  for (int i = 0; i < MAX_DIELECTRIC_STACK_SIZE; i++) {
+    const int shader = INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, shader);
+    if (shader == SHADER_NONE) {
+      break;
+    }
+    active_priority = max(
+        active_priority,
+        dielectric_priority(
+            kg, INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, object), shader));
+  }
+
+  for (int i = 0; i < MAX_DIELECTRIC_STACK_SIZE; i++) {
+    const VolumeStack medium = {INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, object),
+                                INTEGRATOR_STATE_ARRAY(state, dielectric_stack, i, shader)};
+    if (medium.shader == SHADER_NONE) {
+      break;
+    }
+    /* As in volume_stack_enter_exit(). */
+    if (!(kernel_data_fetch(shaders, (medium.shader & SHADER_MASK)).flags & SD_HAS_VOLUME) ||
+        !(kernel_data_fetch(object_flag, medium.object) & SD_OBJECT_HAS_VOLUME))
+    {
+      continue;
+    }
+
+    const bool masked = dielectric_priority(kg, medium.object, medium.shader) < active_priority;
+    uint slot = 0;
+    VolumeStack entry = volume_stack_read<false>(state, slot);
+    while (entry.shader != SHADER_NONE &&
+           !(entry.object == medium.object && entry.shader == medium.shader))
+    {
+      entry = volume_stack_read<false>(state, ++slot);
+    }
+
+    if (masked && entry.shader != SHADER_NONE) {
+      volume_stack_exit<false>(state, slot);
+    }
+    else if (!masked && entry.shader == SHADER_NONE && slot < kernel_data.volume_stack_size - 1) {
+      volume_stack_write<false>(state, slot, medium);
+      volume_stack_write<false>(state, slot + 1, {OBJECT_NONE, SHADER_NONE});
+    }
+  }
+}
+#endif
+
 /* Enter or leave the medium of the surface after a transmission bounce. */
 ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
                                             IntegratorState state,
@@ -419,6 +474,10 @@ ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
     INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size, ior) = sd->medium_ior;
     INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, size + 1, shader) = SHADER_NONE;
   }
+
+#ifdef __VOLUME__
+  dielectric_stack_update_volumes(kg, state);
+#endif
 }
 
 CCL_NAMESPACE_END

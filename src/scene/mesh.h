@@ -134,6 +134,8 @@ class Mesh : public Geometry {
   enum SubdivisionAdaptiveSpace {
     SUBDIVISION_ADAPTIVE_SPACE_PIXEL,
     SUBDIVISION_ADAPTIVE_SPACE_OBJECT,
+    /* Every face to the maximum level, whatever its size. */
+    SUBDIVISION_ADAPTIVE_SPACE_UNIFORM,
   };
 
   NODE_SOCKET_API(SubdivisionType, subdivision_type)

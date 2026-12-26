@@ -119,6 +119,69 @@ TEST(SceneMesh, tessellate_triangle_limit)
   }
 }
 
+/* Every edge of the cage gets 2 ^ level segments, also of n-gons, whatever its length. */
+TEST(SceneMesh, tessellate_uniform)
+{
+  for (const Mesh::SubdivisionType type :
+       {Mesh::SUBDIVISION_LINEAR, Mesh::SUBDIVISION_CATMULL_CLARK})
+  {
+    for (const int level : {1, 2, 3, 6}) {
+      Mesh mesh;
+      make_grid(mesh, type, 3);
+      SubdParams params(&mesh);
+      params.uniform = true;
+      params.max_level = level;
+      params.dicing_rate = 1000.0f;
+      mesh.tessellate(params);
+      EXPECT_EQ(mesh.num_triangles(), 9 * 2 << (2 * level));
+      EXPECT_EQ(mesh.num_verts(), ((3 << level) + 1) * ((3 << level) + 1));
+
+      /* Whole levels less to fit in the limit. */
+      if (level > 1) {
+        Mesh limited;
+        make_grid(limited, type, 3);
+        SubdParams params_limited(&limited);
+        params_limited.uniform = true;
+        params_limited.max_level = level;
+        params_limited.max_triangles = mesh.num_triangles() - 1;
+        limited.tessellate(params_limited);
+        EXPECT_EQ(limited.num_triangles() * 4, mesh.num_triangles());
+      }
+
+      /* A triangle and a pentagon with a shared edge. */
+      Mesh ngons;
+      ngons.set_subdivision_type(type);
+      ngons.resize_mesh(6, 0);
+      ngons.resize_subd_faces(2, 8);
+      packed_float3 *P =
+          ngons.subd_attributes.add(ATTR_STD_POSITION)->data_for_write<packed_float3>();
+      const float2 points[6] = {make_float2(0.0f, 0.0f),
+                                make_float2(1.0f, 0.0f),
+                                make_float2(0.0f, 9.0f),
+                                make_float2(2.0f, 1.0f),
+                                make_float2(3.0f, 4.0f),
+                                make_float2(1.0f, 8.0f)};
+      for (int i = 0; i < 6; i++) {
+        P[i] = make_float3(points[i].x, points[i].y, 0.0f);
+      }
+      const int corners[8] = {0, 1, 2, 1, 3, 4, 5, 2};
+      std::copy_n(corners, 8, ngons.get_subd_face_corners().data());
+      for (int f = 0; f < 2; f++) {
+        ngons.get_subd_start_corner()[f] = f * 3;
+        ngons.get_subd_num_corners()[f] = f ? 5 : 3;
+        ngons.get_subd_shader()[f] = 0;
+        ngons.get_subd_smooth()[f] = true;
+        ngons.get_subd_ptex_offset()[f] = f * 3;
+      }
+      SubdParams params_ngons(&ngons);
+      params_ngons.uniform = true;
+      params_ngons.max_level = level;
+      ngons.tessellate(params_ngons);
+      EXPECT_EQ(ngons.num_triangles(), 8 * 2 << (2 * (level - 1)));
+    }
+  }
+}
+
 /* Cancelled at any point, the mesh is complete again after the next tessellation. */
 TEST(SceneMesh, tessellate_cancel)
 {

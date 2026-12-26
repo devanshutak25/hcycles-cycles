@@ -35,7 +35,10 @@ static unique_ptr<DiagSplit> split_patches_in_limit(SubdParams &params,
       return split;
     }
     catch (const SubdTriangleLimit &) {
-      if (attempt < max_attempts) {
+      if (params.uniform && params.max_level > 1) {
+        params.max_level--;
+      }
+      else if (!params.uniform && attempt < max_attempts) {
         /* About half of the triangles. */
         params.dicing_rate *= M_SQRT2_F;
       }

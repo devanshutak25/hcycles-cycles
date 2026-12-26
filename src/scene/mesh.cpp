@@ -318,6 +318,7 @@ NODE_DEFINE(Mesh)
   static NodeEnum subd_adaptive_space_enum;
   subd_adaptive_space_enum.insert("pixel", SUBDIVISION_ADAPTIVE_SPACE_PIXEL);
   subd_adaptive_space_enum.insert("object", SUBDIVISION_ADAPTIVE_SPACE_OBJECT);
+  subd_adaptive_space_enum.insert("uniform", SUBDIVISION_ADAPTIVE_SPACE_UNIFORM);
 
   SOCKET_ENUM(subd_adaptive_space,
               "Subdivision Adaptive Space",

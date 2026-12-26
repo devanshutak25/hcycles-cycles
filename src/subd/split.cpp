@@ -226,6 +226,16 @@ std::pair<int, float> DiagSplit::compute_T(const Patch *patch,
                                            const int depth,
                                            const bool recursive_resolve)
 {
+  if (params.uniform) {
+    /* The same number of segments for every edge of the cage, whatever its length and distance.
+     * Lengths in the patch, only to split long edges first. */
+    int res = limit_edge_factor(patch, uv_start, uv_end, 1 << params.max_level);
+    if (!recursive_resolve && res > DSPLIT_MAX_SEGMENTS && depth < DSPLIT_MAX_DEPTH - 3) {
+      res = DSPLIT_NON_UNIFORM;
+    }
+    return std::make_pair(res, len(uv_end - uv_start));
+  }
+
   /* May not be necessary, but better to be safe. */
   if (uv_end.x < uv_start.x || uv_end.y < uv_start.y) {
     swap(uv_start, uv_end);

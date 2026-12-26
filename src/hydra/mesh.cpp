@@ -1412,11 +1412,17 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate, const VtValu
     _geom->set_subd_max_triangles(dicing.maxTriangles);
     /* Diced in pixels of the dicing camera (the render camera, HdCyclesRenderPass), or to edges of
      * a length in the space of the mesh like Blender's Adaptive Space: no camera or transform
-     * changes the triangles then. The viewport is as much coarser as with pixels. */
+     * changes the triangles then. The viewport is as much coarser as with pixels. Without adaptive
+     * subdivision, Uniform Subdivision dices every face exactly to the refine level, so the
+     * triangles do not change with the camera either. */
     const bool objectSpace = adaptive &&
                              VtValue::Cast<TfToken>(GetObjectSetting(primvars, "adaptive_space"))
                                      .GetWithDefault(TfToken()) == "object";
+    const bool uniform = !adaptive &&
+                         VtValue::Cast<bool>(GetObjectSetting(primvars, "subdivision_uniform"))
+                             .GetWithDefault(false);
     _geom->set_subd_adaptive_space(objectSpace ? Mesh::SUBDIVISION_ADAPTIVE_SPACE_OBJECT :
+                                   uniform     ? Mesh::SUBDIVISION_ADAPTIVE_SPACE_UNIFORM :
                                                  Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL);
     if (objectSpace) {
       const float edgeLength = VtValue::Cast<float>(

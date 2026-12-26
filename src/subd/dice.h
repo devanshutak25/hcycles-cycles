@@ -40,6 +40,8 @@ struct SubdParams {
    * full 3D length, 0 only the length across the view (edge-on surfaces get long thin strips). */
   float z_importance = 1.0f;
   int max_level = 12;
+  /* Dice every face to the maximum level. */
+  bool uniform = false;
   Camera *camera = nullptr;
   Transform objecttoworld = transform_identity();
   /* Dice coarser until the mesh has at most this many triangles, 0 for no limit. */

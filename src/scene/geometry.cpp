@@ -975,6 +975,8 @@ void GeometryManager::device_update(Device *device,
         subd_params.dicing_rate = mesh->get_subd_dicing_rate();
         subd_params.z_importance = mesh->get_subd_z_importance();
         subd_params.max_level = mesh->get_subd_max_level();
+        subd_params.uniform = mesh->get_subd_adaptive_space() ==
+                              Mesh::SUBDIVISION_ADAPTIVE_SPACE_UNIFORM;
         subd_params.max_triangles = max(mesh->get_subd_max_triangles(), 0);
         subd_params.progress = &progress;
         if (mesh->get_subd_adaptive_space() == Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL) {

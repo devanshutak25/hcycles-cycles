@@ -103,13 +103,20 @@ VtValue GetCameraAttribute(const HdContainerDataSourceHandle &primDs,
 /* Value of a Cycles camera setting, empty if not authored: the "primvars:cycles:camera:<setting>"
  * primvar the Camera LOP authors, or a "cycles:camera:<setting>" attribute (earlier builds; these
  * do not update a running render: UsdImaging dirties no camera locator for them). */
-VtValue GetCameraSetting(const HdContainerDataSourceHandle &primDs, const std::string &setting)
+VtValue GetCameraSettingAt(const HdContainerDataSourceHandle &primDs,
+                           const std::string &setting,
+                           const float time)
 {
   const TfToken name("cycles:camera:" + setting);
   if (auto ds = HdPrimvarsSchema::GetFromParent(primDs).GetPrimvar(name).GetPrimvarValue()) {
-    return ds->GetValue(0.0f);
+    return ds->GetValue(time);
   }
   return GetCameraAttribute(primDs, "cycles", "camera:" + setting);
+}
+
+VtValue GetCameraSetting(const HdContainerDataSourceHandle &primDs, const std::string &setting)
+{
+  return GetCameraSettingAt(primDs, setting, 0.0f);
 }
 
 template<typename T>
@@ -141,6 +148,31 @@ std::string GetCameraFileSetting(const HdContainerDataSourceHandle &primDs,
     return path.GetResolvedPath().empty() ? path.GetAssetPath() : path.GetResolvedPath();
   }
   return GetCameraStringSetting(primDs, setting, "");
+}
+
+HdCyclesCamera::CyclesLensSettings ReadLensSettings(const HdContainerDataSourceHandle &primDs,
+                                                    const float time)
+{
+  HdCyclesCamera::CyclesLensSettings lens;
+  const auto read = [&](const std::string &setting, float &value) {
+    value = VtValue::Cast<float>(GetCameraSettingAt(primDs, setting, time)).GetWithDefault(value);
+  };
+  read("blades_rotation", lens.bladesRotation);
+  read("aperture_ratio", lens.apertureRatio);
+  read("fisheye_fov", lens.fisheyeFov);
+  read("fisheye_lens", lens.fisheyeLens);
+  read("latitude_min", lens.latitudeMin);
+  read("latitude_max", lens.latitudeMax);
+  read("longitude_min", lens.longitudeMin);
+  read("longitude_max", lens.longitudeMax);
+  for (int i = 0; i < 5; ++i) {
+    read("fisheye_polynomial_k" + std::to_string(i), lens.fisheyePolynomial[i]);
+  }
+  read("central_cylindrical_range_u_min", lens.centralCylindricalRangeUMin);
+  read("central_cylindrical_range_u_max", lens.centralCylindricalRangeUMax);
+  read("central_cylindrical_range_v_min", lens.centralCylindricalRangeVMin);
+  read("central_cylindrical_range_v_max", lens.centralCylindricalRangeVMax);
+  return lens;
 }
 
 /* Blender's Shutter Curve from the "shutter_curve" ramp of the Camera LOP, in Houdini's ramp
@@ -633,24 +665,35 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
    * from the frame, so a lens that does not change renders as without samples. */
   {
     const std::vector<float> times = session->GetMotionTimes(shutterOpen, shutterClose);
-    const auto sample = [&](const HdFloatDataSourceHandle &ds, std::vector<float> &values) {
+    const auto sampleValues = [&](const auto &valueAt, auto &values) {
       values.clear();
-      if (!ds || times.size() < 2) {
+      if (times.size() < 2) {
         return;
       }
-      const float frameValue = ds->GetTypedValue(0.0f);
+      const auto frameValue = valueAt(0.0f);
       bool changes = false;
       for (const float time : times) {
-        values.push_back(ds->GetTypedValue(time));
-        changes = changes || values.back() != frameValue;
+        values.push_back(valueAt(time));
+        changes = changes || !(values.back() == frameValue);
       }
       if (!changes) {
         values.clear();
       }
     };
+    const auto sample = [&](const auto &ds, auto &values) {
+      values.clear();
+      if (ds) {
+        sampleValues([&](const float time) { return ds->GetTypedValue(time); }, values);
+      }
+    };
     sample(cameraSchema.GetFocalLength(), _lensSamples.focalLength);
     sample(cameraSchema.GetFStop(), _lensSamples.fStop);
     sample(cameraSchema.GetFocusDistance(), _lensSamples.focusDistance);
+    sample(cameraSchema.GetHorizontalAperture(), _lensSamples.horizontalAperture);
+    sample(cameraSchema.GetVerticalAperture(), _lensSamples.verticalAperture);
+    sample(cameraSchema.GetClippingRange(), _lensSamples.clippingRange);
+    sampleValues([&](const float time) { return ReadLensSettings(primDs, time); },
+                 _lensSamples.cycles);
   }
 
   if (*dirtyBits & DirtyBits::DirtyTransform) {
@@ -753,34 +796,16 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     const CyclesSettings defaults;
     CyclesSettings &settings = _settings;
     settings.blades = std::max(0, GetCameraSetting(primDs, "blades", defaults.blades));
-    settings.bladesRotation = GetCameraSetting(primDs, "blades_rotation", defaults.bladesRotation);
-    settings.apertureRatio = GetCameraSetting(primDs, "aperture_ratio", defaults.apertureRatio);
     settings.apertureImage = GetCameraFileSetting(primDs, "aperture_image");
     settings.apertureImageColor = GetCameraSetting(
         primDs, "aperture_image_color", defaults.apertureImageColor);
+    static_cast<CyclesLensSettings &>(settings) = ReadLensSettings(primDs, 0.0f);
+    _lensSamples.frameCycles = settings;
     settings.rollingShutterType = GetCameraStringSetting(
         primDs, "rolling_shutter_type", defaults.rollingShutterType);
     settings.rollingShutterDuration = GetCameraSetting(
         primDs, "rolling_shutter_duration", defaults.rollingShutterDuration);
     settings.panoramaType = GetCameraStringSetting(primDs, "panorama_type", defaults.panoramaType);
-    settings.fisheyeFov = GetCameraSetting(primDs, "fisheye_fov", defaults.fisheyeFov);
-    settings.fisheyeLens = GetCameraSetting(primDs, "fisheye_lens", defaults.fisheyeLens);
-    settings.latitudeMin = GetCameraSetting(primDs, "latitude_min", defaults.latitudeMin);
-    settings.latitudeMax = GetCameraSetting(primDs, "latitude_max", defaults.latitudeMax);
-    settings.longitudeMin = GetCameraSetting(primDs, "longitude_min", defaults.longitudeMin);
-    settings.longitudeMax = GetCameraSetting(primDs, "longitude_max", defaults.longitudeMax);
-    for (int i = 0; i < 5; ++i) {
-      settings.fisheyePolynomial[i] = GetCameraSetting(
-          primDs, "fisheye_polynomial_k" + std::to_string(i), defaults.fisheyePolynomial[i]);
-    }
-    settings.centralCylindricalRangeUMin = GetCameraSetting(
-        primDs, "central_cylindrical_range_u_min", defaults.centralCylindricalRangeUMin);
-    settings.centralCylindricalRangeUMax = GetCameraSetting(
-        primDs, "central_cylindrical_range_u_max", defaults.centralCylindricalRangeUMax);
-    settings.centralCylindricalRangeVMin = GetCameraSetting(
-        primDs, "central_cylindrical_range_v_min", defaults.centralCylindricalRangeVMin);
-    settings.centralCylindricalRangeVMax = GetCameraSetting(
-        primDs, "central_cylindrical_range_v_max", defaults.centralCylindricalRangeVMax);
     settings.stereoEye = GetCameraStringSetting(primDs, "stereo_eye", defaults.stereoEye);
     settings.interocularDistance = GetCameraSetting(
         primDs, "interocular_distance", defaults.interocularDistance);
@@ -965,62 +990,118 @@ void HdCyclesCamera::ApplyCameraSettings(HdRenderParam *renderParam,
    * the camera rendered before. */
   const LensSamples noSamples;
   const LensSamples &lens = lensSamples ? *lensSamples : noSamples;
-  const size_t numSteps = std::max(
-      {lens.focalLength.size(), lens.fStop.size(), lens.focusDistance.size()});
+  const size_t numSteps = std::max({lens.focalLength.size(),
+                                    lens.fStop.size(),
+                                    lens.focusDistance.size(),
+                                    lens.horizontalAperture.size(),
+                                    lens.verticalAperture.size(),
+                                    lens.clippingRange.size(),
+                                    lens.cycles.size()});
   const auto valueAt = [&](const std::vector<float> &values, const size_t i, const float frame) {
     return values.empty() ? frame : values[i];
   };
 
-  /* Zoom: the Cycles field of view is the vertical one, its tangent scales with the inverse focal
-   * length. Perspective only, a focal length does not change panoramic and orthographic
-   * projections. Samples of KernelCameraIntrinsic, of which perspective cameras read the
-   * projection (near, far, tan(fov / 2), orthographic scale). */
+  const bool perspective = !panorama && data.GetProjection() == GfCamera::Perspective;
+  const bool zooms = perspective && !lens.focalLength.empty() && focalLength > 0.0f &&
+                     std::all_of(lens.focalLength.begin(),
+                                 lens.focalLength.end(),
+                                 [](const float f) { return f > 0.0f; });
+  const bool apertureChanges = !lens.horizontalAperture.empty() || !lens.verticalAperture.empty();
+
+  /* Zoom and lens changes, as samples of KernelCameraIntrinsic: the projection (near, far,
+   * tan(fov / 2), orthographic scale), the fisheye lens (field of view, lens, sensor), the ranges
+   * and the polynomial, packed like in Camera::update. The Cycles field of view is the vertical
+   * one, its tangent scales with the inverse focal length, which does not change panoramic and
+   * orthographic projections. */
   array<float> intrinsicMotion;
-  if (!interactiveMotion && !lens.focalLength.empty() && !panorama &&
-      data.GetProjection() == GfCamera::Perspective && focalLength > 0.0f &&
-      std::all_of(lens.focalLength.begin(), lens.focalLength.end(), [](const float f) {
-        return f > 0.0f;
-      }))
+  if (!interactiveMotion && (zooms || apertureChanges || !lens.clippingRange.empty() ||
+                             (panorama && !lens.cycles.empty())))
   {
     const float tanHalfFov = tanf(cam->get_fov() * 0.5f);
-    intrinsicMotion.resize(lens.focalLength.size() * 24);
+    intrinsicMotion.resize(numSteps * 24);
     std::fill(intrinsicMotion.begin(), intrinsicMotion.end(), 0.0f);
-    for (size_t i = 0; i < lens.focalLength.size(); ++i) {
+    for (size_t i = 0; i < numSteps; ++i) {
       float *sample = intrinsicMotion.data() + i * 24;
-      sample[0] = cam->get_nearclip();
-      sample[1] = cam->get_farclip();
+      sample[0] = lens.clippingRange.empty() ? cam->get_nearclip() : lens.clippingRange[i][0];
+      sample[1] = lens.clippingRange.empty() ? cam->get_farclip() : lens.clippingRange[i][1];
       /* The frame focal went through the GfCamera unit round trip: snap its ratio to 1, so the
        * frame sample equals the static projection. */
-      const float zoom = focalLength / lens.focalLength[i];
+      const float zoom = zooms ? focalLength / lens.focalLength[i] : 1.0f;
       sample[2] = (fabsf(zoom - 1.0f) <= 4.0f * FLT_EPSILON) ? tanHalfFov : tanHalfFov * zoom;
       sample[3] = cam->get_viewplane_top() - cam->get_viewplane_bottom();
+
+      sample[6] = cam->get_sensorwidth();
+      sample[7] = cam->get_sensorheight();
+      if (apertureChanges) {
+        /* The window conformed to the image like the frame's.
+         * shortcut: the kernel scales the aperture offset with the aperture, sample the offset if
+         * someone animates the aperture of a shifted lens. */
+        GfCamera step = dataUnconformedWindow;
+        if (!lens.horizontalAperture.empty()) {
+          step.SetHorizontalAperture(lens.horizontalAperture[i] / GfCamera::APERTURE_UNIT);
+        }
+        if (!lens.verticalAperture.empty()) {
+          step.SetVerticalAperture(lens.verticalAperture[i] / GfCamera::APERTURE_UNIT);
+        }
+        CameraUtilConformWindow(
+            &step, windowPolicy, (aspectRatio != 0.0f) ? aspectRatio : width / height);
+        const float scale = step.GetVerticalAperture() / data.GetVerticalAperture();
+        sample[2] *= scale;
+        sample[3] *= scale;
+        sample[6] = step.GetHorizontalAperture() * sensorScale;
+        sample[7] = step.GetVerticalAperture() * sensorScale;
+      }
+
+      if (panorama) {
+        const CyclesLensSettings &s = lens.cycles.empty() ? lens.frameCycles : lens.cycles[i];
+        const float longitudeMin = GfDegreesToRadians(s.longitudeMin);
+        const float latitudeMin = GfDegreesToRadians(s.latitudeMin);
+        sample[4] = GfDegreesToRadians(s.fisheyeFov);
+        sample[5] = s.fisheyeLens;
+        sample[8] = longitudeMin - float(GfDegreesToRadians(s.longitudeMax));
+        sample[9] = -longitudeMin;
+        sample[10] = latitudeMin - float(GfDegreesToRadians(s.latitudeMax));
+        sample[11] = -latitudeMin + M_PI_2_F;
+        sample[12] = -GfDegreesToRadians(s.centralCylindricalRangeUMin);
+        sample[13] = -GfDegreesToRadians(s.centralCylindricalRangeUMax);
+        sample[14] = s.centralCylindricalRangeVMin;
+        sample[15] = s.centralCylindricalRangeVMax;
+        std::copy_n(s.fisheyePolynomial + 1, 4, sample + 16);
+        sample[20] = s.fisheyePolynomial[0];
+      }
     }
   }
   cam->set_intrinsic_motion(intrinsicMotion);
 
-  /* Focus pull and iris: aperture size (from the focal length and f-stop, as above), focus
+  /* Focus pull, iris and bokeh shape: aperture size (from the focal length and f-stop, as above), focus
    * distance, blade rotation and aperture ratio at each motion step. */
   array<float> dofMotion;
   if (numSteps > 1 && !static_cast<HdCyclesSession *>(renderParam)->depthOfFieldDisabled &&
-      (!lens.fStop.empty() || !lens.focusDistance.empty() ||
+      (!lens.fStop.empty() || !lens.focusDistance.empty() || !lens.cycles.empty() ||
        (!lens.focalLength.empty() && data.GetProjection() == GfCamera::Perspective)))
   {
     const float frameFocal = focalLength;
-    const bool perspective = data.GetProjection() == GfCamera::Perspective;
+    const bool usesFocal = data.GetProjection() == GfCamera::Perspective;
     dofMotion.resize(numSteps * 4);
     bool changes = false;
     for (size_t i = 0; i < numSteps; ++i) {
-      const float focal = perspective ? valueAt(lens.focalLength, i, frameFocal) : frameFocal;
+      const float focal = usesFocal ? valueAt(lens.focalLength, i, frameFocal) : frameFocal;
       const float fStop = valueAt(lens.fStop, i, data.GetFStop());
       const float aperture = (fStop != 0.0f) ? focal / (2.0f * fStop) : 0.0f;
       const float focus = valueAt(lens.focusDistance, i, data.GetFocusDistance());
       dofMotion[i * 4 + 0] = aperture;
       dofMotion[i * 4 + 1] = focus;
-      dofMotion[i * 4 + 2] = cam->get_bladesrotation();
-      dofMotion[i * 4 + 3] = cam->get_aperture_ratio();
+      /* As in ApplyCyclesSettings. */
+      dofMotion[i * 4 + 2] = lens.cycles.empty() ?
+                                 cam->get_bladesrotation() :
+                                 float(GfDegreesToRadians(lens.cycles[i].bladesRotation));
+      dofMotion[i * 4 + 3] = lens.cycles.empty() ? cam->get_aperture_ratio() :
+                                                   std::max(lens.cycles[i].apertureRatio, 0.01f);
       /* The focus distance only matters with an aperture (it is not set without one). */
       changes = changes || aperture != cam->get_aperturesize() ||
-                (aperture > 0.0f && focus != cam->get_focaldistance());
+                (aperture > 0.0f && (focus != cam->get_focaldistance() ||
+                                     dofMotion[i * 4 + 2] != cam->get_bladesrotation() ||
+                                     dofMotion[i * 4 + 3] != cam->get_aperture_ratio()));
     }
     if (!changes) {
       dofMotion.clear();

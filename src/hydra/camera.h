@@ -33,12 +33,42 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
                            PXR_NS::CameraUtilConformWindowPolicy windowPolicy,
                            float aspectRatio = 0.0f) const;
 
+  /* The Cycles camera settings that can change over the shutter, from
+   * "primvars:cycles:camera:<setting>" primvars. Angles in degrees. */
+  struct CyclesLensSettings {
+    float bladesRotation = 0.0f;
+    float apertureRatio = 1.0f;
+    float fisheyeFov = 180.0f;
+    float fisheyeLens = 10.5f;
+    float latitudeMin = -90.0f;
+    float latitudeMax = 90.0f;
+    float longitudeMin = -180.0f;
+    float longitudeMax = 180.0f;
+    // Blender's defaults
+    float fisheyePolynomial[5] = {-1.1735143712967577e-05f,
+                                  -0.019988736953434998f,
+                                  -3.3525322965709175e-06f,
+                                  3.099275275886036e-06f,
+                                  -2.6064646454854524e-08f};
+    float centralCylindricalRangeUMin = -180.0f;
+    float centralCylindricalRangeUMax = 180.0f;
+    float centralCylindricalRangeVMin = -1.0f;
+    float centralCylindricalRangeVMax = 1.0f;
+
+    bool operator==(const CyclesLensSettings &other) const = default;
+  };
+
   /* Lens attributes at the motion steps (the shutter, or the previous and next frame), each
    * empty when it does not change over them. */
   struct LensSamples {
     std::vector<float> focalLength;
     std::vector<float> fStop;
     std::vector<float> focusDistance;
+    std::vector<float> horizontalAperture;
+    std::vector<float> verticalAperture;
+    std::vector<PXR_NS::GfVec2f> clippingRange;
+    std::vector<CyclesLensSettings> cycles;
+    CyclesLensSettings frameCycles;  // At the frame, for when `cycles` is empty
   };
 
   static void ApplyCameraSettings(PXR_NS::HdRenderParam *renderParam,
@@ -76,32 +106,14 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
  private:
   /* Cycles camera settings from "primvars:cycles:camera:<setting>" primvars, like Blender's
    * camera properties. Angles in degrees. */
-  struct CyclesSettings {
+  struct CyclesSettings : CyclesLensSettings {
     int blades = 0;
-    float bladesRotation = 0.0f;
-    float apertureRatio = 1.0f;
     /* Image that shapes the aperture instead of the blades. */
     std::string apertureImage;
     bool apertureImageColor = false;
     std::string rollingShutterType = "none";
     float rollingShutterDuration = 0.1f;
     std::string panoramaType = "none";
-    float fisheyeFov = 180.0f;
-    float fisheyeLens = 10.5f;
-    float latitudeMin = -90.0f;
-    float latitudeMax = 90.0f;
-    float longitudeMin = -180.0f;
-    float longitudeMax = 180.0f;
-    // Blender's defaults
-    float fisheyePolynomial[5] = {-1.1735143712967577e-05f,
-                                  -0.019988736953434998f,
-                                  -3.3525322965709175e-06f,
-                                  3.099275275886036e-06f,
-                                  -2.6064646454854524e-08f};
-    float centralCylindricalRangeUMin = -180.0f;
-    float centralCylindricalRangeUMax = 180.0f;
-    float centralCylindricalRangeVMin = -1.0f;
-    float centralCylindricalRangeVMax = 1.0f;
     /* Blender's Spherical Stereo: the eye rendered ("none", "left" or "right"), the eye distance
      * and convergence (stage units), the convergence mode and the pole merge angles. */
     std::string stereoEye = "none";
@@ -131,7 +143,7 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
   bool _useLensShader = false;
   PXR_NS::GfCamera _data;
   PXR_NS::HdTimeSampleArray<PXR_NS::GfMatrix4d, 2> _transformSamples;
-  /* Zoom blur, focus pulls and iris changes over the motion steps. */
+  /* Zoom blur, focus pulls, iris and lens changes over the motion steps. */
   LensSamples _lensSamples;
 };
 

@@ -1136,7 +1136,12 @@ void HdCyclesSession::UpdateScene()
     else {
       // The light manager enables the background light (MIS) by the background shader: decide
       // again, the session thread may have updated the lights before the shader was set here.
-      Shader *shader = domes.size() > 1 ? UpdateCombinedWorld(domes) :
+      /* The haze comes from the first world of the sum (Background::device_update_haze). */
+      std::vector<Light *> worlds = domes;
+      std::stable_partition(worlds.begin(), worlds.end(), [&](const Light *light) {
+        return _domeHaze.count(light) != 0;
+      });
+      Shader *shader = worlds.size() > 1 ? UpdateCombinedWorld(worlds) :
                                           GetWorldShader(background_light);
       for (const Object *object : domeObjects) {
         Light *light = static_cast<Light *>(object->get_geometry());

@@ -55,7 +55,8 @@ Background::~Background()
 }
 
 /* The multiple scattering Sky Texture that alone gives the color of a world, and the constant
- * factor between the two, null for other worlds. Several worlds may be added. */
+ * factor between the two, null for other worlds. Of worlds that are added the first one counts:
+ * the host puts the one with the haze there. */
 static SkyTextureNode *find_sky(const ShaderInput *input, float3 &strength)
 {
   if (!input->link) {
@@ -74,14 +75,7 @@ static SkyTextureNode *find_sky(const ShaderInput *input, float3 &strength)
     return find_sky(node->input("Color"), strength);
   }
   if (node->type == AddClosureNode::get_node_type()) {
-    for (const ShaderInput *closure : node->inputs) {
-      float3 closure_strength = strength;
-      if (SkyTextureNode *sky = find_sky(closure, closure_strength)) {
-        strength = closure_strength;
-        return sky;
-      }
-    }
-    return nullptr;
+    return find_sky(node->input("Closure1"), strength);
   }
   if (node->type == VectorMathNode::get_node_type()) {
     const VectorMathNode *math = static_cast<VectorMathNode *>(node);

@@ -90,7 +90,13 @@ TEST(util_colorspace, alpha_is_coverage)
   const ustring name("rgba_matrix");
   EXPECT_TRUE(ColorSpaceManager::colorspace_uses_alpha(name));
   EXPECT_FALSE(ColorSpaceManager::colorspace_uses_alpha(ustring("ACEScg")));
+  /* Automatic is one of the default roles. */
   EXPECT_FALSE(ColorSpaceManager::colorspace_uses_alpha(u_colorspace_auto));
+  config->setRole("default_float", "rgba_matrix");
+  OCIO::SetCurrentConfig(config->createEditableCopy());
+  EXPECT_TRUE(ColorSpaceManager::colorspace_uses_alpha(u_colorspace_auto));
+  EXPECT_TRUE(ColorSpaceManager::colorspace_uses_alpha(u_colorspace_srgb_float));
+  EXPECT_FALSE(ColorSpaceManager::colorspace_uses_alpha(u_colorspace_srgb));
 
   /* A row longer than the image, whose padding stays as it is. */
   float pixels[2 * 3 * 4];

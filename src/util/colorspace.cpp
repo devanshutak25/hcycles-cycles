@@ -780,10 +780,21 @@ void ColorSpaceManager::to_scene_linear(ustring colorspace,
 
 bool ColorSpaceManager::colorspace_uses_alpha(ustring colorspace)
 {
+  /* Automatic for (some) images: one of the default roles, or a color space the file names, which
+   * is not known here. */
+  if (colorspace == u_colorspace_auto || colorspace == u_colorspace_srgb_float) {
+    for (const char *role : {"default_byte", "default_float", "default"}) {
+      if (colorspace_exists(role) && !colorspace_is_data(ustring(role)) &&
+          colorspace_uses_alpha(ustring(role)))
+      {
+        return true;
+      }
+    }
+    return false;
+  }
   /* Not a color space of the configuration. */
-  if (colorspace == u_colorspace_auto || colorspace == u_colorspace_data ||
-      colorspace == u_colorspace_scene_linear || colorspace == u_colorspace_scene_linear_srgb ||
-      colorspace == u_colorspace_srgb || colorspace == u_colorspace_srgb_float ||
+  if (colorspace == u_colorspace_data || colorspace == u_colorspace_scene_linear ||
+      colorspace == u_colorspace_scene_linear_srgb || colorspace == u_colorspace_srgb ||
       colorspace == u_colorspace_rec709)
   {
     return false;

@@ -77,6 +77,7 @@ class DLSSDenoiser : public DenoiserGPU {
   int last_width_ = 0;
   int last_height_ = 0;
   float last_upscale_factor_ = 0.0f;
+  DenoiserQuality last_quality_ = DENOISER_QUALITY_HIGH;
   /* hdCycles: NGX Reset for the next evaluation. */
   bool reset_history_ = true;
   int last_history_id_ = 0;

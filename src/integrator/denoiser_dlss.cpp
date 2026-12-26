@@ -321,7 +321,8 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
   }
   const bool recreate_denoiser = last_width_ != context.denoised_buffer_params.width ||
                                  last_height_ != context.denoised_buffer_params.height ||
-                                 last_upscale_factor_ != context.denoise_params.upscale_factor;
+                                 last_upscale_factor_ != context.denoise_params.upscale_factor ||
+                                 last_quality_ != context.denoise_params.quality;
   if (handle_ != nullptr && !recreate_denoiser) {
     return true;
   }
@@ -499,7 +500,9 @@ bool DLSSDenoiser::denoise_create_if_needed(DenoiseContext &context)
   last_width_ = context.denoised_buffer_params.width;
   last_height_ = context.denoised_buffer_params.height;
   last_upscale_factor_ = context.denoise_params.upscale_factor;
-  /* hdCycles: a new feature (new session, size or upscale factor) starts without history. */
+  last_quality_ = context.denoise_params.quality;
+  /* hdCycles: a new feature (new session, size, upscale factor or quality) starts without
+   * history. */
   reset_history_ = true;
 
   return !cuda_device->have_error();

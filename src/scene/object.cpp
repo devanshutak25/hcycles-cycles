@@ -2104,7 +2104,11 @@ void ObjectManager::tag_update(Scene *scene, const uint32_t flag, const bool not
     scene->geometry_manager->tag_update(scene, geometry_flag);
   }
 
-  scene->light_manager->tag_update(scene, LightManager::OBJECT_MANAGER);
+  const uint32_t modified_flags = OBJECT_MODIFIED | HOLDOUT_MODIFIED | TRANSFORM_MODIFIED |
+                                  VISIBILITY_MODIFIED;
+  scene->light_manager->tag_update(scene,
+                                   (flag & ~modified_flags) ? LightManager::OBJECT_MANAGER :
+                                                              LightManager::OBJECT_MODIFIED);
 
   /* Integrator's shadow catcher settings depends on object visibility settings. */
   if (flag & (OBJECT_ADDED | OBJECT_REMOVED | OBJECT_MODIFIED)) {

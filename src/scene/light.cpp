@@ -517,6 +517,17 @@ struct LightTreeRefitLight {
   }
 };
 
+struct LightTreeObject {
+  const Geometry *geometry;
+  int index;
+  size_t num_rows;
+  uint receiver_light_set;
+  bool usable_as_light;
+  uint64_t light_set_membership;
+
+  bool operator==(const LightTreeObject &other) const = default;
+};
+
 struct LightTreeState {
   /* Frees old light trees off the update path. */
   TaskPool free_pool;
@@ -526,6 +537,7 @@ struct LightTreeState {
   uint64_t light_link_receiver_used = 1;
   vector<std::pair<const Shader *, EmissionSampling>> shaders;
   vector<LightTreeRefitLight> lights;
+  vector<LightTreeObject> objects;
 };
 
 /* The enabled lights in device order, as the light tree constructor adds them. */
@@ -550,6 +562,25 @@ static vector<LightTreeRefitLight> light_tree_refit_lights(Scene *scene)
                       emitter.light_set_membership});
   }
   return lights;
+}
+
+/* The objects in the order of their indices, which the tree stores. A transform does not count: a
+ * moved emissive mesh tags the manager itself. */
+static vector<LightTreeObject> light_tree_objects(const Scene *scene)
+{
+  vector<LightTreeObject> objects;
+  objects.reserve(scene->objects.size());
+  for (const Object *object : scene->objects) {
+    if (!object->get_geometry()->is_light()) {
+      objects.push_back({object->get_geometry(),
+                         object->index,
+                         object->num_rows(),
+                         object->get_receiver_light_set(),
+                         object->usable_as_light(),
+                         object->get_light_set_membership()});
+    }
+  }
+  return objects;
 }
 
 static vector<std::pair<const Shader *, EmissionSampling>> light_tree_refit_shaders(
@@ -1283,6 +1314,7 @@ void LightManager::device_update_tree(Device * /*unused*/,
   state.light_link_receiver_used = use_light_linking ? light_tree.light_link_receiver_used : 1;
   state.shaders = light_tree_refit_shaders(scene);
   state.lights = light_tree_refit_lights(scene);
+  state.objects = light_tree_objects(scene);
   state.valid = true;
 
   /* Freeing the millions of nodes of a large tree takes about 0.1 s: do it off the update path,
@@ -1323,9 +1355,9 @@ const char *LightManager::light_tree_refit_blocker(Scene *scene) const
   if (!state.valid || !scene->integrator->get_use_light_tree()) {
     return "no light tree";
   }
-  /* Geometry, objects, transforms, visibility, light linking, IES and the emitter set. */
-  if (update_flags & ~(SHADER_MODIFIED | SHADER_COMPILED | LIGHT_MODIFIED)) {
-    return "not only emission changed";
+  /* Geometry, added and removed objects, moved emissive objects, IES and the emitter set. */
+  if (update_flags & ~(SHADER_MODIFIED | SHADER_COMPILED | LIGHT_MODIFIED | OBJECT_MODIFIED)) {
+    return "not only emission and other objects changed";
   }
   /* The emission sampling decides which triangles are emitters and their bounding cones. */
   if (state.shaders != light_tree_refit_shaders(scene)) {
@@ -1334,6 +1366,10 @@ const char *LightManager::light_tree_refit_blocker(Scene *scene) const
   /* Enabled lights (whose device index the tree stores), their bounds, cones and light sets. */
   if (state.lights != light_tree_refit_lights(scene)) {
     return "lights changed";
+  }
+  /* Indices, visibility and light linking of the objects. */
+  if ((update_flags & OBJECT_MODIFIED) && state.objects != light_tree_objects(scene)) {
+    return "objects changed";
   }
   return nullptr;
 }
@@ -1918,7 +1954,7 @@ void LightManager::device_update_triangle_emission(Device *device,
   /* IES profiles, and the tags of a host that asks for a full update. The shaders of lights tag
    * this manager too: Scene::device_update looks for the ones of geometry. */
   if (update_flags & ~(LIGHT_MODIFIED | LIGHT_ADDED | LIGHT_REMOVED | OBJECT_MANAGER |
-                       SHADER_MODIFIED | SHADER_COMPILED))
+                       OBJECT_MODIFIED | SHADER_MODIFIED | SHADER_COMPILED))
   {
     need_update_triangle_emission = true;
   }
@@ -2273,7 +2309,7 @@ void LightManager::device_update(Device *device,
   /* Detect which lights are enabled, also determines if we need to update the background. */
   test_enabled_lights(scene);
 
-  /* Only emitter energies changed: keep the light tree and update its energies. */
+  /* Only emitter energies or objects without emission changed: keep the light tree. */
   const char *refit_blocker = light_tree_refit_blocker(scene);
   if (refit_blocker) {
     LOG_DEBUG << "Light tree refit not possible: " << refit_blocker << ".";
@@ -2311,12 +2347,19 @@ void LightManager::device_update(Device *device,
     return;
   }
 
+  const auto previous_triangle_emission = triangle_emission;
   device_update_triangle_emission(device, dscene, scene, progress);
   if (progress.get_cancel()) {
     return;
   }
 
-  if (refit && !device_update_tree_refit(dscene, scene)) {
+  /* Only objects that emit nothing changed: the tree stays as it is. */
+  const bool keep_tree = refit && !(update_flags & ~OBJECT_MODIFIED) &&
+                         triangle_emission == previous_triangle_emission;
+  if (keep_tree) {
+    LOG_DEBUG << "Light tree kept.";
+  }
+  else if (refit && !device_update_tree_refit(dscene, scene)) {
     device_free_light_tree(dscene);
     refit = false;
   }

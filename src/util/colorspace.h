@@ -42,6 +42,8 @@ class ColorSpaceManager {
   static bool colorspace_is_data(ustring colorspace);
   /* Test if the OpenColorIO configuration has a color space of this name, role or alias. */
   static bool colorspace_exists(const char *colorspace);
+  /* Test if the conversion of this color space to scene linear reads or changes alpha. */
+  static bool colorspace_uses_alpha(ustring colorspace);
   /* Return color interop forum interop ID. */
   static const char *colorspace_interop_id(ustring colorspace);
 

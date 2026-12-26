@@ -611,7 +611,16 @@ inline void processor_apply_pixels_rgba(const OCIO::Processor *processor,
     }
 
     if (processor) {
-      const OCIO::PackedImageDesc desc((float *)float_pixels.data(), num_rows * width, 1, 4);
+      /* Alpha is coverage, not color: a color space with an RGBA matrix must not change it or mix
+       * it into the color. */
+      const OCIO::PackedImageDesc desc((float *)float_pixels.data(),
+                                       num_rows * width,
+                                       1,
+                                       3,
+                                       OCIO::BIT_DEPTH_F32,
+                                       sizeof(float),
+                                       sizeof(float4),
+                                       num_rows * width * sizeof(float4));
       device_processor->apply(desc);
     }
 
@@ -767,6 +776,31 @@ void ColorSpaceManager::to_scene_linear(ustring colorspace,
   (void)compress_as_srgb;
   (void)ignore_alpha;
 #endif
+}
+
+bool ColorSpaceManager::colorspace_uses_alpha(ustring colorspace)
+{
+  /* Not a color space of the configuration. */
+  if (colorspace == u_colorspace_auto || colorspace == u_colorspace_data ||
+      colorspace == u_colorspace_scene_linear || colorspace == u_colorspace_scene_linear_srgb ||
+      colorspace == u_colorspace_srgb || colorspace == u_colorspace_srgb_float ||
+      colorspace == u_colorspace_rec709)
+  {
+    return false;
+  }
+#ifdef WITH_OCIO
+  const OCIO::Processor *processor = (const OCIO::Processor *)get_processor(colorspace);
+  if (processor) {
+    const OCIO::ConstCPUProcessorRcPtr device_processor = processor->getDefaultCPUProcessor();
+    float transparent[4] = {0.25f, 0.5f, 0.75f, 0.0f};
+    float covered[4] = {0.25f, 0.5f, 0.75f, 0.5f};
+    device_processor->applyRGBA(transparent);
+    device_processor->applyRGBA(covered);
+    return transparent[3] != 0.0f || covered[3] != 0.5f ||
+           !std::equal(transparent, transparent + 3, covered);
+  }
+#endif
+  return false;
 }
 
 void ColorSpaceManager::free_memory()

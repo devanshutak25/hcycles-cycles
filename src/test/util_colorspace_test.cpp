@@ -2,6 +2,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
+#include <algorithm>
+
 #include <gtest/gtest.h>
 
 #include "util/colorspace.h"
@@ -64,6 +66,64 @@ TEST(util_colorspace, builtin_rec709)
   EXPECT_NEAR(pixel[0], 0.6358f, 1e-3f);
   EXPECT_NEAR(pixel[1], 0.4254f, 1e-3f);
   EXPECT_NEAR(pixel[2], 0.2343f, 1e-3f);
+
+  OCIO::SetCurrentConfig(prev_config);
+}
+
+/* Alpha of a texture is coverage: a color space with an RGBA matrix does not change it, and other
+ * color spaces convert the color as before. */
+TEST(util_colorspace, alpha_is_coverage)
+{
+  const OCIO::ConstConfigRcPtr prev_config = OCIO::GetCurrentConfig();
+  const OCIO::ConfigRcPtr config =
+      OCIO::Config::CreateFromFile("ocio://default")->createEditableCopy();
+  const OCIO::MatrixTransformRcPtr matrix = OCIO::MatrixTransform::Create();
+  const double m44[16] = {2, 0, 0, 0.5, 0, 1, 0, 0, 0, 0, 1, 0, 0.25, 0, 0, 0.5};
+  matrix->setMatrix(m44);
+  const OCIO::ColorSpaceRcPtr space = OCIO::ColorSpace::Create();
+  space->setName("rgba_matrix");
+  space->setTransform(matrix, OCIO::COLORSPACE_DIR_TO_REFERENCE);
+  config->addColorSpace(space);
+  config->setRole("scene_linear", "ACES2065-1");
+  OCIO::SetCurrentConfig(config);
+
+  const ustring name("rgba_matrix");
+  EXPECT_TRUE(ColorSpaceManager::colorspace_uses_alpha(name));
+  EXPECT_FALSE(ColorSpaceManager::colorspace_uses_alpha(ustring("ACEScg")));
+  EXPECT_FALSE(ColorSpaceManager::colorspace_uses_alpha(u_colorspace_auto));
+
+  /* A row longer than the image, whose padding stays as it is. */
+  float pixels[2 * 3 * 4];
+  std::fill_n(pixels, 24, 7.0f);
+  for (const int i : {0, 1, 3, 4}) {
+    const float alpha = (i == 0) ? 0.0f : 0.25f * i;
+    const float pixel[4] = {0.1f * i, 0.5f, 0.25f, alpha};
+    std::copy_n(pixel, 4, pixels + i * 4);
+  }
+  ColorSpaceManager::to_scene_linear(name, pixels, 2, 2, 12, true, false, true);
+  for (const int i : {0, 1, 3, 4}) {
+    EXPECT_NEAR(pixels[i * 4], 0.2f * i, 1e-6f);
+    EXPECT_NEAR(pixels[i * 4 + 1], 0.5f, 1e-6f);
+    EXPECT_EQ(pixels[i * 4 + 3], (i == 0) ? 0.0f : 0.25f * i);
+  }
+  for (const int i : {2, 5}) {
+    EXPECT_EQ(pixels[i * 4], 7.0f);
+  }
+
+  /* The same bits as with alpha in the conversion, for color spaces that do not touch it. */
+  const OCIO::ConstCPUProcessorRcPtr processor =
+      config->getProcessor("sRGB - Texture", "scene_linear")->getDefaultCPUProcessor();
+  for (int i = 0; i < 100; i++) {
+    float pixel[4] = {0.013f * i, 1.0f - 0.007f * i, 0.0021f * i * i, 0.3f};
+    float expected[4];
+    std::copy_n(pixel, 4, expected);
+    processor->applyRGBA(expected);
+    ColorSpaceManager::to_scene_linear(
+        ustring("sRGB - Texture"), pixel, 1, 1, 4, true, false, true);
+    for (int c = 0; c < 4; c++) {
+      EXPECT_EQ(pixel[c], expected[c]);
+    }
+  }
 
   OCIO::SetCurrentConfig(prev_config);
 }

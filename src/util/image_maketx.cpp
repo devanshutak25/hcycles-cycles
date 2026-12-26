@@ -404,6 +404,11 @@ static std::string unique_filename_tx(const string &filepath,
     }
   }
 
+  if (ColorSpaceManager::colorspace_uses_alpha(colorspace)) {
+    /* Earlier tx files of these color spaces have a converted alpha. */
+    md5.append("alpha_unchanged");
+  }
+
   md5.append("format:" + format_type_string(format_type));
 
   if (!color_config.empty()) {

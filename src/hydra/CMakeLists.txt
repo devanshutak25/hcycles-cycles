@@ -44,6 +44,7 @@ set(SRC_HD_CYCLES_HEADERS
   mesh_attributes.h
   mesh_light.h
   node_util.h
+  decal.h
   outline.h
   output_driver.h
   deep_output.h
@@ -97,6 +98,7 @@ set(SRC_HD_CYCLES
   mesh.cpp
   mesh_light.cpp
   node_util.cpp
+  decal.cpp
   outline.cpp
   output_driver.cpp
   deep_output.cpp

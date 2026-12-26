@@ -11,6 +11,7 @@
 #  include "hydra/houdini_image.h"
 #endif
 #include "hydra/color_space.h"
+#include "hydra/decal.h"
 #include "hydra/dome_texture.h"
 #include "hydra/graph_util.h"
 #include "hydra/node_util.h"
@@ -3736,6 +3737,12 @@ void HdCyclesMaterial::FinishGraph(ShaderGraph *graph,
   /* Before the outline, which goes over the surface and hides its refractive closures. */
   AddFakeCaustics(graph, session.GetFakeCaustics(), fakeCaustics);
   if (role == GraphRole::SURFACE) {
+    /* After the fake caustics, which read the color of the glass from the inputs decals change. */
+    const HdCyclesDecals decals = session.GetDecals();
+    if (!decals.empty() && session.GetMaterialOverride() != "clay") {
+      AddDecals(graph, decals);
+      ResolveTextures(graph);
+    }
     AddOutline(graph, session.GetOutlines(), session.session->scene.get());
   }
 }

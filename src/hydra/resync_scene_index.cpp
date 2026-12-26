@@ -400,12 +400,17 @@ void HdCyclesResyncSceneIndex::_PrimsRemoved(
   }
 }
 
-/* True for a locator of a Cycles camera setting ("primvars:cycles:camera:<setting>"). */
+/* True for a locator of a Cycles camera setting ("primvars:cycles:camera:<setting>") or of a
+ * decal ("primvars:cycles:decal:<setting>"). */
 static bool IsCameraSettingLocator(const HdDataSourceLocator &locator)
 {
-  return locator.GetElementCount() >= 2 &&
-         locator.GetFirstElement() == HdPrimvarsSchema::GetSchemaToken() &&
-         TfStringStartsWith(locator.GetElement(1).GetString(), "cycles:camera:");
+  if (locator.GetElementCount() < 2 ||
+      locator.GetFirstElement() != HdPrimvarsSchema::GetSchemaToken())
+  {
+    return false;
+  }
+  const std::string &name = locator.GetElement(1).GetString();
+  return TfStringStartsWith(name, "cycles:camera:") || TfStringStartsWith(name, "cycles:decal:");
 }
 
 void HdCyclesResyncSceneIndex::_PrimsDirtied(

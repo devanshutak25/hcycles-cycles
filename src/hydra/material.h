@@ -73,8 +73,8 @@ class HdCyclesMaterial final : public PXR_NS::HdMaterial {
   };
 
   /* Everything a translated graph still needs before Shader::set_graph(): the files of its
-   * textures, the ID and primvar AOVs, fake caustics (`fakeCaustics`: the material's properties)
-   * and outlines of the render settings. Once per graph, which was not compiled yet, with the
+   * textures, the ID and primvar AOVs, fake caustics (`fakeCaustics`: the material's properties),
+   * decals and outlines of the render settings. Once per graph, which was not compiled yet, with the
    * scene locked. A shader that is not rebuilt in every sync must be built again when
    * HdCyclesSession::GetPrimvarAovs() or GetAovPassLayout() change. */
   static void FinishGraph(CCL_NS::ShaderGraph *graph,

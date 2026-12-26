@@ -7,6 +7,7 @@
 
 #include "hydra/bake.h"
 #include "hydra/config.h"
+#include "hydra/decal.h"
 #include "hydra/material_users.h"
 #include "device/denoise.h"
 #include "scene/pass.h"
@@ -606,6 +607,17 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
     return _outlines;
   }
+
+  /* Decals of the scene, by the camera that projects them (none removes it). Set in camera syncs,
+   * read by material syncs and the default surface. */
+  void SetDecal(const PXR_NS::SdfPath &id, std::optional<HdCyclesDecal> &&decal);
+  HdCyclesDecals GetDecals() const
+  {
+    const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
+    return _decals;
+  }
+  /* Set the projection of the decals in the shaders, at the center of the shutter. */
+  void UpdateDecals();
 
   /* With the scene locked. */
   FakeCausticsSettings GetFakeCaustics() const
@@ -1467,6 +1479,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::string _materialOverride;
   FakeCausticsSettings _fakeCaustics;
   OutlineSettings _outlines;
+  HdCyclesDecals _decals;
   std::set<PXR_NS::SdfPath> _fakeCausticsPrims;
   std::set<PXR_NS::SdfPath> _hideOnMaterialOverridePrims;
   PXR_NS::VtValue _karmaCurveStyle;

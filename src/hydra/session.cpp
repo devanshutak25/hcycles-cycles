@@ -3069,6 +3069,71 @@ void HdCyclesSession::SetRenderSettingsMotionPass(const SdfPath &id,
   }
 }
 
+/* Objects have their transform at the center of the shutter, and so do decals. */
+static float ShutterCenter(const std::vector<float> &motionTimes)
+{
+  return motionTimes.empty() ? 0.0f : motionTimes[motionTimes.size() / 2];
+}
+
+void HdCyclesSession::SetDecal(const SdfPath &id, std::optional<HdCyclesDecal> &&decal)
+{
+  if (decal) {
+    decal->SetTime(ShutterCenter(GetMotionTimes()));
+  }
+  bool rebuild = true;
+  bool moved = false;
+  {
+    const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
+    const auto it = _decals.find(id);
+    if (!decal) {
+      if (it == _decals.end()) {
+        return;
+      }
+      _decals.erase(it);
+    }
+    else if (it == _decals.end()) {
+      _decals.emplace(id, std::move(*decal));
+    }
+    else {
+      rebuild = !(decal->look == it->second.look);
+      moved = !(decal->projection == it->second.projection);
+      it->second = std::move(*decal);
+    }
+  }
+  if (rebuild) {
+    {
+      const SceneLock lock(this);
+      UpdateDefaultSurface();
+    }
+    RequestResync(true, false);
+  }
+  else if (moved) {
+    UpdateDecals();
+  }
+}
+
+void HdCyclesSession::UpdateDecals()
+{
+  const float time = ShutterCenter(GetMotionTimes());
+  HdCyclesDecals decals;
+  {
+    const std::lock_guard<std::mutex> lock(_materialOverrideMutex);
+    if (_decals.empty()) {
+      return;
+    }
+    for (auto &[id, decal] : _decals) {
+      decal.SetTime(time);
+    }
+    decals = _decals;
+  }
+  const SceneLock lock(this);
+  for (Shader *shader : lock.scene->shaders) {
+    if (shader->graph && SetDecalProjections(shader->graph.get(), decals)) {
+      shader->tag_update(lock.scene);
+    }
+  }
+}
+
 void HdCyclesSession::UpdateDefaultSurface()
 {
   UpdateDefaultSurface(nullptr, KarmaFakeCaustics());

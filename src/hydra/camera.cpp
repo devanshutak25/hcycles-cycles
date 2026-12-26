@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "hydra/camera.h"
+#include "hydra/decal.h"
 #include "hydra/node_util.h"
 #include "device/device.h"
 #include "hydra/session.h"
@@ -654,11 +655,17 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
   _shutterClose = shutterClose;
 
   auto *const session = static_cast<HdCyclesSession *>(renderParam);
-  const std::vector<float> motionTimes = session->GetMotionTimes();
-  session->SetCameraShutter(shutterOpen, shutterClose);
-  if (session->GetMotionTimes() != motionTimes) {
-    session->RequestResync(false, true);
+  std::optional<HdCyclesDecal> decal = HdCyclesDecal::Read(id, primDs);
+  /* Decals are not rendered from: their shutter is not that of the scene. */
+  if (!IsDecal(primDs)) {
+    const std::vector<float> motionTimes = session->GetMotionTimes();
+    session->SetCameraShutter(shutterOpen, shutterClose);
+    if (session->GetMotionTimes() != motionTimes) {
+      session->RequestResync(false, true);
+      session->UpdateDecals();
+    }
   }
+  session->SetDecal(id, std::move(decal));
 
   /* Zoom blur, focus pulls and iris changes (and zoom in the motion pass): the lens attributes at
    * the motion steps (the shutter, or the previous and next frame), kept only when one differs
@@ -871,6 +878,7 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
 
 void HdCyclesCamera::Finalize(HdRenderParam *renderParam)
 {
+  static_cast<HdCyclesSession *>(renderParam)->SetDecal(GetId(), std::nullopt);
   HdCamera::Finalize(renderParam);
 }
 

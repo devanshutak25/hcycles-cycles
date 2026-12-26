@@ -78,6 +78,7 @@ bool IsGeometrySetting(const TfToken &name)
       TfToken("cycles:object:volume_velocity_scale"),
       TfToken("cycles:object:volume_velocity_unit"),
       TfToken("cycles:object:curve_shape"),
+      TfToken("cycles:object:decals"), /* Read by the shaders, see AddDecals(). */
   };
   return std::ranges::find(settings, name) != std::end(settings);
 }
@@ -209,7 +210,9 @@ const std::vector<HdCyclesObjectSettings::Row> &HdCyclesObjectSettings::Rows()
 
 bool HdCyclesObjectSettings::IsInstanceSetting(const TfToken &primvar)
 {
-  return IsCyclesSetting(primvar) || IsUnsupportedKarmaSetting(primvar) ||
+  /* Shaders read this one as an attribute of the instances. */
+  static const TfToken decals("cycles:object:decals");
+  return (IsCyclesSetting(primvar) && primvar != decals) || IsUnsupportedKarmaSetting(primvar) ||
          std::ranges::any_of(Rows(), [&](const Row &row) { return row.karma == primvar; });
 }
 

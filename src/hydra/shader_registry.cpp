@@ -219,7 +219,7 @@ SdrShaderNodeDiscoveryResultVec SdrCyclesDiscoveryPlugin::DiscoverShaderNodes(
 
         /* Skip nodes that only the shader graph creates internally. */
         if (name.starts_with("convert_") || name == "output" || name == "set_normal" ||
-            name == "mix_closure_weight")
+            name == "mix_closure_weight" || name == "decal_projection")
         {
             continue;
         }

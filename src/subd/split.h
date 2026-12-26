@@ -9,6 +9,8 @@
  * evaluation at arbitrary points is required for this to work. See the paper
  * for more details. */
 
+#include <atomic>
+
 #include "scene/mesh.h"
 
 #include "subd/dice.h"
@@ -49,6 +51,8 @@ class DiagSplit {
   };
   /* When set, only record the edge factors of the faces being split. */
   vector<EdgeFactor> *record_edge_factors = nullptr;
+  /* Triangles of all speculative splits of a batch of faces. */
+  std::atomic<int64_t> *record_triangles = nullptr;
   /* Edge factors precomputed for the face being split. */
   const EdgeFactor *precomputed_begin = nullptr;
   const EdgeFactor *precomputed_end = nullptr;

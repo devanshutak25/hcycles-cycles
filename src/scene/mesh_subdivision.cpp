@@ -11,9 +11,41 @@
 #include "subd/split.h"
 
 #include "util/algorithm.h"
+#include "util/log.h"
 #include "util/vector.h"
 
 CCL_NAMESPACE_BEGIN
+
+/* Split the patches, again with a coarser dicing as long as there are too many triangles. */
+static unique_ptr<DiagSplit> split_patches_in_limit(SubdParams &params,
+                                                    const Patch *patches,
+                                                    const size_t patches_byte_stride)
+{
+  const int64_t max_triangles = params.max_triangles;
+  const int max_attempts = 24;
+  for (int attempt = 0;; attempt++) {
+    try {
+      unique_ptr<DiagSplit> split = make_unique<DiagSplit>(params);
+      split->split_patches(patches, patches_byte_stride);
+      if (attempt > 0) {
+        LOG_WARNING << "Subdivision of " << params.mesh->name << " exceeds the limit of "
+                    << max_triangles << " triangles, diced coarser to "
+                    << split->get_num_triangles();
+      }
+      return split;
+    }
+    catch (const SubdTriangleLimit &) {
+      if (attempt < max_attempts) {
+        /* About half of the triangles. */
+        params.dicing_rate *= M_SQRT2_F;
+      }
+      else {
+        /* The faces of the cage are too many already. */
+        params.max_triangles = 0;
+      }
+    }
+  }
+}
 
 void Mesh::tessellate(SubdParams &params)
 {
@@ -84,15 +116,15 @@ void Mesh::tessellate(SubdParams &params)
     }
 
     /* Split patches. */
-    DiagSplit split(params);
-    split.split_patches(osd_patches.data(), sizeof(OsdPatch));
+    const unique_ptr<DiagSplit> split = split_patches_in_limit(
+        params, osd_patches.data(), sizeof(OsdPatch));
 
     /* Setup interpolation. */
     SubdAttributeInterpolation interpolation(*this, osd_mesh, osd_data);
 
     /* Dice patches. */
-    EdgeDice dice(params, split.get_num_verts(), split.get_num_triangles(), interpolation);
-    dice.dice(split);
+    EdgeDice dice(params, split->get_num_verts(), split->get_num_triangles(), interpolation);
+    dice.dice(*split);
   }
   else
 #endif
@@ -155,8 +187,8 @@ void Mesh::tessellate(SubdParams &params)
     }
 
     /* Split patches. */
-    DiagSplit split(params);
-    split.split_patches(linear_patches.data(), sizeof(LinearQuadPatch));
+    const unique_ptr<DiagSplit> split = split_patches_in_limit(
+        params, linear_patches.data(), sizeof(LinearQuadPatch));
 
     /* Setup interpolation. */
 #ifdef WITH_OPENSUBDIV
@@ -166,8 +198,8 @@ void Mesh::tessellate(SubdParams &params)
 #endif
 
     /* Dice patches. */
-    EdgeDice dice(params, split.get_num_verts(), split.get_num_triangles(), interpolation);
-    dice.dice(split);
+    EdgeDice dice(params, split->get_num_verts(), split->get_num_triangles(), interpolation);
+    dice.dice(*split);
   }
 
   // TODO: Free subd base data? Or will this break interactive updates?

@@ -4,9 +4,13 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+
 #include "scene/mesh.h"
 
 #include "subd/dice.h"
+
+#include "util/progress.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -31,6 +35,124 @@ TEST(SceneMesh, clear_removes_creases)
   EXPECT_EQ(mesh.get_subd_vert_creases()[0], 7);
   ASSERT_EQ(mesh.get_subd_vert_creases_weight().size(), 1);
   EXPECT_EQ(mesh.get_subd_vert_creases_weight()[0], 0.5f);
+}
+
+/* A square of 1 x 1 units with n x n faces, in waves. */
+static void make_grid(Mesh &mesh, const Mesh::SubdivisionType type, const int n)
+{
+  mesh.set_subdivision_type(type);
+  mesh.resize_mesh((n + 1) * (n + 1), 0);
+  mesh.resize_subd_faces(n * n, n * n * 4);
+  packed_float3 *P = mesh.subd_attributes.add(ATTR_STD_POSITION)->data_for_write<packed_float3>();
+  for (int i = 0; i < (n + 1) * (n + 1); i++) {
+    const float x = (i % (n + 1)) / float(n);
+    const float y = (i / (n + 1)) / float(n);
+    P[i] = make_float3(x, y, 0.1f * sinf(7.0f * x + 3.0f * y));
+  }
+  for (int f = 0; f < n * n; f++) {
+    const int v = f / n * (n + 1) + f % n;
+    const int corners[4] = {v, v + 1, v + n + 2, v + n + 1};
+    std::copy_n(corners, 4, &mesh.get_subd_face_corners()[f * 4]);
+    mesh.get_subd_start_corner()[f] = f * 4;
+    mesh.get_subd_num_corners()[f] = 4;
+    mesh.get_subd_shader()[f] = 0;
+    mesh.get_subd_smooth()[f] = true;
+    mesh.get_subd_ptex_offset()[f] = f;
+  }
+}
+
+static void expect_same_tessellation(Mesh &a, Mesh &b)
+{
+  ASSERT_EQ(a.num_verts(), b.num_verts());
+  ASSERT_EQ(a.num_triangles(), b.num_triangles());
+  EXPECT_EQ(memcmp(a.get_triangles().data(),
+                   b.get_triangles().data(),
+                   a.num_triangles() * 3 * sizeof(int)),
+            0);
+  EXPECT_EQ(memcmp(a.get_position(), b.get_position(), a.num_verts() * sizeof(packed_float3)), 0);
+}
+
+/* Few faces are split in one thread, many in several. */
+static const int grid_sizes[] = {2, 150};
+
+/* Above the limit the dicing gets coarser, below it nothing changes. */
+TEST(SceneMesh, tessellate_triangle_limit)
+{
+  for (const Mesh::SubdivisionType type :
+       {Mesh::SUBDIVISION_LINEAR, Mesh::SUBDIVISION_CATMULL_CLARK})
+  {
+    for (const int n : grid_sizes) {
+      Mesh unlimited;
+      make_grid(unlimited, type, n);
+      SubdParams params(&unlimited);
+      params.dicing_rate = 0.1f / n;
+      unlimited.tessellate(params);
+      const int64_t num_triangles = unlimited.num_triangles();
+      EXPECT_GT(num_triangles, n * n * 150);
+
+      Mesh below;
+      make_grid(below, type, n);
+      SubdParams params_below(&below);
+      params_below.dicing_rate = 0.1f / n;
+      params_below.max_triangles = num_triangles;
+      below.tessellate(params_below);
+      expect_same_tessellation(unlimited, below);
+
+      Mesh above;
+      make_grid(above, type, n);
+      SubdParams params_above(&above);
+      params_above.dicing_rate = 0.1f / n;
+      params_above.max_triangles = num_triangles / 5;
+      above.tessellate(params_above);
+      EXPECT_LE(above.num_triangles(), num_triangles / 5);
+      EXPECT_GT(above.num_triangles(), num_triangles / 20);
+
+      /* The cage is above the limit already: as coarse as possible, not empty. */
+      Mesh cage;
+      make_grid(cage, type, n);
+      SubdParams params_cage(&cage);
+      params_cage.dicing_rate = 0.1f / n;
+      params_cage.max_triangles = 1;
+      cage.tessellate(params_cage);
+      EXPECT_EQ(cage.num_triangles(), n * n * 8);
+    }
+  }
+}
+
+/* Cancelled at any point, the mesh is complete again after the next tessellation. */
+TEST(SceneMesh, tessellate_cancel)
+{
+  for (const int n : grid_sizes) {
+    Mesh expected;
+    make_grid(expected, Mesh::SUBDIVISION_CATMULL_CLARK, n);
+    SubdParams params(&expected);
+    params.dicing_rate = 0.1f / n;
+    std::atomic<int> num_checks = 0;
+    Progress count;
+    count.set_cancel_callback([&] { num_checks++; });
+    params.progress = &count;
+    expected.tessellate(params);
+    EXPECT_GT(num_checks, 10);
+
+    Mesh mesh;
+    make_grid(mesh, Mesh::SUBDIVISION_CATMULL_CLARK, n);
+    params.mesh = &mesh;
+    for (const float at : {0.0f, 0.3f, 0.6f, 0.9f}) {
+      const int cancel_at = int(at * num_checks);
+      std::atomic<int> checks = 0;
+      Progress progress;
+      progress.set_cancel_callback([&] {
+        if (checks++ == cancel_at) {
+          progress.set_cancel("test");
+        }
+      });
+      params.progress = &progress;
+      EXPECT_THROW(mesh.tessellate(params), SubdCancelled);
+    }
+    params.progress = nullptr;
+    mesh.tessellate(params);
+    expect_same_tessellation(expected, mesh);
+  }
 }
 
 /* A cage that lost its motion must not keep the motion steps of the previous tessellation. */

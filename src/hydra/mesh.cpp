@@ -1409,6 +1409,7 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate, const VtValu
         fvar == PxOsdOpenSubdivTokens->all          ? Mesh::SUBDIVISION_FVAR_LINEAR_ALL :
                                                       Mesh::SUBDIVISION_FVAR_LINEAR_CORNERS_PLUS1);
 
+    _geom->set_subd_max_triangles(dicing.maxTriangles);
     /* Diced in pixels of the dicing camera (the render camera, HdCyclesRenderPass), or to edges of
      * a length in the space of the mesh like Blender's Adaptive Space: no camera or transform
      * changes the triangles then. The viewport is as much coarser as with pixels. */

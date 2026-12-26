@@ -370,6 +370,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
     /* Viewport: meshes dice for the camera at the time this was turned on. */
     bool previewFreeze = false;
     int maxLevel = 12;
+    /* Of one mesh, 0 for no limit. */
+    int maxTriangles = 0;
     float offscreenScale = 4.0f;
     std::string camera;
     bool simplify = false;

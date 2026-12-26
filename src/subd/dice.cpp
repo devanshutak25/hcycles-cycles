@@ -693,6 +693,7 @@ void EdgeDice::dice(const DiagSplit &split)
    * on these coordinates and they are unique assigned to a subpatch for determinism. */
   parallel_for(blocked_range<size_t>(0, num_subpatches, 8), [&](const blocked_range<size_t> &r) {
     for (size_t i = r.begin(); i != r.end(); i++) {
+      params.check_cancel();
       const SubPatch &subpatch = split.get_subpatch(i);
       if (subpatch.shape == SubPatch::TRIANGLE) {
         tri_set_sides(subpatch);
@@ -706,6 +707,7 @@ void EdgeDice::dice(const DiagSplit &split)
   /* Inner vertex coordinates and triangles. */
   parallel_for(blocked_range<size_t>(0, num_subpatches, 8), [&](const blocked_range<size_t> &r) {
     for (size_t i = r.begin(); i != r.end(); i++) {
+      params.check_cancel();
       const SubPatch &subpatch = split.get_subpatch(i);
       if (subpatch.shape == SubPatch::TRIANGLE) {
         tri_dice(subpatch);

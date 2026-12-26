@@ -132,10 +132,16 @@ void DiagSplit::alloc_edge(SubPatch::Edge *sub_edge,
 
 void DiagSplit::alloc_subpatch(SubPatch &&sub)
 {
+  const int64_t triangles = sub.calc_num_triangles();
   if (record_edge_factors) {
+    if (params.max_triangles && (*record_triangles += triangles) > params.max_triangles) {
+      throw SubdTriangleLimit();
+    }
     return;
   }
-  const int64_t triangles = sub.calc_num_triangles();
+  if (params.max_triangles && num_triangles + triangles > params.max_triangles) {
+    throw SubdTriangleLimit();
+  }
   const int64_t inner_verts = sub.calc_num_inner_verts();
   if (triangles > std::numeric_limits<int>::max() - num_triangles ||
       inner_verts > std::numeric_limits<int>::max() - num_verts)
@@ -464,6 +470,8 @@ float2 DiagSplit::split_edge(const Patch *patch,
 
 void DiagSplit::split_quad(SubPatch &&sub)
 {
+  params.check_cancel();
+
   /* Set edge factors if we haven't already. */
   resolve_edge_factors(sub);
 
@@ -705,6 +713,7 @@ void DiagSplit::split_quad_into_triangles(SubPatch &&sub)
 void DiagSplit::split_triangle(SubPatch &&sub)
 {
   assert(sub.shape == SubPatch::TRIANGLE);
+  params.check_cancel();
 
   /* Set edge factors if we haven't already. */
   resolve_edge_factors(sub);
@@ -935,12 +944,19 @@ void DiagSplit::split_patches(const Patch *patches, const size_t patches_byte_st
     const int end = min(begin + batch_size, num_faces);
     factors.clear();
     factors.resize(end - begin);
+    std::atomic<int64_t> triangles = 0;
     parallel_for(blocked_range<int>(begin, end, 64), [&](const blocked_range<int> &r) {
       DiagSplit speculative(params);
       speculative.num_verts = num_base_verts;
-      for (int f = r.begin(); f != r.end(); f++) {
-        speculative.record_edge_factors = &factors[f - begin];
-        speculative.split_face(patches, patches_byte_stride, f);
+      speculative.record_triangles = &triangles;
+      try {
+        for (int f = r.begin(); f != r.end(); f++) {
+          speculative.record_edge_factors = &factors[f - begin];
+          speculative.split_face(patches, patches_byte_stride, f);
+        }
+      }
+      catch (const SubdTriangleLimit &) {
+        /* Only the split in order decides that there are too many. */
       }
     });
   };

@@ -975,6 +975,8 @@ void GeometryManager::device_update(Device *device,
         subd_params.dicing_rate = mesh->get_subd_dicing_rate();
         subd_params.z_importance = mesh->get_subd_z_importance();
         subd_params.max_level = mesh->get_subd_max_level();
+        subd_params.max_triangles = max(mesh->get_subd_max_triangles(), 0);
+        subd_params.progress = &progress;
         if (mesh->get_subd_adaptive_space() == Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL) {
           subd_params.objecttoworld = mesh->get_subd_objecttoworld();
           subd_params.camera = dicing_camera;
@@ -988,6 +990,10 @@ void GeometryManager::device_update(Device *device,
           /* Linear dicing writes the center step normals only: the kernel reads motion step
            * normals for every motion triangle, compute them from the diced positions. */
           mesh->add_vertex_normals();
+        }
+        catch (const SubdCancelled &) {
+          /* Half diced, but still tagged as modified: the next update dices it again. */
+          return;
         }
         catch (const std::overflow_error &e) {
           /* The split stops before the mesh is resized, so the mesh keeps its previous state. */

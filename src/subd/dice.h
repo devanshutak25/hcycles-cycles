@@ -9,6 +9,7 @@
  * DiagSplit. For more algorithm details, see the DiagSplit paper or the
  * ARB_tessellation_shader OpenGL extension, Section 2.X.2. */
 
+#include "util/progress.h"
 #include "util/transform.h"
 #include "util/types.h"
 
@@ -21,6 +22,12 @@ class Mesh;
 class Patch;
 class SubdAttributeInterpolation;
 class DiagSplit;
+
+/* Thrown to leave a tessellation that is cancelled. The mesh can be half diced, it must not be
+ * used before it is tessellated again. */
+struct SubdCancelled {};
+/* Thrown by the split, before it changes the mesh, for more than SubdParams::max_triangles. */
+struct SubdTriangleLimit {};
 
 struct SubdParams {
   Mesh *mesh = nullptr;
@@ -35,6 +42,16 @@ struct SubdParams {
   int max_level = 12;
   Camera *camera = nullptr;
   Transform objecttoworld = transform_identity();
+  /* Dice coarser until the mesh has at most this many triangles, 0 for no limit. */
+  int64_t max_triangles = 0;
+  const Progress *progress = nullptr;
+
+  void check_cancel() const
+  {
+    if (progress && progress->get_cancel()) {
+      throw SubdCancelled();
+    }
+  }
 
   SubdParams(Mesh *mesh_, bool ptex_ = false) : mesh(mesh_), ptex(ptex_) {}
 };

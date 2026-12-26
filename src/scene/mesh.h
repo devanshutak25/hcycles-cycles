@@ -165,6 +165,7 @@ class Mesh : public Geometry {
   NODE_SOCKET_API(float, subd_dicing_rate)
   NODE_SOCKET_API(float, subd_z_importance)
   NODE_SOCKET_API(int, subd_max_level)
+  NODE_SOCKET_API(int, subd_max_triangles)
   NODE_SOCKET_API(Transform, subd_objecttoworld)
 
   AttributeSet subd_attributes;

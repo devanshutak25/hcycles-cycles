@@ -45,6 +45,7 @@
 #include "kernel/svm/clamp.h"
 #include "kernel/svm/closure.h"
 #include "kernel/svm/convert.h"
+#include "kernel/svm/decal.h"
 #include "kernel/svm/displace.h"
 #include "kernel/svm/fresnel.h"
 #include "kernel/svm/gabor.h"
@@ -699,6 +700,22 @@ ccl_device void svm_eval_nodes(KernelGlobals kg,
       break;
       SVM_CASE(NODE_SCENE_TIME)
       svm_node_scene_time(kg, stack, svm_node_get<SVMNodeSceneTime>(kg, &offset));
+      break;
+      SVM_CASE(NODE_DECAL_PROJECTION)
+      {
+        const ccl_global auto &node = svm_node_get<SVMNodeDecalProjection>(kg, &offset);
+        IF_NOT_KERNEL_NODES_FEATURE (VOLUME) {
+          svm_node_decal_projection<float3>(kg, sd, stack, node);
+        }
+      }
+      break;
+      SVM_CASE(NODE_DECAL_PROJECTION_DERIVATIVE)
+      {
+        const ccl_global auto &node = svm_node_get<SVMNodeDecalProjection>(kg, &offset);
+        IF_NOT_KERNEL_NODES_FEATURE (VOLUME) {
+          svm_node_decal_projection<dual3>(kg, sd, stack, node);
+        }
+      }
       break;
       default:
         kernel_assert(!"Unknown node type was passed to the SVM machine");

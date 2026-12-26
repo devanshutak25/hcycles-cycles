@@ -16,6 +16,7 @@
 #include "kernel/geom/object.h"
 #include "kernel/geom/point.h"
 #include "kernel/geom/primitive.h"
+#include "kernel/geom/shutter_center.h"
 #include "kernel/geom/triangle.h"
 
 #include "kernel/image.h"
@@ -1303,6 +1304,21 @@ ccl_device_inline bool osl_shared_get_object_standard_attribute(KernelGlobals kg
       return false;
     }
     return set_attribute(f, type, derivatives, val);
+  }
+  /* The shading point at the center of the shutter, for decals. */
+  if (name == DeviceStrings::u_center_position) {
+    return set_attribute(shutter_center_position(kg, sd), type, derivatives, val);
+  }
+  if (name == DeviceStrings::u_center_normal) {
+    return set_attribute(shutter_center_normal(kg, sd), type, derivatives, val);
+  }
+  if (name == DeviceStrings::u_center_axes) {
+    /* The world axes, turned with the object to the time of the ray. */
+    const float3 axes[3] = {
+        shutter_center_direction_to_ray(kg, sd, make_float3(1.0f, 0.0f, 0.0f)),
+        shutter_center_direction_to_ray(kg, sd, make_float3(0.0f, 1.0f, 0.0f)),
+        shutter_center_direction_to_ray(kg, sd, make_float3(0.0f, 0.0f, 1.0f))};
+    return set_attribute_float3_3(axes, type, derivatives, val);
   }
 #if defined(__GSPLATS__)
   /* Gaussian splats attributes. */

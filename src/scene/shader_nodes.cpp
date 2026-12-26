@@ -7256,6 +7256,62 @@ void CameraNode::compile(OSLCompiler &compiler)
   compiler.add(this, "node_camera");
 }
 
+/* Decal Projection */
+
+NODE_DEFINE(DecalProjectionNode)
+{
+  NodeType *type = NodeType::add("decal_projection", create, NodeType::SHADER);
+
+  SOCKET_STRING(decal, "Decal", ustring());
+  SOCKET_TRANSFORM(tfm, "Transform", transform_identity());
+  SOCKET_FLOAT(opacity, "Opacity", 1.0f);
+  SOCKET_FLOAT(depth_fade, "Depth Fade", 0.0f);
+  SOCKET_FLOAT(angle_limit, "Angle Limit", M_PI_2_F);
+  SOCKET_FLOAT(angle_fade, "Angle Fade", 0.0f);
+  SOCKET_BOOLEAN(both_sides, "Both Sides", false);
+
+  SOCKET_IN_FLOAT(weight, "Weight", 1.0f);
+
+  SOCKET_OUT_POINT(uv, "UV");
+  SOCKET_OUT_FLOAT(mask, "Mask");
+  SOCKET_OUT_VECTOR(tangent, "Tangent");
+  SOCKET_OUT_VECTOR(bitangent, "Bitangent");
+
+  return type;
+}
+
+DecalProjectionNode::DecalProjectionNode() : ShaderNode(get_node_type()) {}
+
+void DecalProjectionNode::compile(SVMCompiler &compiler)
+{
+  compiler.add_node(this,
+                    NODE_DECAL_PROJECTION,
+                    SVMNodeDecalProjection{
+                        .tfm = tfm,
+                        .weight = compiler.input_float("Weight"),
+                        .opacity = opacity,
+                        .depth_fade = depth_fade,
+                        .cos_limit = cosf(angle_limit),
+                        .cos_full = cosf(max(angle_limit - angle_fade, 0.0f)),
+                        .both_sides = both_sides,
+                        .uv_offset = compiler.output("UV"),
+                        .mask_offset = compiler.output("Mask"),
+                        .tangent_offset = compiler.output("Tangent"),
+                        .bitangent_offset = compiler.output("Bitangent"),
+                    });
+}
+
+void DecalProjectionNode::compile(OSLCompiler &compiler)
+{
+  compiler.parameter("tfm", tfm);
+  compiler.parameter(this, "opacity");
+  compiler.parameter(this, "depth_fade");
+  compiler.parameter("cos_limit", cosf(angle_limit));
+  compiler.parameter("cos_full", cosf(max(angle_limit - angle_fade, 0.0f)));
+  compiler.parameter(this, "both_sides");
+  compiler.add(this, "node_decal_projection");
+}
+
 /* Fresnel */
 
 NODE_DEFINE(FresnelNode)

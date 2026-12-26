@@ -39,6 +39,7 @@ set(SRC
   hydra_splat_rotation_test.cpp
   hydra_triangulate_test.cpp
   kernel_camera_projection_test.cpp
+  kernel_decal_test.cpp
   kernel_dielectric_test.cpp
   kernel_haze_test.cpp
   kernel_light_candidate_test.cpp

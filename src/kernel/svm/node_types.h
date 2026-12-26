@@ -1447,6 +1447,24 @@ struct SVMNodeTextureMapping {
 static_assert(alignof(SVMNodeTextureMapping) <= alignof(uint));
 static_assert(sizeof(SVMNodeTextureMapping) % sizeof(uint) == 0);
 
+/* NODE_DECAL_PROJECTION / NODE_DECAL_PROJECTION_DERIVATIVE */
+struct SVMNodeDecalProjection {
+  PackedTransform tfm;
+  SVMInputFloat weight;
+  float opacity;
+  float depth_fade;
+  float cos_limit;
+  float cos_full;
+  uint8_t both_sides;
+  SVMStackOffset uv_offset;
+  SVMStackOffset mask_offset;
+  SVMStackOffset tangent_offset;
+  SVMStackOffset bitangent_offset;
+  uint8_t _pad[3];
+};
+static_assert(alignof(SVMNodeDecalProjection) <= alignof(uint));
+static_assert(sizeof(SVMNodeDecalProjection) % sizeof(uint) == 0);
+
 /* NODE_MIN_MAX */
 struct SVMNodeMinMax {
   SVMStackOffset vec_offset;

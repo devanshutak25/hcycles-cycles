@@ -67,6 +67,9 @@ OSL_DEVICE_STRING(u_particle_angular_velocity,
                   16327930120486517910ull)
 
 OSL_DEVICE_STRING(u_bump_map_normal, "geom:bump_map_normal", 9592102745179132106ull)
+OSL_DEVICE_STRING(u_center_axes, "geom:center_axes", 10511406427856583272ull)
+OSL_DEVICE_STRING(u_center_normal, "geom:center_normal", 5860107569743852898ull)
+OSL_DEVICE_STRING(u_center_position, "geom:center_position", 14450968894943128007ull)
 OSL_DEVICE_STRING(u_curve_length, "geom:curve_length", 11423459517663715453ull)
 OSL_DEVICE_STRING(u_curve_random, "geom:curve_random", 15293085049960492358ull)
 OSL_DEVICE_STRING(u_curve_tangent_normal, "geom:curve_tangent_normal", 12301397394034985633ull)

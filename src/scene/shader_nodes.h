@@ -1612,6 +1612,34 @@ class CameraNode : public ShaderNode {
   }
 };
 
+/* Orthographic projection of a decal image that sticks to moving geometry: `tfm` goes from world
+ * space, at the center of the shutter, to a box with sides from 0 to 1 and the depth in Z. */
+class DecalProjectionNode : public ShaderNode {
+ public:
+  SHADER_NODE_CLASS(DecalProjectionNode)
+  bool has_spatial_varying() override
+  {
+    return true;
+  }
+  ShaderNodeType shader_node_type() const override
+  {
+    return NODE_DECAL_PROJECTION;
+  }
+
+  /* Name of the decal, which keeps equal decals apart. */
+  NODE_SOCKET_API(ustring, decal)
+  NODE_SOCKET_API(Transform, tfm)
+  NODE_SOCKET_API(float, opacity)
+  /* Part of the depth over which the decal fades at both ends. */
+  NODE_SOCKET_API(float, depth_fade)
+  /* Between the surface normal and the direction to the projector. The decal ends at the limit
+   * and fades over the angle before it. */
+  NODE_SOCKET_API(float, angle_limit)
+  NODE_SOCKET_API(float, angle_fade)
+  NODE_SOCKET_API(bool, both_sides)
+  NODE_SOCKET_API(float, weight)
+};
+
 class FresnelNode : public ShaderNode {
  public:
   SHADER_NODE_CLASS(FresnelNode)

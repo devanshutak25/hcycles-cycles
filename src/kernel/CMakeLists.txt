@@ -65,6 +65,7 @@ set(SRC_KERNEL_SVM_HEADERS
   svm/clamp.h
   svm/closure.h
   svm/convert.h
+  svm/decal.h
   svm/checker.h
   svm/color_util.h
   svm/brick.h
@@ -151,6 +152,7 @@ set(SRC_KERNEL_GEOM_HEADERS
   geom/point_lifetime.h
   geom/primitive.h
   geom/shader_data.h
+  geom/shutter_center.h
   geom/triangle.h
   geom/triangle_intersect.h
   geom/volume.h

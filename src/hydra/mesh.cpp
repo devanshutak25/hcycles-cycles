@@ -436,6 +436,37 @@ void PopulateIslandAttributes(Mesh *mesh,
   }
 }
 
+/* Blender's Generated coordinates: 0 to 1 over the bounds of the mesh, on its surface and for the
+ * volume inside. Cycles uses the positions for both without these attributes. */
+void PopulateGeneratedBounds(Mesh *mesh, const Scene *scene, const size_t numVerts)
+{
+  const bool subdivision = mesh->get_subdivision_type() != Mesh::SUBDIVISION_NONE;
+  AttributeSet &attributes = subdivision ? mesh->subd_attributes : mesh->attributes;
+  const Attribute *attr_P = attributes.find(ATTR_STD_POSITION);
+  if (!attr_P || numVerts == 0 || attr_P->size < numVerts) {
+    return;
+  }
+  const packed_float3 *P = attr_P->data<packed_float3>();
+  BoundBox bounds = BoundBox::empty;
+  for (size_t i = 0; i < numVerts; ++i) {
+    bounds.grow(P[i]);
+  }
+  /* The middle along an axis without a size, like Blender. */
+  const float3 size = bounds.size();
+  const float3 scale = safe_divide(one_float3(), size);
+  const float3 offset = select(size == 0.0f, make_float3(0.5f), -bounds.min * scale);
+  const Transform transform = transform_translate(offset) * transform_scale(scale);
+
+  if (mesh->need_attribute(scene, ATTR_STD_GENERATED)) {
+    packed_float3 *generated = attributes.add(ATTR_STD_GENERATED)
+                                   ->data_for_write<packed_float3>();
+    for (size_t i = 0; i < numVerts; ++i) {
+      generated[i] = transform_point(&transform, P[i]);
+    }
+  }
+  *mesh->attributes.add(ATTR_STD_GENERATED_TRANSFORM)->data_for_write<Transform>() = transform;
+}
+
 }  // namespace
 
 Transform convert_transform(const GfMatrix4d &matrix)
@@ -576,6 +607,26 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
                               _primitiveParams,
                               _concavePolygons,
                               _topology.GetOrientation() == HdTokens->leftHanded});
+  }
+
+  if (dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyPrimvar)) {
+    const bool generatedBounds =
+        VtValue::Cast<bool>(
+            GetObjectSetting(
+                HdPrimvarsSchema::GetFromParent(GetPrim(sceneDelegate, GetId()).dataSource),
+                "use_generated_bounds"))
+            .GetWithDefault(false);
+    if (generatedBounds) {
+      PopulateGeneratedBounds(
+          _geom, (const Scene *)_geom->get_owner(), size_t(_topology.GetNumPoints()));
+    }
+    else if (_generatedBounds) {
+      for (AttributeSet *attributes : {&_geom->attributes, &_geom->subd_attributes}) {
+        attributes->remove(ATTR_STD_GENERATED);
+        attributes->remove(ATTR_STD_GENERATED_TRANSFORM);
+      }
+    }
+    _generatedBounds = generatedBounds;
   }
 
   const bool attributesDirty = dirtyBits &

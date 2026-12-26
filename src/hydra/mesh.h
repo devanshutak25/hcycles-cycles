@@ -48,6 +48,8 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
   bool _adaptiveSubdivision = false;
   // Simplify lowered the refine level: Simplify changes need a new topology
   bool _simplified = false;
+  /* The mesh has Generated coordinates over its bounds, not Cycles' own (the positions). */
+  bool _generatedBounds = false;
   bool _flatShading = false;
   /* The faces did not fit the points: the mesh is empty until new points or a new topology. */
   bool _invalidTopology = false;

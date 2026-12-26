@@ -155,6 +155,19 @@ ccl_device_inline void path_state_next(KernelGlobals kg,
   PathRayVisibility visibility = INTEGRATOR_STATE(state, path, visibility);
   uint32_t flag = INTEGRATOR_STATE(state, path, flag);
 
+  /* Nested dielectrics: a surface inside a medium of higher priority does not exist for the path.
+   * Like the bounds of volumes it only counts against getting stuck. */
+  if ((label & LABEL_TRANSPARENT) && (runtime_flag & SR_PRIORITY_MASKED)) {
+    const int volume_bounds_bounce = INTEGRATOR_STATE(state, path, volume_bounds_bounce) + 1;
+    INTEGRATOR_STATE_WRITE(state, path, volume_bounds_bounce) = volume_bounds_bounce;
+    if (volume_bounds_bounce > VOLUME_BOUNDS_MAX) {
+      INTEGRATOR_STATE_WRITE(state, path, flag) = flag | PATH_RAY_TERMINATE_ON_NEXT_SURFACE;
+    }
+    /* Random number generator next bounce. */
+    INTEGRATOR_STATE_WRITE(state, path, rng_offset) += PRNG_BOUNCE_NUM;
+    return;
+  }
+
   /* ray through transparent keeps same flags from previous ray and is
    * not counted as a regular bounce, transparent has separate max */
   if (label & (LABEL_TRANSPARENT | LABEL_RAY_PORTAL)) {

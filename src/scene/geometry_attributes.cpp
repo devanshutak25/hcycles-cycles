@@ -298,6 +298,8 @@ template<typename T> struct AttributeTableEntry {
   device_vector<T> &data;
   size_t offset;
   size_t size;
+  /* Tag the table only for values that differ from the ones it has. */
+  bool compare = false;
 
   /* alloc() replaces the host buffer when the size changes, which drops retained data. */
   bool resized() const
@@ -316,10 +318,15 @@ template<typename T> struct AttributeTableEntry {
     assert(data.size() >= offset + attr_size);
     size_t start_offset = offset;
     if (modified) {
+      bool changed = !compare;
       for (size_t k = 0; k < attr_size; k++) {
-        data[offset + k] = attr_data[k];
+        const T value = attr_data[k];
+        changed = changed || memcmp(&data[offset + k], &value, sizeof(T)) != 0;
+        data[offset + k] = value;
       }
-      data.tag_modified();
+      if (changed) {
+        data.tag_modified();
+      }
     }
     offset += attr_size;
     return start_offset;
@@ -579,7 +586,7 @@ class AttributeTableBuilder {
       return;
     }
 
-    /* Freshly written every update, like other object attributes. */
+    /* Given again every update, like other object attributes. */
     const float *v = attr.values.data();
     switch (components) {
       case 1:
@@ -596,17 +603,25 @@ class AttributeTableBuilder {
         break;
       case 4:
         /* The values are not float4 aligned. */
-        desc.offset = int(attr_float4.offset);
-        for (size_t k = 0; k < rows; k++) {
-          attr_float4.data[attr_float4.offset + k] = make_float4(
-              v[k * 4], v[k * 4 + 1], v[k * 4 + 2], v[k * 4 + 3]);
+        {
+          vector<float4> values(rows);
+          memcpy(values.data(), v, rows * sizeof(float4));
+          desc.offset = attr_float4.add(values.data(), rows, true);
         }
-        attr_float4.offset += rows;
-        attr_float4.data.tag_modified();
         type = attr.type;
         break;
     }
     desc.element = AttributeElement(ATTR_ELEMENT_OBJECT | ATTR_ELEMENT_IS_INSTANCED);
+  }
+
+  /* From here on object attributes, which are given again at every update: without this a moved
+   * object uploads the complete tables. */
+  void begin_object_attributes()
+  {
+    attr_float.compare = true;
+    attr_float2.compare = true;
+    attr_float3.compare = true;
+    attr_float4.compare = true;
   }
 
   /* Pack combined position + radius for hair and point cloud. */
@@ -871,7 +886,8 @@ void GeometryManager::device_update_attributes(Device *device,
 
   /* Object attributes are not recorded as spans, one per instance would cost far more than the
    * table itself. They follow all geometry spans and are freshly created (modified) every update,
-   * so they are always written; only a table resize, which drops the host buffer, matters. */
+   * so they are always written, and uploaded when a value differs; only a table resize, which
+   * drops the host buffer, matters. */
   /* table_resized and attributes_need_realloc list the AttrKernelDataType tables by hand. */
   static_assert(int(AttrKernelDataType::NUM) == 8, "Update the per-table flag arrays");
   const bool table_resized[int(AttrKernelDataType::NUM) + 3] = {
@@ -963,6 +979,7 @@ void GeometryManager::device_update_attributes(Device *device,
     }
   }
 
+  builder.begin_object_attributes();
   for (size_t i = 0; i < scene->objects.size(); i++) {
     Object *object = scene->objects[i];
     AttributeRequestSet &attributes = object_attributes[i];

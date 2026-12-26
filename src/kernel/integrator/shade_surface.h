@@ -209,7 +209,8 @@ ccl_device_forceinline void integrate_surface_deep_volume_boundary(
 }
 
 /* Distance haze over the segment that ends at the surface: dims its emission, and gives the part
- * of the haze's light for the share of the surface that is not transparent or held out. */
+ * of the haze's light for the share of the surface that is not transparent or held out. A ray
+ * portal counts as opaque: the path starts again at its other end. */
 ccl_device_inline void integrate_surface_haze(KernelGlobals kg,
                                               ConstIntegratorState state,
                                               ccl_private ShaderData *sd,
@@ -226,7 +227,16 @@ ccl_device_inline void integrate_surface_haze(KernelGlobals kg,
     sd->closure_emission_background *= *transmittance;
   }
 
-  Spectrum alpha = surface_shader_alpha(sd);
+  Spectrum alpha = one_spectrum() - surface_shader_transparency(sd);
+  if (sd->runtime_flag & SR_RAY_PORTAL) {
+    for (int i = 0; i < sd->num_closure; i++) {
+      const ccl_private ShaderClosure *sc = &sd->closure[i];
+      if (CLOSURE_IS_RAY_PORTAL(sc->type)) {
+        alpha += sc->weight;
+      }
+    }
+  }
+  alpha = saturate(alpha);
   if (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_TRANSPARENT_BACKGROUND) {
     if (sd->object_flag & SD_OBJECT_HOLDOUT_MASK) {
       alpha = zero_spectrum();
@@ -238,13 +248,14 @@ ccl_device_inline void integrate_surface_haze(KernelGlobals kg,
   *light *= alpha;
 }
 
-/* Dims all closures but those that let the path go on, whose haze is that of what is behind. */
+/* Dims all closures but the transparent ones: what is behind them brings the haze of its own full
+ * distance. */
 ccl_device_inline void integrate_surface_haze_closures(ccl_private ShaderData *sd,
                                                        const Spectrum transmittance)
 {
   for (int i = 0; i < sd->num_closure; i++) {
     ccl_private ShaderClosure *sc = &sd->closure[i];
-    if (!CLOSURE_IS_BSDF_TRANSPARENT(sc->type) && !CLOSURE_IS_RAY_PORTAL(sc->type)) {
+    if (!CLOSURE_IS_BSDF_TRANSPARENT(sc->type)) {
       sc->weight *= transmittance;
     }
   }

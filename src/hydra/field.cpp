@@ -23,7 +23,6 @@
 #  include <openvdb/tools/GridTransformer.h>
 
 #  include <algorithm>
-#  include <cfloat>
 #  include <cmath>
 #  include <fstream>
 #endif
@@ -68,43 +67,82 @@ struct ResampleGridOp {
 };
 
 /* Cycles places a grid with one matrix, but the voxels of a tapered Houdini volume and of a
- * frustum VDB get smaller along its depth: resample those to boxes of one size, as small as their
- * smallest voxels. The size depends on the transform only, so that the fields of a volume keep
- * voxels at the same places. */
+ * frustum VDB get narrower towards one end: resample those to boxes of one size, along the axes of
+ * the frustum. Across they are as narrow as the narrowest voxels with a value, along the depth they
+ * keep their length. */
 struct StraightenGridOp {
   openvdb::GridBase::ConstPtr result;
 
-  /* The transform to resample to, or null for one that is a matrix already. */
-  static openvdb::math::Transform::Ptr Target(const openvdb::math::Transform &transform)
+  /* The transform to resample to, or null for a grid that has one matrix or no values. */
+  template<typename GridType>
+  static openvdb::math::Transform::Ptr Target(const GridType &grid, const int channels)
   {
-    const auto frustum = transform.map<openvdb::math::NonlinearFrustumMap>();
-    if (!frustum) {
+    using openvdb::Vec3d;
+    const openvdb::math::Transform &transform = grid.transform();
+    const auto frustum = transform.template map<openvdb::math::NonlinearFrustumMap>();
+    const openvdb::CoordBBox active = grid.evalActiveVoxelBoundingBox();
+    if (!frustum || active.empty()) {
       return nullptr;
     }
+
+    /* Number and volume in space of the voxels with a value. */
+    double count = 0.0;
+    double volume = 0.0;
+    const auto add = [&](const openvdb::Index64 voxels, const openvdb::CoordBBox &bbox) {
+      count += double(voxels);
+      volume += double(voxels) * transform.voxelSize(bbox.getCenter()).product();
+    };
+    auto tile = grid.tree().cbeginValueOn();
+    tile.setMaxDepth(tile.getLeafDepth() - 1);
+    for (; tile; ++tile) {
+      add(tile.getVoxelCount(), tile.getBoundingBox());
+    }
+    for (auto leaf = grid.tree().cbeginLeaf(); leaf; ++leaf) {
+      add(leaf->onVoxelCount(), leaf->getNodeBoundingBox());
+    }
+
+    /* Points on the middle line of the frustum. */
     const openvdb::BBoxd &domain = frustum->getBBox();
-    openvdb::BBoxd bounds;
-    double voxelSize = DBL_MAX;
-    for (int i = 0; i < 8; ++i) {
-      const openvdb::Vec3d corner(i & 1 ? domain.max().x() : domain.min().x(),
-                                  i & 2 ? domain.max().y() : domain.min().y(),
-                                  i & 4 ? domain.max().z() : domain.min().z());
-      bounds.expand(transform.indexToWorld(corner));
-      const openvdb::Vec3d size = transform.voxelSize(corner);
-      voxelSize = std::min({voxelSize, size.x(), size.y(), size.z()});
-    }
-    /* shortcut: at most 8 times the voxels, a strong taper loses detail at its narrow end. Split
-     * the volume along its depth if someone needs more. */
-    voxelSize = std::max(voxelSize, 0.5 * std::cbrt(bounds.volume() / domain.volume()));
-    if (!std::isfinite(voxelSize) || voxelSize <= 0.0) {
+    const Vec3d middle = domain.getCenter();
+    const auto at = [&](const double z) { return Vec3d(middle.x(), middle.y(), z); };
+    const auto narrowest = [&](const double z0, const double z1) {
+      return openvdb::math::minComponent(transform.voxelSize(at(z0)), transform.voxelSize(at(z1)));
+    };
+    Vec3d size = narrowest(domain.min().z(), domain.max().z());
+    const Vec3d wanted = narrowest(active.min().z(), active.max().z());
+    if (!(size.x() > 0.0 && size.y() > 0.0 && size.z() > 0.0 && std::isfinite(volume))) {
       return nullptr;
     }
-    return openvdb::math::Transform::createLinearTransform(voxelSize);
+
+    /* Memory guard: up to 8 times the voxels, or 64 million values if that is more, but not above
+     * 256 million unless the grid has more itself.
+     * shortcut: a full frustum with a strong taper gets coarser at its narrow end by this. Split it
+     * along its depth into several grids if someone needs more. */
+    const double limit = std::min(std::max(8.0 * count, 64e6 / channels),
+                                  std::max(count, 256e6 / channels));
+    /* In powers of two, so that the fields of a volume mostly get the same voxels. */
+    while (2.0 * size.x() <= wanted.x() || volume / size.product() > limit) {
+      size.x() *= 2.0;
+      size.y() *= 2.0;
+    }
+
+    const Vec3d origin = transform.indexToWorld(at(domain.min().z()));
+    const auto axis = [&](const Vec3d &index, const double length) {
+      return (transform.indexToWorld(index) - origin).unit() * length;
+    };
+    const Vec3d x = axis(at(domain.min().z()) + Vec3d(1.0, 0.0, 0.0), size.x());
+    const Vec3d y = axis(at(domain.min().z()) + Vec3d(0.0, 1.0, 0.0), size.y());
+    const Vec3d z = axis(at(domain.max().z()), size.z());
+    /* OpenVDB multiplies row vectors: the axes are the rows. */
+    return openvdb::math::Transform::createLinearTransform(openvdb::Mat4d(
+        x[0], x[1], x[2], 0.0, y[0], y[1], y[2], 0.0, z[0], z[1], z[2], 0.0,
+        origin[0], origin[1], origin[2], 1.0));
   }
 
   template<typename GridType, typename FloatDataType, const int channels>
   bool operator()(const typename GridType::ConstPtr &grid)
   {
-    const openvdb::math::Transform::Ptr target = Target(grid->transform());
+    const openvdb::math::Transform::Ptr target = Target(*grid, channels);
     if (!target) {
       return false;
     }

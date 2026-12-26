@@ -600,6 +600,19 @@ static openvdb::FloatGrid::ConstPtr get_vdb_for_attribute(Volume *volume, Attrib
   return openvdb::gridConstPtrCast<openvdb::FloatGrid>(grid);
 }
 
+/* The grid with the voxels of another one. */
+static openvdb::FloatGrid::ConstPtr match_transform(const openvdb::FloatGrid::ConstPtr &grid,
+                                                    const openvdb::FloatGrid::ConstPtr &other)
+{
+  if (!grid || !other || grid->transform() == other->transform()) {
+    return grid;
+  }
+  const openvdb::FloatGrid::Ptr result = grid->copyWithNewTree();
+  result->setTransform(other->transform().copy());
+  openvdb::tools::resampleToMatch<openvdb::tools::BoxSampler>(*grid, *result);
+  return result;
+}
+
 class MergeScalarGrids {
   using ScalarTree = openvdb::FloatTree;
 
@@ -637,10 +650,10 @@ static void merge_scalar_grids_for_velocity(const Scene *scene, Volume *volume)
 
   const openvdb::FloatGrid::ConstPtr vel_x_grid = get_vdb_for_attribute(
       volume, ATTR_STD_VOLUME_VELOCITY_X);
-  const openvdb::FloatGrid::ConstPtr vel_y_grid = get_vdb_for_attribute(
-      volume, ATTR_STD_VOLUME_VELOCITY_Y);
-  const openvdb::FloatGrid::ConstPtr vel_z_grid = get_vdb_for_attribute(
-      volume, ATTR_STD_VOLUME_VELOCITY_Z);
+  const openvdb::FloatGrid::ConstPtr vel_y_grid = match_transform(
+      get_vdb_for_attribute(volume, ATTR_STD_VOLUME_VELOCITY_Y), vel_x_grid);
+  const openvdb::FloatGrid::ConstPtr vel_z_grid = match_transform(
+      get_vdb_for_attribute(volume, ATTR_STD_VOLUME_VELOCITY_Z), vel_x_grid);
 
   if (!(vel_x_grid && vel_y_grid && vel_z_grid)) {
     return;
@@ -657,7 +670,7 @@ static void merge_scalar_grids_for_velocity(const Scene *scene, Volume *volume)
   MergeScalarGrids op(&vel_x_grid->tree(), &vel_y_grid->tree(), &vel_z_grid->tree());
   openvdb::tools::foreach(vecgrid->beginValueOn(), op, true, false);
 
-  /* Assume all grids have the same transformation. */
+  /* All grids have the transform of the first one now. */
   const openvdb::math::Transform::Ptr transform = openvdb::ConstPtrCast<openvdb::math::Transform>(
       vel_x_grid->transformPtr());
   vecgrid->setTransform(transform);

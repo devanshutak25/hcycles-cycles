@@ -237,6 +237,7 @@ std::map<std::string, VtValue> ResolveSockets(const HdRenderSettingsMap &values)
       /* A dome light has its own (ResolveBackground). */
       TfToken("cycles:background:visibility"),
       TfToken("cycles:background:lightgroup"),
+      TfToken("cycles:background:is_shadow_catcher"),
       HdCyclesRenderSettingsTokens->useAdaptiveSampling,
       HdCyclesRenderSettingsTokens->adaptiveThreshold,
       HdCyclesRenderSettingsTokens->adaptiveMinSamples,

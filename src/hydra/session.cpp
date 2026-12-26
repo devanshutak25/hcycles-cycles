@@ -1118,6 +1118,7 @@ void HdCyclesSession::UpdateScene()
       const bool authored = domes.empty() && !viewportDome;
       scene->background->set_visibility(authored ? _backgroundVisibility :
                                                    PATH_RAY_VISIBILITY_ALL);
+      scene->background->set_is_shadow_catcher(true);
       scene->background->set_lightgroup(authored ? _backgroundLightgroup : ustring());
 
       /* Set background color depending to non-zero value if there are no
@@ -1150,6 +1151,7 @@ void HdCyclesSession::UpdateScene()
        * visibility too, like Blender's World: a dome's camera visibility defaults to visible. */
       scene->background->set_visibility(
           (firstDome->get_visibility() & ~PATH_RAY_VISIBILITY_CAMERA) | domeCamera);
+      scene->background->set_is_shadow_catcher(firstDome->get_is_shadow_catcher());
       scene->background->set_lightgroup(firstDome->get_lightgroup());
     }
     /* After the default world above (the light manager follows its new light). */

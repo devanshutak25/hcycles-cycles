@@ -761,6 +761,12 @@ unsigned int LightRayVisibility(const HdContainerDataSourceHandle &light, const 
   return visibility;
 }
 
+bool LightIsShadowCatcher(const HdContainerDataSourceHandle &light)
+{
+  static const TfToken shadowCatcher("inputs:cycles:light:is_shadow_catcher");
+  return GetTypedValue<bool>(light, shadowCatcher, true);
+}
+
 std::string LightGroupName(const HdContainerDataSourceHandle &light, bool *isTag)
 {
   static const TfToken lightgroup("inputs:cycles:light:lightgroup");

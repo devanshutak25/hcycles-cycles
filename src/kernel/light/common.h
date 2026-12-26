@@ -90,6 +90,13 @@ ccl_device_inline bool is_light_shader_visible_to_path(const int shader,
     return false;
   }
 
+  /* The path that fills the background pass behind a shadow catcher sees all lights. */
+  if ((shader & SHADER_EXCLUDE_SHADOW_CATCHER) && (path_flag & PATH_RAY_SHADOW_CATCHER_PASS) &&
+      !(path_flag & PATH_RAY_SHADOW_CATCHER_BACKGROUND))
+  {
+    return false;
+  }
+
   return true;
 }
 

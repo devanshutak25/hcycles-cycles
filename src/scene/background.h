@@ -22,6 +22,7 @@ class Background : public Node {
   NODE_SOCKET_API(bool, use_shader)
 
   NODE_SOCKET_API(uint, visibility)
+  NODE_SOCKET_API(bool, is_shadow_catcher)
   NODE_SOCKET_API(Shader *, shader)
 
   NODE_SOCKET_API(bool, transparent)

@@ -23,6 +23,7 @@ NODE_DEFINE(Background)
 
   SOCKET_BOOLEAN(use_shader, "Use Shader", true);
   SOCKET_UINT(visibility, "Visibility", PATH_RAY_VISIBILITY_ALL);
+  SOCKET_BOOLEAN(is_shadow_catcher, "Shadow Catcher", true);
 
   SOCKET_BOOLEAN(transparent, "Transparent", false);
   SOCKET_BOOLEAN(transparent_glass, "Transparent Glass", false);
@@ -104,6 +105,10 @@ void Background::device_update(Device *device, DeviceScene *dscene, Scene *scene
     }
     if (!(visibility & PATH_RAY_VISIBILITY_CAMERA)) {
       kbackground->surface_shader |= SHADER_EXCLUDE_CAMERA;
+    }
+    /* Rays that miss the scene: the background light's object only excludes sampled light. */
+    if (!is_shadow_catcher) {
+      kbackground->surface_shader |= SHADER_EXCLUDE_SHADOW_CATCHER;
     }
   }
 

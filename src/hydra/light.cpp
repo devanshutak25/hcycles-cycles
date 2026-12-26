@@ -403,7 +403,12 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     _light->set_diffuse_factor(diffuse);
     _light->set_specular_factor(specular);
     _object->set_visibility(visibility);
-    if (_lightType == HdPrimTypeTokens->domeLight && _object->visibility_is_modified()) {
+    /* Lights are shadow catchers like Blender's (object_init), else the Shadow Catcher pass and
+     * the approximate shadow catcher see no light, so no shadow. Instances copy it. */
+    _object->set_is_shadow_catcher(LightIsShadowCatcher(lightDs));
+    if (_lightType == HdPrimTypeTokens->domeLight &&
+        (_object->visibility_is_modified() || _object->is_shadow_catcher_is_modified()))
+    {
       /* The world takes the dome's ray visibility in UpdateScene(). */
       static_cast<HdCyclesSession *>(renderParam)->lightsChanged = true;
     }
@@ -1467,8 +1472,6 @@ void HdCyclesLight::Initialize(HdRenderParam *renderParam)
   _object->set_geometry(_light);
   _object->set_random_id(hash_uint2(hash_string(_light->name.c_str()), 0));
   _object->set_visibility(PATH_RAY_VISIBILITY_ALL & ~PATH_RAY_VISIBILITY_CAMERA);
-  /* Lights are shadow catchers like Blender's (object_init), else the Shadow Catcher pass and
-   * the approximate shadow catcher see no light, so no shadow. Instances copy it. */
   _object->set_is_shadow_catcher(true);
 
   Shader *const shader = lock.scene->create_node<Shader>();

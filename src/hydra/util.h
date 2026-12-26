@@ -215,6 +215,10 @@ CCL_NS::float3 LightRadiance(const PXR_NS::HdContainerDataSourceHandle &light,
 unsigned int LightRayVisibility(const PXR_NS::HdContainerDataSourceHandle &light,
                                 bool camera = false);
 
+/* Whether a light is part of the shadow catcher's image without objects
+ * ("inputs:cycles:light:is_shadow_catcher"). Off, all its light on a catcher is added light. */
+bool LightIsShadowCatcher(const PXR_NS::HdContainerDataSourceHandle &light);
+
 /* The Cycles light group of a light, else Karma's LPE tag (`isTag` true, also when that is empty):
  * light path expressions name tags as light groups. */
 std::string LightGroupName(const PXR_NS::HdContainerDataSourceHandle &light,

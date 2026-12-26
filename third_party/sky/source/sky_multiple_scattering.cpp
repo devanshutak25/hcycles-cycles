@@ -164,8 +164,23 @@ class SkyMultipleScattering {
                           const float t_d) const
   {
     const float cos_theta = dot(-ray_dir, sun_dir);
-    const float molecular_phase = molecular_phase_function(cos_theta);
-    const float aerosol_phase = aerosol_phase_function(cos_theta);
+    return get_inscattering(sun_dir,
+                            ray_origin,
+                            ray_dir,
+                            t_d,
+                            molecular_phase_function(cos_theta),
+                            aerosol_phase_function(cos_theta));
+  }
+
+  /* The same for given values of the phase functions, which are constant along a ray: the result
+   * is linear in them. */
+  float4 get_inscattering(const float3 sun_dir,
+                          const float3 ray_origin,
+                          const float3 ray_dir,
+                          const float t_d,
+                          const float molecular_phase,
+                          const float aerosol_phase) const
+  {
     const float dt = t_d / IN_SCATTERING_STEPS;
     float4 L_inscattering = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
     float4 transmittance = make_float4(1.0f, 1.0f, 1.0f, 1.0f);
@@ -202,6 +217,38 @@ class SkyMultipleScattering {
     }
 
     return L_inscattering;
+  }
+
+  /* Extinction and scattered light per km at one altitude (SKY_multiple_scattering_haze). */
+  void get_haze(const float sun_cos_theta,
+                const float altitude,
+                float4 &air_extinction,
+                float4 &aerosol_extinction,
+                float4 source[4]) const
+  {
+    float4 aerosol_absorption, aerosol_scattering, molecular_absorption, molecular_scattering;
+    get_atmosphere_collision_coefficients(altitude,
+                                          aerosol_absorption,
+                                          aerosol_scattering,
+                                          molecular_absorption,
+                                          molecular_scattering);
+    /* Without the background density: haze follows the exponential down to the ground. */
+    const float density = AEROSOL_BASE_DENSITY * expf(-altitude / AEROSOL_HEIGHT_SCALE) *
+                          aerosol_density;
+    aerosol_scattering = AEROSOL_SCATTERING_CROSS_SECTION * density;
+    air_extinction = molecular_absorption + molecular_scattering;
+    aerosol_extinction = AEROSOL_ABSORPTION_CROSS_SECTION * density + aerosol_scattering;
+
+    const float normalized_altitude = altitude / ATMOSPHERE_THICKNESS;
+    const float4 sun = SUN_SPECTRAL_IRRADIANCE *
+                       lookup_transmittance(sun_cos_theta, normalized_altitude);
+    const float4 ms = SUN_SPECTRAL_IRRADIANCE * lookup_multiscattering(sun_cos_theta,
+                                                                       normalized_altitude,
+                                                                       EARTH_RADIUS + altitude);
+    source[0] = molecular_scattering * sun;
+    source[1] = molecular_scattering * ms;
+    source[2] = aerosol_scattering * sun;
+    source[3] = aerosol_scattering * ms;
   }
 
   /* Precompute the transmittance LUT. Must be called before get_inscattering(). */
@@ -392,6 +439,61 @@ void SKY_multiple_scattering_precompute_sun(float sun_elevation,
   r_pixel_top[0] = top.x;
   r_pixel_top[1] = top.y;
   r_pixel_top[2] = top.z;
+}
+
+void SKY_multiple_scattering_haze(float sun_elevation,
+                                  float altitude,
+                                  float air_density,
+                                  float aerosol_density,
+                                  float ozone_density,
+                                  float r_white[3],
+                                  float r_transmittance[2][3],
+                                  float r_source[4][3],
+                                  float r_horizon[3][3][3])
+{
+  SkyMultipleScattering sms(air_density, aerosol_density, ozone_density);
+  sms.precompute_lut();
+
+  const auto store = [](const float4 L, float *r_xyz) {
+    const float3 xyz = spectral_to_xyz(L);
+    r_xyz[0] = xyz.x;
+    r_xyz[1] = xyz.y;
+    r_xyz[2] = xyz.z;
+  };
+
+  /* Like the texture. */
+  altitude = clamp(altitude, 1.0f, 99999.0f) / 1000.0f;
+  const float sun_cos_theta = cosf(M_PI_2_F - sun_elevation);
+  const float3 sun_dir = sun_direction(sun_cos_theta);
+
+  float4 air_extinction, aerosol_extinction;
+  float4 source[4];
+  sms.get_haze(sun_cos_theta,
+               min(altitude, SKY_HAZE_MAX_ALTITUDE),
+               air_extinction,
+               aerosol_extinction,
+               source);
+  store(make_float4(1.0f, 1.0f, 1.0f, 1.0f), r_white);
+  store(exp(air_extinction * -SKY_HAZE_FIT_DISTANCE), r_transmittance[0]);
+  store(exp(aerosol_extinction * -SKY_HAZE_FIT_DISTANCE), r_transmittance[1]);
+  for (int i = 0; i < 4; i++) {
+    store(source[i], r_source[i]);
+  }
+
+  /* sun_direction() points to -X. */
+  const float3 ray_origin = make_float3(0.0f, 0.0f, EARTH_RADIUS + altitude);
+  const float3 ray_dirs[3] = {make_float3(-1.0f, 0.0f, 0.0f),
+                              make_float3(0.0f, 1.0f, 0.0f),
+                              make_float3(1.0f, 0.0f, 0.0f)};
+  for (int i = 0; i < 3; i++) {
+    const float t_d = ray_sphere_intersection(ray_origin, ray_dirs[i], ATMOSPHERE_RADIUS);
+    const float4 ms = sms.get_inscattering(sun_dir, ray_origin, ray_dirs[i], t_d, 0.0f, 0.0f);
+    const float4 air = sms.get_inscattering(sun_dir, ray_origin, ray_dirs[i], t_d, 1.0f, 0.0f);
+    const float4 aerosol = sms.get_inscattering(sun_dir, ray_origin, ray_dirs[i], t_d, 0.0f, 1.0f);
+    store(ms, r_horizon[i][0]);
+    store(air + ms * -1.0f, r_horizon[i][1]);
+    store(aerosol + ms * -1.0f, r_horizon[i][2]);
+  }
 }
 
 float SKY_earth_intersection_angle(float altitude)

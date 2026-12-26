@@ -9,6 +9,7 @@
 
 #include "kernel/camera/camera.h"
 
+#include "kernel/integrator/haze.h"
 #include "kernel/integrator/path_state.h"
 #include "kernel/integrator/state_flow.h"
 #include "kernel/light/light.h"
@@ -62,8 +63,10 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
     return SHADER_EVAL_CACHE_MISS;
   }
   const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
-  const Spectrum eval = shader_eval * light_eval.eval_fac *
-                        light_path_multiplier(kg, state, klight);
+  Spectrum eval = shader_eval * light_eval.eval_fac * light_path_multiplier(kg, state, klight);
+  if (kernel_data.background.use_haze) {
+    eval *= haze_transmittance(kg, ray_P, ray_D, isect.t);
+  }
   if (is_zero(eval)) {
     return SHADER_EVAL_EMPTY;
   }

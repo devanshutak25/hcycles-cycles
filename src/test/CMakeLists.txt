@@ -40,6 +40,7 @@ set(SRC
   hydra_triangulate_test.cpp
   kernel_camera_projection_test.cpp
   kernel_dielectric_test.cpp
+  kernel_haze_test.cpp
   kernel_light_candidate_test.cpp
   kernel_microfacet_glint_test.cpp
   kernel_shadow_catcher_split_test.cpp

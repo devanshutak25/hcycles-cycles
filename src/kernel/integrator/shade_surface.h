@@ -19,6 +19,7 @@
 #include "kernel/geom/triangle.h"
 
 #include "kernel/integrator/guiding.h"
+#include "kernel/integrator/haze.h"
 #include "kernel/integrator/shadow_linking.h"
 #include "kernel/integrator/subsurface.h"
 #include "kernel/integrator/volume_stack.h"
@@ -204,6 +205,48 @@ ccl_device_forceinline void integrate_surface_deep_volume_boundary(
   else {
     const float z = camera_z_depth(kg, sd->P);
     film_write_deep_hit(kg, buffer, OBJECT_NONE, 0.0f, z, before - after, z, true);
+  }
+}
+
+/* Distance haze over the segment that ends at the surface: dims its emission, and gives the part
+ * of the haze's light for the share of the surface that is not transparent or held out. */
+ccl_device_inline void integrate_surface_haze(KernelGlobals kg,
+                                              ConstIntegratorState state,
+                                              ccl_private ShaderData *sd,
+                                              ccl_private Spectrum *transmittance,
+                                              ccl_private Spectrum *light)
+{
+  haze_eval(kg,
+            INTEGRATOR_STATE(state, ray, P),
+            INTEGRATOR_STATE(state, ray, D),
+            sd->ray_length,
+            transmittance,
+            light);
+  if (sd->runtime_flag & SR_EMISSION) {
+    sd->closure_emission_background *= *transmittance;
+  }
+
+  Spectrum alpha = surface_shader_alpha(sd);
+  if (INTEGRATOR_STATE(state, path, flag) & PATH_RAY_TRANSPARENT_BACKGROUND) {
+    if (sd->object_flag & SD_OBJECT_HOLDOUT_MASK) {
+      alpha = zero_spectrum();
+    }
+    else if (sd->runtime_flag & SR_HOLDOUT) {
+      alpha = saturate(alpha - surface_shader_apply_holdout(sd));
+    }
+  }
+  *light *= alpha;
+}
+
+/* Dims all closures but those that let the path go on, whose haze is that of what is behind. */
+ccl_device_inline void integrate_surface_haze_closures(ccl_private ShaderData *sd,
+                                                       const Spectrum transmittance)
+{
+  for (int i = 0; i < sd->num_closure; i++) {
+    ccl_private ShaderClosure *sc = &sd->closure[i];
+    if (!CLOSURE_IS_BSDF_TRANSPARENT(sc->type) && !CLOSURE_IS_RAY_PORTAL(sc->type)) {
+      sc->weight *= transmittance;
+    }
   }
 }
 
@@ -1221,6 +1264,12 @@ ccl_device int integrate_surface(KernelGlobals kg,
         return LABEL_NONE;
       }
 
+      Spectrum haze_transmittance ccl_optional_struct_init;
+      Spectrum haze_light ccl_optional_struct_init;
+      if (kernel_data.background.use_haze) {
+        integrate_surface_haze(kg, state, &sd, &haze_transmittance, &haze_light);
+      }
+
       /* Write emission. */
       if (sd.runtime_flag & SR_EMISSION) {
         integrate_surface_emission(kg, state, &sd, render_buffer);
@@ -1253,6 +1302,14 @@ ccl_device int integrate_surface(KernelGlobals kg,
        * entry wrote them. */
       if (kernel_data.kernel_features & KERNEL_FEATURE_LPE) {
         film_write_lpe_surface_albedo(kg, state, &sd, render_buffer);
+      }
+
+      /* After the path termination, which does not shade every surface it ends at, and the
+       * passes, which show the surface without haze. */
+      if (kernel_data.background.use_haze) {
+        haze_write_light(
+            kg, state, INTEGRATOR_STATE(state, path, throughput), haze_light, render_buffer);
+        integrate_surface_haze_closures(&sd, haze_transmittance);
       }
     }
 

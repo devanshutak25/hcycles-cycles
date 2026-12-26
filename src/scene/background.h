@@ -31,6 +31,11 @@ class Background : public Node {
 
   NODE_SOCKET_API(ustring, lightgroup)
 
+  /* Haze over distance from the air of the world's multiple scattering Sky Texture: a factor on
+   * its density, 0 for none, and the kilometers per scene unit. */
+  NODE_SOCKET_API(float, haze)
+  NODE_SOCKET_API(float, haze_scale)
+
   Background();
   ~Background() override;
 
@@ -40,6 +45,9 @@ class Background : public Node {
   void tag_update(Scene *scene);
 
   Shader *get_shader(const Scene *scene);
+
+ private:
+  void device_update_haze(DeviceScene *dscene, const Shader *shader);
 };
 
 CCL_NAMESPACE_END

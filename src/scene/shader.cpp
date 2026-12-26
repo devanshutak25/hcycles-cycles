@@ -375,6 +375,9 @@ void Shader::tag_update(Scene *scene)
    */
   if (this == scene->background->get_shader(scene)) {
     scene->light_manager->need_update_background = true;
+    if (scene->background->get_haze() != 0.0f) {
+      scene->background->tag_haze_modified();
+    }
     if (scene->light_manager->has_background_light(scene)) {
       scene->light_manager->tag_update(scene, LightManager::SHADER_MODIFIED);
     }

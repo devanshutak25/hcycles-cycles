@@ -10,6 +10,7 @@
 #include "kernel/film/light_passes.h"
 
 #include "kernel/integrator/guiding.h"
+#include "kernel/integrator/haze.h"
 #include "kernel/integrator/intersect_closest.h"
 #include "kernel/integrator/path_state.h"
 #include "kernel/integrator/shadow_linking.h"
@@ -3252,6 +3253,9 @@ volume_integrate_event(KernelGlobals kg,
 #  endif
 
     result.direct_throughput /= continuation_probability;
+    if (kernel_data.background.use_haze) {
+      result.direct_throughput *= haze_transmittance(kg, ray->P, ray->D, result.direct_t);
+    }
     if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
       volume_deep_select_bin(
           kg, state, ray, volume_deep_tmax(ray, result), result.direct_t, render_buffer);
@@ -3320,6 +3324,13 @@ volume_integrate_event(KernelGlobals kg,
     if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
       volume_deep_select_bin(
           kg, state, ray, volume_deep_tmax(ray, result), result.indirect_t, render_buffer);
+    }
+    if (kernel_data.background.use_haze) {
+      Spectrum transmittance;
+      Spectrum light;
+      haze_eval(kg, ray->P, ray->D, result.indirect_t, &transmittance, &light);
+      haze_write_light(kg, state, result.indirect_throughput, light, render_buffer);
+      INTEGRATOR_STATE_WRITE(state, path, throughput) *= transmittance;
     }
     if (integrate_volume_phase_scatter(kg, state, sd, ray, rng_state, &result.indirect_phases)) {
       return VOLUME_PATH_SCATTERED;

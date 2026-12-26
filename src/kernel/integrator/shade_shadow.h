@@ -7,6 +7,7 @@
 #include "kernel/film/light_cache.h"
 
 #include "kernel/integrator/guiding.h"
+#include "kernel/integrator/haze.h"
 #include "kernel/integrator/shade_volume.h"
 #include "kernel/integrator/surface_shader.h"
 #include "kernel/integrator/volume_stack.h"
@@ -292,6 +293,7 @@ ccl_device_inline void integrate_shadow_color_occluded(KernelGlobals kg,
                                                            render_buffer)
 {
   film_write_light_cache(kg, state, render_buffer, 0.0f);
+  haze_shadow_path(kg, state);
   film_write_direct_light_unoccluded(kg, state, render_buffer, true);
   if (integrate_shadow_color(kg, state, true)) {
     film_write_direct_light(kg, state, render_buffer);
@@ -341,6 +343,8 @@ ccl_device void integrator_shade_shadow(KernelGlobals kg,
         state, DEVICE_KERNEL_INTEGRATOR_SHADE_SHADOW, DEVICE_KERNEL_INTEGRATOR_INTERSECT_SHADOW);
     return;
   }
+
+  haze_shadow_path(kg, state);
 
   /* Path guiding learns the light without its shadow color. */
   guiding_record_direct_light(kg, state);

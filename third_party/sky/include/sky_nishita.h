@@ -45,4 +45,26 @@ void SKY_multiple_scattering_precompute_sun(float sun_elevation,
                                             float r_pixel_bottom[3],
                                             float r_pixel_top[3]);
 
+/* Distance (km) that white light travels for the transmittance of SKY_multiple_scattering_haze. */
+static const float SKY_HAZE_FIT_DISTANCE = 10.0f;
+/* Highest altitude (km) of its scattering, above there is no haze to speak of. */
+static const float SKY_HAZE_MAX_ALTITUDE = 40.0f;
+
+/* What haze over a finite distance needs, as XYZ like the texture:
+ * - white: light of the same strength in all wavelengths,
+ * - transmittance: white after SKY_HAZE_FIT_DISTANCE through the air and through the aerosols,
+ * - source: light scattered per km at the altitude, by the air from the sun (without the phase
+ *   function) and from multiple scattering, by the aerosols from both,
+ * - horizon: the texture's sky at the horizon towards, beside and opposite to the sun, each as
+ *   multiple scattering and the parts for a phase function of one of the air and the aerosols. */
+void SKY_multiple_scattering_haze(float sun_elevation,
+                                  float altitude,
+                                  float air_density,
+                                  float aerosol_density,
+                                  float ozone_density,
+                                  float r_white[3],
+                                  float r_transmittance[2][3],
+                                  float r_source[4][3],
+                                  float r_horizon[3][3][3]);
+
 float SKY_earth_intersection_angle(float altitude);

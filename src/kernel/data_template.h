@@ -42,8 +42,31 @@ KERNEL_STRUCT_MEMBER(background, int, use_mis)
 KERNEL_STRUCT_MEMBER(background, int, lightgroup)
 /* Object Index. */
 KERNEL_STRUCT_MEMBER(background, int, object_index)
-/* Padding. */
-KERNEL_STRUCT_MEMBER(background, int, pad1)
+/* Distance haze (kernel/integrator/haze.h), in km. */
+KERNEL_STRUCT_MEMBER(background, int, use_haze)
+/* w: km per scene unit. */
+KERNEL_STRUCT_MEMBER(background, float4, haze_up)
+/* w: height of the ground, where the density stops growing. */
+KERNEL_STRUCT_MEMBER(background, float4, haze_sun)
+/* Horizontal direction towards the sun. */
+KERNEL_STRUCT_MEMBER(background, float4, haze_sun_azimuth)
+KERNEL_STRUCT_MEMBER(background, float4, haze_air_extinction)
+KERNEL_STRUCT_MEMBER(background, float4, haze_aerosol_extinction)
+/* Light scattered per km: from the sun, without the phase function, and from the sky. */
+KERNEL_STRUCT_MEMBER(background, float4, haze_air_sun)
+KERNEL_STRUCT_MEMBER(background, float4, haze_air_sky)
+KERNEL_STRUCT_MEMBER(background, float4, haze_aerosol_sun)
+KERNEL_STRUCT_MEMBER(background, float4, haze_aerosol_sky)
+/* Sky at the horizon: polynomials of the cosine of the azimuth from the sun. */
+KERNEL_STRUCT_MEMBER(background, float4, haze_horizon_sky_0)
+KERNEL_STRUCT_MEMBER(background, float4, haze_horizon_sky_1)
+KERNEL_STRUCT_MEMBER(background, float4, haze_horizon_sky_2)
+KERNEL_STRUCT_MEMBER(background, float4, haze_horizon_air_0)
+KERNEL_STRUCT_MEMBER(background, float4, haze_horizon_air_1)
+KERNEL_STRUCT_MEMBER(background, float4, haze_horizon_air_2)
+KERNEL_STRUCT_MEMBER(background, float4, haze_horizon_aerosol_0)
+KERNEL_STRUCT_MEMBER(background, float4, haze_horizon_aerosol_1)
+KERNEL_STRUCT_MEMBER(background, float4, haze_horizon_aerosol_2)
 KERNEL_STRUCT_END(KernelBackground)
 
 /* BVH: own BVH2 if no native device acceleration struct used. */

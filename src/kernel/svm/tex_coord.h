@@ -278,7 +278,7 @@ ccl_device_noinline void svm_node_normal_map(KernelGlobals kg,
         linear_interpolate_strength = true;
       }
       else {
-        normal = triangle_smooth_normal_unnormalized_object_space(kg, sd);
+        normal = triangle_normal_map_base(kg, sd);
       }
     }
     else {

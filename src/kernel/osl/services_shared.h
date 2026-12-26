@@ -1292,7 +1292,7 @@ ccl_device_inline bool osl_shared_get_object_standard_attribute(KernelGlobals kg
       if (is_attribute_found(desc)) {
         return osl_shared_get_object_attribute(kg, sd, desc, type, derivatives, val);
       }
-      const float3 f = triangle_smooth_normal_unnormalized_object_space(kg, sd);
+      const float3 f = triangle_normal_map_base(kg, sd);
       return set_attribute(f, type, derivatives, val);
     }
     return false;

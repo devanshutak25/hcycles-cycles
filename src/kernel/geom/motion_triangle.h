@@ -226,6 +226,24 @@ ccl_device_inline float3 motion_triangle_smooth_normal(KernelGlobals kg,
   return motion_triangle_smooth_normal(kg, Ng, object, prim, tri_vindex, numsteps, step, t, u, v);
 }
 
+/* The interpolated normal in object space that normal maps apply to, at the ray time. */
+ccl_device_inline float3 triangle_normal_map_base(KernelGlobals kg,
+                                                  const ccl_private ShaderData *sd)
+{
+#ifdef __OBJECT_MOTION__
+  /* Not a bit test, the motion type includes the bits of static triangles. */
+  if (sd->type == PRIMITIVE_MOTION_TRIANGLE) {
+    float3 N = motion_triangle_smooth_normal(
+        kg, sd->Ng, sd->object, sd->prim, sd->u, sd->v, sd->time);
+    if (sd->object_flag & SD_OBJECT_TRANSFORM_APPLIED) {
+      object_inverse_normal_transform(kg, sd, &N);
+    }
+    return N;
+  }
+#endif
+  return triangle_smooth_normal_unnormalized_object_space(kg, sd);
+}
+
 /* Compute motion triangle normals at the hit position, and offsetted positions in x and y
  * direction for bump mapping. */
 ccl_device_inline float3 motion_triangle_smooth_normal(KernelGlobals kg,

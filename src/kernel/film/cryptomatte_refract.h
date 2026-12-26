@@ -23,7 +23,8 @@ CCL_NAMESPACE_BEGIN
  * surface (bounce limit, Russian roulette, volume scattering, the background seen through glass)
  * gives its sample to the last pass-through surface it hit, so coverage never leaks.
  *
- * Each sample weighs the luminance of the path throughput where it is taken (1 with
+ * Each sample weighs the luminance of the path throughput where it is taken (its average with a
+ * colored aperture image, which keeps that at 1 for camera rays, and 1 with
  * CRYPT_REFRACT_FLAT_WEIGHT), and every sample adds its weight to the pixel's weight sum,
  * PASS_CRYPTOMATTE_REFRACT_WEIGHT, also one that hits nothing. Reading divides the slots by that
  * sum, so the coverages of a pixel add up to 1 where the camera sees geometry. */
@@ -62,7 +63,10 @@ ccl_device_inline float film_cryptomatte_refract_sample_weight(KernelGlobals kg,
   if (kernel_data.film.cryptomatte_refract_passes & CRYPT_REFRACT_FLAT_WEIGHT) {
     return 1.0f;
   }
-  return fmaxf(spectrum_to_gray(kg, INTEGRATOR_STATE(state, path, throughput)), 0.0f);
+  const Spectrum throughput = INTEGRATOR_STATE(state, path, throughput);
+  return fmaxf(kernel_data.cam.aperture_image_color ? average(throughput) :
+                                                      spectrum_to_gray(kg, throughput),
+               0.0f);
 }
 
 /* Writes the sample: its weight to the weight sum and, unless object is OBJECT_NONE, the IDs of

@@ -57,6 +57,24 @@ TF_DEFINE_PRIVATE_TOKENS(MaterialXTokens,
  * (matrix33) or Vec4 (matrix44) values. */
 enum class Kind { None, Float, Vec3, Vec4, Mat3, Mat4, Closure, String };
 
+/* A value as the type of its input, null when it does not parse. Houdini authors booleans as
+ * integers (thin_walled of its MaterialX VOPs), and its Bool toggles reach integer and float
+ * inputs (a switch's `which`) as true/false, both of which MaterialX rejects. */
+mx::ValuePtr ParseValue(const std::string &str, const std::string &type)
+{
+  if ((type == "integer" || type == "float") && (str == "true" || str == "false")) {
+    return mx::Value::createValueFromStrings(str == "true" ? "1" : "0", type);
+  }
+  if (type == "boolean" && str != "true" && str != "false") {
+    char *end = nullptr;
+    const float number = strtof(str.c_str(), &end);
+    if (end != str.c_str() && *end == '\0') {
+      return mx::Value::createValue(number != 0.0f);
+    }
+  }
+  return mx::Value::createValueFromStrings(str, type);
+}
+
 bool IsMatrix(const Kind kind)
 {
   return kind == Kind::Mat3 || kind == Kind::Mat4;
@@ -393,7 +411,7 @@ class Translator {
       return true;
     }
     /* Parsed values: "1,1,1" is "1, 1, 1", and inputs may be authored as strings. */
-    const mx::ValuePtr v = mx::Value::createValueFromStrings(in->getValueString(), def->getType());
+    const mx::ValuePtr v = ParseValue(in->getValueString(), def->getType());
     const mx::ValuePtr d = def->getValue();
     return !v || !d || v->getValueString() != d->getValueString();
   }
@@ -1226,14 +1244,7 @@ class Translator {
       v.colorspace = element->getActiveColorSpace();
       return v;
     }
-    /* Houdini's Bool toggles reach integer and float inputs (a switch's `which`) as true/false. */
-    const std::string &str = element->getValueString();
-    const bool boolString = (type == "integer" || type == "float") &&
-                            (str == "true" || str == "false");
-    const mx::ValuePtr value = element->getType() == type && !boolString ?
-                                   element->getValue() :
-                                   mx::Value::createValueFromStrings(
-                                       boolString ? (str == "true" ? "1" : "0") : str, type);
+    const mx::ValuePtr value = ParseValue(element->getValueString(), type);
     if (!value) {
       if (IsMatrix(v.kind) && !element->getValueString().empty()) {
         Warn("invalid " + type + " value \"" + element->getValueString() + "\" of " +

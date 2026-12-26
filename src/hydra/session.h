@@ -192,6 +192,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   void SetStageMetersPerUnit(const double stageMetersPerUnit)
   {
+    lightsChanged |= !_domeHaze.empty() && _stageMetersPerUnit != stageMetersPerUnit;
     _stageMetersPerUnit = stageMetersPerUnit;
   }
 
@@ -1089,6 +1090,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // The dome light's Multiple Importance setting. Only the first dome light samples the world,
   // UpdateScene() applies it.
   void SetDomeUseMis(CCL_NS::Light *light, bool useMis);
+  // The dome light's distance haze, 0 for none. The first dome light with haze gives it to the
+  // world in UpdateScene().
+  void SetDomeHaze(CCL_NS::Light *light, float haze);
   /* The sun of a Karma sky atmosphere: each distant light sets the direction towards it and its
    * strength (zero when hidden) as it syncs, and is removed when deleted. The sun is the
    * brightest visible one, the first by path on a tie; a change of it rebuilds the skies of the
@@ -1389,6 +1393,7 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   bool _haveLights = false;
   bool _emissiveObjects = false;
   std::map<const CCL_NS::Light *, bool> _domeUseMis;
+  std::map<const CCL_NS::Light *, float> _domeHaze;
   void UpdateSun();
   struct Sun {
     CCL_NS::float3 direction;

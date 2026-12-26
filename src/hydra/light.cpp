@@ -68,6 +68,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((worldExposure, "inputs:cycles:light:world_exposure"))
     ((worldSaturation, "inputs:cycles:light:world_saturation"))
     ((worldRotation, "inputs:cycles:light:world_rotation"))
+    ((haze, "inputs:cycles:light:haze"))
     (cycles)
     (kma)
     ((karmaSky, "cycles:karmaSky"))
@@ -420,6 +421,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     const bool useMis = GetTypedValue<bool>(lightDs, _tokens->useMis, true);
     if (_lightType == HdPrimTypeTokens->domeLight) {
       static_cast<HdCyclesSession *>(renderParam)->SetDomeUseMis(_light, useMis);
+      static_cast<HdCyclesSession *>(renderParam)
+          ->SetDomeHaze(_light,
+                        clamp(GetTypedValue<float>(lightDs, _tokens->haze, 0.0f), 0.0f, 1e6f));
     }
     else {
       _light->set_use_mis(useMis);

@@ -1154,6 +1154,19 @@ void HdCyclesSession::UpdateScene()
       scene->background->set_is_shadow_catcher(firstDome->get_is_shadow_catcher());
       scene->background->set_lightgroup(firstDome->get_lightgroup());
     }
+    /* Distance haze, not on baked textures. */
+    float haze = 0.0f;
+    if (background_light && !baking) {
+      for (const Light *light : domes) {
+        const auto it = _domeHaze.find(light);
+        if (it != _domeHaze.end()) {
+          haze = it->second;
+          break;
+        }
+      }
+    }
+    scene->background->set_haze(haze);
+    scene->background->set_haze_scale(float(_stageMetersPerUnit * 0.001));
     /* After the default world above (the light manager follows its new light). */
     if (studio) {
       scene->background->set_shader(_studioWorld);
@@ -1339,6 +1352,7 @@ void HdCyclesSession::RemoveWorldMaterial(Light *light)
   RemoveWorldSource(it->second.lightShader);
   RemoveWorldSource(light);
   _domeUseMis.erase(light);
+  _domeHaze.erase(light);
   _worldMaterials.erase(it);
   lightsChanged = true;
 }
@@ -1749,6 +1763,21 @@ void HdCyclesSession::SetDomeUseMis(Light *light, const bool useMis)
     _domeUseMis[light] = useMis;
     lightsChanged = true;
   }
+}
+
+void HdCyclesSession::SetDomeHaze(Light *light, const float haze)
+{
+  const auto it = _domeHaze.find(light);
+  if ((it == _domeHaze.end() ? 0.0f : it->second) == haze) {
+    return;
+  }
+  if (haze > 0.0f) {
+    _domeHaze[light] = haze;
+  }
+  else {
+    _domeHaze.erase(it);
+  }
+  lightsChanged = true;
 }
 
 void HdCyclesSession::SetSun(const SdfPath &id, const float3 &direction, const float3 &strength)

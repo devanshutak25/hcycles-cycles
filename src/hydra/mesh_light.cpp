@@ -44,6 +44,8 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((childName, "__cyclesGeometryLight"))
     (noMaterialResponse)
     ((useMis, "inputs:cycles:light:use_mis"))
+    ((haze, "inputs:cycles:light:haze"))
+    ((hazePrimvar, "cycles:light:haze"))
     (kma)
     (KMAskyDomeLight)
     (karmaSkyAtmosphere)
@@ -122,6 +124,12 @@ HdContainerDataSourceHandle KarmaSky(const HdSceneIndexPrim &prim)
         names.emplace_back(name);
         values.push_back(HdRetainedSampledDataSource::New(value));
       }
+    }
+    /* The distance haze of a dome light: Karma always has it, Cycles when asked to. */
+    const VtValue haze = ReadPrimvar(primvars, _tokens->hazePrimvar);
+    if (!haze.IsEmpty()) {
+      names.push_back(_tokens->haze);
+      values.push_back(HdRetainedSampledDataSource::New(haze));
     }
     names.push_back(_tokens->karmaSky);
     values.push_back(HdRetainedTypedSampledDataSource<TfToken>::New(_tokens->atmosphere));

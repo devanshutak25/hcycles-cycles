@@ -782,18 +782,33 @@ void Camera::device_update_volume(Device * /*device*/, DeviceScene *dscene, Scen
 }
 
 /* The IOR that a shader records for the dielectric stack when a path enters it
- * (bsdf_dielectric_priority_masked): 1 without a dielectric closure, 0 for a thin wall. A texture
- * on the IOR counts as the value of the socket below it. */
+ * (bsdf_dielectric_priority_masked): 1 without a dielectric closure. 0 when no path enters it:
+ * opaque surfaces and thin walls. A texture on the IOR counts as the value of the socket below
+ * it. */
 static float shader_medium_ior(const Shader *shader)
 {
-  for (const ShaderNode *node : shader->graph->nodes) {
+  /* Whether a weight can be above 0. */
+  const auto has_weight = [](ShaderNode *node, const char *name, const float value) {
+    return value > CLOSURE_WEIGHT_CUTOFF || node->input(name)->link != nullptr;
+  };
+
+  const bool opaque = shader->has_surface && !shader->has_surface_transparent;
+  for (ShaderNode *node : shader->graph->nodes) {
     if (node->type == PrincipledBsdfNode::get_node_type()) {
       const PrincipledBsdfNode *bsdf = static_cast<const PrincipledBsdfNode *>(node);
-      return bsdf->get_thin_wall() ? 0.0f : bsdf->get_ior();
+      if (has_weight(node, "Transmission Weight", bsdf->get_transmission_weight()) &&
+          has_weight(node, "Metallic", 1.0f - bsdf->get_metallic()))
+      {
+        return bsdf->get_thin_wall() ? 0.0f : bsdf->get_ior();
+      }
     }
     if (node->type == OpenPBRBsdfNode::get_node_type()) {
       const OpenPBRBsdfNode *bsdf = static_cast<const OpenPBRBsdfNode *>(node);
-      return bsdf->get_geometry_thin_walled() ? 0.0f : bsdf->get_specular_ior();
+      if (has_weight(node, "Transmission Weight", bsdf->get_transmission_weight()) &&
+          has_weight(node, "Base Metalness", 1.0f - bsdf->get_base_metalness()))
+      {
+        return bsdf->get_geometry_thin_walled() ? 0.0f : bsdf->get_specular_ior();
+      }
     }
     if (node->type == GlassBsdfNode::get_node_type()) {
       return static_cast<const GlassBsdfNode *>(node)->get_IOR();
@@ -802,11 +817,12 @@ static float shader_medium_ior(const Shader *shader)
       return static_cast<const RefractionBsdfNode *>(node)->get_IOR();
     }
   }
-  return 1.0f;
+  return opaque ? 0.0f : 1.0f;
 }
 
 /* Whether a point is inside a closed mesh, and the triangle nearest to it along a fixed direction,
- * whose shader the path meets when it leaves the mesh. */
+ * whose shader the path meets when it leaves the mesh. Paths leave at back faces only, so a mesh
+ * that shows the point its front, like a room with normals to the inside, does not enclose it. */
 static bool mesh_encloses_point(const Mesh *mesh,
                                 const Transform &tfm,
                                 const float3 P,
@@ -863,7 +879,12 @@ static bool mesh_encloses_point(const Mesh *mesh,
       });
 
   nearest_triangle = crossings.triangle;
-  return crossings.num & 1;
+  if (!(crossings.num & 1)) {
+    return false;
+  }
+  /* As triangle_normal() in the kernel. */
+  const float3 Ng = mesh->get_triangle(nearest_triangle).compute_normal(verts);
+  return (dot(Ng, ray_D) > 0.0f) != mesh->transform_negative_scaled;
 }
 
 void Camera::device_update_media(DeviceScene *dscene, Scene *scene)

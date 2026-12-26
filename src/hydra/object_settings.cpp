@@ -65,6 +65,8 @@ bool IsGeometrySetting(const TfToken &name)
       TfToken("cycles:object:samples_from_stage"),
       TfToken("cycles:object:use_adaptive_subdivision"),
       TfToken("cycles:object:dicing_rate"),
+      TfToken("cycles:object:adaptive_space"),
+      TfToken("cycles:object:adaptive_object_edge_length"),
       TfToken("cycles:object:volume_step_size"),
       TfToken("cycles:object:volume_space"),
       TfToken("cycles:object:volume_clipping"),

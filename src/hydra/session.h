@@ -367,6 +367,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   struct DicingSettings {
     float rate = 1.0f;
     float previewRate = 8.0f;
+    /* Viewport: meshes dice for the camera at the time this was turned on. */
+    bool previewFreeze = false;
     int maxLevel = 12;
     float offscreenScale = 4.0f;
     std::string camera;
@@ -825,6 +827,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   }
   /* Whether the scene culls objects with these object settings at all. */
   bool CanCull(bool cameraCull, bool distanceCull) const;
+
+  /* The scene's dicing camera is a camera that was rendered, which Freeze Dicing can keep. */
+  bool dicingCameraSet = false;
 
   void SetDicing(const DicingSettings &dicing)
   {

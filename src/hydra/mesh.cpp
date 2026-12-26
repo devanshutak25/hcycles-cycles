@@ -1358,9 +1358,25 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate, const VtValu
         fvar == PxOsdOpenSubdivTokens->all          ? Mesh::SUBDIVISION_FVAR_LINEAR_ALL :
                                                       Mesh::SUBDIVISION_FVAR_LINEAR_CORNERS_PLUS1);
 
-    /* Diced in pixels of the dicing camera (the render camera, HdCyclesRenderPass). */
-    _geom->set_subd_adaptive_space(Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL);
-    if (adaptive) {
+    /* Diced in pixels of the dicing camera (the render camera, HdCyclesRenderPass), or to edges of
+     * a length in the space of the mesh like Blender's Adaptive Space: no camera or transform
+     * changes the triangles then. The viewport is as much coarser as with pixels. */
+    const bool objectSpace = adaptive &&
+                             VtValue::Cast<TfToken>(GetObjectSetting(primvars, "adaptive_space"))
+                                     .GetWithDefault(TfToken()) == "object";
+    _geom->set_subd_adaptive_space(objectSpace ? Mesh::SUBDIVISION_ADAPTIVE_SPACE_OBJECT :
+                                                 Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL);
+    if (objectSpace) {
+      const float edgeLength = VtValue::Cast<float>(
+                                   GetObjectSetting(primvars, "adaptive_object_edge_length"))
+                                   .GetWithDefault(0.01f);
+      _geom->set_subd_dicing_rate(
+          std::max(1e-4f, edgeLength) *
+          (_session->IsViewport() ? dicing.previewRate / dicing.rate : 1.0f));
+      _geom->set_subd_max_level(dicing.maxLevel);
+      _geom->set_subd_z_importance(1.0f);
+    }
+    else if (adaptive) {
       // Like Blender, at least 0.1 pixels
       _geom->set_subd_dicing_rate(std::max(
           0.1f, (_session->IsViewport() ? dicing.previewRate : dicing.rate) * dicingScale));

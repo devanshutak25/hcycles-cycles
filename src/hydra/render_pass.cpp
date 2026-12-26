@@ -634,25 +634,31 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
 
     /* Adaptive subdivision dices in pixels of the render camera, like Blender's default dicing
      * camera, or of the Dicing Camera setting's camera (with the render resolution). Only
-     * tessellation reads it, so changes do not restart the render. */
-    for (const SocketType &socket : scene->camera->type->inputs) {
-      // Setting an array takes it from the camera; dicing needs none (motion, shutter curve)
-      if (!socket.is_array()) {
-        scene->dicing_camera->set_value(socket, *scene->camera, socket);
+     * tessellation reads it, so changes do not restart the render. Frozen, edits in the viewport
+     * dice for the camera of before, so their triangles stay the same while the camera moves. */
+    if (!(_renderParam->IsViewport() && _renderParam->GetDicing().previewFreeze &&
+          _renderParam->dicingCameraSet))
+    {
+      for (const SocketType &socket : scene->camera->type->inputs) {
+        // Setting an array takes it from the camera; dicing needs none (motion, shutter curve)
+        if (!socket.is_array()) {
+          scene->dicing_camera->set_value(socket, *scene->camera, socket);
+        }
       }
-    }
-    // Dice for the most zoomed-in focal sample; a copy, because the setter takes the array. This
-    // also clears samples a Dicing Camera prim left when it is no longer set.
-    array<float> intrinsicMotion = scene->camera->get_intrinsic_motion();
-    scene->dicing_camera->set_intrinsic_motion(intrinsicMotion);
-    const std::string &dicingCameraPath = _renderParam->GetDicing().camera;
-    if (!dicingCameraPath.empty() && SdfPath::IsValidPathString(dicingCameraPath)) {
-      if (const auto *const dicingCamera = static_cast<const HdCyclesCamera *>(
-              GetRenderIndex()->GetSprim(HdPrimTypeTokens->camera, SdfPath(dicingCameraPath))))
-      {
-        dicingCamera->ApplyCameraSettings(
-            _renderParam, scene->dicing_camera, CameraUtilFit, aspectRatio);
+      // Dice for the most zoomed-in focal sample; a copy, because the setter takes the array. This
+      // also clears samples a Dicing Camera prim left when it is no longer set.
+      array<float> intrinsicMotion = scene->camera->get_intrinsic_motion();
+      scene->dicing_camera->set_intrinsic_motion(intrinsicMotion);
+      const std::string &dicingCameraPath = _renderParam->GetDicing().camera;
+      if (!dicingCameraPath.empty() && SdfPath::IsValidPathString(dicingCameraPath)) {
+        if (const auto *const dicingCamera = static_cast<const HdCyclesCamera *>(
+                GetRenderIndex()->GetSprim(HdPrimTypeTokens->camera, SdfPath(dicingCameraPath))))
+        {
+          dicingCamera->ApplyCameraSettings(
+              _renderParam, scene->dicing_camera, CameraUtilFit, aspectRatio);
+        }
       }
+      _renderParam->dicingCameraSet = true;
     }
     scene->dicing_camera->set_offscreen_dicing_scale(_renderParam->GetDicing().offscreenScale);
 

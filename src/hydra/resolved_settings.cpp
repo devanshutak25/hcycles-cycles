@@ -57,6 +57,7 @@ HdCyclesSession::DicingSettings ResolveDicing(const HdRenderSettingsMap &values)
   HdCyclesSession::DicingSettings dicing;
   Read(dicing.rate, values, HdCyclesRenderSettingsTokens->dicingRate);
   Read(dicing.previewRate, values, HdCyclesRenderSettingsTokens->previewDicingRate);
+  Read(dicing.previewFreeze, values, HdCyclesRenderSettingsTokens->previewFreezeDicing);
   Read(dicing.maxLevel, values, HdCyclesRenderSettingsTokens->maxSubdivisions);
   Read(dicing.offscreenScale, values, HdCyclesRenderSettingsTokens->offscreenDicingScale);
   Read(dicing.camera, values, HdCyclesRenderSettingsTokens->dicingCamera);

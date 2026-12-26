@@ -93,10 +93,12 @@ bool Geometry::has_voxel_attributes() const
 static void emit_attribute_map_entry(AttributeMap *attr_map,
                                      const size_t index,
                                      const uint64_t id,
-                                     const TypeDesc type,
-                                     const AttributeDescriptor &desc)
+                                     const AttributeRequest &req)
 {
+  const TypeDesc type = req.type;
+  const AttributeDescriptor &desc = req.desc;
   attr_map[index].id = id;
+  attr_map[index].steps = uint8_t(req.row_steps);
   attr_map[index].element = desc.element;
   attr_map[index].offset = as_uint(desc.offset);
 
@@ -147,7 +149,7 @@ static void emit_attribute_mapping(AttributeMap *attr_map,
                                    const uint64_t id,
                                    AttributeRequest &req)
 {
-  emit_attribute_map_entry(attr_map, index, id, req.type, req.desc);
+  emit_attribute_map_entry(attr_map, index, id, req);
 }
 
 void GeometryManager::update_svm_attributes(Device * /*unused*/,
@@ -268,7 +270,7 @@ void GeometryManager::update_svm_attributes(Device * /*unused*/,
           attr_map[index + j].offset = object->get_device_index();
           attr_map[index + j].element = ATTR_ELEMENT_NONE;
           attr_map[index + j].type = 0;
-          attr_map[index + j].pad = 0;
+          attr_map[index + j].steps = 1;
         }
         index += ATTR_PRIM_TYPES;
       }
@@ -570,10 +572,14 @@ class AttributeTableBuilder {
     }
   }
 
-  /* Instance array attribute, one value per row. 0 components: unsupported type or size. */
-  static int instance_attribute_components(const Object::InstanceAttribute &attr,
-                                           const size_t rows)
+  /* Instance array attribute, one value per row and motion step. 0 components: unsupported type,
+   * size or motion steps. */
+  static int instance_attribute_components(const Object &object,
+                                           const Object::InstanceAttribute &attr)
   {
+    if (attr.steps != 1 && attr.steps != int(object.get_geometry()->get_motion_steps())) {
+      return 0;
+    }
     const TypeDesc type = attr.type;
     const int components = (type == TypeFloat)                      ? 1 :
                            (type == TypeFloat2)                     ? 2 :
@@ -582,12 +588,13 @@ class AttributeTableBuilder {
                             type.arraylen == 0) ?
                                                                       3 :
                                                                       0;
-    return attr.values.size() == rows * components ? components : 0;
+    return attr.values.size() == object.num_rows() * attr.steps * components ? components : 0;
   }
 
-  void reserve_instance(const Object::InstanceAttribute &attr, const size_t rows)
+  void reserve_instance(const Object &object, const Object::InstanceAttribute &attr)
   {
-    switch (instance_attribute_components(attr, rows)) {
+    const size_t rows = object.num_rows() * attr.steps;
+    switch (instance_attribute_components(object, attr)) {
       case 1:
         attr_float.reserve(rows);
         break;
@@ -603,12 +610,13 @@ class AttributeTableBuilder {
     }
   }
 
-  void add_instance(const Object::InstanceAttribute &attr,
-                    const size_t rows,
+  void add_instance(const Object &object,
+                    const Object::InstanceAttribute &attr,
                     TypeDesc &type,
                     AttributeDescriptor &desc)
   {
-    const int components = instance_attribute_components(attr, rows);
+    const size_t rows = object.num_rows() * attr.steps;
+    const int components = instance_attribute_components(object, attr);
     if (components == 0) {
       desc.element = ATTR_ELEMENT_NONE;
       desc.offset = 0;
@@ -640,7 +648,8 @@ class AttributeTableBuilder {
         type = attr.type;
         break;
     }
-    desc.element = AttributeElement(ATTR_ELEMENT_OBJECT | ATTR_ELEMENT_IS_INSTANCED);
+    desc.element = AttributeElement(ATTR_ELEMENT_OBJECT | ATTR_ELEMENT_IS_INSTANCED |
+                                    (attr.steps > 1 ? ATTR_ELEMENT_IS_MOTION : 0));
   }
 
   /* From here on object attributes, which are given again at every update: without this a moved
@@ -825,8 +834,18 @@ void GeometryManager::device_update_attributes(Device *device,
         attributes.add(param.name());
 
         Attribute *attr = values.add(param.name(), param.type(), ATTR_ELEMENT_OBJECT);
-        assert(param.nvalues() == attr->size);
-        memcpy(attr->data_for_write(), param.data(), param.datasize());
+        assert(attr->size == 1);
+        /* The center step, then the other ones when they are those of the geometry. */
+        const size_t value_size = param.datasize() / param.nvalues();
+        memcpy(attr->data_for_write(), param.data(), value_size);
+        if (param.nvalues() > 1 && param.nvalues() == int(geom->get_motion_steps())) {
+          attr->add_motion(geom);
+          for (int step = 1; step < param.nvalues(); step++) {
+            memcpy(attr->data_for_write(step),
+                   static_cast<const char *>(param.data()) + step * value_size,
+                   value_size);
+          }
+        }
       }
     }
 
@@ -908,7 +927,7 @@ void GeometryManager::device_update_attributes(Device *device,
     }
     for (const AttributeRequest &req : object_attributes[i].requests) {
       if (const Object::InstanceAttribute *attr = find_instance_attribute(object, req)) {
-        builder.reserve_instance(*attr, object->num_rows());
+        builder.reserve_instance(*object, *attr);
       }
     }
   }
@@ -1018,7 +1037,8 @@ void GeometryManager::device_update_attributes(Device *device,
 
     for (AttributeRequest &req : attributes.requests) {
       if (const Object::InstanceAttribute *instance_attr = find_instance_attribute(object, req)) {
-        builder.add_instance(*instance_attr, object->num_rows(), req.type, req.desc);
+        builder.add_instance(*object, *instance_attr, req.type, req.desc);
+        req.row_steps = instance_attr->steps;
         continue;
       }
 

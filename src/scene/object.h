@@ -111,11 +111,14 @@ class Object : public Node {
   NODE_SOCKET_API_ARRAY(array<float>, instance_alpha)
 
   /* Object attributes with a value per row, like attributes (same update rules). values holds
-   * num_rows() values of type: TypeFloat, TypeFloat2, a 3 float type, TypeFloat4 or TypeRGBA. */
+   * num_rows() values of type: TypeFloat, TypeFloat2, a 3 float type, TypeFloat4 or TypeRGBA. With
+   * motion, `steps` values per row instead, one after the other and the center one first, for the
+   * motion steps of the geometry. An entry of attributes can have such values too. */
   struct InstanceAttribute {
     ustring name;
     TypeDesc type;
     array<float> values;
+    int steps = 1;
   };
   vector<InstanceAttribute> instance_attributes;
 

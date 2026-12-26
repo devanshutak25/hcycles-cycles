@@ -187,11 +187,12 @@ void SetObjectAttribute(CCL_NS::Object *object,
                         const CCL_NS::ustring &name,
                         const PXR_NS::VtValue &value);
 
-/* Same, from `width` (1 to 4) floats. */
+/* Same, from `width` (1 to 4) floats, at each of the motion `steps` with the center first. */
 void SetObjectAttribute(CCL_NS::Object *object,
                         const CCL_NS::ustring &name,
                         size_t width,
-                        const float *data);
+                        const float *data,
+                        int steps = 1);
 
 /* Convert a float array primvar value to a Cycles attribute, if it has the attribute's size.
  * With `dropExtraValues`, values after the attribute's size are left out. */

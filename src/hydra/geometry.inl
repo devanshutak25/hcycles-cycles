@@ -310,6 +310,14 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
      * an invisible instancer stay, hidden from all rays like a hidden mesh. */
     const bool baking = !session->GetBakeObject().empty();
     _instancerVisible = !baking || !instancer || instancer->IsVisible();
+    /* Instance primvars blur like the prim's own, at the motion steps of its points. */
+    const std::vector<float> primvarTimes =
+        _motion.primvars && lock.scene->integrator->get_motion_blur() ?
+            GetObjectMotionTimes(HdPrimvarsSchema::GetFromParent(primDs)
+                                     .GetPrimvar(HdTokens->points)
+                                     .GetPrimvarValue(),
+                                 true) :
+            std::vector<float>();
     const auto computeTransforms = [&] {
       if (instancer) {
         stepTransforms = instancer->ComputeInstanceTransforms(
@@ -317,7 +325,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
             GetObjectMotionTimes(HdXformSchema::GetFromParent(primDs).GetMatrix()),
             instancePrimvarsDirty ? &instancePrimvars : nullptr,
             wanted,
-            baking);
+            baking,
+            primvarTimes);
       }
       else {
         // Default to a single instance with an identity transform
@@ -659,7 +668,7 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
   const auto find = [&](const TfToken &name) -> const HdCyclesInstancer::Primvar * {
     for (const HdCyclesInstancer::Primvar &pv : primvars) {
       if (pv.name == name && pv.width > 0) {
-        assert(pv.values.size() == numInstances * pv.width);
+        assert(pv.values.size() == numInstances * pv.width * pv.steps);
         return &pv;
       }
     }
@@ -712,9 +721,11 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
     array<float> alphas;
     if (!ownColor) {
       if (color && color->width == 3) {
-        static_assert(sizeof(packed_float3) == 3 * sizeof(float));
         colors.resize(numInstances);
-        memcpy(colors.data(), color->values.data(), numInstances * sizeof(packed_float3));
+        for (size_t i = 0; i < numInstances; ++i) {
+          const float *const value = &color->values[i * color->steps * 3];
+          colors[i] = make_float3(value[0], value[1], value[2]);
+        }
       }
       else {
         instance->set_color(make_float3(0.8f, 0.8f, 0.8f));
@@ -723,7 +734,9 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
     if (!ownAlpha) {
       if (alpha && alpha->width == 1) {
         alphas.resize(numInstances);
-        std::copy_n(alpha->values.data(), numInstances, alphas.data());
+        for (size_t i = 0; i < numInstances; ++i) {
+          alphas[i] = alpha->values[i * alpha->steps];
+        }
       }
       else {
         instance->set_alpha(1.0f);
@@ -740,6 +753,7 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
       Object::InstanceAttribute &attribute = instanceAttributes.emplace_back();
       attribute.name = name;
       attribute.type = types[pv->width - 1];
+      attribute.steps = int(pv->steps);
       attribute.values.resize(pv->values.size());
       std::copy_n(pv->values.data(), pv->values.size(), attribute.values.data());
     }
@@ -751,13 +765,14 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
   for (size_t i = 0; i < _instances.size(); ++i) {
     Object *instance = _instances[i];
     if (!ownColor) {
-      instance->set_color((color && color->width == 3) ? make_float3(color->values[i * 3],
-                                                                     color->values[i * 3 + 1],
-                                                                     color->values[i * 3 + 2]) :
-                                                         make_float3(0.8f, 0.8f, 0.8f));
+      const float *const value = (color && color->width == 3) ?
+                                     &color->values[i * color->steps * 3] :
+                                     nullptr;
+      instance->set_color(value ? make_float3(value[0], value[1], value[2]) :
+                                  make_float3(0.8f, 0.8f, 0.8f));
     }
     if (!ownAlpha) {
-      instance->set_alpha((alpha && alpha->width == 1) ? alpha->values[i] : 1.0f);
+      instance->set_alpha((alpha && alpha->width == 1) ? alpha->values[i * alpha->steps] : 1.0f);
     }
 
     /* Keep the instanceId, the primId and the fake caustics state (ApplyObjectSettings). */
@@ -769,7 +784,8 @@ void HdCyclesGeometry<Base, CyclesBase>::SetInstancePrimvars(
                                               }),
                                instance->attributes.end());
     for (const auto &[name, pv] : attributes) {
-      SetObjectAttribute(instance, name, pv->width, &pv->values[i * pv->width]);
+      SetObjectAttribute(
+          instance, name, pv->width, &pv->values[i * pv->width * pv->steps], int(pv->steps));
     }
   }
 }

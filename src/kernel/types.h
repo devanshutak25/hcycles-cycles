@@ -996,7 +996,7 @@ struct AttributeMap {
   int offset;       /* Offset into __attributes global arrays. */
   uint16_t element; /* AttributeElement. */
   uint8_t type;     /* NodeAttributeType. */
-  uint8_t pad;
+  uint8_t steps;    /* ATTR_ELEMENT_IS_INSTANCED: motion steps stored per row. */
 };
 
 /* Closure data */

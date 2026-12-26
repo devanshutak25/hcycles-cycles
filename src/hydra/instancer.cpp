@@ -410,13 +410,14 @@ static std::vector<HdCyclesInstancer::Primvar> ComposeNested(
       inner.push_back(pv);
       continue;
     }
-    inner.push_back({pv.name, pv.width, {}, {}});
+    inner.push_back({pv.name, pv.width, {}, {}, false, pv.steps});
     HdCyclesInstancer::Primvar &composed = inner.back();
+    const size_t size = pv.width * pv.steps;
     for (size_t p = 0; p < numOuter; ++p) {
       for (size_t l = 0; l < numInner; ++l) {
         composed.values.insert(composed.values.end(),
-                               pv.values.begin() + p * pv.width,
-                               pv.values.begin() + (p + 1) * pv.width);
+                               pv.values.begin() + p * size,
+                               pv.values.begin() + (p + 1) * size);
         if (!pv.elements.empty()) {
           composed.elements.push_back(pv.elements[p]);
         }
@@ -431,7 +432,8 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
     const std::vector<float> &times,
     std::vector<Primvar> *primvars,
     const std::function<bool(const TfToken &)> &wanted,
-    const bool evenInvisible)
+    const bool evenInvisible,
+    const std::vector<float> &primvarTimes)
 {
   const SdfPath &id = GetId();
   const HdSceneIndexBase *const sceneIndex = GetSceneIndex();
@@ -488,29 +490,55 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
   std::vector<Primvar> localPrimvars;
   if (primvars) {
     const HdPrimvarsSchema primvarsSchema = HdPrimvarsSchema::GetFromParent(prim.dataSource);
+    /* The primvar as floats at the motion steps, the center first, else at the frame only. */
+    const auto readSteps = [&](const TfToken &name) {
+      std::vector<VtValue> steps;
+      const HdSampledDataSourceHandle ds =
+          primvarsSchema.GetPrimvar(name).GetFlattenedPrimvarValue();
+      if (primvarTimes.size() > 1 && MovesOver(ds, primvarTimes)) {
+        const size_t center = primvarTimes.size() / 2;
+        steps.push_back(PrimvarAsFloats(ds->GetValue(primvarTimes[center])));
+        for (size_t step = 0; step < primvarTimes.size(); ++step) {
+          if (step != center) {
+            steps.push_back(PrimvarAsFloats(ds->GetValue(primvarTimes[step])));
+          }
+        }
+        if (!steps.front().IsEmpty() && std::ranges::all_of(steps, [&](const VtValue &value) {
+              return HdGetValueTupleType(value) == HdGetValueTupleType(steps.front());
+            }))
+        {
+          return steps;
+        }
+      }
+      return std::vector<VtValue>{PrimvarAsFloats(ReadPrimvar(primvarsSchema, name))};
+    };
     for (const Primvar &pv : _primvars) {
       /* shortcut: one value per instance (an elementSize above 1 reads the wrong values), upgrade
        * when per-instance array primvars are needed. */
-      const VtValue value = (!wanted || wanted(pv.name)) ?
-                                PrimvarAsFloats(ReadPrimvar(primvarsSchema, pv.name)) :
-                                VtValue();
+      const std::vector<VtValue> steps = (!wanted || wanted(pv.name)) ? readSteps(pv.name) :
+                                                                        std::vector<VtValue>(1);
+      const VtValue &value = steps.front();
       const size_t width = value.IsEmpty() ? 0 :
                                              HdGetComponentCount(HdGetValueTupleType(value).type);
-      const float *data = width ? static_cast<const float *>(HdGetValueData(value)) : nullptr;
       const size_t size = width ? value.GetArraySize() * width : 0;
-      std::vector<float> values(instanceIndices.size() * width, 0.0f);
+      std::vector<float> values(instanceIndices.size() * steps.size() * width, 0.0f);
       std::vector<VtValue> elements(pv.elements.empty() ? 0 : instanceIndices.size());
       for (size_t i = 0; i < instanceIndices.size(); ++i) {
         const size_t index = instanceIndices[i];
         if (width && (index + 1) * width <= size) {
-          std::copy_n(data + index * width, width, &values[i * width]);
+          for (size_t step = 0; step < steps.size(); ++step) {
+            std::copy_n(static_cast<const float *>(HdGetValueData(steps[step])) + index * width,
+                        width,
+                        &values[(i * steps.size() + step) * width]);
+          }
         }
         if (index < pv.elements.size()) {
           elements[i] = pv.elements[index];
         }
       }
       if (width > 0 || !pv.elements.empty()) {
-        localPrimvars.push_back({pv.name, width, std::move(values), std::move(elements)});
+        localPrimvars.push_back(
+            {pv.name, width, std::move(values), std::move(elements), false, steps.size()});
       }
     }
     const HdPrimvarsSchema prototypePrimvars = HdPrimvarsSchema::GetFromParent(
@@ -536,16 +564,18 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
       {
         continue;
       }
-      const VtValue value = PrimvarAsFloats(ReadPrimvar(primvarsSchema, name));
-      if (value.GetArraySize() == 1) {
-        const size_t width = HdGetComponentCount(HdGetValueTupleType(value).type);
-        const float *const data = static_cast<const float *>(HdGetValueData(value));
+      const std::vector<VtValue> steps = readSteps(name);
+      if (steps.front().GetArraySize() == 1) {
+        const size_t width = HdGetComponentCount(HdGetValueTupleType(steps.front()).type);
         std::vector<float> values;
-        values.reserve(instanceIndices.size() * width);
+        values.reserve(instanceIndices.size() * steps.size() * width);
         for (size_t i = 0; i < instanceIndices.size(); ++i) {
-          values.insert(values.end(), data, data + width);
+          for (const VtValue &step : steps) {
+            const float *const data = static_cast<const float *>(HdGetValueData(step));
+            values.insert(values.end(), data, data + width);
+          }
         }
-        localPrimvars.push_back({name, width, std::move(values), {}});
+        localPrimvars.push_back({name, width, std::move(values), {}, false, steps.size()});
       }
     }
     if (!_categories.empty()) {
@@ -559,7 +589,7 @@ std::vector<VtMatrix4dArray> HdCyclesInstancer::ComputeInstanceTransforms(
     std::vector<Primvar> parentPrimvars;
     const std::vector<VtMatrix4dArray> parentTransforms =
         parentInstancer->ComputeInstanceTransforms(
-            id, times, primvars ? &parentPrimvars : nullptr, wanted, evenInvisible);
+            id, times, primvars ? &parentPrimvars : nullptr, wanted, evenInvisible, primvarTimes);
     /* The inner (local) instance transform applies before the outer one. Either instancer can
      * have one step only, when it does not move. */
     std::vector<VtMatrix4dArray> resultTransforms(

@@ -35,6 +35,8 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
     std::vector<float> values;
     std::vector<PXR_NS::VtValue> elements;
     bool constant = false;
+    /* Each instance has `width` numbers at every one of these motion steps, the center first. */
+    size_t steps = 1;
 
     /* Element of instance `i`, empty when it has none. */
     const PXR_NS::VtValue &Element(size_t i) const;
@@ -67,13 +69,15 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
    * No instances when one of these instancers is invisible, unless `evenInvisible`.
    * With `primvars`, also the per-instance primvars of all these instancers, in the same instance
    * order: values only of the names `wanted` accepts (all without it), read from the scene index
-   * now, so unused primvars cost no memory. */
+   * now, so unused primvars cost no memory. Those that move over `primvarTimes` (all with the
+   * same number of values) have a value at each of these times. */
   std::vector<PXR_NS::VtMatrix4dArray> ComputeInstanceTransforms(
       const PXR_NS::SdfPath &prototypeId,
       const std::vector<float> &times,
       std::vector<Primvar> *primvars = nullptr,
       const std::function<bool(const PXR_NS::TfToken &)> &wanted = nullptr,
-      bool evenInvisible = false);
+      bool evenInvisible = false,
+      const std::vector<float> &primvarTimes = {});
 
   /* Values of an object setting for the instances of a prototype, from the nearest instancer that
    * has it: one value of a constant setting, else one per instance. Empty without any. */

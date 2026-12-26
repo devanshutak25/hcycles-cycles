@@ -156,8 +156,15 @@ ccl_device_inline AttributeDescriptor find_attribute(const ccl_global AttributeM
   AttributeDescriptor desc = find_attribute(attributes_map, attr_offset, prim, id);
   if (desc.element & ATTR_ELEMENT_IS_INSTANCED) {
     /* One value per row: the map's leading entry holds the first row of the array. */
+    int row = object - attributes_map[attr_offset].offset;
+    if (desc.element & ATTR_ELEMENT_IS_MOTION) {
+      /* The motion steps of a row are stored together. */
+      uint index = attr_offset;
+      find_attr_offset(attributes_map, index, id);
+      row *= attributes_map[index].steps;
+    }
     desc.element = (AttributeElement)(desc.element & ~ATTR_ELEMENT_IS_INSTANCED);
-    desc.offset += object - attributes_map[attr_offset].offset;
+    desc.offset += row;
   }
   return desc;
 }

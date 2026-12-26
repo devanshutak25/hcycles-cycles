@@ -341,10 +341,11 @@ void SetObjectAttribute(Object *object, const ustring &name, const VtValue &valu
                      static_cast<const float *>(HdGetValueData(value)));
 }
 
-void SetObjectAttribute(Object *object, const ustring &name, size_t width, const float *data)
+void SetObjectAttribute(
+    Object *object, const ustring &name, size_t width, const float *data, const int steps)
 {
   static const TypeDesc types[] = {TypeFloat, TypeFloat2, TypeVector, TypeFloat4};
-  const ParamValue param(name, types[width - 1], 1, data);
+  const ParamValue param(name, types[width - 1], steps, data);
 
   for (ParamValue &attribute : object->attributes) {
     if (attribute.name() == name) {

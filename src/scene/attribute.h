@@ -281,6 +281,8 @@ class AttributeRequest {
   /* temporary variables used by GeometryManager */
   TypeDesc type;
   AttributeDescriptor desc;
+  /* Motion steps per row of an instance array. */
+  int row_steps = 1;
 
   explicit AttributeRequest(ustring name_);
   explicit AttributeRequest(AttributeStandard std_);

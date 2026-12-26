@@ -23,6 +23,7 @@
 #  include <openvdb/tools/GridTransformer.h>
 
 #  include <algorithm>
+#  include <cfloat>
 #  include <cmath>
 #  include <fstream>
 #endif
@@ -63,6 +64,55 @@ struct ResampleGridOp {
       result = newGrid;
       return true;
     }
+  }
+};
+
+/* Cycles places a grid with one matrix, but the voxels of a tapered Houdini volume and of a
+ * frustum VDB get smaller along its depth: resample those to boxes of one size, as small as their
+ * smallest voxels. The size depends on the transform only, so that the fields of a volume keep
+ * voxels at the same places. */
+struct StraightenGridOp {
+  openvdb::GridBase::ConstPtr result;
+
+  /* The transform to resample to, or null for one that is a matrix already. */
+  static openvdb::math::Transform::Ptr Target(const openvdb::math::Transform &transform)
+  {
+    const auto frustum = transform.map<openvdb::math::NonlinearFrustumMap>();
+    if (!frustum) {
+      return nullptr;
+    }
+    const openvdb::BBoxd &domain = frustum->getBBox();
+    openvdb::BBoxd bounds;
+    double voxelSize = DBL_MAX;
+    for (int i = 0; i < 8; ++i) {
+      const openvdb::Vec3d corner(i & 1 ? domain.max().x() : domain.min().x(),
+                                  i & 2 ? domain.max().y() : domain.min().y(),
+                                  i & 4 ? domain.max().z() : domain.min().z());
+      bounds.expand(transform.indexToWorld(corner));
+      const openvdb::Vec3d size = transform.voxelSize(corner);
+      voxelSize = std::min({voxelSize, size.x(), size.y(), size.z()});
+    }
+    /* shortcut: at most 8 times the voxels, a strong taper loses detail at its narrow end. Split
+     * the volume along its depth if someone needs more. */
+    voxelSize = std::max(voxelSize, 0.5 * std::cbrt(bounds.volume() / domain.volume()));
+    if (!std::isfinite(voxelSize) || voxelSize <= 0.0) {
+      return nullptr;
+    }
+    return openvdb::math::Transform::createLinearTransform(voxelSize);
+  }
+
+  template<typename GridType, typename FloatDataType, const int channels>
+  bool operator()(const typename GridType::ConstPtr &grid)
+  {
+    const openvdb::math::Transform::Ptr target = Target(grid->transform());
+    if (!target) {
+      return false;
+    }
+    typename GridType::Ptr newGrid = grid->copyWithNewTree();
+    newGrid->setTransform(target);
+    openvdb::tools::resampleToMatch<openvdb::tools::BoxSampler>(*grid, *newGrid);
+    result = newGrid;
+    return true;
   }
 };
 
@@ -164,6 +214,13 @@ class HdCyclesVolumeLoader : public VDBImageLoader {
   void LoadGrid()
   {
     Load(_filePath, grid_name, _houdiniField, _fieldIndex);
+    if (grid && !grid->transform().isLinear()) {
+      StraightenGridOp op;
+      const openvdb::GridBase::ConstPtr known = openvdb_convert_to_known_type(grid);
+      if (known && openvdb_grid_type_operation(known, op)) {
+        grid = op.result;
+      }
+    }
     /* Blender's level: a power of two, 0.6 halves the resolution like 0.5 (BKE volume.cc
      * BKE_volume_simplify_level, 16 for 0). */
     const int level = _resolution > 0.0f ? int(std::ceil(-std::log2(_resolution))) : 16;

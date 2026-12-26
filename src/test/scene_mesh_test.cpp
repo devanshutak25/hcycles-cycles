@@ -6,13 +6,112 @@
 
 #include <atomic>
 
+#include "device/device.h"
+
 #include "scene/mesh.h"
+#include "scene/object.h"
+#include "scene/scene.h"
+#include "scene/shader.h"
+#include "scene/shader_graph.h"
+#include "scene/shader_nodes.h"
 
 #include "subd/dice.h"
 
+#include "util/colorspace.h"
+#include "util/profiling.h"
 #include "util/progress.h"
+#include "util/stats.h"
 
 CCL_NAMESPACE_BEGIN
+
+namespace {
+
+/* A quad facing +Z that moves by one unit in Z over three motion steps, with true displacement. */
+struct DisplacedQuad {
+  Stats stats;
+  Profiler profiler;
+  unique_ptr<Device> device;
+  unique_ptr<Scene> scene;
+  Shader *shader;
+  Mesh *mesh;
+
+  DisplacedQuad()
+  {
+    ColorSpaceManager::init_fallback_config();
+    device = Device::create(
+        Device::available_devices(DEVICE_MASK_CPU).front(), stats, profiler, true);
+    SceneParams params;
+    params.bvh_layout = BVH_LAYOUT_EMBREE;
+    scene = make_unique<Scene>(params, device.get());
+
+    shader = scene->create_node<Shader>();
+    shader->set_displacement_method(DISPLACE_TRUE);
+    mesh = scene->create_node<Mesh>();
+    array<Node *> shaders;
+    shaders.push_back_slow(shader);
+    mesh->set_used_shaders(shaders);
+    mesh->resize_mesh(4, 2);
+    const int triangles[6] = {0, 1, 2, 0, 2, 3};
+    std::copy_n(triangles, 6, mesh->get_triangles().data());
+    for (int i = 0; i < 2; i++) {
+      mesh->get_shader()[i] = 0;
+      mesh->get_smooth()[i] = true;
+    }
+    mesh->set_use_motion_blur(true);
+    mesh->set_motion_steps(3);
+    Attribute *attr_P = mesh->attributes.add(ATTR_STD_POSITION);
+    attr_P->add_motion(mesh);
+    for (int step = 0; step < 3; step++) {
+      packed_float3 *P = attr_P->data_for_write<packed_float3>(
+          attr_P->time_step_to_attr_step(step, 3));
+      for (int i = 0; i < 4; i++) {
+        P[i] = make_float3(float(i == 1 || i == 2), float(i >= 2), 0.5f * step);
+      }
+    }
+    mesh->tag_update(scene.get(), true);
+
+    Object *const object = scene->create_node<Object>();
+    object->set_geometry(mesh);
+    object->set_tfm(transform_identity());
+    object->tag_update(scene.get());
+  }
+
+  void displace(const float height)
+  {
+    unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
+    DisplacementNode *const node = graph->create_node<DisplacementNode>();
+    node->set_height(height);
+    node->set_midlevel(0.0f);
+    node->set_scale(1.0f);
+    graph->connect(node->output("Displacement"), graph->output()->input("Displacement"));
+    shader->set_graph(std::move(graph));
+    shader->tag_update(scene.get());
+    Progress progress;
+    scene->device_update(device.get(), progress);
+    ASSERT_FALSE(progress.get_cancel() || progress.get_error()) << progress.get_error_message();
+  }
+
+  float height(const int step) const
+  {
+    const Attribute *const attr_P = mesh->attributes.find(ATTR_STD_POSITION);
+    return attr_P->data<packed_float3>(attr_P->time_step_to_attr_step(step, 3))[0].z;
+  }
+};
+
+}  // namespace
+
+/* An edit of the displacement starts again from the undisplaced positions of every motion step,
+ * the host does not send them again. */
+TEST(SceneMesh, displacement_edit_of_moving_mesh)
+{
+  DisplacedQuad quad;
+  for (const float height : {0.25f, 0.5f, 0.125f}) {
+    quad.displace(height);
+    for (int step = 0; step < 3; step++) {
+      EXPECT_FLOAT_EQ(quad.height(step), 0.5f * step + height) << "motion step " << step;
+    }
+  }
+}
 
 /* A host that fills the same mesh again for every update must not keep the creases of the previous
  * topology. */

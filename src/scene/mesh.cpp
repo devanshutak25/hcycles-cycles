@@ -797,6 +797,16 @@ void Mesh::add_undisplaced(Scene *scene)
 
     size_t size = attr->buffer_size(this, ATTR_PRIM_GEOMETRY) / sizeof(packed_float3);
     std::copy_n(get_position(), size, attr->data_for_write<packed_float3>());
+
+    /* The motion steps are displaced too. */
+    const Attribute *attr_P = attributes.find(ATTR_STD_POSITION);
+    if (attr_P->has_motion()) {
+      attr->add_motion(this);
+      for (int step = 1; step < attr->num_motion_steps(); step++) {
+        std::copy_n(
+            attr_P->data<packed_float3>(step), size, attr->data_for_write<packed_float3>(step));
+      }
+    }
   }
 
   if (need_attribute(scene, ATTR_STD_NORMAL_UNDISPLACED) &&

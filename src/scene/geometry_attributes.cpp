@@ -338,6 +338,13 @@ template<typename T> struct AttributeTableEntry {
   }
 };
 
+/* Steps to upload. The kernel reads the undisplaced positions at the shutter center only, their
+ * other steps are for the host (see `read_shader_output()`). */
+static int num_device_steps(const Attribute &attr)
+{
+  return attr.std == ATTR_STD_POSITION_UNDISPLACED ? 1 : attr.num_motion_steps();
+}
+
 class AttributeTableBuilder {
  public:
   AttributeTableBuilder(DeviceScene *dscene)
@@ -400,7 +407,7 @@ class AttributeTableBuilder {
 
     /* Store attribute data in arrays, including possible motion steps. */
     const size_t per_step = Attribute::element_size(geom, mattr->element, prim);
-    const int num_motion = mattr->motion.size();
+    const int num_motion = num_device_steps(*mattr) - 1;
     const bool modified = mattr->modified || force_copy;
 
     const AttributeElement &element = desc.element;
@@ -504,7 +511,7 @@ class AttributeTableBuilder {
 
     /* Must match the number of steps written by add(), which is derived from
      * the attribute's own stored motion steps rather than geom->get_motion_steps(). */
-    const int steps = mattr->num_motion_steps();
+    const int steps = num_device_steps(*mattr);
     const size_t size = Attribute::element_size(geom, mattr->element, prim) * steps;
 
     if (mattr->element & ATTR_ELEMENT_VOXEL) {
@@ -840,7 +847,7 @@ void GeometryManager::device_update_attributes(Device *device,
                              attr->size :
                              Attribute::element_size(geom, attr->element, ATTR_PRIM_GEOMETRY);
     const int steps = combined ? (attr->has_motion() ? geom->get_motion_steps() : 1) :
-                                attr->num_motion_steps();
+                                num_device_steps(*attr);
     next_layout[index].push_back(
         {owner, attr->std, attr->name, attr->type, attr->element, count, steps});
   };

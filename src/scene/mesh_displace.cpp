@@ -92,14 +92,22 @@ static void read_shader_output(const Scene *scene,
   const array<Node *> &mesh_used_shaders = mesh->get_used_shaders();
   packed_float3 *mesh_verts = mesh->get_position_for_write();
   const int num_verts = mesh->num_verts();
+  Attribute *attr_P = mesh->attributes.find(ATTR_STD_POSITION);
 
-  /* Start from the undisplaced positions: the offset is added to the current position,
-   * and a host that only edits the shader does not send the points again. */
+  /* Start from the undisplaced positions of every motion step: the offset is added to the
+   * current position, and a host that only edits the shader does not send the points again. */
   if (const Attribute *attr_undisplaced = mesh->attributes.find(ATTR_STD_POSITION_UNDISPLACED)) {
     const size_t num_undisplaced = attr_undisplaced->buffer_size(mesh, ATTR_PRIM_GEOMETRY) /
                                    sizeof(packed_float3);
     if (num_undisplaced == static_cast<size_t>(num_verts)) {
       std::copy_n(attr_undisplaced->data<packed_float3>(), num_verts, mesh_verts);
+      if (attr_undisplaced->num_motion_steps() == attr_P->num_motion_steps()) {
+        for (int step = 1; step < attr_P->num_motion_steps(); step++) {
+          std::copy_n(attr_undisplaced->data<packed_float3>(step),
+                      num_verts,
+                      attr_P->data_for_write<packed_float3>(step));
+        }
+      }
     }
   }
 
@@ -109,7 +117,6 @@ static void read_shader_output(const Scene *scene,
   const float *d_output_data = d_output.data();
   int d_output_index = 0;
 
-  Attribute *attr_P = mesh->attributes.find(ATTR_STD_POSITION);
   if (!attr_P->has_motion()) {
     attr_P = nullptr;
   }

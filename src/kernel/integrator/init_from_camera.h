@@ -12,6 +12,7 @@
 #include "kernel/integrator/path_state.h"
 
 #include "kernel/integrator/state_util.h"
+#include "kernel/integrator/volume_stack.h"
 #include "kernel/sample/pattern.h"
 
 CCL_NAMESPACE_BEGIN
@@ -127,6 +128,7 @@ ccl_device bool integrator_init_from_camera(KernelGlobals kg,
 
   /* (Re-)initialize path state for path integration. */
   path_state_init_integrator(kg, state, sample, rng_pixel, T);
+  dielectric_stack_init_from_camera(kg, state);
 
   /* Check for the volume feature should not strictly be needed, but is safer in case
    * there is a bug updating cam.is_inside_volume when a volume is removed. */

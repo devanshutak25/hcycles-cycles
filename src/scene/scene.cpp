@@ -409,6 +409,7 @@ void Scene::device_update(Device *device_, Progress &progress)
 
   progress.set_status("Updating Camera Volume");
   camera->device_update_volume(device, &dscene, this);
+  camera->device_update_media(&dscene, this);
 
   if (progress.get_cancel() || device->have_error()) {
     return;

@@ -8,10 +8,13 @@
 #include "scene/camera.h"
 
 #include "scene/aperture_image.h"
+#include "scene/integrator.h"
 #include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/osl.h"
 #include "scene/scene.h"
+#include "scene/shader_graph.h"
+#include "scene/shader_nodes.h"
 #include "scene/stats.h"
 #include "scene/tables.h"
 
@@ -19,6 +22,7 @@
 
 #include "util/log.h"
 #include "util/math_cdf.h"
+#include "util/math_intersect.h"
 #include "util/tbb.h"
 #include "util/time.h"
 #include "util/vector.h"
@@ -777,6 +781,150 @@ void Camera::device_update_volume(Device * /*device*/, DeviceScene *dscene, Scen
   need_flags_update = false;
 }
 
+/* The IOR that a shader records for the dielectric stack when a path enters it
+ * (bsdf_dielectric_priority_masked): 1 without a dielectric closure, 0 for a thin wall. A texture
+ * on the IOR counts as the value of the socket below it. */
+static float shader_medium_ior(const Shader *shader)
+{
+  for (const ShaderNode *node : shader->graph->nodes) {
+    if (node->type == PrincipledBsdfNode::get_node_type()) {
+      const PrincipledBsdfNode *bsdf = static_cast<const PrincipledBsdfNode *>(node);
+      return bsdf->get_thin_wall() ? 0.0f : bsdf->get_ior();
+    }
+    if (node->type == OpenPBRBsdfNode::get_node_type()) {
+      const OpenPBRBsdfNode *bsdf = static_cast<const OpenPBRBsdfNode *>(node);
+      return bsdf->get_geometry_thin_walled() ? 0.0f : bsdf->get_specular_ior();
+    }
+    if (node->type == GlassBsdfNode::get_node_type()) {
+      return static_cast<const GlassBsdfNode *>(node)->get_IOR();
+    }
+    if (node->type == RefractionBsdfNode::get_node_type()) {
+      return static_cast<const RefractionBsdfNode *>(node)->get_IOR();
+    }
+  }
+  return 1.0f;
+}
+
+/* Whether a point is inside a closed mesh, and the triangle nearest to it along a fixed direction,
+ * whose shader the path meets when it leaves the mesh. */
+static bool mesh_encloses_point(const Mesh *mesh,
+                                const Transform &tfm,
+                                const float3 P,
+                                int &nearest_triangle)
+{
+  const Transform itfm = mesh->transform_applied ? transform_identity() : transform_inverse(tfm);
+  const float3 ray_P = transform_point(&itfm, P);
+  if (!BoundBox(ray_P).intersects(mesh->bounds)) {
+    return false;
+  }
+  /* Any direction works, this one is not along the edges of typical models. */
+  const float3 ray_D = normalize(
+      transform_direction(&itfm, make_float3(0.4123f, 0.1771f, 0.8936f)));
+
+  struct Crossings {
+    size_t num = 0;
+    float t = FLT_MAX;
+    int triangle = -1;
+  };
+  const packed_float3 *verts = mesh->get_position();
+  const Crossings crossings = parallel_reduce(
+      blocked_range<size_t>(0, mesh->num_triangles(), 4096),
+      Crossings(),
+      [&](const blocked_range<size_t> &range, Crossings result) {
+        for (size_t i = range.begin(); i != range.end(); i++) {
+          const Mesh::Triangle triangle = mesh->get_triangle(i);
+          float u;
+          float v;
+          float t;
+          if (ray_triangle_intersect(ray_P,
+                                     ray_D,
+                                     0.0f,
+                                     FLT_MAX,
+                                     verts[triangle.v[0]],
+                                     verts[triangle.v[1]],
+                                     verts[triangle.v[2]],
+                                     &u,
+                                     &v,
+                                     &t))
+          {
+            result.num++;
+            if (t < result.t) {
+              result.t = t;
+              result.triangle = int(i);
+            }
+          }
+        }
+        return result;
+      },
+      [](const Crossings &a, const Crossings &b) {
+        Crossings result = (a.t <= b.t) ? a : b;
+        result.num = a.num + b.num;
+        return result;
+      });
+
+  nearest_triangle = crossings.triangle;
+  return crossings.num & 1;
+}
+
+void Camera::device_update_media(DeviceScene *dscene, Scene *scene)
+{
+  if (!(dscene->data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY)) {
+    dscene->camera_media.free();
+    return;
+  }
+
+  /* shortcut: one test for all pixels, at the shutter center from the middle of the lens and the
+   * near clip plane. Test per ray in the kernel when a lens or an orthographic view that is partly
+   * in the medium matters. */
+  const float3 P = transform_point(&cameratoworld, make_float3(0.0f, 0.0f, nearclip));
+
+  vector<KernelCameraMedium> media;
+  for (const Object *object : scene->objects) {
+    if (!object->get_geometry()->is_mesh() || object->get_dielectric_priority() == 0 ||
+        !(object->get_visibility() & PATH_RAY_VISIBILITY_CAMERA) ||
+        !BoundBox(P).intersects(object->bounds))
+    {
+      continue;
+    }
+    const Mesh *mesh = static_cast<const Mesh *>(object->get_geometry());
+    for (size_t row = 0; row < object->num_rows(); row++) {
+      const Transform tfm = object->is_instance_array() ? object->get_instance_tfm()[row] :
+                                                          object->get_tfm();
+      int triangle;
+      if (media.size() == MAX_DIELECTRIC_STACK_SIZE - 1 ||
+          !mesh_encloses_point(mesh, tfm, P, triangle))
+      {
+        continue;
+      }
+
+      const int shader_index = mesh->get_shader()[triangle];
+      const Shader *shader = (shader_index < mesh->get_used_shaders().size()) ?
+                                 static_cast<const Shader *>(
+                                     mesh->get_used_shaders()[shader_index]) :
+                                 scene->default_surface;
+      /* As in dielectric_priority() and dielectric_stack_enter_exit() in the kernel. */
+      const bool shader_priority = shader->get_volume_stack_priority() > 0;
+      if (object->get_dielectric_priority() < 0 && !shader_priority &&
+          scene->integrator->get_dielectric_default_priority() <= 0)
+      {
+        continue;
+      }
+      const float ior = shader_medium_ior(shader);
+      if (ior == 0.0f || (ior == 1.0f && !shader_priority)) {
+        continue;
+      }
+      const uint shader_id = scene->shader_manager->get_shader_id(shader,
+                                                                  mesh->get_smooth()[triangle]);
+      media.push_back({object->get_device_index(row), int(shader_id), max(ior, 1e-5f), 0});
+      LOG_INFO << "Camera is inside " << object->name << ", IOR " << ior << ".";
+    }
+  }
+  media.push_back({OBJECT_NONE, SHADER_NONE, 1.0f, 0});
+
+  std::copy_n(media.data(), media.size(), dscene->camera_media.alloc(media.size()));
+  dscene->camera_media.copy_to_device();
+}
+
 void Camera::device_free(Device * /*device*/, DeviceScene *dscene, Scene *scene)
 {
   scene->lookup_tables->remove_table(&shutter_table_offset);
@@ -784,6 +932,7 @@ void Camera::device_free(Device * /*device*/, DeviceScene *dscene, Scene *scene)
   dscene->camera_dof_motion.free();
   dscene->camera_intrinsic_motion.free();
   dscene->camera_aperture_image.free();
+  dscene->camera_media.free();
   need_aperture_image_update = true;
 }
 

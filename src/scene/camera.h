@@ -240,6 +240,7 @@ class Camera : public Node {
 
   void device_update(Device *device, DeviceScene *dscene, Scene *scene);
   void device_update_aperture_image(DeviceScene *dscene);
+  void device_update_media(DeviceScene *dscene, Scene *scene);
   void device_update_volume(Device *device, DeviceScene *dscene, Scene *scene);
   void device_free(Device *device, DeviceScene *dscene, Scene *scene);
 

@@ -36,6 +36,8 @@ KERNEL_DATA_ARRAY(DecomposedTransform, camera_motion)
 KERNEL_DATA_ARRAY(float4, camera_dof_motion)
 KERNEL_DATA_ARRAY(KernelCameraIntrinsic, camera_intrinsic_motion)
 KERNEL_DATA_ARRAY(float, camera_aperture_image)
+/* Only with KERNEL_FEATURE_DIELECTRIC_PRIORITY, ends with SHADER_NONE. */
+KERNEL_DATA_ARRAY(KernelCameraMedium, camera_media)
 
 /* triangles */
 KERNEL_DATA_ARRAY(uint, tri_shader)

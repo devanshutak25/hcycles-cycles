@@ -1375,6 +1375,15 @@ struct ccl_align(16) KernelCameraIntrinsic {
 };
 static_assert_align(KernelCameraIntrinsic, 16);
 
+/* A medium of nested dielectrics that the camera is in, as an entry of the dielectric stack. */
+struct KernelCameraMedium {
+  int object;
+  int shader;
+  float ior;
+  int pad;
+};
+static_assert_align(KernelCameraMedium, 16);
+
 struct KernelCamera {
   /* type */
   int type;

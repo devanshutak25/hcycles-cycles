@@ -359,6 +359,23 @@ ccl_device_inline void dielectric_stack_setup_surface(KernelGlobals kg,
   }
 }
 
+/* Start a camera path in the media the camera is in (Camera::device_update_media). */
+ccl_device_inline void dielectric_stack_init_from_camera(KernelGlobals kg, IntegratorState state)
+{
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY)) {
+    return;
+  }
+  for (int i = 0; i < MAX_DIELECTRIC_STACK_SIZE; i++) {
+    const KernelCameraMedium medium = kernel_data_fetch(camera_media, i);
+    INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, i, shader) = medium.shader;
+    if (medium.shader == SHADER_NONE) {
+      break;
+    }
+    INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, i, object) = medium.object;
+    INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, i, ior) = medium.ior;
+  }
+}
+
 #ifdef __VOLUME__
 /* Where media overlap only the one of the highest priority is there, so take the volumes of the
  * others off the volume stack, and put them back when the path leaves that medium. Volumes that
@@ -454,7 +471,7 @@ ccl_device void dielectric_stack_enter_exit(KernelGlobals kg,
 
   if (sd->runtime_flag & SR_BACKFACING) {
     /* Leave: move the last entry into the found one. Leaving a medium that was never entered
-     * (stack full, or the camera inside) is ignored. */
+     * (stack full) is ignored. */
     if (found != -1) {
       const int last = size - 1;
       INTEGRATOR_STATE_ARRAY_WRITE(state, dielectric_stack, found, object) =

@@ -39,11 +39,13 @@ class HdCyclesLightInstances {
   /* An instanced light without instances, to hide. */
   bool IsEmpty() const;
   /* Objects of the other instances, copies of the light's own `object`; `normalize` for a light
-   * whose strength is normalized by its size. Scene locked. */
+   * whose strength is normalized by its size, `twoSided` for one more object per instance that
+   * emits from the back. Scene locked. */
   void Update(CCL_NS::Scene *scene,
               HdCyclesSession *session,
               const CCL_NS::Object *object,
-              bool normalize = false);
+              bool normalize = false,
+              bool twoSided = false);
   void Finalize(HdCyclesSession *session, const PXR_NS::SdfPath &id);
 
  private:
@@ -118,6 +120,8 @@ class HdCyclesLight final : public PXR_NS::HdLight {
   float _worldStrength = 1.0f;
   float _worldSaturation = 1.0f;
   float _worldRotation = 0.0f;
+  // Rect and disk lights: emits from its back too
+  bool _twoSided = false;
   // Color space of the texture:file image (its colorSpace metadata), empty for automatic
   std::string _textureColorSpace;
   HdCyclesLightFilters _filters;

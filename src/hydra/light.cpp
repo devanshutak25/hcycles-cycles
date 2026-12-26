@@ -62,6 +62,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((worldMaterial, "inputs:cycles:light:world_material"))
     ((spread, "inputs:cycles:light:spread"))
     ((isPortal, "inputs:cycles:light:is_portal"))
+    ((twoSided, "inputs:cycles:light:two_sided"))
     ((softFalloff, "inputs:cycles:light:use_soft_falloff"))
     ((mapResolution, "inputs:cycles:light:map_resolution"))
     ((worldExposure, "inputs:cycles:light:world_exposure"))
@@ -376,13 +377,17 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                           "cast no shadows",
                       id.GetString() + "\nlightgeocastsshadow");
     }
-    if ((_lightType == HdPrimTypeTokens->rectLight ||
-         _lightType == HdPrimTypeTokens->diskLight) &&
+    /* A portal emits nothing and faces one way. */
+    const bool areaLight = _lightType == HdPrimTypeTokens->rectLight ||
+                           _lightType == HdPrimTypeTokens->diskLight;
+    _twoSided = areaLight && GetTypedValue<bool>(lightDs, _tokens->twoSided, false) &&
+                !GetTypedValue<bool>(lightDs, _tokens->isPortal, false);
+    if (areaLight && !_twoSided &&
         !GetKarmaLightValue<bool>(lightDs, _tokens->karmaSingleSided, true))
     {
       MaterialWarning("Light " + id.GetString() +
-                          ": Karma Single Sided off is not supported: Cycles area lights emit "
-                          "from their front only",
+                          ": Karma Single Sided off is ignored, the light emits from its front "
+                          "only: turn on Two-Sided in its Cycles tab",
                       id.GetString() + "\nsinglesided");
     }
     if (!GetKarmaLightValue<bool>(lightDs, _tokens->karmaContributesCaustics, true)) {
@@ -502,6 +507,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
         area_light->set_sizev(height);
       }
 
+      /* The area of one side, also for a two-sided light: as in Karma, each side is as bright as
+       * the light with one. */
       area = area_light->area(_object->get_tfm());
     }
     else if (_lightType == HdPrimTypeTokens->sphereLight) {
@@ -624,7 +631,8 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
   _instances.Update(lock.scene,
                     static_cast<HdCyclesSession *>(renderParam),
                     _object,
-                    GetTypedValue<bool>(lightDs, HdLightTokens->normalize, false));
+                    GetTypedValue<bool>(lightDs, HdLightTokens->normalize, false),
+                    _twoSided);
   // Light position and direction come from the object transform
   if (_object->is_modified()) {
     _object->tag_update(lock.scene);
@@ -1573,9 +1581,23 @@ static float AverageScale(const Transform &tfm)
 void HdCyclesLightInstances::Update(Scene *scene,
                                     HdCyclesSession *session,
                                     const Object *object,
-                                    const bool normalize)
+                                    const bool normalize,
+                                    const bool twoSided)
 {
-  const size_t num = _transforms.empty() ? 0 : _transforms.size() - 1;
+  /* Every instance, the first is `object`. */
+  std::vector<Transform> transforms = {object->get_tfm()};
+  for (size_t i = 1; i < _transforms.size(); ++i) {
+    transforms.push_back(convert_transform(_xform * _transforms[i]));
+  }
+  if (twoSided) {
+    /* The back of every light: the same light with its Z axis, the direction it emits to, turned
+     * around. X and Y stay, so that both sides show the same texture in the same place. */
+    const Transform flip = transform_scale(1.0f, 1.0f, -1.0f);
+    for (size_t i = 0, front = transforms.size(); i < front; ++i) {
+      transforms.push_back(transforms[i] * flip);
+    }
+  }
+  const size_t num = transforms.size() - 1;
   if (num != _objects.size()) {
     session->lightsChanged = true;
   }
@@ -1600,7 +1622,7 @@ void HdCyclesLightInstances::Update(Scene *scene,
     }
     Object *instance = _objects[i];
     CopySockets(instance, *object, {"tfm", "random_id", "geometry"});
-    const Transform tfm = convert_transform(_xform * _transforms[i + 1]);
+    const Transform &tfm = transforms[i + 1];
     instance->set_tfm(tfm);
 
     /* Cycles does not scale sphere light radii by the object, and the strength of normalized

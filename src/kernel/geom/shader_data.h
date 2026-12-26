@@ -264,7 +264,8 @@ ccl_device void shader_setup_from_displace(KernelGlobals kg,
                                            const int object,
                                            const int prim,
                                            const float u,
-                                           const float v)
+                                           const float v,
+                                           const float time)
 {
   float3 P;
   float3 Ng;
@@ -287,9 +288,28 @@ ccl_device void shader_setup_from_displace(KernelGlobals kg,
                            u,
                            v,
                            0.0f,
-                           0.5f,
+                           time,
                            !(kernel_data_fetch(object_flag, object) & SD_OBJECT_TRANSFORM_APPLIED),
                            false);
+
+#ifdef __OBJECT_MOTION__
+  /* The uploaded positions and normals are not displaced yet, at the other motion steps too. */
+  if (time != 0.5f && (sd->object_flag & SD_OBJECT_HAS_VERTEX_MOTION)) {
+    sd->type = PRIMITIVE_MOTION_TRIANGLE;
+    /* The position is in world space, the normals and derivatives are not. */
+    motion_triangle_shader_setup(kg, sd);
+    sd->N = motion_triangle_smooth_normal(kg, sd->Ng, object, prim, u, v, time);
+    sd->shader |= SHADER_SMOOTH_NORMAL;
+    if (!(sd->object_flag & SD_OBJECT_TRANSFORM_APPLIED)) {
+      object_normal_transform(kg, sd, &sd->Ng);
+      object_normal_transform(kg, sd, &sd->N);
+#  ifdef __DPDU__
+      object_dir_transform(kg, sd, &sd->dPdu);
+      object_dir_transform(kg, sd, &sd->dPdv);
+#  endif
+    }
+  }
+#endif
 
   /* Assign some incoming direction to avoid division by zero. */
   sd->wi = sd->N;

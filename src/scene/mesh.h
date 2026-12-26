@@ -146,6 +146,8 @@ class Mesh : public Geometry {
   NODE_SOCKET_API_ARRAY(array<int>, triangles)
   NODE_SOCKET_API_ARRAY(array<int>, shader)
   NODE_SOCKET_API_ARRAY(array<bool>, smooth)
+  /* Evaluate true displacement at every motion step, not once at the shutter center. */
+  NODE_SOCKET_API(bool, motion_displacement)
 
   /* SubdFaces */
   NODE_SOCKET_API_ARRAY(array<int>, subd_start_corner)

@@ -271,6 +271,7 @@ NODE_DEFINE(Mesh)
   SOCKET_INT_ARRAY(triangles, "Triangles", array<int>());
   SOCKET_INT_ARRAY(shader, "Shader", array<int>());
   SOCKET_BOOLEAN_ARRAY(smooth, "Smooth", array<bool>());
+  SOCKET_BOOLEAN(motion_displacement, "Motion Displacement", false);
 
   static NodeEnum subdivision_type_enum;
   subdivision_type_enum.insert("none", SUBDIVISION_NONE);

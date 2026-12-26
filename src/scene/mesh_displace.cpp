@@ -11,9 +11,27 @@
 #include "scene/scene.h"
 #include "scene/shader.h"
 
+#include "util/log.h"
 #include "util/progress.h"
 
+#include <limits>
+
 CCL_NAMESPACE_BEGIN
+
+/* Number of motion steps to evaluate the displacement at, 1 is the shutter center only. */
+static int num_displacement_steps(const Mesh *mesh)
+{
+  if (!mesh->get_motion_displacement()) {
+    return 1;
+  }
+  const int num_steps = mesh->attributes.find(ATTR_STD_POSITION)->num_motion_steps();
+  /* The evaluation has integer indices, for three channels. */
+  if (mesh->num_verts() > size_t(std::numeric_limits<int>::max() / (3 * num_steps))) {
+    LOG_WARNING << mesh->name << ": too many vertices to displace every motion step";
+    return 1;
+  }
+  return num_steps;
+}
 
 /* Fill in coordinates for mesh displacement shader evaluation on device. */
 static int fill_shader_input(const Scene *scene,
@@ -23,6 +41,8 @@ static int fill_shader_input(const Scene *scene,
 {
   int d_input_size = 0;
   KernelShaderEvalInput *d_input_data = d_input.data();
+  const int num_steps = num_displacement_steps(mesh);
+  const Attribute *attr_P = mesh->attributes.find(ATTR_STD_POSITION);
 
   const array<int> &mesh_shaders = mesh->get_shader();
   const array<Node *> &mesh_used_shaders = mesh->get_used_shaders();
@@ -49,34 +69,21 @@ static int fill_shader_input(const Scene *scene,
 
       done[t.v[j]] = true;
 
-      /* set up object, primitive and barycentric coordinates */
-      const int object = object_index;
-      const int prim = mesh->prim_offset + i;
-      float u;
-      float v;
-
-      switch (j) {
-        case 0:
-          u = 0.0f;
-          v = 0.0f;
-          break;
-        case 1:
-          u = 1.0f;
-          v = 0.0f;
-          break;
-        default:
-          u = 0.0f;
-          v = 1.0f;
-          break;
-      }
-
-      /* back */
+      /* Object, primitive, corner and time (see `kernel_displace_evaluate()`), one input per
+       * motion step in the order of the attribute steps. */
       KernelShaderEvalInput in;
-      in.object = object;
-      in.prim = prim;
-      in.u = u;
-      in.v = v;
-      d_input_data[d_input_size++] = in;
+      in.object = object_index;
+      in.prim = mesh->prim_offset + i;
+      in.u = float(j);
+      in.v = 0.5f;
+      d_input_data[d_input_size] = in;
+      if (num_steps > 1) {
+        for (int step = 0; step < num_steps; step++) {
+          in.v = float(step) / float(num_steps - 1);
+          d_input_data[d_input_size + attr_P->time_step_to_attr_step(step, num_steps)] = in;
+        }
+      }
+      d_input_size += num_steps;
     }
   }
 
@@ -111,15 +118,16 @@ static void read_shader_output(const Scene *scene,
     }
   }
 
-  const int num_motion_steps = mesh->get_motion_steps();
+  const int num_steps = num_displacement_steps(mesh);
+  vector<packed_float3 *> step_verts;
+  for (int step = 0; step < attr_P->num_motion_steps(); step++) {
+    step_verts.push_back(attr_P->data_for_write<packed_float3>(step));
+  }
   vector<bool> done(num_verts, false);
 
   const float *d_output_data = d_output.data();
   int d_output_index = 0;
 
-  if (!attr_P->has_motion()) {
-    attr_P = nullptr;
-  }
   const int num_triangles = mesh->num_triangles();
   for (int i = 0; i < num_triangles; i++) {
     const Mesh::Triangle t = mesh->get_triangle(i);
@@ -135,20 +143,15 @@ static void read_shader_output(const Scene *scene,
     for (int j = 0; j < 3; j++) {
       if (!done[t.v[j]]) {
         done[t.v[j]] = true;
-        float3 off = make_float3(d_output_data[d_output_index + 0],
-                                 d_output_data[d_output_index + 1],
-                                 d_output_data[d_output_index + 2]);
-        d_output_index += 3;
-
-        /* Avoid illegal vertex coordinates. */
-        off = ensure_finite(off);
-        mesh_verts[t.v[j]] = float3(mesh_verts[t.v[j]]) + off;
-        if (attr_P != nullptr) {
-          for (int step = 1; step < num_motion_steps; step++) {
-            packed_float3 *mP = attr_P->data_for_write<packed_float3>(step);
-            mP[t.v[j]] = float3(mP[t.v[j]]) + off;
-          }
+        for (int step = 0; step < int(step_verts.size()); step++) {
+          /* Without an offset per step, all steps move by that of the shutter center. */
+          const float *offset = d_output_data + d_output_index + (num_steps > 1 ? step * 3 : 0);
+          /* Avoid illegal vertex coordinates. */
+          const float3 off = ensure_finite(make_float3(offset[0], offset[1], offset[2]));
+          packed_float3 &P = step_verts[step][t.v[j]];
+          P = float3(P) + off;
         }
+        d_output_index += num_steps * 3;
       }
     }
   }
@@ -426,7 +429,7 @@ bool GeometryManager::displace(Device *device, Scene *scene, Mesh *mesh, Progres
   ShaderEval shader_eval(device, progress);
   if (!shader_eval.eval(
           SHADER_EVAL_DISPLACE,
-          num_verts,
+          num_verts * num_displacement_steps(mesh),
           3,
           [scene, mesh, object_index](device_vector<KernelShaderEvalInput> &d_input) {
             return fill_shader_input(scene, mesh, object_index, d_input);

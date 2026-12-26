@@ -61,19 +61,28 @@ struct DisplacedQuad {
     mesh->set_motion_steps(3);
     Attribute *attr_P = mesh->attributes.add(ATTR_STD_POSITION);
     attr_P->add_motion(mesh);
-    for (int step = 0; step < 3; step++) {
-      packed_float3 *P = attr_P->data_for_write<packed_float3>(
-          attr_P->time_step_to_attr_step(step, 3));
-      for (int i = 0; i < 4; i++) {
-        P[i] = make_float3(float(i == 1 || i == 2), float(i >= 2), 0.5f * step);
-      }
-    }
-    mesh->tag_update(scene.get(), true);
+    set_corners([](const int step) { return make_float3(0.0f, 0.0f, 0.5f * step); },
+                [](const int /*step*/) { return make_float3(1.0f, 0.0f, 0.0f); });
 
     Object *const object = scene->create_node<Object>();
     object->set_geometry(mesh);
     object->set_tfm(transform_identity());
     object->tag_update(scene.get());
+  }
+
+  /* One corner and the edge to the next one at each motion step, the other edge is along Y. */
+  template<typename Corner, typename Edge> void set_corners(const Corner &corner, const Edge &edge)
+  {
+    Attribute *attr_P = mesh->attributes.find(ATTR_STD_POSITION);
+    for (int step = 0; step < 3; step++) {
+      packed_float3 *P = attr_P->data_for_write<packed_float3>(
+          attr_P->time_step_to_attr_step(step, 3));
+      for (int i = 0; i < 4; i++) {
+        P[i] = corner(step) + float(i == 1 || i == 2) * edge(step) +
+               make_float3(0.0f, float(i >= 2), 0.0f);
+      }
+    }
+    mesh->tag_update(scene.get(), true);
   }
 
   void displace(const float height)
@@ -91,10 +100,10 @@ struct DisplacedQuad {
     ASSERT_FALSE(progress.get_cancel() || progress.get_error()) << progress.get_error_message();
   }
 
-  float height(const int step) const
+  float3 corner(const int step) const
   {
     const Attribute *const attr_P = mesh->attributes.find(ATTR_STD_POSITION);
-    return attr_P->data<packed_float3>(attr_P->time_step_to_attr_step(step, 3))[0].z;
+    return attr_P->data<packed_float3>(attr_P->time_step_to_attr_step(step, 3))[0];
   }
 };
 
@@ -108,7 +117,32 @@ TEST(SceneMesh, displacement_edit_of_moving_mesh)
   for (const float height : {0.25f, 0.5f, 0.125f}) {
     quad.displace(height);
     for (int step = 0; step < 3; step++) {
-      EXPECT_FLOAT_EQ(quad.height(step), 0.5f * step + height) << "motion step " << step;
+      EXPECT_FLOAT_EQ(quad.corner(step).z, 0.5f * step + height) << "motion step " << step;
+    }
+  }
+}
+
+/* A quad that turns over the shutter moves along its normal at the shutter center, or with motion
+ * displacement along that of each motion step, also after an edit. */
+TEST(SceneMesh, motion_displacement)
+{
+  for (const bool motion_displacement : {false, true}) {
+    SCOPED_TRACE(motion_displacement);
+    DisplacedQuad quad;
+    quad.mesh->set_motion_displacement(motion_displacement);
+    const float3 edges[3] = {make_float3(0.6f, 0.0f, -0.8f),
+                             make_float3(1.0f, 0.0f, 0.0f),
+                             make_float3(0.0f, 0.0f, 1.0f)};
+    quad.set_corners([](const int /*step*/) { return zero_float3(); },
+                     [&](const int step) { return edges[step]; });
+    for (const float height : {0.25f, 0.5f}) {
+      quad.displace(height);
+      for (int step = 0; step < 3; step++) {
+        const float3 edge = edges[motion_displacement ? step : 1];
+        const float3 expected = height * cross(edge, make_float3(0.0f, 1.0f, 0.0f));
+        /* The normals are stored with 16 bits per component. */
+        EXPECT_NEAR(len(quad.corner(step) - expected), 0.0f, 1e-4f) << "motion step " << step;
+      }
     }
   }
 }

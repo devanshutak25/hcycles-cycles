@@ -33,7 +33,9 @@ ccl_device void kernel_displace_evaluate(KernelGlobals kg,
   const KernelShaderEvalInput in = input[offset];
 
   ShaderData sd;
-  shader_setup_from_displace(kg, &sd, in.object, in.prim, in.u, in.v);
+  /* `u` is the corner of the triangle, `v` the time in the shutter. */
+  shader_setup_from_displace(
+      kg, &sd, in.object, in.prim, in.u == 1.0f ? 1.0f : 0.0f, in.u == 2.0f ? 1.0f : 0.0f, in.v);
 
   /* Evaluate displacement shader. */
   ConstIntegratorBakeState state;
@@ -71,7 +73,7 @@ ccl_device void kernel_triangle_emission_evaluate(KernelGlobals kg,
                                                   const int offset)
 {
   ShaderData sd;
-  shader_setup_from_displace(kg, &sd, in.object, -1 - in.prim, in.u, in.v);
+  shader_setup_from_displace(kg, &sd, in.object, -1 - in.prim, in.u, in.v, 0.5f);
 
   /* The node mask of the background evaluation, so that this kernel compiles the shader nodes
    * once. */

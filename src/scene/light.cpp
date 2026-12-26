@@ -538,6 +538,9 @@ struct LightTreeState {
   vector<std::pair<const Shader *, EmissionSampling>> shaders;
   vector<LightTreeRefitLight> lights;
   vector<LightTreeObject> objects;
+  /* The emission estimates in the energies of the tree. Compared with these, not with the ones
+   * before an update, since an update can be cancelled after it evaluated new ones. */
+  unordered_map<const Mesh *, vector<float>> triangle_emission;
 };
 
 /* The enabled lights in device order, as the light tree constructor adds them. */
@@ -1315,6 +1318,7 @@ void LightManager::device_update_tree(Device * /*unused*/,
   state.shaders = light_tree_refit_shaders(scene);
   state.lights = light_tree_refit_lights(scene);
   state.objects = light_tree_objects(scene);
+  state.triangle_emission = triangle_emission;
   state.valid = true;
 
   /* Freeing the millions of nodes of a large tree takes about 0.1 s: do it off the update path,
@@ -1502,6 +1506,7 @@ bool LightManager::device_update_tree_refit(DeviceScene *dscene, Scene *scene)
       }
     }
   }
+  light_tree_state->triangle_emission = triangle_emission;
   light_update_time(scene, "device_update_tree (refit)", start);
 
   const double copy_start = time_dt();
@@ -2347,7 +2352,6 @@ void LightManager::device_update(Device *device,
     return;
   }
 
-  const auto previous_triangle_emission = triangle_emission;
   device_update_triangle_emission(device, dscene, scene, progress);
   if (progress.get_cancel()) {
     return;
@@ -2355,7 +2359,7 @@ void LightManager::device_update(Device *device,
 
   /* Only objects that emit nothing changed: the tree stays as it is. */
   const bool keep_tree = refit && !(update_flags & ~OBJECT_MODIFIED) &&
-                         triangle_emission == previous_triangle_emission;
+                         triangle_emission == light_tree_state->triangle_emission;
   if (keep_tree) {
     LOG_DEBUG << "Light tree kept.";
   }

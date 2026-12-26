@@ -146,8 +146,9 @@ ccl_device void haze_eval(KernelGlobals kg,
   *transmittance = rgb_to_spectrum(T);
 }
 
-/* Adds the light of the haze to the passes, in the light group of the world. `weight` includes
- * the path throughput. */
+/* Adds the light of the haze to the passes, in the light group of the world, but not to the
+ * denoising albedo, which shows the surfaces without haze. `weight` includes the path
+ * throughput. */
 ccl_device_inline void haze_write_light(KernelGlobals kg,
                                         ConstIntegratorState state,
                                         const Spectrum weight,
@@ -155,7 +156,7 @@ ccl_device_inline void haze_write_light(KernelGlobals kg,
                                         ccl_global float *ccl_restrict render_buffer)
 {
   film_write_volume_emission(
-      kg, state, weight * light, render_buffer, kernel_data.background.lightgroup);
+      kg, state, weight * light, render_buffer, kernel_data.background.lightgroup, false);
 }
 
 /* The light sample of a shadow path through the haze, at the end of the shadow path. */

@@ -462,7 +462,8 @@ ccl_device_inline void film_write_emission_or_background_pass(
     const int pass,
     const int lightgroup = LIGHTGROUP_NONE,
     const FilmVisibleLight visible_light = FILM_VISIBLE_LIGHT_NONE,
-    const ccl_global KernelLight *klight = nullptr)
+    const ccl_global KernelLight *klight = nullptr,
+    const bool write_denoising_albedo = true)
 {
   if (!(kernel_data.film.light_pass_flag & PASS_ANY)) {
     return;
@@ -477,7 +478,7 @@ ccl_device_inline void film_write_emission_or_background_pass(
 
   /* Denoising albedo. */
 #  ifdef __DENOISING_FEATURES__
-  if (path_flag & PATH_RAY_DENOISING_FEATURES) {
+  if (write_denoising_albedo && (path_flag & PATH_RAY_DENOISING_FEATURES)) {
     if (kernel_data.film.pass_denoising_albedo != PASS_UNUSED) {
       const Spectrum denoising_feature_throughput = INTEGRATOR_STATE(
           state, path, denoising_feature_throughput);
@@ -838,7 +839,8 @@ ccl_device_inline void film_write_volume_emission(KernelGlobals kg,
                                                   ConstIntegratorState state,
                                                   const Spectrum L,
                                                   ccl_global float *ccl_restrict render_buffer,
-                                                  const int lightgroup = LIGHTGROUP_NONE)
+                                                  const int lightgroup = LIGHTGROUP_NONE,
+                                                  const bool write_denoising_albedo = true)
 {
   Spectrum contribution = L;
   film_clamp_light(kg, &contribution, INTEGRATOR_STATE(state, path, bounce) - 1);
@@ -854,8 +856,15 @@ ccl_device_inline void film_write_volume_emission(KernelGlobals kg,
         kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, contribution, buffer);
   }
   film_write_lpe_hit(kg, state, LPE_EVENT_O, lightgroup, contribution, buffer);
-  film_write_emission_or_background_pass(
-      kg, state, contribution, buffer, kernel_data.film.pass_emission, lightgroup);
+  film_write_emission_or_background_pass(kg,
+                                         state,
+                                         contribution,
+                                         buffer,
+                                         kernel_data.film.pass_emission,
+                                         lightgroup,
+                                         FILM_VISIBLE_LIGHT_NONE,
+                                         nullptr,
+                                         write_denoising_albedo);
 }
 
 ccl_device_inline void film_write_surface_emission(KernelGlobals kg,

@@ -29,6 +29,7 @@ bool ApertureImage::load(const string &filepath)
   ImageMetaData metadata;
   metadata.colorspace = u_colorspace_auto;
   if (!metadata.oiio_load_metadata(filepath)) {
+    LOG_WARNING << "Aperture image " << filepath << " can not be read, rendering without it.";
     return false;
   }
   const int64_t size = std::max(metadata.width, metadata.height);

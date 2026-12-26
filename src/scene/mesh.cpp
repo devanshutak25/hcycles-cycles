@@ -28,6 +28,7 @@ CCL_NAMESPACE_BEGIN
 
 struct MikkMeshWrapper {
   MikkMeshWrapper(const Mesh *mesh,
+                  const packed_float3 *position,
                   const packed_normal *vertex_normal,
                   const packed_normal *corner_normal,
                   const float2 *uv,
@@ -35,7 +36,7 @@ struct MikkMeshWrapper {
                   packed_float3 *tangent,
                   float *tangent_sign)
       : mesh(mesh),
-        position(mesh->get_position()),
+        position(position),
         vertex_normal(vertex_normal),
         corner_normal(corner_normal),
         uv(uv),
@@ -147,11 +148,17 @@ static void mikk_compute_tangents(Attribute *attr_uv,
     return;
   }
 
-  const packed_normal *vertex_normal = attr_vN ? attr_vN->data<packed_normal>() : nullptr;
-  const packed_normal *corner_normal = attr_cN ? attr_cN->data<packed_normal>() : nullptr;
+  const Attribute *attr_P = attributes.find(ATTR_STD_POSITION);
   const bool uv_per_vertex = attr_uv && attr_uv->element == ATTR_ELEMENT_VERTEX;
   const bool uv_per_corner = attr_uv && attr_uv->element == ATTR_ELEMENT_CORNER;
-  const float2 *uv = (uv_per_vertex || uv_per_corner) ? attr_uv->data<float2>() : nullptr;
+  const bool has_uv = uv_per_vertex || uv_per_corner;
+
+  /* Tangents at the motion steps, when the surface or the UV map moves over the shutter. */
+  const int motion_steps = int(mesh->get_motion_steps());
+  const auto moves = [&](const Attribute *input) {
+    return input && input->has_motion() && input->num_motion_steps() == motion_steps;
+  };
+  const bool has_motion = (mesh->has_motion_blur() && moves(attr_P)) || (has_uv && moves(attr_uv));
 
   const ustring name = ustring((attr_uv) ? attr_uv->name.string() + tangent_postfix :
                                            Attribute::standard_name(tangent_std));
@@ -162,7 +169,9 @@ static void mikk_compute_tangents(Attribute *attr_uv,
   else {
     attr = attributes.add(name, TypeVector, ATTR_ELEMENT_CORNER);
   }
-  packed_float3 *tangent = attr->data_for_write<packed_float3>();
+  if (has_motion) {
+    attr->add_motion(mesh);
+  }
   /* Create bitangent sign attribute. */
   float *tangent_sign = nullptr;
   if (need_sign) {
@@ -178,10 +187,21 @@ static void mikk_compute_tangents(Attribute *attr_uv,
     tangent_sign = attr_sign->data_for_write<float>();
   }
 
-  MikkMeshWrapper userdata(
-      mesh, vertex_normal, corner_normal, uv, uv_per_vertex, tangent, tangent_sign);
-  /* Compute tangents. */
-  mikk::Mikktspace(userdata).genTangSpace();
+  /* Compute tangents.
+   * shortcut: the signs are those of the center step, store them per step if UV maps that mirror
+   * inside the shutter matter. */
+  for (int step = 0; step < attr->num_motion_steps(); step++) {
+    const auto step_of = [&](const Attribute *input) { return moves(input) ? step : 0; };
+    MikkMeshWrapper userdata(mesh,
+                             attr_P->data<packed_float3>(step_of(attr_P)),
+                             attr_vN ? attr_vN->data<packed_normal>(step_of(attr_vN)) : nullptr,
+                             attr_cN ? attr_cN->data<packed_normal>(step_of(attr_cN)) : nullptr,
+                             has_uv ? attr_uv->data<float2>(step_of(attr_uv)) : nullptr,
+                             uv_per_vertex,
+                             attr->data_for_write<packed_float3>(step),
+                             step == 0 ? tangent_sign : nullptr);
+    mikk::Mikktspace(userdata).genTangSpace();
+  }
 }
 
 /* Triangle */

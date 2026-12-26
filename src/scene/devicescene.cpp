@@ -35,6 +35,7 @@ DeviceScene::DeviceScene(Device *device)
       camera_motion(device, "camera_motion", MEM_GLOBAL),
       camera_dof_motion(device, "camera_dof_motion", MEM_GLOBAL),
       camera_intrinsic_motion(device, "camera_intrinsic_motion", MEM_GLOBAL),
+      camera_aperture_image(device, "camera_aperture_image", MEM_GLOBAL),
       attributes_map(device, "attributes_map", MEM_GLOBAL),
       attributes_float(device, "attributes_float", MEM_GLOBAL),
       attributes_float2(device, "attributes_float2", MEM_GLOBAL),

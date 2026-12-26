@@ -131,6 +131,18 @@ std::string GetCameraStringSetting(const HdContainerDataSourceHandle &primDs,
   return value.IsHolding<std::string>() ? value.UncheckedGet<std::string>() : fallback;
 }
 
+/* Resolved path of a file setting, a string setting as it is. */
+std::string GetCameraFileSetting(const HdContainerDataSourceHandle &primDs,
+                                 const std::string &setting)
+{
+  const VtValue value = GetCameraSetting(primDs, setting);
+  if (value.IsHolding<SdfAssetPath>()) {
+    const SdfAssetPath &path = value.UncheckedGet<SdfAssetPath>();
+    return path.GetResolvedPath().empty() ? path.GetAssetPath() : path.GetResolvedPath();
+  }
+  return GetCameraStringSetting(primDs, setting, "");
+}
+
 /* Blender's Shutter Curve from the "shutter_curve" ramp of the Camera LOP, in Houdini's ramp
  * convention: the values, with their positions in "shutter_curve_pos" and interpolation in
  * "shutter_curve_basis". Values without positions are evenly spaced. Empty when not authored. */
@@ -743,6 +755,7 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     settings.blades = std::max(0, GetCameraSetting(primDs, "blades", defaults.blades));
     settings.bladesRotation = GetCameraSetting(primDs, "blades_rotation", defaults.bladesRotation);
     settings.apertureRatio = GetCameraSetting(primDs, "aperture_ratio", defaults.apertureRatio);
+    settings.apertureImage = GetCameraFileSetting(primDs, "aperture_image");
     settings.rollingShutterType = GetCameraStringSetting(
         primDs, "rolling_shutter_type", defaults.rollingShutterType);
     settings.rollingShutterDuration = GetCameraSetting(
@@ -778,14 +791,7 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
         primDs, "pole_merge_angle_from", defaults.poleMergeAngleFrom);
     settings.poleMergeAngleTo = GetCameraSetting(
         primDs, "pole_merge_angle_to", defaults.poleMergeAngleTo);
-    settings.customScript = GetCameraStringSetting(primDs, "custom_script", "");
-    if (const VtValue script = GetCameraSetting(primDs, "custom_script");
-        script.IsHolding<SdfAssetPath>())
-    {
-      const SdfAssetPath &path = script.UncheckedGet<SdfAssetPath>();
-      settings.customScript = path.GetResolvedPath().empty() ? path.GetAssetPath() :
-                                                               path.GetResolvedPath();
-    }
+    settings.customScript = GetCameraFileSetting(primDs, "custom_script");
     settings.shutterCurve = ReadShutterCurve(primDs);
     settings.scriptParams.clear();
     const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(primDs);
@@ -1054,6 +1060,9 @@ bool HdCyclesCamera::ApplyCyclesSettings(const CyclesSettings &settings, Camera 
   cam->set_blades(uint(settings.blades));
   cam->set_bladesrotation(GfDegreesToRadians(settings.bladesRotation));
   cam->set_aperture_ratio(std::max(settings.apertureRatio, 0.01f));
+  /* Resolved in every render pass: an op: image gets another file when its COP changed. */
+  cam->set_aperture_image(ustring(
+      settings.apertureImage.empty() ? std::string() : ResolveImageFile(settings.apertureImage)));
 
   cam->set_rolling_shutter_type(settings.rollingShutterType == "top" ?
                                     Camera::ROLLING_SHUTTER_TOP :

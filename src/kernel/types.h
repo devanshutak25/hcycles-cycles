@@ -1396,9 +1396,11 @@ struct KernelCamera {
 
   /* Shutter-sampled projection, see KernelCameraIntrinsic. */
   int num_intrinsic_motion_steps;
+
+  /* Image that shapes the aperture, see camera_sample_aperture_image. Width 0 without one. */
+  int aperture_image_width;
+  int aperture_image_height;
   int pad1;
-  int pad2;
-  int pad3;
   KernelCameraIntrinsic intrinsic;
   float4 intrinsic_raster; /* Unit projection-space raster offset and dx/dy. */
 

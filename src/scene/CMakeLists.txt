@@ -12,6 +12,7 @@ set(INC_SYS
 )
 
 set(SRC
+  aperture_image.cpp
   attribute.cpp
   background.cpp
   bake.cpp
@@ -61,6 +62,7 @@ set(SRC
 )
 
 set(SRC_HEADERS
+  aperture_image.h
   attribute.h
   bake.h
   background.h

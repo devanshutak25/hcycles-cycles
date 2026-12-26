@@ -66,6 +66,7 @@ class Camera : public Node {
   NODE_SOCKET_API(float, motion_time_offset)
   NODE_SOCKET_API_ARRAY(array<float>, shutter_curve)
   size_t shutter_table_offset;
+  bool need_aperture_image_update;
 
   /* ** Rolling shutter effect. ** */
   /* Defines rolling shutter effect type. */
@@ -83,6 +84,8 @@ class Camera : public Node {
   /* Complete chronological samples of KernelCameraIntrinsic (24 floats each), evenly spaced
    * over the shutter (motion blur) or the previous to the next frame (motion pass). */
   NODE_SOCKET_API_ARRAY(array<float>, intrinsic_motion)
+  /* Image file that shapes the aperture instead of the blades. */
+  NODE_SOCKET_API(ustring, aperture_image)
   NODE_SOCKET_API(uint, blades)
   NODE_SOCKET_API(float, bladesrotation)
 
@@ -235,6 +238,7 @@ class Camera : public Node {
   void update_interactive_motion();
 
   void device_update(Device *device, DeviceScene *dscene, Scene *scene);
+  void device_update_aperture_image(DeviceScene *dscene);
   void device_update_volume(Device *device, DeviceScene *dscene, Scene *scene);
   void device_free(Device *device, DeviceScene *dscene, Scene *scene);
 

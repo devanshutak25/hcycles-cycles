@@ -97,20 +97,66 @@ ccl_device_inline float3 camera_dof_normalize(const float3 value)
   return normalize(value / scale);
 }
 
-ccl_device float2 camera_sample_aperture(const float blades,
-                                       const float rotation,
-                                       const float inverse_ratio,
-                                       const float2 rand)
+/* Pick an interval of a CDF and remap the random number to the position in it. Intervals without
+ * probability are never picked: cdf[first] <= u < cdf[last] holds all the time. */
+ccl_device_inline int camera_aperture_cdf_sample(const ccl_global float *cdf,
+                                                 const int size,
+                                                 ccl_private float &u)
+{
+  int first = 0;
+  int last = size;
+  while (last - first > 1) {
+    const int middle = (first + last) / 2;
+    if (cdf[middle] <= u) {
+      first = middle;
+    }
+    else {
+      last = middle;
+    }
+  }
+  u = (u - cdf[first]) / (cdf[last] - cdf[first]);
+  return first;
+}
+
+/* Sample the pixels of the aperture image by their brightness. The image keeps its aspect ratio
+ * and its longer side spans the diameter of the round aperture. Layout of the table: CDF of the
+ * rows (bottom first), then the CDF of the pixels of each row. */
+ccl_device float2 camera_sample_aperture_image(ccl_constant KernelCamera *cam,
+                                               const ccl_global float *image,
+                                               const float rotation,
+                                               float2 rand)
+{
+  const int width = cam->aperture_image_width;
+  const int height = cam->aperture_image_height;
+  const int y = camera_aperture_cdf_sample(image, height, rand.y);
+  const int x = camera_aperture_cdf_sample(image + (height + 1) + y * (width + 1), width, rand.x);
+
+  const float2 p = make_float2(2.0f * (x + rand.x) - width, 2.0f * (y + rand.y) - height) /
+                   float(max(width, height));
+  const float cr = cosf(rotation);
+  const float sr = sinf(rotation);
+  return make_float2(cr * p.x - sr * p.y, sr * p.x + cr * p.y);
+}
+
+ccl_device float2 camera_sample_aperture(ccl_constant KernelCamera *cam,
+                                         const ccl_global float *image,
+                                         const float rotation,
+                                         const float inverse_ratio,
+                                         const float2 rand)
 {
   float2 bokeh;
 
-  if (blades == 0.0f) {
+  /* The host samples the lens center without the table. */
+  if (cam->aperture_image_width && image != nullptr) {
+    bokeh = camera_sample_aperture_image(cam, image, rotation, rand);
+  }
+  else if (cam->blades == 0.0f) {
     /* sample disk */
     bokeh = sample_uniform_disk(rand);
   }
   else {
     /* sample polygon */
-    bokeh = regular_polygon_sample(blades, rotation, rand);
+    bokeh = regular_polygon_sample(cam->blades, rotation, rand);
   }
 
   /* anamorphic lens bokeh */
@@ -167,8 +213,12 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
 
   if (aperturesize > 0.0f) {
     /* sample point on aperture */
-    const float2 lens_uv = camera_sample_aperture(kernel_data.cam.blades, optics.z,
-                                                 1.0f / optics.w, rand_lens) * aperturesize;
+    const float2 lens_uv = camera_sample_aperture(&kernel_data.cam,
+                                                  kernel_data_array(camera_aperture_image),
+                                                  optics.z,
+                                                  1.0f / optics.w,
+                                                  rand_lens) *
+                           aperturesize;
 
     /* compute point on plane of focus */
     /* Divide by focus before normalizing: a valid large focus distance must
@@ -302,8 +352,12 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
 
   if (aperturesize > 0.0f) {
     /* sample point on aperture */
-    const float2 lens_uv = camera_sample_aperture(kernel_data.cam.blades, optics.z,
-                                                 1.0f / optics.w, rand_lens) * aperturesize;
+    const float2 lens_uv = camera_sample_aperture(&kernel_data.cam,
+                                                  kernel_data_array(camera_aperture_image),
+                                                  optics.z,
+                                                  1.0f / optics.w,
+                                                  rand_lens) *
+                           aperturesize;
 
     /* compute point on plane of focus */
     const float3 lens_uvw = make_float3(lens_uv);
@@ -507,14 +561,15 @@ ccl_device_inline float3 camera_panorama_direction(ccl_constant KernelCamera *ca
   return panorama_to_direction(cam, intrinsic, Pcamera.x, Pcamera.y);
 }
 
-ccl_device_inline Spectrum camera_sample_panorama(ccl_constant KernelCamera *cam,
-                                                  const ccl_global DecomposedTransform *cam_motion,
-                                                  const ccl_global float4 *dof_motion,
-                                                  const ccl_global KernelCameraIntrinsic
-                                                      *intrinsic_motion,
-                                                  const float2 raster,
-                                                  const float2 rand_lens,
-                                                  ccl_private Ray *ray)
+ccl_device_inline Spectrum
+camera_sample_panorama(ccl_constant KernelCamera *cam,
+                       const ccl_global DecomposedTransform *cam_motion,
+                       const ccl_global float4 *dof_motion,
+                       const ccl_global KernelCameraIntrinsic *intrinsic_motion,
+                       const ccl_global float *aperture_image,
+                       const float2 raster,
+                       const float2 rand_lens,
+                       ccl_private Ray *ray)
 {
   /* Create ray from raster position. */
   float3 P = zero_float3();
@@ -547,19 +602,25 @@ ccl_device_inline Spectrum camera_sample_panorama(ccl_constant KernelCamera *cam
 
   if (aperturesize > 0.0f) {
     /* Sample a point on the aperture. */
-    const float2 lens_uv = camera_sample_aperture(cam->blades, optics.z,
-                                                 1.0f / optics.w, rand_lens) * aperturesize;
+    const float2 lens_uv = camera_sample_aperture(
+                               cam, aperture_image, optics.z, 1.0f / optics.w, rand_lens) *
+                           aperturesize;
 
     /* Compute the intersection of the original ray with the focal plane. */
     const float3 Dfocus = normalize(D);
 
-    /* Calculate orthonormal coordinate system perpendicular to Dfocus. */
-    float3 U = make_float3(1.0f, 0.0f, 0.0f) - Dfocus.x * Dfocus;
+    /* Calculate orthonormal coordinate system perpendicular to Dfocus. The first axis is the view
+     * direction of the camera, so U turns around the image center: an aperture image needs U to the
+     * right and V up instead. */
+    float3 U = (cam->aperture_image_width) ?
+                   cross(Dfocus, make_float3(0.0f, 0.0f, 1.0f)) :
+                   make_float3(1.0f, 0.0f, 0.0f) - Dfocus.x * Dfocus;
     if (len_squared(U) < 1e-12f) {
       U = make_float3(0.0f, 1.0f, 0.0f) - Dfocus.y * Dfocus;
     }
     U = normalize(U);
-    const float3 V = normalize(cross(Dfocus, U));
+    const float3 V = normalize((cam->aperture_image_width) ? cross(U, Dfocus) :
+                                                             cross(Dfocus, U));
 
     /* Compute new ray by shifting its origin (to account for aperture position) and
      * setting its direction to meet the original ray at the focal plane. */
@@ -671,9 +732,11 @@ ccl_device_inline Spectrum camera_sample(KernelGlobals kg,
   }
   if (kernel_data.cam.type == CAMERA_PANORAMA) {
     const ccl_global DecomposedTransform *cam_motion = kernel_data_array(camera_motion);
-    return camera_sample_panorama(&kernel_data.cam, cam_motion,
+    return camera_sample_panorama(&kernel_data.cam,
+                                  cam_motion,
                                   kernel_data_array(camera_dof_motion),
                                   kernel_data_array(camera_intrinsic_motion),
+                                  kernel_data_array(camera_aperture_image),
                                   raster,
                                   lens_uv,
                                   ray);

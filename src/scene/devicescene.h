@@ -51,6 +51,7 @@ class DeviceScene {
   device_vector<DecomposedTransform> camera_motion;
   device_vector<float4> camera_dof_motion;
   device_vector<KernelCameraIntrinsic> camera_intrinsic_motion;
+  device_vector<float> camera_aperture_image;
 
   /* attributes */
   device_vector<AttributeMap> attributes_map;

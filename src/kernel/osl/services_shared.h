@@ -1340,10 +1340,11 @@ ccl_device_inline bool osl_shared_get_camera_attribute(KernelGlobals kg,
   if (name == DeviceStrings::u_aperture_position) {
     /* The random numbers for aperture sampling are packed into N. */
     const float2 rand_lens = make_float2(sg->N.x, sg->N.y);
-    const float2 pos = camera_sample_aperture(kernel_data.cam.blades,
-                                            kernel_data.cam.bladesrotation,
-                                            kernel_data.cam.inv_aperture_ratio,
-                                            rand_lens);
+    const float2 pos = camera_sample_aperture(&kernel_data.cam,
+                                              kernel_data_array(camera_aperture_image),
+                                              kernel_data.cam.bladesrotation,
+                                              kernel_data.cam.inv_aperture_ratio,
+                                              rand_lens);
     return set_attribute(pos * kernel_data.cam.aperturesize, type, derivatives, val);
   }
   if (name == DeviceStrings::u_focal_distance) {

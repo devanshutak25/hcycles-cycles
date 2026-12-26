@@ -2929,6 +2929,7 @@ bool HdCyclesDelegate::InvokeCommand(const TfToken &command, const HdCommandArgs
 #endif
   const SceneLock lock(_renderParam.get());
   lock.scene->osl_manager->free_textures(lock.scene);
+  lock.scene->camera->tag_aperture_image_modified();
   for (Shader *shader : lock.scene->shaders) {
     /* UDIM tiles added or removed on disk. */
     HdCyclesMaterial::ResolveTextures(shader->graph.get());

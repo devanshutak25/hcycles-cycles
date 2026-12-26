@@ -35,6 +35,7 @@ KERNEL_DATA_ARRAY(uint2, object_trace_sets)
 KERNEL_DATA_ARRAY(DecomposedTransform, camera_motion)
 KERNEL_DATA_ARRAY(float4, camera_dof_motion)
 KERNEL_DATA_ARRAY(KernelCameraIntrinsic, camera_intrinsic_motion)
+KERNEL_DATA_ARRAY(float, camera_aperture_image)
 
 /* triangles */
 KERNEL_DATA_ARRAY(uint, tri_shader)

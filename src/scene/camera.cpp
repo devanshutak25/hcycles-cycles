@@ -6,6 +6,8 @@
 #include <cstring>
 
 #include "scene/camera.h"
+
+#include "scene/aperture_image.h"
 #include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/osl.h"
@@ -73,6 +75,7 @@ NODE_DEFINE(Camera)
   SOCKET_FLOAT(focaldistance, "Focal Distance", 10.0f);
   SOCKET_FLOAT_ARRAY(dof_motion, "Depth of Field Motion", array<float>());
   SOCKET_FLOAT_ARRAY(intrinsic_motion, "Projection Intrinsic Motion", array<float>());
+  SOCKET_STRING(aperture_image, "Aperture Image", ustring());
   SOCKET_UINT(blades, "Blades", 0);
   SOCKET_FLOAT(bladesrotation, "Blades Rotation", 0.0f);
 
@@ -181,6 +184,7 @@ NODE_DEFINE(Camera)
 Camera::Camera() : Node(get_node_type())
 {
   shutter_table_offset = TABLE_OFFSET_INVALID;
+  need_aperture_image_update = true;
 
   use_perspective_motion = false;
 
@@ -590,6 +594,7 @@ void Camera::update(Scene *scene)
   kcam->rolling_shutter_duration = rolling_shutter_duration;
 
   /* Set further update flags */
+  need_aperture_image_update |= aperture_image_is_modified();
   clear_modified();
   need_device_update = true;
   need_flags_update = true;
@@ -661,6 +666,11 @@ void Camera::device_update(Device * /*device*/, DeviceScene *dscene, Scene *scen
     kernel_camera.shutter_table_offset = (int)shutter_table_offset;
   }
 
+  if (need_aperture_image_update) {
+    device_update_aperture_image(dscene);
+    need_aperture_image_update = false;
+  }
+
   dscene->data.cam = kernel_camera;
 
   const size_t num_motion_steps = kernel_camera_motion.size();
@@ -690,6 +700,25 @@ void Camera::device_update(Device * /*device*/, DeviceScene *dscene, Scene *scen
   else {
     dscene->camera_intrinsic_motion.free();
   }
+}
+
+void Camera::device_update_aperture_image(DeviceScene *dscene)
+{
+  kernel_camera.aperture_image_width = 0;
+  kernel_camera.aperture_image_height = 0;
+
+  ApertureImage image;
+  if (aperture_image.empty() || !image.load(aperture_image.string())) {
+    dscene->camera_aperture_image.free();
+    return;
+  }
+
+  std::copy_n(image.table.data(),
+              image.table.size(),
+              dscene->camera_aperture_image.alloc(image.table.size()));
+  dscene->camera_aperture_image.copy_to_device();
+  kernel_camera.aperture_image_width = image.width;
+  kernel_camera.aperture_image_height = image.height;
 }
 
 void Camera::device_update_volume(Device * /*device*/, DeviceScene *dscene, Scene *scene)
@@ -752,6 +781,8 @@ void Camera::device_free(Device * /*device*/, DeviceScene *dscene, Scene *scene)
   dscene->camera_motion.free();
   dscene->camera_dof_motion.free();
   dscene->camera_intrinsic_motion.free();
+  dscene->camera_aperture_image.free();
+  need_aperture_image_update = true;
 }
 
 float3 Camera::transform_full_raster_to_world(const float raster_x, const float raster_y)
@@ -800,7 +831,11 @@ BoundBox Camera::viewplane_bounds_get()
   /* Extrema bound all interpolated pupil samples, including an aperture that
    * is larger only away from the requested frame. Compute intermediates in
    * double precision; the host validates the resulting float range. */
-  const double max_aperture_size = max_aperture * std::max(1.0, 1.0 / min_ratio);
+  double max_aperture_size = max_aperture * std::max(1.0, 1.0 / min_ratio);
+  if (!aperture_image.empty()) {
+    /* The corners of a square image. */
+    max_aperture_size *= double(M_SQRT2_F);
+  }
 
   if (camera_type == CAMERA_PANORAMA || camera_type == CAMERA_CUSTOM) {
     const float extend = float(max_aperture_size + nearclip);
@@ -1017,6 +1052,7 @@ float Camera::world_to_raster_size(const float3 P)
                              kernel_camera_motion.data(),
                              nullptr, /* Dicing footprints use requested-frame DOF. */
                              nullptr, /* Projection dicing uses the requested frame. */
+                             nullptr, /* The lens center. */
                              0.5f * make_float2(full_width, full_height),
                              zero_float2(),
                              &ray);

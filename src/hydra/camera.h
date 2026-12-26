@@ -80,6 +80,8 @@ class HdCyclesCamera final : public PXR_NS::HdCamera {
     int blades = 0;
     float bladesRotation = 0.0f;
     float apertureRatio = 1.0f;
+    /* Image that shapes the aperture instead of the blades. */
+    std::string apertureImage;
     std::string rollingShutterType = "none";
     float rollingShutterDuration = 0.1f;
     std::string panoramaType = "none";

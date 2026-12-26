@@ -58,6 +58,7 @@ set(SRC_HD_CYCLES_HEADERS
   render_settings.h
   resync_scene_index.h
   session.h
+  splat_rotation.h
   si_observer.h
   triangulate.h
   util.h

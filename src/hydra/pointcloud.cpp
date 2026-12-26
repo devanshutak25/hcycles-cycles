@@ -6,6 +6,7 @@
 #include "hydra/pointcloud.h"
 #include "hydra/geometry.inl"
 #include "hydra/material.h"
+#include "hydra/splat_rotation.h"
 #include "hydra/util.h"
 #include "scene/pointcloud.h"
 #include "scene/shader_graph.h"
@@ -13,6 +14,7 @@
 #include "util/color.h"
 #include "util/colorspace.h"
 #include "util/hash.h"
+#include "util/tbb.h"
 #include "util/types_spherical_harmonics.h"
 
 #include <pxr/base/gf/quatf.h>
@@ -38,6 +40,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((gsplatRelight, "cycles:gsplat:relight"))
     ((gsplatEmission, "cycles:gsplat:emission"))
     ((gsplatAlbedo, "gsplat_albedo"))
+    (restorient)
 );
 // clang-format on
 
@@ -692,13 +695,48 @@ void HdCyclesPoints::PopulateGaussianSplats(HdSceneDelegate *sceneDelegate)
   if (rest) {
     const size_t numRest = std::min<size_t>(coefficients - 1,
                                             PackedSphericalHarmonicsRest::MAX_COEFFICIENTS);
-    for (size_t i = 0; i < n; ++i) {
-      spherical_harmonics_rest_fill_zero(rest[i]);
-      for (size_t c = 0; c < numRest; ++c) {
-        const GfVec3f &v = sh[i * coefficients + 1 + c];
-        spherical_harmonics_rest_set_coefficient(rest[i], int(c), make_float3(v[0], v[1], v[2]));
+    /* Splats that were turned in SOPs after Bake GSplats: SOPs turn the orientation only and keep
+     * the baked one in restorient (x, y, z, w), so the harmonics have to follow. */
+    const VtVec4fArray restOrientations =
+        VtValue::Cast<VtVec4fArray>(ReadPrimvar(primvars, _tokens->restorient))
+            .GetWithDefault(VtVec4fArray());
+    const Quaternion *rotation = attr_rotation->data<Quaternion>();
+    const bool turned = restOrientations.size() == n;
+
+    const auto fill = [&](const blocked_range<size_t> &range) {
+      SplatHarmonicsRotation harmonics(identity_quaternion());
+      for (size_t i = range.begin(); i != range.end(); ++i) {
+        float3 values[SplatHarmonicsRotation::NUM] = {};
+        for (size_t c = 0; c < numRest; ++c) {
+          const GfVec3f &v = sh[i * coefficients + 1 + c];
+          values[c] = make_float3(v[0], v[1], v[2]);
+        }
+        if (turned) {
+          const GfVec4f &r = restOrientations[i];
+          const Quaternion baked = make_quaternion(r[3], r[0], r[1], r[2]);
+          const Quaternion turn = dot(baked, baked) > 0.0f ?
+                                      splat_rotation_between(baked, rotation[i]) :
+                                      identity_quaternion();
+          const Quaternion offset = turn - identity_quaternion();
+          if (dot(offset, offset) > 1e-12f) {
+            /* Mostly all splats of a scan are turned together. */
+            if (!harmonics.is_for(turn)) {
+              harmonics = SplatHarmonicsRotation(turn);
+            }
+            float3 result[SplatHarmonicsRotation::NUM];
+            harmonics.apply(values, result);
+            std::copy_n(result, SplatHarmonicsRotation::NUM, values);
+          }
+        }
+        spherical_harmonics_rest_fill_zero(rest[i]);
+        const size_t num = turned ? size_t(SplatHarmonicsRotation::NUM) : numRest;
+        for (size_t c = 0; c < num; ++c) {
+          spherical_harmonics_rest_set_coefficient(rest[i], int(c), values[c]);
+        }
       }
-    }
+    };
+    /* Isolated like HdCyclesMesh::FindConcavePolygons, this thread holds the scene lock. */
+    isolate_task([&] { parallel_for(blocked_range<size_t>(0, n, 4096), fill); });
   }
 
   array<int> shaders;

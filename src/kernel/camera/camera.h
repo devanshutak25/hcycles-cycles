@@ -130,13 +130,16 @@ ccl_device_inline int camera_aperture_cdf_sample(const ccl_global float *cdf,
 ccl_device float2 camera_sample_aperture_image(ccl_constant KernelCamera *cam,
                                                const ccl_global float *image,
                                                const float rotation,
-                                               float2 rand,
+                                               const float2 rand,
                                                ccl_private Spectrum *weight)
 {
   const int width = cam->aperture_image_width;
   const int height = cam->aperture_image_height;
-  const int y = camera_aperture_cdf_sample(image, height, rand.y);
-  const int x = camera_aperture_cdf_sample(image + (height + 1) + y * (width + 1), width, rand.x);
+  /* Not rand itself: Metal does not bind a reference to a vector element. */
+  float u = rand.x;
+  float v = rand.y;
+  const int y = camera_aperture_cdf_sample(image, height, v);
+  const int x = camera_aperture_cdf_sample(image + (height + 1) + y * (width + 1), width, u);
 
   if (cam->aperture_image_color) {
     const ccl_global float *rgb = image + (height + 1) + height * (width + 1) +
@@ -144,7 +147,7 @@ ccl_device float2 camera_sample_aperture_image(ccl_constant KernelCamera *cam,
     *weight = rgb_to_spectrum(make_float3(rgb[0], rgb[1], rgb[2]));
   }
 
-  const float2 p = make_float2(2.0f * (x + rand.x) - width, 2.0f * (y + rand.y) - height) /
+  const float2 p = make_float2(2.0f * (x + u) - width, 2.0f * (y + v) - height) /
                    float(max(width, height));
   const float cr = cosf(rotation);
   const float sr = sinf(rotation);

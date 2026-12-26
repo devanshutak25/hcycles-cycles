@@ -498,29 +498,47 @@ template<typename ChildT> static Vec3Stats compute_stats(const nanovdb::Internal
 /* Limits the memory and time to pad the volume mesh for extreme velocities. */
 static const int VOLUME_MAX_VELOCITY_PADDING = 128;
 
-/* How far the velocity moves the volume, in voxels of the velocity grid. */
+/* The nearest whole number within the precision of grid transforms: keeps whole numbers of voxels
+ * between grids with the same axes or resolution. */
+static double snap_ratio(const double ratio)
+{
+  const double rounded = std::round(ratio);
+  return (std::fabs(ratio - rounded) < 1e-6) ? rounded : ratio;
+}
+
+/* How far the velocity moves the volume, in voxels along the axes of the velocity grid. Those can
+ * be turned in object space, with another voxel size along each (see StraightenGridOp in Hydra). */
 struct VelocityPadding {
   /* Estimate from the active voxels, and largest distance from the inactive ones. */
   double active[3] = {0.0, 0.0, 0.0};
   double inactive[3] = {0.0, 0.0, 0.0};
   double voxel_size[3] = {0.0, 0.0, 0.0};
+  /* Unit vectors in object space. */
+  openvdb::Vec3d axis[3] = {openvdb::Vec3d(0.0), openvdb::Vec3d(0.0), openvdb::Vec3d(0.0)};
 
-  /* Padding in voxels of the grid that is padded, whose resolution can be another one. */
-  int in_voxels(const openvdb::Vec3d &grid_voxel_size) const
+  /* Padding in voxels of the grid that is padded, whose axes and resolution can be others. */
+  int in_voxels(const openvdb::math::Transform &transform) const
   {
     double padding = 0.0;
     for (int i = 0; i < 3; i++) {
-      double scale = voxel_size[i] / grid_voxel_size[i];
-      if (std::fabs(scale - 1.0) < 1e-6) {
-        /* The same resolution, keep whole numbers of voxels. */
-        scale = 1.0;
+      openvdb::Vec3d step(0.0);
+      step[i] = 1.0;
+      step = transform.baseMap()->applyJacobian(step);
+      const double step_size = step.length();
+
+      double active_voxels = 0.0;
+      double inactive_voxels = 0.0;
+      for (int j = 0; j < 3; j++) {
+        const double scale = snap_ratio(std::fabs(axis[j].dot(step)) / step_size) *
+                             snap_ratio(voxel_size[j] / step_size);
+        active_voxels += active[j] * scale;
+        inactive_voxels += inactive[j] * scale;
       }
-      const double inactive_voxels = inactive[i] * scale;
       if (inactive_voxels > VOLUME_MAX_VELOCITY_PADDING) {
         LOG_WARNING << "Volume velocity moves the volume by " << inactive_voxels
                     << " voxels, it is cut off after " << VOLUME_MAX_VELOCITY_PADDING;
       }
-      padding = max(padding, active[i] * scale);
+      padding = max(padding, active_voxels);
       padding = max(padding, min(inactive_voxels, double(VOLUME_MAX_VELOCITY_PADDING)));
     }
     return static_cast<int>(std::ceil(padding));
@@ -560,13 +578,25 @@ static VelocityPadding estimate_required_velocity_padding(const nanovdb::GridHan
   /* A standard score of 2.32635 makes sure only 1% of the values are above `avg + score * std`. */
   const double score = 2.32635;
   for (int i = 0; i < 3; i++) {
-    const double max_velocity = max(std::fabs(stats.avg[i] + score * sqrt(stats.var[i])),
-                                    std::fabs(stats.avg[i] - score * sqrt(stats.var[i])));
+    nanovdb::Vec3d step(0.0);
+    step[i] = 1.0;
+    step = typed_grid->indexToWorldDir(step);
+    padding.axis[i] = openvdb::Vec3d(step[0], step[1], step[2]) / voxel_size[i];
+
+    /* The components of the velocity are along the axes of the object. */
+    double max_velocity = 0.0;
+    double max_velocity_off = 0.0;
+    for (int j = 0; j < 3; j++) {
+      const double part = snap_ratio(std::fabs(padding.axis[i][j]));
+      max_velocity += part * max(std::fabs(stats.avg[j] + score * sqrt(stats.var[j])),
+                                 std::fabs(stats.avg[j] - score * sqrt(stats.var[j])));
+      max_velocity_off += part * stats.max_off[j];
+    }
     const double max_dist_in_voxel = max_velocity * double(velocity_scale) / voxel_size[i];
 
     /* Clamp padding to half of the volume size. */
     padding.active[i] = min(max_dist_in_voxel, 0.5 * double(typed_grid->tree().bbox().dim()[i]));
-    padding.inactive[i] = stats.max_off[i] * std::fabs(double(velocity_scale)) / voxel_size[i];
+    padding.inactive[i] = max_velocity_off * std::fabs(double(velocity_scale)) / voxel_size[i];
     padding.voxel_size[i] = voxel_size[i];
   }
 
@@ -768,7 +798,7 @@ void GeometryManager::create_volume_mesh(const Scene *scene, Volume *volume, Pro
 
   /* Not before all grids are merged, which can change the resolution. */
   builder.add_padding(
-      max(pad_size, velocity_padding.in_voxels(builder.topology_grid->voxelSize())));
+      max(pad_size, velocity_padding.in_voxels(builder.topology_grid->transform())));
 
   /* Create mesh. */
   vector<float3> vertices;

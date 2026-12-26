@@ -458,13 +458,17 @@ void PopulateGeneratedBounds(Mesh *mesh, const Scene *scene, const size_t numVer
   const Transform transform = transform_translate(offset) * transform_scale(scale);
 
   if (mesh->need_attribute(scene, ATTR_STD_GENERATED)) {
-    packed_float3 *generated = attributes.add(ATTR_STD_GENERATED)
-                                   ->data_for_write<packed_float3>();
+    Attribute *const attr = attributes.add(ATTR_STD_GENERATED);
+    packed_float3 *generated = attr->data_for_write<packed_float3>();
+    /* Also when only the points moved and the attribute existed: a write does not mark it. */
+    attr->modified = true;
     for (size_t i = 0; i < numVerts; ++i) {
       generated[i] = transform_point(&transform, P[i]);
     }
   }
-  *mesh->attributes.add(ATTR_STD_GENERATED_TRANSFORM)->data_for_write<Transform>() = transform;
+  Attribute *const attr_transform = mesh->attributes.add(ATTR_STD_GENERATED_TRANSFORM);
+  *attr_transform->data_for_write<Transform>() = transform;
+  attr_transform->modified = true;
 }
 
 }  // namespace

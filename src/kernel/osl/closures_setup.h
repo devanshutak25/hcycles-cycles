@@ -353,7 +353,9 @@ ccl_device void osl_closure_dielectric_bsdf_setup(KernelGlobals kg,
   if (osl_closure_priority_masked(sd,
                                   path_flag,
                                   weight,
-                                  is_zero(closure->transmission_tint) ? 0.0f : closure->ior,
+                                  is_zero(closure->transmission_tint) ?
+                                      0.0f :
+                                      bsdf_medium_ior(kg, sd, closure->ior, closure->inv_abbe),
                                   layer_albedo))
   {
     return;
@@ -396,7 +398,9 @@ ccl_device void osl_closure_dielectric_bsdf_setup(KernelGlobals kg,
   const bool multiggx = (closure->distribution == DeviceStrings::u_multi_ggx) ||
                         (closure->distribution == DeviceStrings::u_ggx);
 
-  fresnel->thin_film = {closure->thinfilm_thickness, closure->thinfilm_ior, 1.0f};
+  /* Nested dielectrics: against the medium outside. */
+  fresnel->thin_film = {
+      closure->thinfilm_thickness, closure->thinfilm_ior / sd->opposite_ior, 1.0f};
   fresnel->tint = {rgb_to_spectrum(closure->reflection_tint),
                    rgb_to_spectrum(closure->transmission_tint)};
   if (backfacing) {
@@ -492,8 +496,16 @@ ccl_device void osl_closure_generalized_schlick_bsdf_setup(
   const bool medium = has_transmission || closure->exponent < 0.0f;
   const float absolute_ior = (closure->exponent < 0.0f) ? -closure->exponent :
                                                           ior_from_F0(average(closure->f0));
-  if (osl_closure_priority_masked(
-          sd, path_flag, weight, medium ? absolute_ior : 0.0f, layer_albedo))
+  /* bsdf_glass_ior() only disperses the real IOR. A specular layer without dispersion does not
+   * replace the IOR of the transmission with it. */
+  const float inv_abbe = (closure->exponent < 0.0f) ? closure->inv_abbe : 0.0f;
+  const bool record = medium &&
+                      (has_transmission || !(sd->runtime_flag & SR_BSDF_HAS_DISPERSION));
+  if (osl_closure_priority_masked(sd,
+                                  path_flag,
+                                  weight,
+                                  record ? bsdf_medium_ior(kg, sd, absolute_ior, inv_abbe) : 0.0f,
+                                  layer_albedo))
   {
     return;
   }
@@ -588,7 +600,8 @@ ccl_device void osl_closure_generalized_schlick_bsdf_setup(
   fresnel->f90 = rgb_to_spectrum(closure->f90);
   fresnel->exponent = (closure->exponent < 0.0f) ? -relative_ior : closure->exponent;
   fresnel->thin_film.thickness = closure->thinfilm_thickness;
-  fresnel->thin_film.ior = closure->thinfilm_ior;
+  fresnel->thin_film.ior = medium ? closure->thinfilm_ior / sd->opposite_ior :
+                                    closure->thinfilm_ior;
   fresnel->thin_film.weight = 1.0f;
 
   if (backfacing) {
@@ -652,7 +665,9 @@ ccl_device void osl_closure_thin_glass_setup(KernelGlobals kg,
 
   const float3 valid_reflection_N = maybe_ensure_valid_specular_reflection(
       sd, safe_normalize_fallback(closure->N, sd->N));
-  const FresnelThinFilm thinfilm = {closure->thinfilm_thickness, closure->thinfilm_ior, 1.0f};
+  /* Nested dielectrics: against the medium on both sides, as SVM. */
+  const FresnelThinFilm thinfilm = {
+      closure->thinfilm_thickness, closure->thinfilm_ior / sd->opposite_ior, 1.0f};
   const FresnelCoeff tint = {rgb_to_spectrum(closure->reflection_tint),
                              rgb_to_spectrum(closure->transmission_tint)};
   const MicrofacetFresnel type = closure->dielectric_tint ? DIELECTRIC_TINT : GENERALIZED_SCHLICK;
@@ -666,7 +681,7 @@ ccl_device void osl_closure_thin_glass_setup(KernelGlobals kg,
                                                      valid_reflection_N,
                                                      closure->alpha,
                                                      closure->alpha,
-                                                     closure->ior,
+                                                     closure->ior / sd->opposite_ior,
                                                      closure->retroreflectivity,
                                                      thinfilm,
                                                      path_visibility,

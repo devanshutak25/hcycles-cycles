@@ -27,6 +27,57 @@ struct FresnelThinFilm {
   }
 };
 
+/* The IOR against air of a dispersive material at the wavelength of the path, using the Cauchy
+ * empirical formula. The input is the IOR against air at the Fraunhofer d spectral line. */
+ccl_device_inline float bsdf_dispersive_ior(ccl_private ShaderData *sd,
+                                            const float ior,
+                                            const float inv_abbe)
+{
+#ifdef __SPECTRAL__
+  if (!(sd->shader_flag & SD_REQUIRES_WAVELENGTH) || (inv_abbe == 0.0f)) {
+    return ior;
+  }
+
+  sd->runtime_flag |= SR_BSDF_HAS_DISPERSION;
+
+  /* Wavelengths of the Fraunhofer spectral lines in um. */
+  constexpr float lambda_d = 0.5876f;
+  constexpr float lambda_C = 0.6563f;
+  constexpr float lambda_F = 0.4861f;
+
+  constexpr float fac = 1.0f / (1.0f / (lambda_F * lambda_F) - 1.0f / (lambda_C * lambda_C));
+  constexpr float inv_lambda_d_sq = 1.0f / (lambda_d * lambda_d);
+
+  /* OpenPBR Surface specification v1.1, Eq. (56). */
+  const float B = (ior - 1.0f) * inv_abbe * fac;
+  const float A = ior - B * inv_lambda_d_sq;
+
+  const float wavelength = sample_wavelength(sd->rand_wavelength);
+
+  /* OpenPBR Surface specification v1.1, Eq. (55). */
+  return A + B / sqr(wavelength);
+#else
+  (void)sd;
+  (void)inv_abbe;
+  return ior;
+#endif
+}
+
+/* The IOR to record for the dielectric stack: at the wavelength of the path, which gets one here,
+ * also when the surface is masked. */
+ccl_device_inline float bsdf_medium_ior(KernelGlobals kg,
+                                        ccl_private ShaderData *sd,
+                                        const float ior,
+                                        const float inv_abbe)
+{
+  if (!(kernel_data.kernel_features & KERNEL_FEATURE_DIELECTRIC_PRIORITY) ||
+      (sd->runtime_flag & SR_BACKFACING))
+  {
+    return ior;
+  }
+  return bsdf_dispersive_ior(sd, ior, inv_abbe);
+}
+
 template<typename T> struct complex {
   T re;
   T im;

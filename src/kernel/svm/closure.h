@@ -421,7 +421,19 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
       const float absolute_ior = fmaxf(stack_load(stack, data.ior), 1e-5f);
       /* A thin-walled sheet has no inside, see dielectric_stack_enter_exit(). */
       const bool thin_wall = stack_load(stack, data.thin_wall);
-      sd->medium_ior = thin_wall ? 0.0f : absolute_ior;
+      const float dispersion_scale = saturatef(
+          stack_load(stack, data.transmission_dispersion_scale));
+      const float abbe_number = fmaxf(stack_load(stack, data.transmission_dispersion_abbe_number),
+                                      0.0f);
+      const float inv_abbe = safe_divide(dispersion_scale, abbe_number);
+      const float transmission_weight = saturatef(stack_load(stack, data.transmission_weight));
+      sd->medium_ior = thin_wall ?
+                           0.0f :
+                           bsdf_medium_ior(
+                               kg,
+                               sd,
+                               absolute_ior,
+                               (transmission_weight > CLOSURE_WEIGHT_CUTOFF) ? inv_abbe : 0.0f);
       if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, 0.0f)) {
         break;
       }
@@ -444,9 +456,9 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
       const Spectrum specular_tint = rgb_to_spectrum(
           max(stack_load(stack, data.specular_tint), zero_float3()));
 
-      const FresnelThinFilm thinfilm = {stack_load(stack, data.thin_film_thickness),
-                                        fmaxf(stack_load(stack, data.thin_film_ior), 1e-5f),
-                                        1.0f};
+      FresnelThinFilm thinfilm = {stack_load(stack, data.thin_film_thickness),
+                                  fmaxf(stack_load(stack, data.thin_film_ior), 1e-5f),
+                                  1.0f};
       const float retroreflectivity = saturatef(stack_load(stack, data.retroreflectivity));
 
       float alpha_x = sqr(roughness);
@@ -523,8 +535,10 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
         weight *= (1.0f - metallic);
       }
 
+      /* Nested dielectrics: against the medium outside. Metals see it as air. */
+      thinfilm.ior /= sd->opposite_ior;
+
       /* Transmission component */
-      const float transmission_weight = saturatef(stack_load(stack, data.transmission_weight));
       if (transmission_weight > CLOSURE_WEIGHT_CUTOFF) {
         if (reflective_caustics || refractive_caustics) {
           /* A negative Transmission Roughness takes the Roughness. */
@@ -550,11 +564,6 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
                                   path_flag);
           }
           else {
-            const float dispersion_scale = saturatef(
-                stack_load(stack, data.transmission_dispersion_scale));
-            const float abbe_number = fmaxf(
-                stack_load(stack, data.transmission_dispersion_abbe_number), 0.0f);
-            const float inv_abbe = safe_divide(dispersion_scale, abbe_number);
             const float transmission_alpha_x = sqr(transmission_roughness) / aspect;
             const float transmission_alpha_y = sqr(transmission_roughness) * aspect;
             const Spectrum transmission_tint = sqrt(clamped_base_color);
@@ -745,7 +754,20 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
 
       /* Nested dielectrics, as for the Principled BSDF: the specular IOR is the medium's. */
       const float absolute_ior = fmaxf(stack_load(stack, data.specular_ior), CLOSURE_EPS);
-      sd->medium_ior = stack_load(stack, data.geometry_thin_walled) ? 0.0f : absolute_ior;
+      const float dispersion_scale = saturatef(
+          stack_load(stack, data.transmission_dispersion_scale));
+      const float abbe_number = fmaxf(stack_load(stack, data.transmission_dispersion_abbe_number),
+                                      CLOSURE_EPS);
+      const float inv_abbe = dispersion_scale / abbe_number;
+      sd->medium_ior = stack_load(stack, data.geometry_thin_walled) ?
+                           0.0f :
+                           bsdf_medium_ior(kg,
+                                           sd,
+                                           absolute_ior,
+                                           (stack_load(stack, data.transmission_weight) >
+                                            CLOSURE_WEIGHT_CUTOFF) ?
+                                               inv_abbe :
+                                               0.0f);
       if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, 0.0f)) {
         break;
       }
@@ -758,7 +780,7 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
 
       const bool is_multiggx = true;
 
-      const FresnelThinFilm thin_film = openpbr_thinfilm(data, stack);
+      FresnelThinFilm thin_film = openpbr_thinfilm(data, stack);
 
       const bool thin_wall = stack_load(stack, data.geometry_thin_walled);
 
@@ -840,6 +862,9 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
         weight *= (1.0f - base.metalness);
       }
 
+      /* Nested dielectrics: against the medium outside. Metals see it as air. */
+      thin_film.ior /= sd->opposite_ior;
+
       /* Translucent Component*/
       if (transmission.weight > 0.0f) {
         if (reflective_caustics || refractive_caustics) {
@@ -905,11 +930,6 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
               const bool backfacing = sd->runtime_flag & SR_BACKFACING;
               const float glass_ior = backfacing ? 1.0f / specular.ior : specular.ior;
 
-              const float dispersion_scale = saturatef(
-                  stack_load(stack, data.transmission_dispersion_scale));
-              const float abbe_number = fmaxf(
-                  stack_load(stack, data.transmission_dispersion_abbe_number), CLOSURE_EPS);
-              const float inv_abbe = dispersion_scale / abbe_number;
               bsdf->ior = bsdf_glass_ior(sd, glass_ior, inv_abbe);
               bsdf->T = geometry_tangent;
               bsdf->alpha_x = specular_alpha.x;
@@ -1335,7 +1355,13 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
           kg, &offset);
 
       const float absolute_ior = fmaxf(stack_load(stack, bsdf_data.ior), 1e-5f);
-      if (bsdf_dielectric_priority_masked(sd, make_spectrum(mix_weight), path_flag, absolute_ior))
+      const float dispersion_scale = saturatef(stack_load(stack, bsdf_data.dispersion_scale));
+      const float abbe_number = fmaxf(stack_load(stack, bsdf_data.dispersion_abbe_number), 0.0f);
+      const float inv_abbe = safe_divide(dispersion_scale, abbe_number);
+      if (bsdf_dielectric_priority_masked(sd,
+                                          make_spectrum(mix_weight),
+                                          path_flag,
+                                          bsdf_medium_ior(kg, sd, absolute_ior, inv_abbe)))
       {
         break;
       }
@@ -1357,7 +1383,9 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
       N = safe_normalize_fallback(N, sd->N);
 
       const float thinfilm_thickness = stack_load(stack, bsdf_data.thin_film_thickness);
-      const float thinfilm_ior = fmaxf(stack_load(stack, bsdf_data.thin_film_ior), 1e-5f);
+      /* Nested dielectrics: against the medium outside. */
+      const float thinfilm_ior = fmaxf(stack_load(stack, bsdf_data.thin_film_ior), 1e-5f) /
+                                 sd->opposite_ior;
       const float retroreflectivity = saturatef(stack_load(stack, bsdf_data.retroreflectivity));
 
       ccl_private MicrofacetBsdf *bsdf = (ccl_private MicrofacetBsdf *)bsdf_alloc(
@@ -1399,9 +1427,6 @@ ccl_device_noinline int svm_node_closure_bsdf(KernelGlobals kg,
         const float ior = absolute_ior / sd->opposite_ior;
         bsdf->ior = (sd->runtime_flag & SR_BACKFACING) ? 1.0f / ior : ior;
 
-        const float dispersion_scale = saturatef(stack_load(stack, bsdf_data.dispersion_scale));
-        const float abbe_number = fmaxf(stack_load(stack, bsdf_data.dispersion_abbe_number), 0.0f);
-        const float inv_abbe = safe_divide(dispersion_scale, abbe_number);
         bsdf->ior = bsdf_glass_ior(sd, bsdf->ior, inv_abbe);
 
         fresnel->f0 = make_float3(F0_from_ior(ior));

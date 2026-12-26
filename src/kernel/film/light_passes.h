@@ -607,7 +607,8 @@ ccl_device_inline void film_write_direct_light(KernelGlobals kg,
     if ((kernel_data.kernel_features & KERNEL_FEATURE_AO_PASS) &&
         (path_visibility & PATH_RAY_VISIBILITY_CAMERA))
     {
-      film_write_pass_spectrum(buffer + kernel_data.film.pass_ao, contribution);
+      film_write_pass_spectrum(buffer + kernel_data.film.pass_ao,
+                               film_camera_coverage(kg, contribution));
     }
     if (kernel_data.kernel_features & KERNEL_FEATURE_AO_ADDITIVE) {
       const Spectrum ao_weight = INTEGRATOR_STATE(state, shadow_path, unshadowed_throughput);
@@ -815,8 +816,12 @@ ccl_device_inline void film_write_background(KernelGlobals kg,
   }
   /* The path left the scene: Karma's B event, its coverage (alpha expressions such as
    * `!C<TG>*B`), also where the film is transparent. */
-  film_write_lpe_hit(
-      kg, state, LPE_EVENT_B, LIGHTGROUP_NONE, INTEGRATOR_STATE(state, path, throughput), buffer);
+  film_write_lpe_hit(kg,
+                     state,
+                     LPE_EVENT_B,
+                     LIGHTGROUP_NONE,
+                     film_camera_coverage(kg, INTEGRATOR_STATE(state, path, throughput)),
+                     buffer);
   film_write_emission_or_background_pass(kg,
                                          state,
                                          contribution,

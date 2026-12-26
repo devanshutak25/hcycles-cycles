@@ -19,7 +19,8 @@ class ApertureImage {
  public:
   int width = 0;
   int height = 0;
-  /* CDF of the rows (height + 1), then the CDF of the pixels of each row (width + 1 each). */
+  /* CDF of the rows (height + 1), then the CDF of the pixels of each row (width + 1 each), then
+   * the RGB of the pixels divided by its average. */
   vector<float> table;
 
   /* Read an image file. Its brightness is relative: only the shape matters, not the exposure.

@@ -111,6 +111,13 @@ ccl_device_inline Spectrum lpe_light_multiplier(KernelGlobals kg,
   return safe_divide(make_spectrum(fac), mix);
 }
 
+/* The throughput of a path as coverage in each channel, without the color of the aperture image,
+ * whose average is 1. */
+ccl_device_inline Spectrum film_camera_coverage(KernelGlobals kg, const Spectrum throughput)
+{
+  return (kernel_data.cam.aperture_image_color) ? make_spectrum(average(throughput)) : throughput;
+}
+
 /* A camera path hit a holdout: its throughput to the holdout coverage passes. */
 ccl_device_inline void film_write_lpe_holdout_coverage(KernelGlobals kg,
                                                        ConstIntegratorState state,
@@ -118,7 +125,7 @@ ccl_device_inline void film_write_lpe_holdout_coverage(KernelGlobals kg,
 {
   film_write_lpe(kg,
                  INTEGRATOR_STATE(state, path, lpe_state),
-                 INTEGRATOR_STATE(state, path, throughput),
+                 film_camera_coverage(kg, INTEGRATOR_STATE(state, path, throughput)),
                  buffer,
                  LPE_RULE_HOLDOUT_COVERAGE);
 }

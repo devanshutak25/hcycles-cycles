@@ -86,6 +86,7 @@ class Camera : public Node {
   NODE_SOCKET_API_ARRAY(array<float>, intrinsic_motion)
   /* Image file that shapes the aperture instead of the blades. */
   NODE_SOCKET_API(ustring, aperture_image)
+  NODE_SOCKET_API(bool, aperture_image_color)
   NODE_SOCKET_API(uint, blades)
   NODE_SOCKET_API(float, bladesrotation)
 

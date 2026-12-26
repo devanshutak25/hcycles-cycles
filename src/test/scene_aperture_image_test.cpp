@@ -21,7 +21,9 @@ static vector<float> histogram(const ApertureImage &image, const float rotation 
   vector<float> count(size * size, 0.0f);
   for (int i = 0; i < num * num; i++) {
     const float2 rand = make_float2((i % num + 0.5f) / num, (i / num + 0.5f) / num);
-    const float2 p = camera_sample_aperture(&cam, image.table.data(), rotation, 1.0f, rand);
+    Spectrum weight;
+    const float2 p = camera_sample_aperture(
+        &cam, image.table.data(), rotation, 1.0f, rand, &weight);
     const int x = clamp(int((p.x * 0.5f + 0.5f) * size), 0, size - 1);
     const int y = clamp(int((p.y * 0.5f + 0.5f) * size), 0, size - 1);
     count[y * size + x] += 1.0f / (num * num);
@@ -63,12 +65,46 @@ TEST(ApertureImage, dark_pixels_get_no_samples)
   cam.aperture_image_width = 5;
   cam.aperture_image_height = 3;
   for (const float u : {0.0f, 0.5f, 0.99999994f}) {
+    Spectrum weight;
     const float2 p = camera_sample_aperture(
-        &cam, image.table.data(), 0.0f, 1.0f, make_float2(u, u));
+        &cam, image.table.data(), 0.0f, 1.0f, make_float2(u, u), &weight);
     /* The image keeps its aspect ratio: 5 pixels span 2. */
     EXPECT_NEAR(p.x, (3.0f + u) * 0.4f - 1.0f, 1e-6f);
     EXPECT_NEAR(p.y, (1.0f + u) * 0.4f - 0.6f, 1e-6f);
   }
+}
+
+TEST(ApertureImage, color)
+{
+  const float4 pixels[4] = {make_float4(1.0f, 0.0f, 0.0f, 1.0f),
+                            make_float4(0.2f, 0.4f, 0.9f, 1.0f),
+                            zero_float4(),
+                            make_float4(0.0f, 5.0f, 0.0f, 1.0f)};
+  ApertureImage image;
+  EXPECT_TRUE(image.build(pixels, 2, 2));
+  KernelCamera cam = {};
+  cam.aperture_image_width = 2;
+  cam.aperture_image_height = 2;
+  const int num = 300;
+  float3 sum = zero_float3();
+  for (int i = 0; i < num * num; i++) {
+    const float2 rand = make_float2((i % num + 0.5f) / num, (i / num + 0.5f) / num);
+    Spectrum weight;
+    cam.aperture_image_color = false;
+    camera_sample_aperture(&cam, image.table.data(), 0.0f, 1.0f, rand, &weight);
+    EXPECT_EQ(average(weight), 1.0f);
+    EXPECT_EQ(weight.x, 1.0f);
+    cam.aperture_image_color = true;
+    camera_sample_aperture(&cam, image.table.data(), 0.0f, 1.0f, rand, &weight);
+    /* Coverage does not depend on the color. */
+    EXPECT_NEAR(average(weight), 1.0f, 1e-6f);
+    sum += weight / float(num * num);
+  }
+  /* The mean color of the image, with an average of 1. */
+  const float scale = 3.0f / 7.5f;
+  EXPECT_NEAR(sum.x, 1.2f * scale, 3e-3f);
+  EXPECT_NEAR(sum.y, 5.4f * scale, 3e-3f);
+  EXPECT_NEAR(sum.z, 0.9f * scale, 3e-3f);
 }
 
 TEST(ApertureImage, invalid)

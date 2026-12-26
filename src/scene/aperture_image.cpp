@@ -104,14 +104,20 @@ bool ApertureImage::build(const float4 *pixels, const int width, const int heigh
   this->width = width;
   this->height = height;
   table.clear();
-  table.resize((height + 1) + size_t(height) * (width + 1));
+  table.resize((height + 1) + size_t(height) * (width + 1) + size_t(height) * width * 3);
+  float *rgb = table.data() + (height + 1) + size_t(height) * (width + 1);
 
   vector<double> row_sums(height + 1, 0.0);
   vector<double> sums(width + 1, 0.0);
   for (int y = 0; y < height; y++) {
     for (int x = 0; x < width; x++) {
       const float3 color = max(make_float3(pixels[size_t(y) * width + x]), zero_float3());
-      sums[x + 1] = sums[x] + average(color);
+      const float brightness = average(color);
+      sums[x + 1] = sums[x] + brightness;
+      const float3 weight = (brightness > 0.0f) ? color / brightness : one_float3();
+      *rgb++ = weight.x;
+      *rgb++ = weight.y;
+      *rgb++ = weight.z;
     }
     normalize_cdf(sums, table.data() + (height + 1) + size_t(y) * (width + 1));
     row_sums[y + 1] = row_sums[y] + sums[width];

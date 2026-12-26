@@ -101,6 +101,7 @@ OSL_DEVICE_STRING(u_image_resolution, "cam:image_resolution", 519914336770611360
 OSL_DEVICE_STRING(u_aperture_aspect_ratio, "cam:aperture_aspect_ratio", 8708221138893210943ull)
 OSL_DEVICE_STRING(u_aperture_size, "cam:aperture_size", 3708482920470008383ull)
 OSL_DEVICE_STRING(u_aperture_position, "cam:aperture_position", 12926784411960338650ull)
+OSL_DEVICE_STRING(u_aperture_color, "cam:aperture_color", 2091516149869535907ull)
 OSL_DEVICE_STRING(u_focal_distance, "cam:focal_distance", 7162995161881858159ull)
 
 OSL_DEVICE_STRING(u_resolution, "resolution", 2307859618413965908ull)

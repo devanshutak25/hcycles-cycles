@@ -8,6 +8,7 @@
 
 #include "kernel/camera/projection.h"
 #include "kernel/sample/mapping.h"
+#include "kernel/util/colorspace.h"
 #include "kernel/util/differential.h"
 #include "kernel/util/lookup_table.h"
 
@@ -120,16 +121,28 @@ ccl_device_inline int camera_aperture_cdf_sample(const ccl_global float *cdf,
 
 /* Sample the pixels of the aperture image by their brightness. The image keeps its aspect ratio
  * and its longer side spans the diameter of the round aperture. Layout of the table: CDF of the
- * rows (bottom first), then the CDF of the pixels of each row. */
+ * rows (bottom first), then the CDF of the pixels of each row, then the RGB of the pixels.
+ *
+ * The pixels are sampled by the average of their RGB, and the RGB in the table is divided by it.
+ * So the average of `weight` is 1 for every sample, and the average of the path throughput, which
+ * the film takes as coverage (alpha, Cryptomatte, mist, deep output), does not change with the
+ * color. */
 ccl_device float2 camera_sample_aperture_image(ccl_constant KernelCamera *cam,
                                                const ccl_global float *image,
                                                const float rotation,
-                                               float2 rand)
+                                               float2 rand,
+                                               ccl_private Spectrum *weight)
 {
   const int width = cam->aperture_image_width;
   const int height = cam->aperture_image_height;
   const int y = camera_aperture_cdf_sample(image, height, rand.y);
   const int x = camera_aperture_cdf_sample(image + (height + 1) + y * (width + 1), width, rand.x);
+
+  if (cam->aperture_image_color) {
+    const ccl_global float *rgb = image + (height + 1) + height * (width + 1) +
+                                  3 * (y * width + x);
+    *weight = rgb_to_spectrum(make_float3(rgb[0], rgb[1], rgb[2]));
+  }
 
   const float2 p = make_float2(2.0f * (x + rand.x) - width, 2.0f * (y + rand.y) - height) /
                    float(max(width, height));
@@ -142,13 +155,15 @@ ccl_device float2 camera_sample_aperture(ccl_constant KernelCamera *cam,
                                          const ccl_global float *image,
                                          const float rotation,
                                          const float inverse_ratio,
-                                         const float2 rand)
+                                         const float2 rand,
+                                         ccl_private Spectrum *weight)
 {
   float2 bokeh;
+  *weight = one_spectrum();
 
   /* The host samples the lens center without the table. */
   if (cam->aperture_image_width && image != nullptr) {
-    bokeh = camera_sample_aperture_image(cam, image, rotation, rand);
+    bokeh = camera_sample_aperture_image(cam, image, rotation, rand, weight);
   }
   else if (cam->blades == 0.0f) {
     /* sample disk */
@@ -205,6 +220,7 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
 
   float3 P = zero_float3();
   float3 D = Pcamera;
+  Spectrum weight = one_spectrum();
 
   /* modify ray for depth of field */
   const float4 optics = camera_sample_dof(&kernel_data.cam,
@@ -217,7 +233,8 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
                                                   kernel_data_array(camera_aperture_image),
                                                   optics.z,
                                                   1.0f / optics.w,
-                                                  rand_lens) *
+                                                  rand_lens,
+                                                  &weight) *
                            aperturesize;
 
     /* compute point on plane of focus */
@@ -320,7 +337,7 @@ ccl_device Spectrum camera_sample_perspective(KernelGlobals kg,
   ray->tmin = 0.0f;
   ray->tmax = (intrinsic.projection.y - intrinsic.projection.x) * z_inv;
 
-  return one_spectrum();
+  return weight;
 }
 
 /* Orthographic Camera */
@@ -344,6 +361,7 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
 
   float3 P;
   float3 D = make_float3(0.0f, 0.0f, 1.0f);
+  Spectrum weight = one_spectrum();
 
   /* modify ray for depth of field */
   const float4 optics = camera_sample_dof(&kernel_data.cam,
@@ -356,7 +374,8 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
                                                   kernel_data_array(camera_aperture_image),
                                                   optics.z,
                                                   1.0f / optics.w,
-                                                  rand_lens) *
+                                                  rand_lens,
+                                                  &weight) *
                            aperturesize;
 
     /* compute point on plane of focus */
@@ -402,7 +421,7 @@ ccl_device Spectrum camera_sample_orthographic(KernelGlobals kg,
   ray->tmin = 0.0f;
   ray->tmax = intrinsic.projection.y - intrinsic.projection.x;
 
-  return one_spectrum();
+  return weight;
 }
 
 /* Custom Camera */
@@ -573,6 +592,7 @@ camera_sample_panorama(ccl_constant KernelCamera *cam,
 {
   /* Create ray from raster position. */
   float3 P = zero_float3();
+  Spectrum weight = one_spectrum();
   /* Shutter-sampled panorama parameters, only with motion blur. */
   const bool sampled_intrinsic = cam->num_intrinsic_motion_steps && intrinsic_motion != nullptr &&
                                  cam->shuttertime != -1.0f;
@@ -602,9 +622,10 @@ camera_sample_panorama(ccl_constant KernelCamera *cam,
 
   if (aperturesize > 0.0f) {
     /* Sample a point on the aperture. */
-    const float2 lens_uv = camera_sample_aperture(
-                               cam, aperture_image, optics.z, 1.0f / optics.w, rand_lens) *
-                           aperturesize;
+    const float2 lens_uv =
+        camera_sample_aperture(
+            cam, aperture_image, optics.z, 1.0f / optics.w, rand_lens, &weight) *
+        aperturesize;
 
     /* Compute the intersection of the original ray with the focal plane. */
     const float3 Dfocus = normalize(D);
@@ -649,7 +670,7 @@ camera_sample_panorama(ccl_constant KernelCamera *cam,
     ray->dP += clip_delta * ray->dD;
     ray->tmax = intrinsic.projection.y - intrinsic.projection.x;
   }
-  return one_spectrum();
+  return weight;
 }
 
 /* Common */

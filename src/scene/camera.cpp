@@ -76,6 +76,7 @@ NODE_DEFINE(Camera)
   SOCKET_FLOAT_ARRAY(dof_motion, "Depth of Field Motion", array<float>());
   SOCKET_FLOAT_ARRAY(intrinsic_motion, "Projection Intrinsic Motion", array<float>());
   SOCKET_STRING(aperture_image, "Aperture Image", ustring());
+  SOCKET_BOOLEAN(aperture_image_color, "Aperture Image Color", false);
   SOCKET_UINT(blades, "Blades", 0);
   SOCKET_FLOAT(bladesrotation, "Blades Rotation", 0.0f);
 
@@ -670,6 +671,7 @@ void Camera::device_update(Device * /*device*/, DeviceScene *dscene, Scene *scen
     device_update_aperture_image(dscene);
     need_aperture_image_update = false;
   }
+  kernel_camera.aperture_image_color = aperture_image_color && kernel_camera.aperture_image_width;
 
   dscene->data.cam = kernel_camera;
 

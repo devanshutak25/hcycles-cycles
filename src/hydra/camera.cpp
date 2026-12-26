@@ -756,6 +756,8 @@ void HdCyclesCamera::Sync(HdSceneDelegate *sceneDelegate,
     settings.bladesRotation = GetCameraSetting(primDs, "blades_rotation", defaults.bladesRotation);
     settings.apertureRatio = GetCameraSetting(primDs, "aperture_ratio", defaults.apertureRatio);
     settings.apertureImage = GetCameraFileSetting(primDs, "aperture_image");
+    settings.apertureImageColor = GetCameraSetting(
+        primDs, "aperture_image_color", defaults.apertureImageColor);
     settings.rollingShutterType = GetCameraStringSetting(
         primDs, "rolling_shutter_type", defaults.rollingShutterType);
     settings.rollingShutterDuration = GetCameraSetting(
@@ -1063,6 +1065,7 @@ bool HdCyclesCamera::ApplyCyclesSettings(const CyclesSettings &settings, Camera 
   /* Resolved in every render pass: an op: image gets another file when its COP changed. */
   cam->set_aperture_image(ustring(
       settings.apertureImage.empty() ? std::string() : ResolveImageFile(settings.apertureImage)));
+  cam->set_aperture_image_color(settings.apertureImageColor && !settings.apertureImage.empty());
 
   cam->set_rolling_shutter_type(settings.rollingShutterType == "top" ?
                                     Camera::ROLLING_SHUTTER_TOP :

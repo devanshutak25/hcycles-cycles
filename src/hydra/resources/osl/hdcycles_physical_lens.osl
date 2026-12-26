@@ -117,6 +117,7 @@ shader hdcycles_physical_lens(
    * focus * (1 + tan(tiltx) * x / z - tan(tilty) * y / z) along a ray of slope (x / z, y / z);
    * scaling the focus distance by 1 / (1 - those terms) keeps the field curvature. */
   vector ray = chief;
+  color weight = addtint * intensity * exp2(exposure);
   float lens_size = 0.0;
   getattribute("cam:aperture_size", lens_size);
   if (lens_size > 0.0) {
@@ -130,6 +131,10 @@ shader hdcycles_physical_lens(
     vector lens_point = 0.0;
     getattribute("cam:aperture_position", lens_point);
     position = point(lens_point[0], lens_point[1], 0.0);
+    /* The color of an aperture image at that point. */
+    color lens_color = 1.0;
+    getattribute("cam:aperture_color", lens_color);
+    weight *= lens_color;
     ray = chief * reach - vector(position);
     if (ray[2] <= 0.0) {
       throughput = 0.0;
@@ -138,7 +143,6 @@ shader hdcycles_physical_lens(
   }
 
   /* Natural vignetting: cos^4 of the field angle, the angle's tangent scaled by the amount. */
-  color weight = addtint * intensity * exp2(exposure);
   if (vignetting > 0.0) {
     float k = vignetting * vignetting * (chief[0] * chief[0] + chief[1] * chief[1]) /
               (chief[2] * chief[2]);

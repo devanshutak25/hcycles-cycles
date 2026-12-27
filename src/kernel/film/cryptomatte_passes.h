@@ -93,7 +93,14 @@ ccl_device_inline void film_cryptomatte_post(KernelGlobals kg,
   const uint64_t render_buffer_offset = (uint64_t)pixel_index * pass_stride;
   ccl_global float *cryptomatte_buffer = render_buffer + render_buffer_offset +
                                          kernel_data.film.pass_cryptomatte;
-  film_sort_cryptomatte_slots(cryptomatte_buffer, 2 * kernel_data.film.cryptomatte_depth);
+  /* The slots of each type, one type after the other like film_write_data_passes(). */
+  const int num_slots = 2 * kernel_data.film.cryptomatte_depth;
+  for (int type = CRYPT_OBJECT; type <= CRYPT_ASSET; type <<= 1) {
+    if (kernel_data.film.cryptomatte_passes & type) {
+      film_sort_cryptomatte_slots(cryptomatte_buffer, num_slots);
+      cryptomatte_buffer += 2 * num_slots;
+    }
+  }
 
   /* Refracted Cryptomatte (film/cryptomatte_refract.h): the slots of each type. */
   const int refract_slots = 2 * kernel_data.film.cryptomatte_refract_depth;

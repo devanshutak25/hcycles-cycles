@@ -393,6 +393,12 @@ ccl_device_forceinline void kernel_embree_custom_intersection_func_impl(
     args->valid[0] = 0;
     return;
   }
+  /* The mask of depth-peeled splat objects has PATH_RAY_VISIBILITY_GSPLAT_NO_PEEL for the bits of
+   * the rays that see them (embree_object_mask() in embree.cpp). */
+  if ((kernel_object(object).visibility & ray_hit->ray.mask) == 0) {
+    args->valid[0] = 0;
+    return;
+  }
 #  endif
 
   float isect_t;
@@ -468,6 +474,10 @@ ccl_device_forceinline void kernel_embree_custom_gsplat_peel_func(
   const ThreadKernelGlobalsCPU *kg = ctx->kg;
 
   const uint object = custom_intersect_get_object(kg, *ctx, args->geomID);
+  /* The ray mask finds every depth-peeled splat object. */
+  if ((kernel_object(object).visibility & ctx->visibility) == 0) {
+    return;
+  }
   const int prim = args->primID + kernel_data_fetch(object_prim_offset, object);
   const float3 ray_P = make_float3(ray_hit->ray.org_x, ray_hit->ray.org_y, ray_hit->ray.org_z);
   const float3 ray_D = make_float3(ray_hit->ray.dir_x, ray_hit->ray.dir_y, ray_hit->ray.dir_z);

@@ -27,10 +27,7 @@ ccl_device T point_attribute(KernelGlobals kg,
                              const AttributeDescriptor desc)
 {
   if (desc.element & ATTR_ELEMENT_VERTEX) {
-    const int stride = (desc.element & ATTR_ELEMENT_IS_MOTION) ?
-                           kernel_object(sd->object).numverts :
-                           0;
-    return T(attribute_data_fetch_motion<dual_base_t<T>>(kg, sd, desc, sd->prim, stride));
+    return T(attribute_data_fetch<dual_base_t<T>>(kg, desc.element, desc.offset + sd->prim));
   }
   return make_zero<T>();
 }

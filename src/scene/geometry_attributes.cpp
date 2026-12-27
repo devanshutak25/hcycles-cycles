@@ -347,8 +347,8 @@ static int num_device_steps(const Attribute &attr)
   return attr.std == ATTR_STD_POSITION_UNDISPLACED ? 1 : attr.num_motion_steps();
 }
 
-/* Whether shaders read the attribute at the ray time, see `attribute_data_fetch_motion()`. The
- * others with motion have their own readers. */
+/* Whether shaders read the attribute at the ray time, see `primitive_surface_attribute_motion()`.
+ * The others with motion have their own readers. */
 static bool has_shading_motion(const Geometry &geom, const Attribute &attr)
 {
   switch (attr.std) {

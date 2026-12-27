@@ -317,15 +317,7 @@ ccl_device T triangle_attribute(KernelGlobals kg,
     }
 
     BaseT f[3];
-    if (desc.element & ATTR_ELEMENT_IS_MOTION) {
-      const int stride = (desc.element & ATTR_ELEMENT_VERTEX) ?
-                             kernel_object(sd->object).numverts :
-                             kernel_object(sd->object).mesh_volume.num_prims * 3;
-      attribute_data_fetch_3_motion<BaseT>(kg, sd, desc, i0, i1, i2, stride, f);
-    }
-    else {
-      attribute_data_fetch_3<BaseT>(kg, desc.element, desc.offset, i0, i1, i2, f);
-    }
+    attribute_data_fetch_3<BaseT>(kg, desc.element, desc.offset, i0, i1, i2, f);
 
     if constexpr (is_dual_v<T>) {
       T result;
@@ -344,10 +336,7 @@ ccl_device T triangle_attribute(KernelGlobals kg,
   }
 
   if (desc.element & ATTR_ELEMENT_FACE) {
-    const int stride = (desc.element & ATTR_ELEMENT_IS_MOTION) ?
-                           kernel_object(sd->object).mesh_volume.num_prims :
-                           0;
-    return T(attribute_data_fetch_motion<BaseT>(kg, sd, desc, sd->prim, stride));
+    return T(attribute_data_fetch<BaseT>(kg, desc.element, desc.offset + sd->prim));
   }
   return make_zero<T>();
 }

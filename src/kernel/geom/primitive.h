@@ -29,14 +29,14 @@ CCL_NAMESPACE_BEGIN
  * heavy volume interpolation code. */
 
 template<typename T>
-ccl_device_forceinline T primitive_surface_attribute(KernelGlobals kg,
-                                                     const ccl_private ShaderData *sd,
-                                                     const AttributeDescriptor desc)
+ccl_device_forceinline T primitive_surface_attribute_step(KernelGlobals kg,
+                                                          const ccl_private ShaderData *sd,
+                                                          const AttributeDescriptor desc)
 {
   using BaseT = dual_base_t<T>;
 
   if (desc.element & (ATTR_ELEMENT_OBJECT | ATTR_ELEMENT_MESH)) {
-    return T(attribute_data_fetch_motion<BaseT>(kg, sd, desc, 0, 1));
+    return T(attribute_data_fetch<BaseT>(kg, desc.element, desc.offset));
   }
 
   if (sd->type & PRIMITIVE_TRIANGLE) {
@@ -55,6 +55,78 @@ ccl_device_forceinline T primitive_surface_attribute(KernelGlobals kg,
   else {
     return make_zero<T>();
   }
+}
+
+/* Number of values in one motion step of an attribute. */
+ccl_device_inline int primitive_attribute_stride(KernelGlobals kg,
+                                                 const ccl_private ShaderData *sd,
+                                                 const AttributeElement element)
+{
+  if (element & (ATTR_ELEMENT_OBJECT | ATTR_ELEMENT_MESH)) {
+    return 1;
+  }
+  if (element & ATTR_ELEMENT_CORNER) {
+    return kernel_object(sd->object).mesh_volume.num_prims * 3;
+  }
+  if (element & ATTR_ELEMENT_FACE) {
+    return kernel_object(sd->object).mesh_volume.num_prims;
+  }
+  if (element & ATTR_ELEMENT_CURVE) {
+    return kernel_object(sd->object).curve.num_curves;
+  }
+  return kernel_object(sd->object).numverts;
+}
+
+template<typename T> ccl_device_inline T attribute_motion_mix(const T a, const T b, const float t)
+{
+  /* Values that agree at both steps stay exact. */
+  return attribute_select_constant(a, b, b, a, (1.0f - t) * a + t * b);
+}
+
+template<typename T>
+ccl_device_inline dual<T> attribute_motion_mix(const dual<T> a, const dual<T> b, const float t)
+{
+  return dual<T>(attribute_motion_mix(a.val, b.val, t),
+                 attribute_motion_mix(a.dx, b.dx, t),
+                 attribute_motion_mix(a.dy, b.dy, t));
+}
+
+/* Attribute with motion steps at the ray time. The steps are stored like those of the positions:
+ * the center one first, then the others in the order of time. Positions, radii and normals of
+ * motion primitives have their own readers.
+ *
+ * Out of line: inlined, it triples the code of the attribute nodes, for scenes without such
+ * attributes too. */
+template<typename T>
+ccl_device_noinline T primitive_surface_attribute_motion(KernelGlobals kg,
+                                                         const ccl_private ShaderData *sd,
+                                                         const AttributeDescriptor desc)
+{
+  const int stride = primitive_attribute_stride(kg, sd, desc.element);
+  const int maxstep = kernel_object(sd->object).num_geom_steps - 1;
+  const int center = maxstep / 2;
+  const float time = (sd->time < 0.0f ? 0.5f : min(sd->time, 1.0f)) * maxstep;
+  const int first = min((int)time, maxstep - 1);
+
+  T value[2];
+  for (int i = 0; i < 2; i++) {
+    const int step = first + i;
+    AttributeDescriptor step_desc = desc;
+    step_desc.offset += (step == center ? 0 : step < center ? step + 1 : step) * stride;
+    value[i] = primitive_surface_attribute_step<T>(kg, sd, step_desc);
+  }
+  return attribute_motion_mix(value[0], value[1], time - first);
+}
+
+template<typename T>
+ccl_device_forceinline T primitive_surface_attribute(KernelGlobals kg,
+                                                     const ccl_private ShaderData *sd,
+                                                     const AttributeDescriptor desc)
+{
+  if (UNLIKELY(desc.element & ATTR_ELEMENT_IS_MOTION)) {
+    return primitive_surface_attribute_motion<T>(kg, sd, desc);
+  }
+  return primitive_surface_attribute_step<T>(kg, sd, desc);
 }
 
 /* Set sd->N to the undisplaced normal. For smooth shading, use the stored undisplaced

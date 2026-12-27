@@ -1641,7 +1641,9 @@ class DecalProjectionNode : public ShaderNode {
   NODE_SOCKET_API(float, weight)
 };
 
-/* A decal over the inputs of a BSDF. */
+/* A decal over the inputs of a BSDF. The nodes between its projection and this one belong to the
+ * decal only: SVM skips them all where the mask of the projection is 0
+ * (SVMCompiler::generate_decal). */
 class DecalMixNode : public ShaderNode {
  public:
   SHADER_NODE_CLASS(DecalMixNode)
@@ -1657,12 +1659,21 @@ class DecalMixNode : public ShaderNode {
   NODE_SOCKET_API(float, normal_strength)
   NODE_SOCKET_API(float, decal_metallic)
 
+  /* The mask is the product of these, with the red of the map. */
   NODE_SOCKET_API(float, mask)
+  NODE_SOCKET_API(float, alpha)
+  NODE_SOCKET_API(float3, mask_map)
   NODE_SOCKET_API(float3, decal_color)
-  NODE_SOCKET_API(float, decal_roughness)
+  /* The red of it. */
+  NODE_SOCKET_API(float3, decal_roughness)
   NODE_SOCKET_API(float3, normal_map)
   NODE_SOCKET_API(float3, tangent)
   NODE_SOCKET_API(float3, bitangent)
+
+  /* Each has an output of the same name, which takes over the stack space of the input. */
+  static constexpr const char *channels[] = {
+      "Color", "Subsurface Color", "Weight", "Metallic", "Transmission", "Roughness", "Normal"};
+  static bool is_channel(const ShaderInput *input);
 
   NODE_SOCKET_API(float3, color)
   NODE_SOCKET_API(float3, subsurface_color)

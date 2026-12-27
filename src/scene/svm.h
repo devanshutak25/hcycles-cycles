@@ -15,6 +15,7 @@
 
 CCL_NAMESPACE_BEGIN
 
+class DecalMixNode;
 class Device;
 class DeviceScene;
 class ImageManager;
@@ -271,6 +272,7 @@ class SVMCompiler {
                                       CompilerState *state,
                                       const ShaderNodeSet &shared);
   void generate_svm_nodes(const ShaderNodeSet &nodes, CompilerState *state);
+  void generate_decal(DecalMixNode *mix, CompilerState *state);
 
   /* multi closure */
   void generate_multi_closure(ShaderNode *root_node, ShaderNode *node, CompilerState *state);

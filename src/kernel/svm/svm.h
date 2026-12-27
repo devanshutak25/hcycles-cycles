@@ -704,16 +704,24 @@ ccl_device void svm_eval_nodes(KernelGlobals kg,
       SVM_CASE(NODE_DECAL_PROJECTION)
       {
         const ccl_global auto &node = svm_node_get<SVMNodeDecalProjection>(kg, &offset);
+        bool covered = false;
         IF_NOT_KERNEL_NODES_FEATURE (VOLUME) {
-          svm_node_decal_projection<float3>(kg, sd, stack, node);
+          covered = svm_node_decal_projection<float3>(kg, sd, stack, node);
+        }
+        if (!covered) {
+          offset += node.skip;
         }
       }
       break;
       SVM_CASE(NODE_DECAL_PROJECTION_DERIVATIVE)
       {
         const ccl_global auto &node = svm_node_get<SVMNodeDecalProjection>(kg, &offset);
+        bool covered = false;
         IF_NOT_KERNEL_NODES_FEATURE (VOLUME) {
-          svm_node_decal_projection<dual3>(kg, sd, stack, node);
+          covered = svm_node_decal_projection<dual3>(kg, sd, stack, node);
+        }
+        if (!covered) {
+          offset += node.skip;
         }
       }
       break;

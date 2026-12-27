@@ -606,6 +606,96 @@ int SVMCompiler::stack_node_output_size(const ShaderNode *node)
   return size;
 }
 
+static ShaderNode *decal_projection(const ShaderNode *mix)
+{
+  const ShaderInput *mask = const_cast<ShaderNode *>(mix)->input("Mask");
+  assert(mask->link && mask->link->parent->type == DecalProjectionNode::get_node_type());
+  return mask->link->parent;
+}
+
+/* The nodes of a decal, from its projection to its mix node, with a jump over all of them where it
+ * does not cover the point. The values that it mixes with are changed in place, so that they are
+ * right after the jump too. */
+void SVMCompiler::generate_decal(DecalMixNode *mix, CompilerState *state)
+{
+  vector<int> taken;
+  for (const char *name : DecalMixNode::channels) {
+    ShaderInput *input = mix->input(name);
+    ShaderOutput *output = mix->output(name);
+    if (output->links.empty()) {
+      continue;
+    }
+    const ShaderOutput *link = input->link;
+    /* Take over the value, unless another node or another channel reads it too. */
+    if (link && is_sole_user(mix, link, state->nodes_done) &&
+        std::find(taken.begin(), taken.end(), link->stack_offset) == taken.end())
+    {
+      output->stack_offset = link->stack_offset;
+      for (int i = 0; i < stack_size(output); i++) {
+        active_stack.users[output->stack_offset + i]++;
+      }
+    }
+    else {
+      stack_assign(output);
+      const bool is_float = output->type() == SocketType::FLOAT;
+      if (!link) {
+        if (is_float) {
+          add_value_node(nullptr, mix->get_float(input->socket_type), output->stack_offset);
+        }
+        else {
+          add_value_node(nullptr, mix->get_float3(input->socket_type), output->stack_offset);
+        }
+      }
+      else {
+        /* Copy by a multiplication with 1. */
+        const SVMInputFloat one = {__float_as_uint(1.0f)};
+        const SVMInputFloat zero = {__float_as_uint(0.0f)};
+        const SVMStackOffset from = link->stack_offset;
+        if (is_float) {
+          add_node(nullptr,
+                   NODE_MATH,
+                   SVMNodeMath{.math_type = NODE_MATH_MULTIPLY,
+                               .value1 = {SVM_INPUT_STACK_OFFSET_MASK | uint(from)},
+                               .value2 = one,
+                               .value3 = zero,
+                               .result_offset = SVMStackOffset(output->stack_offset)});
+        }
+        else {
+          add_node(nullptr,
+                   NODE_VECTOR_MATH,
+                   SVMNodeVectorMath{.math_type = NODE_VECTOR_MATH_MULTIPLY,
+                                     .a = input_float3_from_offset(from),
+                                     .b = {one, one, one},
+                                     .c = {zero, zero, zero},
+                                     .param1 = zero,
+                                     .value_offset = SVM_STACK_INVALID,
+                                     .vector_offset = SVMStackOffset(output->stack_offset)});
+        }
+      }
+    }
+    taken.push_back(output->stack_offset);
+  }
+
+  ShaderNode *projection = decal_projection(mix);
+  const int start = current_svm_nodes.size();
+  generate_node(projection, state->nodes_done);
+  state->nodes_done.insert(projection);
+  state->nodes_done_flag[projection->id] = true;
+  const int end = start + 1 + sizeof(SVMNodeDecalProjection) / sizeof(int);
+
+  ShaderNodeSet dependencies;
+  for (ShaderInput *input : mix->inputs) {
+    if (!DecalMixNode::is_channel(input)) {
+      find_dependencies(dependencies, state->nodes_done, input);
+    }
+  }
+  generate_svm_nodes(dependencies, state);
+  generate_node(mix, state->nodes_done);
+
+  current_svm_nodes[start + 1 + offsetof(SVMNodeDecalProjection, skip) / sizeof(int)] =
+      current_svm_nodes.size() - end;
+}
+
 void SVMCompiler::generate_svm_nodes(const ShaderNodeSet &nodes, CompilerState *state)
 {
   ShaderNodeSet &done = state->nodes_done;
@@ -633,16 +723,25 @@ void SVMCompiler::generate_svm_nodes(const ShaderNodeSet &nodes, CompilerState *
   /* Producer nodes feeding into #node that have not been scheduled yet. */
   auto get_producers = [&](const ShaderNode *node, vector<ShaderNode *> &producers) {
     producers.clear();
-    for (const ShaderInput *input : node->inputs) {
-      if (input->link) {
-        ShaderNode *producer = input->link->parent;
-        if (!done_flag[producer->id] &&
-            std::find(producers.begin(), producers.end(), producer) == producers.end())
-        {
-          producers.push_back(producer);
+    const auto add_producers = [&](const ShaderNode *consumer, const auto &use_input) {
+      for (const ShaderInput *input : consumer->inputs) {
+        if (input->link && use_input(input)) {
+          ShaderNode *producer = input->link->parent;
+          if (!done_flag[producer->id] &&
+              std::find(producers.begin(), producers.end(), producer) == producers.end())
+          {
+            producers.push_back(producer);
+          }
         }
       }
+    };
+    if (node->type == DecalMixNode::get_node_type()) {
+      /* generate_decal() generates the nodes of the decal itself. */
+      add_producers(node, DecalMixNode::is_channel);
+      add_producers(decal_projection(node), [](const ShaderInput *) { return true; });
+      return;
     }
+    add_producers(node, [](const ShaderInput *) { return true; });
   };
 
   /* Number of unique unscheduled consumer nodes for each producer node. */
@@ -748,7 +847,12 @@ void SVMCompiler::generate_svm_nodes(const ShaderNodeSet &nodes, CompilerState *
     for (ShaderNode *producer : producers) {
       generate(producer);
     }
-    generate_node(node, done);
+    if (node->type == DecalMixNode::get_node_type()) {
+      generate_decal(static_cast<DecalMixNode *>(node), state);
+    }
+    else {
+      generate_node(node, done);
+    }
     done.insert(node);
     done_flag[node->id] = true;
   };

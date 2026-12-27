@@ -1450,6 +1450,8 @@ static_assert(sizeof(SVMNodeTextureMapping) % sizeof(uint) == 0);
 /* NODE_DECAL_PROJECTION / NODE_DECAL_PROJECTION_DERIVATIVE */
 struct SVMNodeDecalProjection {
   PackedTransform tfm;
+  /* Words after this node up to the end of its Decal Mix node, skipped where the mask is 0. */
+  int skip;
   SVMInputFloat weight;
   float opacity;
   float depth_fade;
@@ -1472,18 +1474,14 @@ struct SVMNodeDecalMix {
   float normal_strength;
   float decal_metallic;
   SVMInputFloat mask;
+  SVMInputFloat alpha;
+  SVMInputFloat3 mask_map;
   SVMInputFloat3 decal_color;
-  SVMInputFloat decal_roughness;
+  SVMInputFloat3 decal_roughness;
   SVMInputFloat3 normal_map;
   SVMInputFloat3 tangent;
   SVMInputFloat3 bitangent;
-  SVMInputFloat3 color;
-  SVMInputFloat3 subsurface_color;
-  SVMInputFloat weight;
-  SVMInputFloat metallic;
-  SVMInputFloat transmission;
-  SVMInputFloat roughness;
-  SVMInputFloat3 normal;
+  /* The values of the BSDF, changed in place. */
   SVMStackOffset color_offset;
   SVMStackOffset subsurface_color_offset;
   SVMStackOffset weight_offset;

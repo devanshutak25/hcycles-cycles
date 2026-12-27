@@ -86,13 +86,6 @@ ImageTextureNode *AddImage(ShaderGraph *graph,
   return image;
 }
 
-ShaderOutput *Red(ShaderGraph *graph, ImageTextureNode *image)
-{
-  SeparateColorNode *separate = graph->create_node<SeparateColorNode>();
-  graph->connect(image->output("Color"), separate->input("Color"));
-  return separate->output("Red");
-}
-
 /* The nodes of a decal, for one BSDF: the chains of several BSDFs that share nodes would keep the
  * values of every decal on the SVM stack. `index` tells the BSDFs apart. */
 DecalMixNode *AddNodes(ShaderGraph *graph,
@@ -122,27 +115,27 @@ DecalMixNode *AddNodes(ShaderGraph *graph,
   mix->set_normal_strength(look.normalStrength);
   mix->set_decal_metallic(look.metallic);
 
-  ShaderOutput *mask = projection->output("Mask");
-  Value color = make_float3(look.color[0], look.color[1], look.color[2]);
+  graph->connect(projection->output("Mask"), mix->input("Mask"));
+  const float3 color = make_float3(look.color[0], look.color[1], look.color[2]);
+  mix->set_decal_color(color);
   if (!look.colorMap.empty()) {
     ImageTextureNode *image = AddImage(graph, projection, look.colorMap, u_colorspace_auto);
-    mask = math(graph, NODE_MATH_MULTIPLY, mask, image->output("Alpha"));
+    graph->connect(image->output("Alpha"), mix->input("Alpha"));
     ShaderOutput *const map = image->output("Color");
-    color = look.color == GfVec3f(1.0f) ?
-                map :
-                vector_math(graph, NODE_VECTOR_MATH_MULTIPLY, map, color);
+    graph->connect(look.color == GfVec3f(1.0f) ?
+                       map :
+                       vector_math(graph, NODE_VECTOR_MATH_MULTIPLY, map, color),
+                   mix->input("Decal Color"));
   }
   if (!look.maskMap.empty()) {
-    ImageTextureNode *image = AddImage(graph, projection, look.maskMap, u_colorspace_data);
-    mask = math(graph, NODE_MATH_MULTIPLY, mask, Red(graph, image));
+    graph->connect(AddImage(graph, projection, look.maskMap, u_colorspace_data)->output("Color"),
+                   mix->input("Mask Map"));
   }
-  graph->connect(mask, mix->input("Mask"));
-  set_input(graph, mix->input("Decal Color"), color);
-
-  mix->set_decal_roughness(look.roughness);
+  mix->set_decal_roughness(make_float3(look.roughness));
   if (look.roughnessAmount > 0.0f && !look.roughnessMap.empty()) {
-    graph->connect(Red(graph, AddImage(graph, projection, look.roughnessMap, u_colorspace_data)),
-                   mix->input("Decal Roughness"));
+    graph->connect(
+        AddImage(graph, projection, look.roughnessMap, u_colorspace_data)->output("Color"),
+        mix->input("Decal Roughness"));
   }
   if (look.normalStrength != 0.0f && !look.normalMap.empty()) {
     ImageTextureNode *image = AddImage(graph, projection, look.normalMap, u_colorspace_data);

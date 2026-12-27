@@ -7289,6 +7289,7 @@ void DecalProjectionNode::compile(SVMCompiler &compiler)
                     NODE_DECAL_PROJECTION,
                     SVMNodeDecalProjection{
                         .tfm = tfm,
+                        .skip = 0,
                         .weight = compiler.input_float("Weight"),
                         .opacity = opacity,
                         .depth_fade = depth_fade,
@@ -7325,8 +7326,10 @@ NODE_DEFINE(DecalMixNode)
   SOCKET_FLOAT(decal_metallic, "Decal Metallic", 0.0f);
 
   SOCKET_IN_FLOAT(mask, "Mask", 0.0f);
+  SOCKET_IN_FLOAT(alpha, "Alpha", 1.0f);
+  SOCKET_IN_COLOR(mask_map, "Mask Map", one_float3());
   SOCKET_IN_COLOR(decal_color, "Decal Color", zero_float3());
-  SOCKET_IN_FLOAT(decal_roughness, "Decal Roughness", 0.0f);
+  SOCKET_IN_COLOR(decal_roughness, "Decal Roughness", zero_float3());
   SOCKET_IN_COLOR(normal_map, "Normal Map", zero_float3());
   SOCKET_IN_VECTOR(tangent, "Tangent", zero_float3());
   SOCKET_IN_VECTOR(bitangent, "Bitangent", zero_float3());
@@ -7352,6 +7355,13 @@ NODE_DEFINE(DecalMixNode)
 
 DecalMixNode::DecalMixNode() : ShaderNode(get_node_type()) {}
 
+bool DecalMixNode::is_channel(const ShaderInput *input)
+{
+  return std::any_of(std::begin(channels), std::end(channels), [&](const char *name) {
+    return input->name() == name;
+  });
+}
+
 void DecalMixNode::compile(SVMCompiler &compiler)
 {
   compiler.add_node(this,
@@ -7362,18 +7372,13 @@ void DecalMixNode::compile(SVMCompiler &compiler)
                         .normal_strength = normal_strength,
                         .decal_metallic = decal_metallic,
                         .mask = compiler.input_float("Mask"),
+                        .alpha = compiler.input_float("Alpha"),
+                        .mask_map = compiler.input_float3("Mask Map"),
                         .decal_color = compiler.input_float3("Decal Color"),
-                        .decal_roughness = compiler.input_float("Decal Roughness"),
+                        .decal_roughness = compiler.input_float3("Decal Roughness"),
                         .normal_map = compiler.input_float3("Normal Map"),
                         .tangent = compiler.input_float3("Tangent"),
                         .bitangent = compiler.input_float3("Bitangent"),
-                        .color = compiler.input_float3("Color"),
-                        .subsurface_color = compiler.input_float3("Subsurface Color"),
-                        .weight = compiler.input_float("Weight"),
-                        .metallic = compiler.input_float("Metallic"),
-                        .transmission = compiler.input_float("Transmission"),
-                        .roughness = compiler.input_float("Roughness"),
-                        .normal = compiler.input_float3("Normal"),
                         .color_offset = compiler.output("Color"),
                         .subsurface_color_offset = compiler.output("Subsurface Color"),
                         .weight_offset = compiler.output("Weight"),

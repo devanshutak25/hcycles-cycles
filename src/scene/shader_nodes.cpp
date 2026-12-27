@@ -7263,6 +7263,7 @@ NODE_DEFINE(DecalProjectionNode)
   NodeType *type = NodeType::add("decal_projection", create, NodeType::SHADER);
 
   SOCKET_STRING(decal, "Decal", ustring());
+  SOCKET_INT(index, "Index", 0);
   SOCKET_TRANSFORM(tfm, "Transform", transform_identity());
   SOCKET_FLOAT(opacity, "Opacity", 1.0f);
   SOCKET_FLOAT(depth_fade, "Depth Fade", 0.0f);
@@ -7310,6 +7311,86 @@ void DecalProjectionNode::compile(OSLCompiler &compiler)
   compiler.parameter("cos_full", cosf(max(angle_limit - angle_fade, 0.0f)));
   compiler.parameter(this, "both_sides");
   compiler.add(this, "node_decal_projection");
+}
+
+/* Decal Mix */
+
+NODE_DEFINE(DecalMixNode)
+{
+  NodeType *type = NodeType::add("decal_mix", create, NodeType::SHADER);
+
+  SOCKET_FLOAT(color_amount, "Color Amount", 1.0f);
+  SOCKET_FLOAT(roughness_amount, "Roughness Amount", 0.0f);
+  SOCKET_FLOAT(normal_strength, "Normal Strength", 0.0f);
+  SOCKET_FLOAT(decal_metallic, "Decal Metallic", 0.0f);
+
+  SOCKET_IN_FLOAT(mask, "Mask", 0.0f);
+  SOCKET_IN_COLOR(decal_color, "Decal Color", zero_float3());
+  SOCKET_IN_FLOAT(decal_roughness, "Decal Roughness", 0.0f);
+  SOCKET_IN_COLOR(normal_map, "Normal Map", zero_float3());
+  SOCKET_IN_VECTOR(tangent, "Tangent", zero_float3());
+  SOCKET_IN_VECTOR(bitangent, "Bitangent", zero_float3());
+
+  SOCKET_IN_COLOR(color, "Color", zero_float3());
+  SOCKET_IN_COLOR(subsurface_color, "Subsurface Color", zero_float3());
+  SOCKET_IN_FLOAT(weight, "Weight", 1.0f);
+  SOCKET_IN_FLOAT(metallic, "Metallic", 0.0f);
+  SOCKET_IN_FLOAT(transmission, "Transmission", 0.0f);
+  SOCKET_IN_FLOAT(roughness, "Roughness", 0.0f);
+  SOCKET_IN_NORMAL(normal, "Normal", zero_float3());
+
+  SOCKET_OUT_COLOR(color, "Color");
+  SOCKET_OUT_COLOR(subsurface_color, "Subsurface Color");
+  SOCKET_OUT_FLOAT(weight, "Weight");
+  SOCKET_OUT_FLOAT(metallic, "Metallic");
+  SOCKET_OUT_FLOAT(transmission, "Transmission");
+  SOCKET_OUT_FLOAT(roughness, "Roughness");
+  SOCKET_OUT_NORMAL(normal, "Normal");
+
+  return type;
+}
+
+DecalMixNode::DecalMixNode() : ShaderNode(get_node_type()) {}
+
+void DecalMixNode::compile(SVMCompiler &compiler)
+{
+  compiler.add_node(this,
+                    NODE_DECAL_MIX,
+                    SVMNodeDecalMix{
+                        .color_amount = color_amount,
+                        .roughness_amount = roughness_amount,
+                        .normal_strength = normal_strength,
+                        .decal_metallic = decal_metallic,
+                        .mask = compiler.input_float("Mask"),
+                        .decal_color = compiler.input_float3("Decal Color"),
+                        .decal_roughness = compiler.input_float("Decal Roughness"),
+                        .normal_map = compiler.input_float3("Normal Map"),
+                        .tangent = compiler.input_float3("Tangent"),
+                        .bitangent = compiler.input_float3("Bitangent"),
+                        .color = compiler.input_float3("Color"),
+                        .subsurface_color = compiler.input_float3("Subsurface Color"),
+                        .weight = compiler.input_float("Weight"),
+                        .metallic = compiler.input_float("Metallic"),
+                        .transmission = compiler.input_float("Transmission"),
+                        .roughness = compiler.input_float("Roughness"),
+                        .normal = compiler.input_float3("Normal"),
+                        .color_offset = compiler.output("Color"),
+                        .subsurface_color_offset = compiler.output("Subsurface Color"),
+                        .weight_offset = compiler.output("Weight"),
+                        .metallic_offset = compiler.output("Metallic"),
+                        .transmission_offset = compiler.output("Transmission"),
+                        .roughness_offset = compiler.output("Roughness"),
+                        .normal_offset = compiler.output("Normal"),
+                    });
+}
+
+void DecalMixNode::compile(OSLCompiler &compiler)
+{
+  compiler.parameter(this, "color_amount");
+  compiler.parameter(this, "roughness_amount");
+  compiler.parameter(this, "normal_strength");
+  compiler.parameter(this, "decal_metallic");
+  compiler.add(this, "node_decal_mix");
 }
 
 /* Fresnel */

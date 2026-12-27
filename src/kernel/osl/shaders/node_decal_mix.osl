@@ -1,0 +1,49 @@
+/* SPDX-FileCopyrightText: 2026 Devanshu Tak
+ *
+ * SPDX-License-Identifier: Apache-2.0 */
+
+#include "stdcycles.h"
+
+/* Same as svm_node_decal_mix() in kernel/svm/decal.h. */
+shader node_decal_mix(float color_amount = 1.0,
+                      float roughness_amount = 0.0,
+                      float normal_strength = 0.0,
+                      float decal_metallic = 0.0,
+                      float Mask = 0.0,
+                      color DecalColor = color(0.0),
+                      float DecalRoughness = 0.0,
+                      color NormalMap = color(0.0),
+                      vector Tangent = vector(0.0),
+                      vector Bitangent = vector(0.0),
+                      color ColorIn = color(0.0),
+                      color SubsurfaceColorIn = color(0.0),
+                      float WeightIn = 1.0,
+                      float MetallicIn = 0.0,
+                      float TransmissionIn = 0.0,
+                      float RoughnessIn = 0.0,
+                      normal NormalIn = normal(0.0, 0.0, 0.0),
+                      output color ColorOut = color(0.0),
+                      output color SubsurfaceColorOut = color(0.0),
+                      output float WeightOut = 1.0,
+                      output float MetallicOut = 0.0,
+                      output float TransmissionOut = 0.0,
+                      output float RoughnessOut = 0.0,
+                      output normal NormalOut = normal(0.0, 0.0, 0.0))
+{
+  float fac = Mask * color_amount;
+  ColorOut = mix(ColorIn, DecalColor, fac);
+  SubsurfaceColorOut = mix(SubsurfaceColorIn, DecalColor, fac);
+  WeightOut = mix(WeightIn, 1.0, fac);
+  MetallicOut = mix(MetallicIn, decal_metallic, fac);
+  TransmissionOut = TransmissionIn * (1.0 - fac);
+  RoughnessOut = mix(RoughnessIn, DecalRoughness, Mask * roughness_amount);
+
+  NormalOut = NormalIn;
+  vector map = (vector)NormalMap;
+  if (Mask > 0.0 && dot(map, map) > 1e-8) {
+    float scale = Mask * normal_strength;
+    vector d = 2.0 * map - 1.0;
+    NormalOut = (normal)normalize(Tangent * (d[0] * scale) + Bitangent * (d[1] * scale) +
+                                  (vector)NormalIn * d[2]);
+  }
+}

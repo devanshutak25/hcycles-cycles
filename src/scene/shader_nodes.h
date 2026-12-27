@@ -1626,8 +1626,9 @@ class DecalProjectionNode : public ShaderNode {
     return NODE_DECAL_PROJECTION;
   }
 
-  /* Name of the decal, which keeps equal decals apart. */
+  /* Name of the decal, and an index for its uses: nodes that are alike otherwise are not merged. */
   NODE_SOCKET_API(ustring, decal)
+  NODE_SOCKET_API(int, index)
   NODE_SOCKET_API(Transform, tfm)
   NODE_SOCKET_API(float, opacity)
   /* Part of the depth over which the decal fades at both ends. */
@@ -1638,6 +1639,38 @@ class DecalProjectionNode : public ShaderNode {
   NODE_SOCKET_API(float, angle_fade)
   NODE_SOCKET_API(bool, both_sides)
   NODE_SOCKET_API(float, weight)
+};
+
+/* A decal over the inputs of a BSDF. */
+class DecalMixNode : public ShaderNode {
+ public:
+  SHADER_NODE_CLASS(DecalMixNode)
+  ShaderNodeType shader_node_type() const override
+  {
+    return NODE_DECAL_MIX;
+  }
+
+  /* How much the mask covers the color (with the metallic and the transmission), the roughness
+   * and the normal. */
+  NODE_SOCKET_API(float, color_amount)
+  NODE_SOCKET_API(float, roughness_amount)
+  NODE_SOCKET_API(float, normal_strength)
+  NODE_SOCKET_API(float, decal_metallic)
+
+  NODE_SOCKET_API(float, mask)
+  NODE_SOCKET_API(float3, decal_color)
+  NODE_SOCKET_API(float, decal_roughness)
+  NODE_SOCKET_API(float3, normal_map)
+  NODE_SOCKET_API(float3, tangent)
+  NODE_SOCKET_API(float3, bitangent)
+
+  NODE_SOCKET_API(float3, color)
+  NODE_SOCKET_API(float3, subsurface_color)
+  NODE_SOCKET_API(float, weight)
+  NODE_SOCKET_API(float, metallic)
+  NODE_SOCKET_API(float, transmission)
+  NODE_SOCKET_API(float, roughness)
+  NODE_SOCKET_API(float3, normal)
 };
 
 class FresnelNode : public ShaderNode {

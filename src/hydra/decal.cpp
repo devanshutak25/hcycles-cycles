@@ -4,7 +4,6 @@
 
 #include "hydra/decal.h"
 #include "hydra/graph_util.h"
-#include "hydra/normal_map.h"
 #include "hydra/util.h"
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
@@ -56,8 +55,8 @@ void ReadSetting(const HdContainerDataSourceHandle &primDs,
 
 bool SetProjection(DecalProjectionNode *node, const HdCyclesDecal::Projection &projection)
 {
-  const float angleLimit = DEG2RADF(std::clamp(projection.angleLimit, 0.0f, 180.0f));
-  const float angleFade = DEG2RADF(std::max(projection.angleFade, 0.0f));
+  const float angleLimit = std::clamp(projection.angleLimit, 0.0f, 180.0f) * (M_PI_F / 180.0f);
+  const float angleFade = std::max(projection.angleFade, 0.0f) * (M_PI_F / 180.0f);
   const float depthFade = std::clamp(projection.depthFade, 0.0f, 0.5f);
   if (node->get_tfm() == projection.tfm && node->get_opacity() == projection.opacity &&
       node->get_depth_fade() == depthFade && node->get_angle_limit() == angleLimit &&
@@ -73,16 +72,6 @@ bool SetProjection(DecalProjectionNode *node, const HdCyclesDecal::Projection &p
   node->set_both_sides(projection.bothSides);
   return true;
 }
-
-/* The nodes of a decal, shared by the BSDFs of a graph. */
-struct DecalNodes {
-  const HdCyclesDecal::Look *look;
-  DecalProjectionNode *projection;
-  ShaderOutput *amount;
-  Value color = zero_float3();
-  Value roughness = 0.0f;
-  ShaderOutput *normalMap = nullptr;
-};
 
 ImageTextureNode *AddImage(ShaderGraph *graph,
                            DecalProjectionNode *projection,
@@ -104,15 +93,19 @@ ShaderOutput *Red(ShaderGraph *graph, ImageTextureNode *image)
   return separate->output("Red");
 }
 
-DecalNodes AddNodes(ShaderGraph *graph,
-                    const SdfPath &id,
-                    const HdCyclesDecal &decal,
-                    ShaderOutput *objects)
+/* The nodes of a decal, for one BSDF: the chains of several BSDFs that share nodes would keep the
+ * values of every decal on the SVM stack. `index` tells the BSDFs apart. */
+DecalMixNode *AddNodes(ShaderGraph *graph,
+                       const SdfPath &id,
+                       const HdCyclesDecal &decal,
+                       ShaderOutput *objects,
+                       const int index)
 {
   const HdCyclesDecal::Look &look = decal.look;
-  DecalNodes nodes{&look, graph->create_node<DecalProjectionNode>()};
-  nodes.projection->set_decal(ustring(id.GetString()));
-  SetProjection(nodes.projection, decal.projection);
+  DecalProjectionNode *const projection = graph->create_node<DecalProjectionNode>();
+  projection->set_decal(ustring(id.GetString()));
+  projection->set_index(index);
+  SetProjection(projection, decal.projection);
 
   /* The primvars of the object. Missing on objects that do not take a linked decal. */
   ShaderOutput *weight = objects;
@@ -121,34 +114,45 @@ DecalNodes AddNodes(ShaderGraph *graph,
     link->set_attribute(ustring(look.link));
     weight = math(graph, NODE_MATH_MULTIPLY, weight, link->output("Fac"));
   }
-  graph->connect(weight, nodes.projection->input("Weight"));
+  graph->connect(weight, projection->input("Weight"));
 
-  nodes.amount = nodes.projection->output("Mask");
-  nodes.color = make_float3(look.color[0], look.color[1], look.color[2]);
+  DecalMixNode *const mix = graph->create_node<DecalMixNode>();
+  mix->set_color_amount(std::clamp(look.colorAmount, 0.0f, 1.0f));
+  mix->set_roughness_amount(std::clamp(look.roughnessAmount, 0.0f, 1.0f));
+  mix->set_normal_strength(look.normalStrength);
+  mix->set_decal_metallic(look.metallic);
+
+  ShaderOutput *mask = projection->output("Mask");
+  Value color = make_float3(look.color[0], look.color[1], look.color[2]);
   if (!look.colorMap.empty()) {
-    ImageTextureNode *image = AddImage(graph, nodes.projection, look.colorMap, u_colorspace_auto);
-    nodes.amount = math(graph, NODE_MATH_MULTIPLY, nodes.amount, image->output("Alpha"));
-    ShaderOutput *const color = image->output("Color");
-    nodes.color = look.color == GfVec3f(1.0f) ?
-                      color :
-                      vector_math(graph, NODE_VECTOR_MATH_MULTIPLY, color, nodes.color);
+    ImageTextureNode *image = AddImage(graph, projection, look.colorMap, u_colorspace_auto);
+    mask = math(graph, NODE_MATH_MULTIPLY, mask, image->output("Alpha"));
+    ShaderOutput *const map = image->output("Color");
+    color = look.color == GfVec3f(1.0f) ?
+                map :
+                vector_math(graph, NODE_VECTOR_MATH_MULTIPLY, map, color);
   }
   if (!look.maskMap.empty()) {
-    ImageTextureNode *image = AddImage(graph, nodes.projection, look.maskMap, u_colorspace_data);
-    nodes.amount = math(graph, NODE_MATH_MULTIPLY, nodes.amount, Red(graph, image));
+    ImageTextureNode *image = AddImage(graph, projection, look.maskMap, u_colorspace_data);
+    mask = math(graph, NODE_MATH_MULTIPLY, mask, Red(graph, image));
   }
-  nodes.roughness = look.roughness;
+  graph->connect(mask, mix->input("Mask"));
+  set_input(graph, mix->input("Decal Color"), color);
+
+  mix->set_decal_roughness(look.roughness);
   if (look.roughnessAmount > 0.0f && !look.roughnessMap.empty()) {
-    nodes.roughness = Red(graph,
-                          AddImage(graph, nodes.projection, look.roughnessMap, u_colorspace_data));
+    graph->connect(Red(graph, AddImage(graph, projection, look.roughnessMap, u_colorspace_data)),
+                   mix->input("Decal Roughness"));
   }
   if (look.normalStrength != 0.0f && !look.normalMap.empty()) {
-    ImageTextureNode *image = AddImage(graph, nodes.projection, look.normalMap, u_colorspace_data);
+    ImageTextureNode *image = AddImage(graph, projection, look.normalMap, u_colorspace_data);
     /* A missing file is black, which leaves the normal. */
     image->set_missing(zero_float3());
-    nodes.normalMap = image->output("Color");
+    graph->connect(image->output("Color"), mix->input("Normal Map"));
+    graph->connect(projection->output("Tangent"), mix->input("Tangent"));
+    graph->connect(projection->output("Bitangent"), mix->input("Bitangent"));
   }
-  return nodes;
+  return mix;
 }
 
 /* The inputs of a BSDF that decals change, nullptr where it has none. */
@@ -189,41 +193,34 @@ const BsdfInputs *FindInputs(const ShaderNode *node)
   return it == bsdfs.end() ? nullptr : &it->second;
 }
 
-/* Put a mix node, given by its input A and its output, between an input and its link or value. */
-void Insert(ShaderGraph *graph, ShaderInput *input, ShaderInput *a, ShaderOutput *result)
+/* Put an input and output of the mix node between an input of a BSDF and its link or value. */
+void Insert(ShaderGraph *graph, ShaderInput *input, DecalMixNode *mix, const char *name)
 {
+  ShaderInput *const in = mix->input(name);
   if (ShaderOutput *link = input->link) {
     graph->disconnect(input);
-    graph->connect(link, a);
+    graph->connect(link, in);
   }
   else if (input->type() == SocketType::FLOAT) {
-    a->set(input->parent->get_float(input->socket_type));
+    in->set(input->parent->get_float(input->socket_type));
   }
   else {
-    a->set(input->parent->get_float3(input->socket_type));
+    in->set(input->parent->get_float3(input->socket_type));
   }
-  graph->connect(result, input);
+  graph->connect(mix->output(name), input);
 }
 
-void MixColor(ShaderGraph *graph, ShaderInput *input, ShaderOutput *factor, const Value &color)
+/* The same for a value that the decal takes to a constant, unless it is that already, for example
+ * the transmission of opaque materials. */
+void InsertFloat(ShaderGraph *graph,
+                 ShaderInput *input,
+                 DecalMixNode *mix,
+                 const char *name,
+                 const float target)
 {
-  MixColorNode *mix = graph->create_node<MixColorNode>();
-  graph->connect(factor, mix->input("Factor"));
-  set_input(graph, mix->input("B"), color);
-  Insert(graph, input, mix->input("A"), mix->output("Result"));
-}
-
-void MixFloat(ShaderGraph *graph, ShaderInput *input, ShaderOutput *factor, const Value &value)
-{
-  /* Nothing to mix, for example the transmission of opaque materials. */
-  if (!input->link && !value.link && input->parent->get_float(input->socket_type) == value.value.x)
-  {
-    return;
+  if (input->link || input->parent->get_float(input->socket_type) != target) {
+    Insert(graph, input, mix, name);
   }
-  MixFloatNode *mix = graph->create_node<MixFloatNode>();
-  graph->connect(factor, mix->input("Factor"));
-  set_input(graph, mix->input("B"), value);
-  Insert(graph, input, mix->input("A"), mix->output("Result"));
 }
 
 }  // namespace
@@ -350,64 +347,39 @@ void AddDecals(ShaderGraph *graph, const HdCyclesDecals &decals)
   objects->set_attribute(ustring("cycles:object:decals"));
   objects->set_missing(one_float3());
 
-  for (const HdCyclesDecals::value_type *item : sorted) {
-    const DecalNodes decal = AddNodes(graph, item->first, item->second, objects->output("Fac"));
-    const HdCyclesDecal::Look &look = *decal.look;
-    const auto amount = [&](const float factor) {
-      return factor < 1.0f ? math(graph, NODE_MATH_MULTIPLY, decal.amount, factor) : decal.amount;
-    };
-    ShaderOutput *const color = look.colorAmount > 0.0f ? amount(look.colorAmount) : nullptr;
-    ShaderOutput *const roughness = look.roughnessAmount > 0.0f ? amount(look.roughnessAmount) :
-                                                                  nullptr;
-    ShaderOutput *normalScale = nullptr;
-    if (decal.normalMap) {
-      /* The X and Y of the normal by the amount, its Z stays. */
-      ShaderOutput *const strength = math(
-          graph, NODE_MATH_MULTIPLY, decal.amount, look.normalStrength);
-      CombineXYZNode *combine = graph->create_node<CombineXYZNode>();
-      graph->connect(strength, combine->input("X"));
-      graph->connect(strength, combine->input("Y"));
-      combine->set_z(1.0f);
-      normalScale = combine->output("Vector");
-    }
-
-    for (const auto &[bsdf, inputs] : bsdfs) {
-      if (color && inputs->color) {
-        MixColor(graph, bsdf->input(inputs->color), color, decal.color);
+  int index = 0;
+  for (const auto &[bsdf, inputs] : bsdfs) {
+    for (const HdCyclesDecals::value_type *item : sorted) {
+      const HdCyclesDecal::Look &look = item->second.look;
+      DecalMixNode *const mix = AddNodes(
+          graph, item->first, item->second, objects->output("Fac"), index);
+      if (look.colorAmount > 0.0f && inputs->color) {
+        Insert(graph, bsdf->input(inputs->color), mix, "Color");
         if (inputs->subsurfaceColor) {
-          MixColor(graph, bsdf->input(inputs->subsurfaceColor), color, decal.color);
+          Insert(graph, bsdf->input(inputs->subsurfaceColor), mix, "Subsurface Color");
         }
         if (inputs->weight) {
-          MixFloat(graph, bsdf->input(inputs->weight), color, 1.0f);
+          InsertFloat(graph, bsdf->input(inputs->weight), mix, "Weight", 1.0f);
         }
         if (inputs->metallic) {
-          MixFloat(graph, bsdf->input(inputs->metallic), color, look.metallic);
+          InsertFloat(graph, bsdf->input(inputs->metallic), mix, "Metallic", look.metallic);
         }
         if (inputs->transmission) {
-          MixFloat(graph, bsdf->input(inputs->transmission), color, 0.0f);
+          InsertFloat(graph, bsdf->input(inputs->transmission), mix, "Transmission", 0.0f);
         }
       }
-      if (roughness && inputs->roughness) {
-        MixFloat(graph, bsdf->input(inputs->roughness), roughness, decal.roughness);
+      if (look.roughnessAmount > 0.0f && inputs->roughness) {
+        Insert(graph, bsdf->input(inputs->roughness), mix, "Roughness");
       }
-      if (normalScale) {
-        ShaderInput *const input = bsdf->input(inputs->normal);
-        ShaderOutput *normal = input->link;
-        if (normal) {
-          graph->disconnect(input);
+      if (mix->input("Normal Map")->link) {
+        ShaderInput *const normal = bsdf->input(inputs->normal);
+        if (!normal->link) {
+          graph->connect(graph->create_node<GeometryNode>()->output("Normal"), normal);
         }
-        else {
-          normal = graph->create_node<GeometryNode>()->output("Normal");
-        }
-        graph->connect(tangent_normal_map(graph,
-                                          decal.normalMap,
-                                          normalScale,
-                                          decal.projection->output("Tangent"),
-                                          decal.projection->output("Bitangent"),
-                                          normal),
-                       input);
+        Insert(graph, normal, mix, "Normal");
       }
     }
+    index++;
   }
 }
 

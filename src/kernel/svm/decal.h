@@ -105,4 +105,59 @@ ccl_device_noinline void svm_node_decal_projection(
   }
 }
 
+/* Decal Mix Node */
+
+/* A decal over the inputs of a BSDF. One node for all of them, so that a chain of many decals
+ * keeps only these values on the stack. */
+ccl_device_noinline void svm_node_decal_mix(ccl_private float *ccl_restrict stack,
+                                            const ccl_global SVMNodeDecalMix &ccl_restrict node)
+{
+  const float mask = stack_load(stack, node.mask);
+  const float fac = mask * node.color_amount;
+
+  if (stack_valid(node.color_offset) || stack_valid(node.subsurface_color_offset)) {
+    const float3 decal_color = stack_load(stack, node.decal_color);
+    if (stack_valid(node.color_offset)) {
+      stack_store_float3(
+          stack, node.color_offset, mix(stack_load(stack, node.color), decal_color, fac));
+    }
+    if (stack_valid(node.subsurface_color_offset)) {
+      stack_store_float3(stack,
+                         node.subsurface_color_offset,
+                         mix(stack_load(stack, node.subsurface_color), decal_color, fac));
+    }
+  }
+  if (stack_valid(node.weight_offset)) {
+    stack_store_float(stack, node.weight_offset, mix(stack_load(stack, node.weight), 1.0f, fac));
+  }
+  if (stack_valid(node.metallic_offset)) {
+    stack_store_float(stack,
+                      node.metallic_offset,
+                      mix(stack_load(stack, node.metallic), node.decal_metallic, fac));
+  }
+  if (stack_valid(node.transmission_offset)) {
+    stack_store_float(
+        stack, node.transmission_offset, stack_load(stack, node.transmission) * (1.0f - fac));
+  }
+  if (stack_valid(node.roughness_offset)) {
+    stack_store_float(stack,
+                      node.roughness_offset,
+                      mix(stack_load(stack, node.roughness),
+                          stack_load(stack, node.decal_roughness),
+                          mask * node.roughness_amount));
+  }
+  if (stack_valid(node.normal_offset)) {
+    float3 N = stack_load(stack, node.normal);
+    const float3 map = stack_load(stack, node.normal_map);
+    /* A black map, as from a missing file, leaves the normal. */
+    if (mask > 0.0f && dot(map, map) > 1e-8f) {
+      const float3 d = 2.0f * map - one_float3();
+      const float scale = mask * node.normal_strength;
+      N = safe_normalize(stack_load(stack, node.tangent) * (d.x * scale) +
+                         stack_load(stack, node.bitangent) * (d.y * scale) + N * d.z);
+    }
+    stack_store_float3(stack, node.normal_offset, N);
+  }
+}
+
 CCL_NAMESPACE_END

@@ -10,13 +10,18 @@
 
 CCL_NAMESPACE_BEGIN
 
+static float radians(const float degrees)
+{
+  return degrees * (M_PI_F / 180.0f);
+}
+
 static float angle_mask(const float degrees, const bool both_sides = false)
 {
   return decal_mask(0.5f,
-                    cosf(DEG2RADF(degrees)),
+                    cosf(radians(degrees)),
                     0.1f,
-                    cosf(DEG2RADF(80.0f)),
-                    cosf(DEG2RADF(70.0f)),
+                    cosf(radians(80.0f)),
+                    cosf(radians(70.0f)),
                     both_sides);
 }
 

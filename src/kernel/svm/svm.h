@@ -717,6 +717,9 @@ ccl_device void svm_eval_nodes(KernelGlobals kg,
         }
       }
       break;
+      SVM_CASE(NODE_DECAL_MIX)
+      svm_node_decal_mix(stack, svm_node_get<SVMNodeDecalMix>(kg, &offset));
+      break;
       default:
         kernel_assert(!"Unknown node type was passed to the SVM machine");
         return;

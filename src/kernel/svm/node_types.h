@@ -1465,6 +1465,37 @@ struct SVMNodeDecalProjection {
 static_assert(alignof(SVMNodeDecalProjection) <= alignof(uint));
 static_assert(sizeof(SVMNodeDecalProjection) % sizeof(uint) == 0);
 
+/* NODE_DECAL_MIX */
+struct SVMNodeDecalMix {
+  float color_amount;
+  float roughness_amount;
+  float normal_strength;
+  float decal_metallic;
+  SVMInputFloat mask;
+  SVMInputFloat3 decal_color;
+  SVMInputFloat decal_roughness;
+  SVMInputFloat3 normal_map;
+  SVMInputFloat3 tangent;
+  SVMInputFloat3 bitangent;
+  SVMInputFloat3 color;
+  SVMInputFloat3 subsurface_color;
+  SVMInputFloat weight;
+  SVMInputFloat metallic;
+  SVMInputFloat transmission;
+  SVMInputFloat roughness;
+  SVMInputFloat3 normal;
+  SVMStackOffset color_offset;
+  SVMStackOffset subsurface_color_offset;
+  SVMStackOffset weight_offset;
+  SVMStackOffset metallic_offset;
+  SVMStackOffset transmission_offset;
+  SVMStackOffset roughness_offset;
+  SVMStackOffset normal_offset;
+  uint8_t _pad[1];
+};
+static_assert(alignof(SVMNodeDecalMix) <= alignof(uint));
+static_assert(sizeof(SVMNodeDecalMix) % sizeof(uint) == 0);
+
 /* NODE_MIN_MAX */
 struct SVMNodeMinMax {
   SVMStackOffset vec_offset;

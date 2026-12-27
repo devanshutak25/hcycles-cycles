@@ -46,10 +46,41 @@ ShaderOutput *find_source(const ShaderInput *input)
              out;
 }
 
+/* Whether an Attribute node reads by name the texture coordinates that the node uses, as MaterialX
+ * nodes do. Other UV maps keep their coordinates, a mask on st next to a relief on map2 too. */
+bool is_uv_attribute(const ShaderNode *node,
+                     const ParallaxOcclusionNode *pom,
+                     const ShaderOutput *source)
+{
+  if (node->type != AttributeNode::get_node_type()) {
+    return false;
+  }
+  /* The UV map in use, empty for the default one. */
+  ustring uv;
+  if (!source) {
+    uv = pom->get_uv_map();
+  }
+  else if (source->parent->type == AttributeNode::get_node_type()) {
+    uv = static_cast<const AttributeNode *>(source->parent)->get_attribute();
+  }
+  else if (source->parent->type == UVMapNode::get_node_type()) {
+    uv = static_cast<const UVMapNode *>(source->parent)->get_attribute();
+  }
+  else if (source->parent->type != TextureCoordinateNode::get_node_type() ||
+           source->name() != "UV")
+  {
+    return false;
+  }
+  const ustring name = static_cast<const AttributeNode *>(node)->get_attribute();
+  return uv.empty() ? name == "st" || name == "uv" : name == uv;
+}
+
 /* The inputs that read other texture coordinates in the copies of the height nodes: inputs linked
  * to source, where the node's Vector input comes from, or to the UV output of a Texture Coordinate
- * or UV Map node, or unlinked UV inputs. */
-bool reads_uv(const ShaderInput *in, const ShaderOutput *source)
+ * or UV Map node, or to an attribute with the UVs in use, or unlinked UV inputs. */
+bool reads_uv(const ShaderInput *in,
+              const ParallaxOcclusionNode *pom,
+              const ShaderOutput *source)
 {
   if (!in->link) {
     return in->flags() & SocketType::LINK_TEXTURE_UV;
@@ -57,17 +88,21 @@ bool reads_uv(const ShaderInput *in, const ShaderOutput *source)
   const NodeType *type = in->link->parent->type;
   return in->link == source ||
          ((type == TextureCoordinateNode::get_node_type() || type == UVMapNode::get_node_type()) &&
-          in->link->name() == "UV");
+          in->link->name() == "UV") ||
+         is_uv_attribute(in->link->parent, pom, source);
 }
 
 /* The nodes linked to an input, up to the inputs that read other texture coordinates. */
-void find_dependencies(ShaderNodeSet &dependencies, ShaderInput *input, const ShaderOutput *source)
+void find_dependencies(ShaderNodeSet &dependencies,
+                       ShaderInput *input,
+                       const ParallaxOcclusionNode *pom,
+                       const ShaderOutput *source)
 {
   ShaderNode *node = input->link ? input->link->parent : nullptr;
   if (node && !dependencies.contains(node)) {
     for (ShaderInput *in : node->inputs) {
-      if (!reads_uv(in, source)) {
-        find_dependencies(dependencies, in, source);
+      if (!reads_uv(in, pom, source)) {
+        find_dependencies(dependencies, in, pom, source);
       }
     }
     dependencies.insert(node);
@@ -86,7 +121,7 @@ void expand(ShaderGraph *graph, ParallaxOcclusionNode *pom)
   ShaderInput *depthIn = pom->input("Depth");
   /* Parallax Occlusion nodes among the height nodes first: their copies would never expand. */
   ShaderNodeSet upstream;
-  find_dependencies(upstream, heightIn, find_source(vectorIn));
+  find_dependencies(upstream, heightIn, pom, find_source(vectorIn));
   for (ShaderNode *node : upstream) {
     if (node->type == ParallaxOcclusionNode::get_node_type()) {
       expand(graph, static_cast<ParallaxOcclusionNode *>(node));
@@ -143,7 +178,7 @@ void expand(ShaderGraph *graph, ParallaxOcclusionNode *pom)
   /* Copies of the height nodes reading other texture coordinates. */
   const ShaderOutput *source = find_source(vectorIn);
   ShaderNodeSet dependencies;
-  find_dependencies(dependencies, heightIn, source);
+  find_dependencies(dependencies, heightIn, pom, source);
   const auto height = [&](ShaderOutput *uv) -> Value {
     if (!heightIn->link) {
       return pom->get_height();
@@ -155,7 +190,7 @@ void expand(ShaderGraph *graph, ParallaxOcclusionNode *pom)
     for (ShaderNode *node : dependencies) {
       for (ShaderInput *in : node->inputs) {
         ShaderInput *copy = copies[node]->input(in->name());
-        if (reads_uv(in, source)) {
+        if (reads_uv(in, pom, source)) {
           graph->connect(uv, copy);
         }
         else if (in->link) {

@@ -9,9 +9,9 @@
 CCL_NAMESPACE_BEGIN
 
 /* Parallax Occlusion Mapping: the texture coordinates where the view ray hits a height field
- * below the surface, and whether that point is inside a rectangle, to cut the surface where the ray
- * leaves the height field. Not a kernel node: expand_parallax_occlusion() replaces it with standard
- * nodes before the graph is compiled, so it works with SVM, OSL and all devices. */
+ * below the surface, and whether that point is inside a rectangle, to cut the surface where the
+ * ray leaves the height field. Not a kernel node: expand_parallax_occlusion() replaces it with
+ * standard nodes before the graph is compiled, so it works with SVM, OSL and all devices. */
 class ParallaxOcclusionNode : public ShaderNode {
  public:
   SHADER_NODE_CLASS(ParallaxOcclusionNode)

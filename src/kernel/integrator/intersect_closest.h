@@ -453,18 +453,6 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
     isect.prim = PRIM_NONE;
   }
 
-#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
-  if (gsplat_peel) {
-    if (integrator_intersect_gsplat_peel(
-            kg, state, &ray, visibility, hit ? isect.t : ray.tmax, render_buffer))
-    {
-      integrator_path_terminate(
-          kg, state, render_buffer, DEVICE_KERNEL_INTEGRATOR_INTERSECT_CLOSEST);
-      return;
-    }
-  }
-#endif
-
   /* Setup mnee flag to signal last intersection with a caster */
   const PathRayVisibility path_visibility = INTEGRATOR_STATE(state, path, visibility);
   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
@@ -511,6 +499,20 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
                            path_flag) ||
           hit;
   }
+
+#if defined(__POINTCLOUD__) && defined(__GSPLATS__)
+  /* After the lights: the path goes on behind a light it meets and composites the splats there
+   * then. */
+  if (gsplat_peel) {
+    if (integrator_intersect_gsplat_peel(
+            kg, state, &ray, visibility, hit ? isect.t : ray.tmax, render_buffer))
+    {
+      integrator_path_terminate(
+          kg, state, render_buffer, DEVICE_KERNEL_INTEGRATOR_INTERSECT_CLOSEST);
+      return;
+    }
+  }
+#endif
 
   /* Write intersection result into global integrator state memory. */
   integrator_state_write_isect(state, &isect);

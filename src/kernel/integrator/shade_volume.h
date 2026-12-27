@@ -3253,7 +3253,7 @@ volume_integrate_event(KernelGlobals kg,
 #  endif
 
     result.direct_throughput /= continuation_probability;
-    if (kernel_data.background.use_haze) {
+    if (kernel_data.background.haze_table) {
       result.direct_throughput *= haze_transmittance(kg, ray->P, ray->D, result.direct_t);
     }
     if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
@@ -3325,7 +3325,7 @@ volume_integrate_event(KernelGlobals kg,
       volume_deep_select_bin(
           kg, state, ray, volume_deep_tmax(ray, result), result.indirect_t, render_buffer);
     }
-    if (kernel_data.background.use_haze) {
+    if (kernel_data.background.haze_table) {
       Spectrum transmittance;
       Spectrum light;
       haze_eval(kg, ray->P, ray->D, result.indirect_t, &transmittance, &light);

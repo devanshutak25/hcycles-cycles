@@ -87,6 +87,57 @@ ccl_device_inline float haze_scatter_fraction(const float x, const float transmi
   return (x < 0.02f) ? 1.0f - x * (0.5f - x * (1.0f / 6.0f)) : (1.0f - transmittance) / x;
 }
 
+/* The sky seen along D without the sun disc, below the horizon that at the horizon. `air_phase`
+ * and `aerosol_phase` are constant along the ray, so the table has a part for each. */
+ccl_device_inline float3 haze_sky(KernelGlobals kg,
+                                  const float3 D,
+                                  const float up,
+                                  const float air_phase,
+                                  const float aerosol_phase)
+{
+  /* Cosine of the azimuth from the sun. */
+  const float u = clamp(dot(D, make_float3(kernel_data.background.haze_sun_azimuth)) *
+                            inversesqrtf(max(1.0f - sqr(up), 1e-6f)),
+                        -1.0f,
+                        1.0f);
+  const float part[3] = {1.0f, air_phase, aerosol_phase};
+  const float power[3] = {1.0f, u, sqr(u)};
+
+  const float y = sqrtf(saturatef(up)) * (HAZE_SKY_ROWS - 1);
+  const int row = min(int(y), HAZE_SKY_ROWS - 2);
+  int offset = kernel_data.background.haze_table - 1 + row * HAZE_SKY_ROW_SIZE;
+  float3 sky = zero_float3();
+  for (int i = 0; i < 2; i++) {
+    const float row_weight = (i == 0) ? 1.0f - (y - row) : y - row;
+    for (int j = 0; j < 9; j++, offset += 3) {
+      sky += make_float3(kernel_data_fetch(lookup_table, offset),
+                         kernel_data_fetch(lookup_table, offset + 1),
+                         kernel_data_fetch(lookup_table, offset + 2)) *
+             (row_weight * part[j / 3] * power[j % 3]);
+    }
+  }
+  /* The sky texture has no negative colors either. */
+  return max(sky, zero_float3());
+}
+
+/* The light that the air of a segment scatters, in the color `source` close by and that of the
+ * sky far away: a ray to space ends with the sky. `space` is the optical depth of that ray. */
+ccl_device_inline float3 haze_scatter(const float3 source,
+                                      const float3 sky,
+                                      const float3 depth,
+                                      const float3 space,
+                                      const float3 transmittance)
+{
+  const float3 near_light = source * make_float3(haze_scatter_fraction(depth.x, transmittance.x),
+                                                 haze_scatter_fraction(depth.y, transmittance.y),
+                                                 haze_scatter_fraction(depth.z, transmittance.z));
+  const float3 way = min((one_float3() - transmittance) /
+                             max(one_float3() - exp(-space), make_float3(1e-5f)),
+                         one_float3());
+  const float3 weight = sqr(sqr(way));
+  return max(near_light, zero_float3()) * (one_float3() - weight) + way * sky * weight;
+}
+
 /* Transmittance of the segment and the light its air scatters towards P. */
 ccl_device void haze_eval(KernelGlobals kg,
                           const float3 P,
@@ -98,7 +149,6 @@ ccl_device void haze_eval(KernelGlobals kg,
   const float2 length = haze_path_length(kg, P, D, t);
   const float3 depth = haze_optical_depth(kg, length);
   const float3 T = exp(-depth);
-  const float3 alpha = one_float3() - T;
 
   /* Phase functions of the sky: Rayleigh, and Henyey-Greenstein with an anisotropy of 0.8. */
   const float cos_theta = dot(D, make_float3(kernel_data.background.haze_sun));
@@ -113,36 +163,33 @@ ccl_device void haze_eval(KernelGlobals kg,
                         (make_float3(kernel_data.background.haze_aerosol_sky) +
                          make_float3(kernel_data.background.haze_aerosol_sun) * aerosol_phase) *
                             length.y;
-  const float3 near_light = source * make_float3(haze_scatter_fraction(depth.x, T.x),
-                                                 haze_scatter_fraction(depth.y, T.y),
-                                                 haze_scatter_fraction(depth.z, T.z));
 
-  /* What is too far to see through the haze has the color of the sky at the horizon, which also
-   * holds the changes of sun and density along the ray. */
   const float up = dot(D, make_float3(kernel_data.background.haze_up));
-  const float u = clamp(dot(D, make_float3(kernel_data.background.haze_sun_azimuth)) *
-                            inversesqrtf(max(1.0f - sqr(up), 1e-6f)),
-                        -1.0f,
-                        1.0f);
-  const float3 horizon_sky = make_float3(kernel_data.background.haze_horizon_sky_0) +
-                             (make_float3(kernel_data.background.haze_horizon_sky_1) +
-                              make_float3(kernel_data.background.haze_horizon_sky_2) * u) *
-                                 u;
-  const float3 horizon_air = make_float3(kernel_data.background.haze_horizon_air_0) +
-                             (make_float3(kernel_data.background.haze_horizon_air_1) +
-                              make_float3(kernel_data.background.haze_horizon_air_2) * u) *
-                                 u;
-  const float3 horizon_aerosol = make_float3(kernel_data.background.haze_horizon_aerosol_0) +
-                                 (make_float3(kernel_data.background.haze_horizon_aerosol_1) +
-                                  make_float3(kernel_data.background.haze_horizon_aerosol_2) * u) *
-                                     u;
-  const float3 far_light = alpha * (horizon_sky + horizon_air * air_phase +
-                                    horizon_aerosol * aerosol_phase);
+  const float3 sky = haze_sky(kg, D, up, air_phase, aerosol_phase);
 
-  /* The sky texture has no negative colors either. */
-  const float3 weight = sqr(sqr(alpha));
-  *light = rgb_to_spectrum(max(near_light, zero_float3()) * (one_float3() - weight) +
-                           max(far_light, zero_float3()) * weight);
+  /* The rest of the ray to space, endless for level rays. */
+  const float height = max(dot(P, make_float3(kernel_data.background.haze_up)) *
+                               kernel_data.background.haze_up.w,
+                           kernel_data.background.haze_sun.w);
+  const float3 space = haze_optical_depth(
+      kg,
+      make_float2(expf(-height / HAZE_AIR_SCALE_HEIGHT) * HAZE_AIR_SCALE_HEIGHT,
+                  expf(-height / HAZE_AEROSOL_SCALE_HEIGHT) * HAZE_AEROSOL_SCALE_HEIGHT) /
+          max(up, 1e-6f));
+
+  float3 L = haze_scatter(source, sky, depth, space, T);
+
+  /* Denser than the air of the sky: mix towards the sky, so nothing gets brighter than the sky
+   * behind it by haze, but keep at least the light of the sky's own air. */
+  const float density = kernel_data.background.haze_air_extinction.w;
+  if (density < 1.0f) {
+    const float3 depth_sky = depth * density;
+    const float3 L_sky = haze_scatter(
+        source * density, sky, depth_sky, space * density, exp(-depth_sky));
+    L = min(L, max((one_float3() - T) * sky, L_sky));
+  }
+
+  *light = rgb_to_spectrum(min(L, sky));
   *transmittance = rgb_to_spectrum(T);
 }
 
@@ -162,7 +209,7 @@ ccl_device_inline void haze_write_light(KernelGlobals kg,
 /* The light sample of a shadow path through the haze, at the end of the shadow path. */
 ccl_device_inline void haze_shadow_path(KernelGlobals kg, IntegratorShadowState state)
 {
-  if (!kernel_data.background.use_haze ||
+  if (!kernel_data.background.haze_table ||
       (INTEGRATOR_STATE(state, shadow_path, flag) & PATH_RAY_SHADOW_FOR_AO))
   {
     return;

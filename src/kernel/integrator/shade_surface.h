@@ -1277,7 +1277,7 @@ ccl_device int integrate_surface(KernelGlobals kg,
 
       Spectrum haze_transmittance ccl_optional_struct_init;
       Spectrum haze_light ccl_optional_struct_init;
-      if (kernel_data.background.use_haze) {
+      if (kernel_data.background.haze_table) {
         integrate_surface_haze(kg, state, &sd, &haze_transmittance, &haze_light);
       }
 
@@ -1317,7 +1317,7 @@ ccl_device int integrate_surface(KernelGlobals kg,
 
       /* After the path termination, which does not shade every surface it ends at, and the
        * passes, which show the surface without haze. */
-      if (kernel_data.background.use_haze) {
+      if (kernel_data.background.haze_table) {
         haze_write_light(
             kg, state, INTEGRATOR_STATE(state, path, throughput), haze_light, render_buffer);
         integrate_surface_haze_closures(&sd, haze_transmittance);

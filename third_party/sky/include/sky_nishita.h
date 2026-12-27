@@ -55,7 +55,8 @@ static const float SKY_HAZE_MAX_ALTITUDE = 40.0f;
  * - transmittance: white after SKY_HAZE_FIT_DISTANCE through the air and through the aerosols,
  * - source: light scattered per km at the altitude, by the air from the sun (without the phase
  *   function) and from multiple scattering, by the aerosols from both,
- * - horizon: the texture's sky at the horizon towards, beside and opposite to the sun, each as
+ * - sky: the texture's sky from the horizon (first row) to the zenith, the sine of the elevation is
+ *   the square of the row from 0 to 1. Per row towards, beside and opposite to the sun, each as
  *   multiple scattering and the parts for a phase function of one of the air and the aerosols. */
 void SKY_multiple_scattering_haze(float sun_elevation,
                                   float altitude,
@@ -65,6 +66,7 @@ void SKY_multiple_scattering_haze(float sun_elevation,
                                   float r_white[3],
                                   float r_transmittance[2][3],
                                   float r_source[4][3],
-                                  float r_horizon[3][3][3]);
+                                  int num_rows,
+                                  float (*r_sky)[3][3][3]);
 
 float SKY_earth_intersection_angle(float altitude);

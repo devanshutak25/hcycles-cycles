@@ -64,7 +64,7 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
   }
   const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
   Spectrum eval = shader_eval * light_eval.eval_fac * light_path_multiplier(kg, state, klight);
-  if (kernel_data.background.use_haze) {
+  if (kernel_data.background.haze_table) {
     eval *= haze_transmittance(kg, ray_P, ray_D, isect.t);
   }
   if (is_zero(eval)) {

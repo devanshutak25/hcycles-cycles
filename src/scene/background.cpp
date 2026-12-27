@@ -11,6 +11,7 @@
 #include "scene/shader_graph.h"
 #include "scene/shader_nodes.h"
 #include "scene/stats.h"
+#include "scene/tables.h"
 
 #include "util/colorspace.h"
 #include "util/log.h"
@@ -47,6 +48,7 @@ NODE_DEFINE(Background)
 Background::Background() : Node(get_node_type())
 {
   shader = nullptr;
+  haze_table_offset = TABLE_OFFSET_INVALID;
 }
 
 Background::~Background()
@@ -115,10 +117,10 @@ static bool sky_to_world(SkyTextureNode *sky, Transform &tfm)
   return false;
 }
 
-void Background::device_update_haze(DeviceScene *dscene, const Shader *shader)
+void Background::device_update_haze(DeviceScene *dscene, Scene *scene, const Shader *shader)
 {
   KernelBackground *kbackground = &dscene->data.background;
-  kbackground->use_haze = false;
+  kbackground->haze_table = 0;
   if (!(haze > 0.0f) || !(haze_scale > 0.0f)) {
     return;
   }
@@ -147,7 +149,7 @@ void Background::device_update_haze(DeviceScene *dscene, const Shader *shader)
   float white[3];
   float transmittance[2][3];
   float source[4][3];
-  float horizon[3][3][3];
+  float sky_parts[HAZE_SKY_ROWS][3][3][3];
   SKY_multiple_scattering_haze(elevation,
                                sky->get_altitude(),
                                sky->get_air_density(),
@@ -156,7 +158,8 @@ void Background::device_update_haze(DeviceScene *dscene, const Shader *shader)
                                white,
                                transmittance,
                                source,
-                               horizon);
+                               HAZE_SKY_ROWS,
+                               sky_parts);
 
   const Transform xyz_to_rgb = ColorSpaceManager::get_xyz_to_scene_linear_rgb();
   const auto rgb = [&](const float xyz[3]) {
@@ -168,6 +171,7 @@ void Background::device_update_haze(DeviceScene *dscene, const Shader *shader)
     return make_float4(-log(ratio) * (haze / SKY_HAZE_FIT_DISTANCE), 0.0f);
   };
   kbackground->haze_air_extinction = extinction(transmittance[0]);
+  kbackground->haze_air_extinction.w = 1.0f / haze;
   kbackground->haze_aerosol_extinction = extinction(transmittance[1]);
 
   const float3 density = strength * haze;
@@ -177,27 +181,22 @@ void Background::device_update_haze(DeviceScene *dscene, const Shader *shader)
   kbackground->haze_aerosol_sky = make_float4(rgb(source[3]) * density, 0.0f);
 
   /* Polynomials through the sky towards (1), beside (0) and opposite to (-1) the sun. */
-  const auto fit = [&](const int part, float4 &c0, float4 &c1, float4 &c2) {
-    const float3 toward = rgb(horizon[0][part]) * strength;
-    const float3 beside = rgb(horizon[1][part]) * strength;
-    const float3 opposite = rgb(horizon[2][part]) * strength;
-    c0 = make_float4(beside, 0.0f);
-    c1 = make_float4((toward - opposite) * 0.5f, 0.0f);
-    c2 = make_float4((toward + opposite) * 0.5f - beside, 0.0f);
-  };
-  fit(0,
-      kbackground->haze_horizon_sky_0,
-      kbackground->haze_horizon_sky_1,
-      kbackground->haze_horizon_sky_2);
-  fit(1,
-      kbackground->haze_horizon_air_0,
-      kbackground->haze_horizon_air_1,
-      kbackground->haze_horizon_air_2);
-  fit(2,
-      kbackground->haze_horizon_aerosol_0,
-      kbackground->haze_horizon_aerosol_1,
-      kbackground->haze_horizon_aerosol_2);
-  kbackground->use_haze = true;
+  vector<float> table;
+  table.reserve(HAZE_SKY_ROWS * HAZE_SKY_ROW_SIZE);
+  for (const auto &row : sky_parts) {
+    for (int part = 0; part < 3; part++) {
+      const float3 toward = rgb(row[0][part]) * strength;
+      const float3 beside = rgb(row[1][part]) * strength;
+      const float3 opposite = rgb(row[2][part]) * strength;
+      for (const float3 c :
+           {beside, (toward - opposite) * 0.5f, (toward + opposite) * 0.5f - beside})
+      {
+        table.insert(table.end(), {c.x, c.y, c.z});
+      }
+    }
+  }
+  haze_table_offset = scene->lookup_tables->add_table(dscene, table);
+  kbackground->haze_table = int(haze_table_offset) + 1;
 }
 
 void Background::device_update(Device *device, DeviceScene *dscene, Scene *scene)
@@ -212,7 +211,7 @@ void Background::device_update(Device *device, DeviceScene *dscene, Scene *scene
     }
   });
 
-  device_free(device, dscene);
+  device_free(device, dscene, scene);
 
   Shader *bg_shader = get_shader(scene);
 
@@ -275,12 +274,15 @@ void Background::device_update(Device *device, DeviceScene *dscene, Scene *scene
     kbackground->lightgroup = LIGHTGROUP_NONE;
   }
 
-  device_update_haze(dscene, bg_shader);
+  device_update_haze(dscene, scene, bg_shader);
 
   clear_modified();
 }
 
-void Background::device_free(Device * /*device*/, DeviceScene * /*dscene*/) {}
+void Background::device_free(Device * /*device*/, DeviceScene * /*dscene*/, Scene *scene)
+{
+  scene->lookup_tables->remove_table(&haze_table_offset);
+}
 
 void Background::tag_update(Scene *scene)
 {

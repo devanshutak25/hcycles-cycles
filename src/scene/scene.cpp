@@ -112,7 +112,7 @@ void Scene::free_memory(bool final)
   if (device) {
     camera->device_free(device, &dscene, this);
     film->device_free(device, &dscene, this);
-    background->device_free(device, &dscene);
+    background->device_free(device, &dscene, this);
     integrator->device_free(device, &dscene, true);
     scene_attribute->device_free(device, &dscene, true);
   }

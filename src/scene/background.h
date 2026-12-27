@@ -40,14 +40,16 @@ class Background : public Node {
   ~Background() override;
 
   void device_update(Device *device, DeviceScene *dscene, Scene *scene);
-  void device_free(Device *device, DeviceScene *dscene);
+  void device_free(Device *device, DeviceScene *dscene, Scene *scene);
 
   void tag_update(Scene *scene);
 
   Shader *get_shader(const Scene *scene);
 
  private:
-  void device_update_haze(DeviceScene *dscene, const Shader *shader);
+  void device_update_haze(DeviceScene *dscene, Scene *scene, const Shader *shader);
+
+  size_t haze_table_offset;
 };
 
 CCL_NAMESPACE_END

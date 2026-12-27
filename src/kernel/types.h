@@ -33,6 +33,10 @@ CCL_NAMESPACE_BEGIN
 #define OBJECT_MOTION_PASS_SIZE 2
 #define OBJECT_MOTION_PASS_NONE 0xFFFFFFFFu
 #define FILTER_TABLE_SIZE 1024
+/* Distance haze: elevations of the sky in the lookup table, and floats of each, polynomials of
+ * degree 2 for the multiple scattering, the air and the aerosols. */
+#define HAZE_SKY_ROWS 32
+#define HAZE_SKY_ROW_SIZE 27
 #define RAMP_TABLE_SIZE 256
 #define SHUTTER_TABLE_SIZE 256
 #define THIN_FILM_TABLE_SIZE 512

@@ -17,8 +17,12 @@ NODE_DEFINE(ParallaxOcclusionNode)
   SOCKET_IN_FLOAT(depth, "Depth", 0.05f);
   SOCKET_INT(steps, "Steps", 16);
   SOCKET_STRING(uv_map, "UV Map", ustring());
+  /* Where Inside is 1, in the texture coordinates of the Vector output. */
+  SOCKET_IN_POINT(cut_min, "Cut Min", zero_float3());
+  SOCKET_IN_POINT(cut_max, "Cut Max", one_float3());
 
   SOCKET_OUT_POINT(vector, "Vector");
+  SOCKET_OUT_FLOAT(inside, "Inside");
 
   return type;
 }
@@ -73,7 +77,8 @@ void find_dependencies(ShaderNodeSet &dependencies, ShaderInput *input, const Sh
 void expand(ShaderGraph *graph, ParallaxOcclusionNode *pom)
 {
   ShaderOutput *out = pom->output("Vector");
-  if (out->links.empty()) {
+  ShaderOutput *insideOut = pom->output("Inside");
+  if (out->links.empty() && insideOut->links.empty()) {
     return;
   }
   ShaderInput *heightIn = pom->input("Height");
@@ -194,10 +199,39 @@ void expand(ShaderGraph *graph, ParallaxOcclusionNode *pom)
                                      shift,
                                      math(graph, NODE_MATH_MULTIPLY, hit, -1.0f),
                                      uv0);
-  const vector<ShaderInput *> links = out->links;
-  for (ShaderInput *to : links) {
-    graph->disconnect(to);
-    graph->connect(result, to);
+  const auto relink = [&](ShaderOutput *from, ShaderOutput *to) {
+    const vector<ShaderInput *> links = from->links;
+    for (ShaderInput *in : links) {
+      graph->disconnect(in);
+      graph->connect(to, in);
+    }
+  };
+  relink(out, result);
+
+  if (!insideOut->links.empty()) {
+    /* The ray always hits, at the latest the deepest point, and its texture coordinates move on a
+     * line: a hit in the rectangle means that the ray did not leave the rectangle before. */
+    const auto value = [&](const char *name, const float3 constant) {
+      ShaderInput *in = pom->input(name);
+      return in->link ? Value(in->link) : Value(constant);
+    };
+    SeparateXYZNode *margin = graph->create_node<SeparateXYZNode>();
+    graph->connect(vector_math(graph,
+                               NODE_VECTOR_MATH_MINIMUM,
+                               vector_math(graph,
+                                           NODE_VECTOR_MATH_SUBTRACT,
+                                           result,
+                                           value("Cut Min", pom->get_cut_min())),
+                               vector_math(graph,
+                                           NODE_VECTOR_MATH_SUBTRACT,
+                                           value("Cut Max", pom->get_cut_max()),
+                                           result)),
+                   margin->input("Vector"));
+    relink(insideOut,
+           math(graph,
+                NODE_MATH_GREATER_THAN,
+                math(graph, NODE_MATH_MINIMUM, margin->output("X"), margin->output("Y")),
+                0.0f));
   }
 }
 

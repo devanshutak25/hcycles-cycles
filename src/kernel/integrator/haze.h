@@ -20,7 +20,10 @@ CCL_NAMESPACE_BEGIN
  * It applies where a path scatters, over the full distance from the previous scattering
  * (ray.P: transparent surfaces and volume boundaries only move ray.tmin). A transparent share of
  * a surface gets none, what is behind it brings its own. Rays that leave the scene get none: the
- * sky already contains its air. */
+ * sky already contains its air.
+ *
+ * Callers test `kernel_data.background.haze_table` and then call functions that are out of line,
+ * so that the kernels hold no haze code or values for scenes without it. */
 
 /* Scale heights of the densities, in km. */
 #define HAZE_AIR_SCALE_HEIGHT 9.0f
@@ -73,10 +76,10 @@ ccl_device_inline float3 haze_optical_depth(KernelGlobals kg, const float2 lengt
 }
 
 /* Transmittance to a light at a finite distance. */
-ccl_device_inline Spectrum haze_transmittance(KernelGlobals kg,
-                                              const float3 P,
-                                              const float3 D,
-                                              const float t)
+ccl_device_noinline Spectrum haze_transmittance(KernelGlobals kg,
+                                                const float3 P,
+                                                const float3 D,
+                                                const float t)
 {
   return rgb_to_spectrum(exp(-haze_optical_depth(kg, haze_path_length(kg, P, D, t))));
 }
@@ -206,12 +209,26 @@ ccl_device_inline void haze_write_light(KernelGlobals kg,
       kg, state, weight * light, render_buffer, kernel_data.background.lightgroup, false);
 }
 
-/* The light sample of a shadow path through the haze, at the end of the shadow path. */
-ccl_device_inline void haze_shadow_path(KernelGlobals kg, IntegratorShadowState state)
+/* The haze over the segment that ends at a scattering of a volume, where the path throughput
+ * already includes the volume. */
+ccl_device_noinline void haze_volume_scatter(KernelGlobals kg,
+                                             IntegratorState state,
+                                             const float3 P,
+                                             const float3 D,
+                                             const float t,
+                                             ccl_global float *ccl_restrict render_buffer)
 {
-  if (!kernel_data.background.haze_table ||
-      (INTEGRATOR_STATE(state, shadow_path, flag) & PATH_RAY_SHADOW_FOR_AO))
-  {
+  Spectrum transmittance;
+  Spectrum light;
+  haze_eval(kg, P, D, t, &transmittance, &light);
+  haze_write_light(kg, state, INTEGRATOR_STATE(state, path, throughput), light, render_buffer);
+  INTEGRATOR_STATE_WRITE(state, path, throughput) *= transmittance;
+}
+
+/* The light sample of a shadow path through the haze, at the end of the shadow path. */
+ccl_device_noinline void haze_shadow_path(KernelGlobals kg, IntegratorShadowState state)
+{
+  if (INTEGRATOR_STATE(state, shadow_path, flag) & PATH_RAY_SHADOW_FOR_AO) {
     return;
   }
   const float t = INTEGRATOR_STATE(state, shadow_ray, tmax);

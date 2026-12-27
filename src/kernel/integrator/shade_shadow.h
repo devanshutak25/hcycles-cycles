@@ -293,7 +293,9 @@ ccl_device_inline void integrate_shadow_color_occluded(KernelGlobals kg,
                                                            render_buffer)
 {
   film_write_light_cache(kg, state, render_buffer, 0.0f);
-  haze_shadow_path(kg, state);
+  if (kernel_data.background.haze_table) {
+    haze_shadow_path(kg, state);
+  }
   film_write_direct_light_unoccluded(kg, state, render_buffer, true);
   if (integrate_shadow_color(kg, state, true)) {
     film_write_direct_light(kg, state, render_buffer);
@@ -344,7 +346,9 @@ ccl_device void integrator_shade_shadow(KernelGlobals kg,
     return;
   }
 
-  haze_shadow_path(kg, state);
+  if (kernel_data.background.haze_table) {
+    haze_shadow_path(kg, state);
+  }
 
   /* Path guiding learns the light without its shadow color. */
   guiding_record_direct_light(kg, state);

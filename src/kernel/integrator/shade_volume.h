@@ -3326,11 +3326,7 @@ volume_integrate_event(KernelGlobals kg,
           kg, state, ray, volume_deep_tmax(ray, result), result.indirect_t, render_buffer);
     }
     if (kernel_data.background.haze_table) {
-      Spectrum transmittance;
-      Spectrum light;
-      haze_eval(kg, ray->P, ray->D, result.indirect_t, &transmittance, &light);
-      haze_write_light(kg, state, result.indirect_throughput, light, render_buffer);
-      INTEGRATOR_STATE_WRITE(state, path, throughput) *= transmittance;
+      haze_volume_scatter(kg, state, ray->P, ray->D, result.indirect_t, render_buffer);
     }
     if (integrate_volume_phase_scatter(kg, state, sd, ray, rng_state, &result.indirect_phases)) {
       return VOLUME_PATH_SCATTERED;

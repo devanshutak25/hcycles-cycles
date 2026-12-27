@@ -208,24 +208,35 @@ ccl_device_forceinline void integrate_surface_deep_volume_boundary(
   }
 }
 
-/* Distance haze over the segment that ends at the surface: dims its emission, and gives the part
- * of the haze's light for the share of the surface that is not transparent or held out. A ray
- * portal counts as opaque: the path starts again at its other end. */
-ccl_device_inline void integrate_surface_haze(KernelGlobals kg,
-                                              ConstIntegratorState state,
-                                              ccl_private ShaderData *sd,
-                                              ccl_private Spectrum *transmittance,
-                                              ccl_private Spectrum *light)
+/* Dims the emission of a surface by the distance haze over the segment that ends at it. */
+ccl_device_noinline void integrate_surface_haze_emission(KernelGlobals kg,
+                                                         ConstIntegratorState state,
+                                                         ccl_private ShaderData *sd)
 {
+  sd->closure_emission_background *= haze_transmittance(
+      kg, INTEGRATOR_STATE(state, ray, P), INTEGRATOR_STATE(state, ray, D), sd->ray_length);
+}
+
+/* Distance haze over the segment that ends at the surface: writes the haze's light for the share
+ * of the surface that is not transparent or held out, and dims all closures but the transparent
+ * ones: what is behind them brings the haze of its own full distance. A ray portal counts as
+ * opaque: the path starts again at its other end.
+ *
+ * Evaluated again after integrate_surface_haze_emission(), to keep no value over the code between
+ * them. */
+ccl_device_noinline void integrate_surface_haze(KernelGlobals kg,
+                                                ConstIntegratorState state,
+                                                ccl_private ShaderData *sd,
+                                                ccl_global float *ccl_restrict render_buffer)
+{
+  Spectrum transmittance;
+  Spectrum light;
   haze_eval(kg,
             INTEGRATOR_STATE(state, ray, P),
             INTEGRATOR_STATE(state, ray, D),
             sd->ray_length,
-            transmittance,
-            light);
-  if (sd->runtime_flag & SR_EMISSION) {
-    sd->closure_emission_background *= *transmittance;
-  }
+            &transmittance,
+            &light);
 
   Spectrum alpha = one_spectrum() - surface_shader_transparency(sd);
   if (sd->runtime_flag & SR_RAY_PORTAL) {
@@ -245,14 +256,9 @@ ccl_device_inline void integrate_surface_haze(KernelGlobals kg,
       alpha = saturate(alpha - surface_shader_apply_holdout(sd));
     }
   }
-  *light *= alpha;
-}
+  light *= alpha;
+  haze_write_light(kg, state, INTEGRATOR_STATE(state, path, throughput), light, render_buffer);
 
-/* Dims all closures but the transparent ones: what is behind them brings the haze of its own full
- * distance. */
-ccl_device_inline void integrate_surface_haze_closures(ccl_private ShaderData *sd,
-                                                       const Spectrum transmittance)
-{
   for (int i = 0; i < sd->num_closure; i++) {
     ccl_private ShaderClosure *sc = &sd->closure[i];
     if (!CLOSURE_IS_BSDF_TRANSPARENT(sc->type)) {
@@ -1275,14 +1281,11 @@ ccl_device int integrate_surface(KernelGlobals kg,
         return LABEL_NONE;
       }
 
-      Spectrum haze_transmittance ccl_optional_struct_init;
-      Spectrum haze_light ccl_optional_struct_init;
-      if (kernel_data.background.haze_table) {
-        integrate_surface_haze(kg, state, &sd, &haze_transmittance, &haze_light);
-      }
-
       /* Write emission. */
       if (sd.runtime_flag & SR_EMISSION) {
+        if (kernel_data.background.haze_table) {
+          integrate_surface_haze_emission(kg, state, &sd);
+        }
         integrate_surface_emission(kg, state, &sd, render_buffer);
       }
 
@@ -1318,9 +1321,7 @@ ccl_device int integrate_surface(KernelGlobals kg,
       /* After the path termination, which does not shade every surface it ends at, and the
        * passes, which show the surface without haze. */
       if (kernel_data.background.haze_table) {
-        haze_write_light(
-            kg, state, INTEGRATOR_STATE(state, path, throughput), haze_light, render_buffer);
-        integrate_surface_haze_closures(&sd, haze_transmittance);
+        integrate_surface_haze(kg, state, &sd, render_buffer);
       }
     }
 

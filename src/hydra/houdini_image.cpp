@@ -266,7 +266,12 @@ std::string HoudiniImageWrap(const std::string &filename)
     return std::string();
   }
   const IMG_FilePtr file = IMG_File::open(filename.c_str());
-  return file ? file->getFileOption("swrap").toStdString() : std::string();
+  if (!file) {
+    return std::string();
+  }
+  const std::string s = file->getFileOption("swrap").toStdString();
+  const std::string t = file->getFileOption("twrap").toStdString();
+  return s.empty() && t.empty() ? std::string() : s + "," + t;
 }
 
 namespace {

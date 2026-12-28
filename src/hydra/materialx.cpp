@@ -3746,29 +3746,14 @@ class Translator {
              address == "mirror"                         ? "mirror" :
                                                            "periodic";
     };
-    const bool sameExtension = std::string(extension(uaddress)) == extension(vaddress);
-    SetEnum(image, "extension", sameExtension ? extension(uaddress) : "clamp");
+    SetEnum(image, "extension", extension(uaddress));
+    SetEnum(image, "extension_t", extension(vaddress));
     SetEnum(image,
             "interpolation",
             filter == "closest" ? "closest" :
             filter == "cubic"   ? "cubic" :
                                   "linear");
-    if (sameExtension) {
-      Link(texcoord, In(image, "Vector"));
-    }
-    else {
-      /* Cycles has one extension for both axes: wrap each coordinate before the lookup, and the
-       * image extends its edges. shortcut: periodic and mirror do not filter across the wrap
-       * then (half a texel at the image edges). */
-      const auto wrap = [&](const int i, const std::string &address) {
-        const Val x = Component(texcoord, i);
-        const std::string mode = extension(address);
-        return mode == "periodic" ? Math("fraction", x) :
-               mode == "mirror"   ? Math("pingpong", x, Const(1.0f)) :
-                                    x;
-      };
-      Link(Combine(wrap(0, uaddress), wrap(1, vaddress), Const(0.0f)), In(image, "Vector"));
-    }
+    Link(texcoord, In(image, "Vector"));
     Val color = ImageColor(image);
     if (uaddress == "constant" || vaddress == "constant") {
       /* 1 where |u - 0.5| <= 0.5 (and |v - 0.5| <= 0.5) for the constant axes, else 0. */

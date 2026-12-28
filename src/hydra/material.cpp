@@ -593,16 +593,15 @@ class UsdToCyclesMapping {
 
 /* The wrap mode stored in a texture file, for UsdUVTexture's useMetadata, like Karma's
  * teximport("texture:swrap"): OIIO's "wrapmodes" of .tx, .exr and .tif textures (maketx,
- * imaketx --wrap), the "swrap" texture option of a .rat. Black for files without it. Only the
- * header is read, once per file (again when it changes). One extension for both directions, the
- * s mode. */
-static ExtensionType GetFileWrap(const std::string &filename)
+ * imaketx --wrap), the "swrap" and "twrap" texture options of a .rat. Black for files without it.
+ * Only the header is read, once per file (again when it changes). Returns the s and t modes. */
+static std::pair<ExtensionType, ExtensionType> GetFileWrap(const std::string &filename)
 {
   if (filename.empty()) {
-    return EXTENSION_CLIP;
+    return {EXTENSION_CLIP, EXTENSION_CLIP};
   }
   static std::mutex mutex;
-  static std::map<std::string, ExtensionType> cache;
+  static std::map<std::string, std::pair<ExtensionType, ExtensionType>> cache;
   std::error_code ec;
   const std::string key = filename + "|" +
                           std::to_string(std::filesystem::last_write_time(filename, ec)
@@ -627,11 +626,16 @@ static ExtensionType GetFileWrap(const std::string &filename)
     }
   }
   /* "s,t" or one mode for both. */
-  wrap = wrap.substr(0, wrap.find(','));
-  const ExtensionType extension = wrap == "clamp"    ? EXTENSION_EXTEND :
-                                  wrap == "periodic" ? EXTENSION_REPEAT :
-                                  wrap == "mirror"   ? EXTENSION_MIRROR :
-                                                       EXTENSION_CLIP;
+  const size_t comma = wrap.find(',');
+  const auto parse = [](const std::string &mode) {
+    return mode == "clamp"    ? EXTENSION_EXTEND :
+           mode == "periodic" ? EXTENSION_REPEAT :
+           mode == "mirror"   ? EXTENSION_MIRROR :
+                                EXTENSION_CLIP;
+  };
+  const std::pair<ExtensionType, ExtensionType> extension(
+      parse(wrap.substr(0, comma)),
+      parse(comma == std::string::npos ? wrap : wrap.substr(comma + 1)));
   const std::lock_guard<std::mutex> lock(mutex);
   cache[key] = extension;
   return extension;
@@ -646,6 +650,7 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
     /* wrapS and wrapT default to useMetadata, black without wrap metadata in the file (USD spec,
      * Karma), where Cycles repeats. */
     static_cast<ImageTextureNode *>(node)->set_extension(EXTENSION_CLIP);
+    static_cast<ImageTextureNode *>(node)->set_extension_t(EXTENSION_CLIP);
   }
 
   std::string parameterName(const TfToken &name,
@@ -653,7 +658,8 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
                             VtValue *value) const override
   {
     if (value) {
-      /* Remap UsdUVTexture.wrapS and UsdUVTexture.wrapT to cycles_image_texture.extension. */
+      /* Remap UsdUVTexture.wrapS and UsdUVTexture.wrapT to the extension and extension_t of
+       * cycles_image_texture. */
       if (name == CyclesMaterialTokens->wrapS || name == CyclesMaterialTokens->wrapT) {
         const std::string valueString = VtValue::Cast<std::string>(*value).Get<std::string>();
 
@@ -662,7 +668,7 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
           *value = VtValue(CyclesMaterialTokens->periodic);
         }
 
-        return "extension";
+        return name == CyclesMaterialTokens->wrapS ? "extension" : "extension_t";
       }
     }
 
@@ -703,7 +709,7 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
   bool isInputUsed(const TfToken &name,
                    const HdMaterialNodeParameterContainerSchema &params) const override
   {
-    /* Both set the one extension: useMetadata must not replace the mode of the other direction. */
+    /* useMetadata is read from the file in finalize(). */
     if (name == CyclesMaterialTokens->wrapS || name == CyclesMaterialTokens->wrapT) {
       return GetParameter(params, name, std::string()) != "useMetadata";
     }
@@ -728,19 +734,26 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
     const std::string file = image->get_filename().string();
     if (file.find("<UDIM>") != std::string::npos || file.find("<UVTILE>") != std::string::npos) {
       image->set_extension(EXTENSION_EXTEND);
+      image->set_extension_t(EXTENSION_EXTEND);
     }
-    /* useMetadata (or unauthored) in both directions: the wrap stored in the file, like Karma.
-     * An authored mode in either direction wins, as Cycles has one extension per node. */
-    else if (GetParameter(params, CyclesMaterialTokens->wrapS, std::string("useMetadata")) ==
-                 "useMetadata" &&
-             GetParameter(params, CyclesMaterialTokens->wrapT, std::string("useMetadata")) ==
-                 "useMetadata")
-    {
-      image->set_extension(GetFileWrap(ResolvePackagedFile(file)));
+    else {
+      /* useMetadata (or unauthored): the wrap of this axis stored in the file, like Karma. */
+      const auto useMetadata = [&](const TfToken &name) {
+        return GetParameter(params, name, std::string("useMetadata")) == "useMetadata";
+      };
+      const bool metadataS = useMetadata(CyclesMaterialTokens->wrapS);
+      const bool metadataT = useMetadata(CyclesMaterialTokens->wrapT);
+      if (metadataS || metadataT) {
+        const auto [wrapS, wrapT] = GetFileWrap(ResolvePackagedFile(file));
+        if (metadataS) {
+          image->set_extension(wrapS);
+        }
+        if (metadataT) {
+          image->set_extension_t(wrapT);
+        }
+      }
     }
-    if (image->get_extension() == EXTENSION_CLIP) {
-      clipOutside(graph, image);
-    }
+    clipOutside(graph, image);
 
     /* Karma's colors have associated alpha, straight files premultiplied per texel in linear
      * space, also when the alpha is used. The scale and bias apply to these colors. */
@@ -749,11 +762,22 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
 
   /* Black outside 0..1, the black wrap (also unauthored or useMetadata without file metadata), as
    * Karma: Cycles' clip extension also blends black into the outer half texel inside 0..1. So the
-   * image clamps and its linked outputs are multiplied by 1 where 0 <= u, v <= 1, else 0. Runs
-   * after scaleBias(), the relink puts the mask between the image and it. */
+   * image clamps on a black axis and its linked outputs are multiplied by 1 where the coordinate
+   * is in 0..1 there, else 0. Runs after scaleBias(), the relink puts the mask between the image
+   * and it. */
   static void clipOutside(ShaderGraph *graph, ImageTextureNode *image)
   {
-    image->set_extension(EXTENSION_EXTEND);
+    const bool clipS = image->get_extension() == EXTENSION_CLIP;
+    const bool clipT = image->get_extension_t() == EXTENSION_CLIP;
+    if (!clipS && !clipT) {
+      return;
+    }
+    if (clipS) {
+      image->set_extension(EXTENSION_EXTEND);
+    }
+    if (clipT) {
+      image->set_extension_t(EXTENSION_EXTEND);
+    }
     ShaderOutput *color = image->output("Color");
     ShaderOutput *alpha = image->output("Alpha");
     if (color->links.empty() && alpha->links.empty()) {
@@ -770,7 +794,12 @@ class UsdToCyclesTexture : public UsdToCyclesMapping {
     graph->connect(uv, separate->input("Vector"));
     MathNode *mask = graph->create_node<MathNode>();
     mask->set_math_type(NODE_MATH_MULTIPLY);
+    mask->set_value1(1.0f);
+    mask->set_value2(1.0f);
     for (const char *axis : {"X", "Y"}) {
+      if (!(axis[0] == 'X' ? clipS : clipT)) {
+        continue;
+      }
       /* |u - 0.5| <= 0.5 */
       MathNode *inside = graph->create_node<MathNode>();
       inside->set_math_type(NODE_MATH_COMPARE);
@@ -2529,7 +2558,7 @@ class UsdToCycles {
       {
           {CyclesMaterialTokens->st, ustring("vector")},
           {CyclesMaterialTokens->wrapS, ustring("extension")},
-          {CyclesMaterialTokens->wrapT, ustring("extension")},
+          {CyclesMaterialTokens->wrapT, ustring("extension_t")},
           {TfToken("file"), ustring("filename")},
           {TfToken("sourceColorSpace"), ustring("colorspace")},
       }};

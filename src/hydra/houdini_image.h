@@ -16,9 +16,9 @@ namespace HdCycles {
  * convert, are returned as they are. */
 std::string ResolveHoudiniImage(const std::string &filename);
 
-/* The "swrap" texture option of a .rat file (black, clamp, periodic or mirror; Karma's
- * texture:swrap), read from the header, or "" for other files and files without it. The TIFF
- * copy of ResolveHoudiniImage() does not keep it. */
+/* The "swrap" and "twrap" texture options of a .rat file (black, clamp, periodic or mirror;
+ * Karma's texture:swrap and texture:twrap) as "s,t", read from the header, or "" for other files
+ * and files without them. The TIFF copy of ResolveHoudiniImage() does not keep them. */
 std::string HoudiniImageWrap(const std::string &filename);
 
 /* Convert the op: images again on the next call, also unchanged COP nodes (time dependent ones

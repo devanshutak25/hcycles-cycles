@@ -2529,6 +2529,28 @@ bool HdCyclesSession::LightMixGroupsChanged() const
   return GetLightMix() && SceneLightgroups(session->scene.get()) != lightMixGroups;
 }
 
+/* Karma declares these polygon IDs as integers but asks husk to write float EXR
+ * channels. In Houdini 22 the integer buffer can reach those channels as zeros.
+ * Match the requested storage before rendering so the normal float ID conversion
+ * applies, including the distinct background values for primid and element. */
+static void MatchHuskFaceIdFormat(const HdRenderPassAovBinding &binding)
+{
+  auto *buffer = static_cast<HdCyclesRenderBuffer *>(binding.renderBuffer);
+  if (!buffer || GetAovSetting(binding, TfToken("sourceType")) != "raw") {
+    return;
+  }
+  const string source = GetAovSetting(binding, TfToken("sourceName"));
+  if ((source != "ray:primid" && source != "ray:element") ||
+      GetAovSetting(binding, TfToken("driver:parameters:aov:husk:format")) != "float")
+  {
+    return;
+  }
+  const auto lock = buffer->LockData();
+  if (buffer->GetFormat() == HdFormatInt32) {
+    buffer->Allocate(GfVec3i(buffer->GetWidth(), buffer->GetHeight(), 1), HdFormatFloat32, false);
+  }
+}
+
 bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBindings)
 {
   const auto lock = LockAovBindings();
@@ -2551,6 +2573,9 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
   int cryptomatteTypes[2] = {CRYPT_NONE, CRYPT_NONE};
   int cryptomattePasses[2] = {0, 0};
   for (const HdRenderPassAovBinding &aovBinding : aovBindings) {
+    if (!IsViewport()) {
+      MatchHuskFaceIdFormat(aovBinding);
+    }
     CryptomatteType cryptomatteType;
     int index;
     bool refract;

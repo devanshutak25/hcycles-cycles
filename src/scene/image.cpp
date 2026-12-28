@@ -755,8 +755,10 @@ void ImageManager::device_cpu_load_requested(Device *device,
                                              int y,
                                              KernelTileDescriptor &tile_descriptor)
 {
-  /* Load the tile. */
+  /* Load the tile. Scene sync can add images meanwhile, which reallocates the list. */
+  thread_scoped_lock images_lock(images_mutex);
   const ImageSingle *img = images[image_texture_id];
+  images_lock.unlock();
   const KernelImageTexture &tex = scene->dscene.image_textures[image_texture_id];
   image_cache.load_requested_tile(*device,
                                   scene->dscene,
@@ -780,11 +782,22 @@ void ImageManager::device_gpu_load_requested(Device *device, DeviceQueue &queue,
   const uint8_t *access_state = reinterpret_cast<const uint8_t *>(
       queue.copy_from_device_synchronized(dscene.image_texture_tile_access_state, local_storage));
 
+  /* Scene sync can add images meanwhile, which reallocates the list. Those are not in
+   * dscene.image_textures yet, or take the slot of a freed image, whose old texture is still
+   * there: only the images of the last update, which stay until the next one. */
+  vector<ImageSingle *> loaded(dscene.image_textures.size());
+  {
+    const thread_scoped_lock images_lock(images_mutex);
+    for (size_t i = 0; i < loaded.size(); i++) {
+      loaded[i] = (images[i] && !images[i]->need_load) ? images[i] : nullptr;
+    }
+  }
+
   /* Load tiles requested by this device in parallel. */
-  parallel_for(blocked_range<size_t>(0, images.size(), 1), [&](const blocked_range<size_t> &r) {
+  parallel_for(blocked_range<size_t>(0, loaded.size(), 1), [&](const blocked_range<size_t> &r) {
     for (size_t i = r.begin(); i != r.end(); i++) {
-      if (images[i] && dscene.image_textures[i].tile_descriptor_offset != KERNEL_TILE_LOAD_NONE) {
-        ImageSingle *img = images[i];
+      if (loaded[i] && dscene.image_textures[i].tile_descriptor_offset != KERNEL_TILE_LOAD_NONE) {
+        ImageSingle *img = loaded[i];
         image_cache.load_requested_tiles(*device,
                                          dscene,
                                          dscene.image_textures[i],

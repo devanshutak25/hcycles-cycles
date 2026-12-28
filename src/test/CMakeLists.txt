@@ -47,6 +47,7 @@ set(SRC
   kernel_shadow_catcher_split_test.cpp
   render_graph_finalize_test.cpp
   scene_aperture_image_test.cpp
+  scene_image_test.cpp
   scene_light_emission_test.cpp
   scene_light_tree_test.cpp
   scene_mesh_test.cpp

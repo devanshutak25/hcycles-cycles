@@ -7,6 +7,7 @@
 #include "util/image.h"
 #include "util/image_maketx.h"
 #include "util/image_metadata.h"
+#include "util/map.h"
 #include "util/path.h"
 #include "util/progress.h"
 #include "util/string.h"
@@ -273,122 +274,79 @@ static bool oiio_load_pixels_tile_adjacent(const unique_ptr<ImageInput> &in,
 {
   const int64_t tile_size = metadata.tile_size;
 
-  int64_t x_new = x + x_adjacent * tile_size;
-  int64_t y_new = y + y_adjacent * tile_size;
-
-  const bool x_out = x_new < 0 || x_new >= width;
-  const bool y_out = y_new < 0 || y_new >= height;
-
-  const int64_t pad_x = (x_adjacent < 0) ? 0 : (x_adjacent == 0) ? padding : padding + w;
-  const int64_t pad_y = (y_adjacent < 0) ? 0 : (y_adjacent == 0) ? padding : padding + h;
+  const int64_t pad_x = (x_adjacent < 0) ? -padding : (x_adjacent == 0) ? 0 : w;
+  const int64_t pad_y = (y_adjacent < 0) ? -padding : (y_adjacent == 0) ? 0 : h;
   const int64_t pad_w = (x_adjacent == 0) ? w : padding;
   const int64_t pad_h = (y_adjacent == 0) ? h : padding;
 
-  /* Source pixel along one axis when padding is generated from the edge of a tile. */
-  const auto edge_source = [&](const int adjacent,
-                               const ExtensionType axis_extension,
-                               const int64_t size,
-                               const int64_t i) -> int64_t {
-    if (adjacent == 0) {
-      return i;
+  /* Pixel of the image that is shown at a position along one axis, or -1 for none. */
+  const auto wrap = [](const ExtensionType extension, const int64_t i, const int64_t size) {
+    switch (extension) {
+      case EXTENSION_REPEAT:
+        return (i % size + size) % size;
+      case EXTENSION_MIRROR: {
+        const int64_t m = (i % (2 * size) + 2 * size) % (2 * size);
+        return (m < size) ? m : 2 * size - 1 - m;
+      }
+      case EXTENSION_EXTEND:
+        return std::clamp(i, int64_t(0), size - 1);
+      default:
+        return (i >= 0 && i < size) ? i : int64_t(-1);
     }
-    if (axis_extension == EXTENSION_MIRROR) {
-      return std::clamp((adjacent < 0) ? padding - 1 - i : size - 1 - i, int64_t(0), size - 1);
-    }
-    return (adjacent < 0) ? 0 : size - 1;
   };
 
-  /* Padding along an axis that is wrapped or inside the image needs to be read from a tile. */
-  const bool load_x = x_adjacent != 0 && (!x_out || extension_s == EXTENSION_REPEAT);
-  const bool load_y = y_adjacent != 0 && (!y_out || extension_t == EXTENSION_REPEAT);
-  /* Axes that are extended or mirrored past the image, read from the edge of a tile. */
-  bool edge_x = false;
-  bool edge_y = false;
+  /* The padding is in one adjacent tile, or in more when a tile at the edge of the image is
+   * narrower than the padding. */
+  map<std::pair<int64_t, int64_t>, vector<uint8_t>> tiles;
 
-  if (x_out || y_out) {
-    /* Adjacent tile does not exist, fill in padding depending on extension mode. */
-    if ((x_out && extension_s == EXTENSION_CLIP) || (y_out && extension_t == EXTENSION_CLIP)) {
-      /* Fill with zeros. */
-      for (int64_t j = 0; j < pad_h; j++) {
-        std::fill_n(pixels + pad_x * x_stride + (pad_y + j) * y_stride, x_stride * pad_w, 0);
-      }
-      return true;
-    }
-
-    if (!load_x && !load_y) {
-      /* Duplicate or mirror pixels from border of tile. */
-      for (int64_t j = 0; j < pad_h; j++) {
-        for (int64_t i = 0; i < pad_w; i++) {
-          const int64_t source_x = edge_source(x_adjacent, extension_s, w, i);
-          const int64_t source_y = edge_source(y_adjacent, extension_t, h, j);
-
-          std::copy_n(pixels + (padding + source_x) * x_stride + (padding + source_y) * y_stride,
-                      x_stride,
-                      pixels + (pad_x + i) * x_stride + (pad_y + j) * y_stride);
-        }
-      }
-      return true;
-    }
-
-    /* Wrap around for repeat mode, and read edge tile for other axis if needed. */
-    if (x_out) {
-      if (extension_s == EXTENSION_REPEAT) {
-        x_new = (x_new < 0) ? (divide_up(width, tile_size) - 1) * tile_size : 0;
-      }
-      else {
-        x_new = x;
-        edge_x = true;
-      }
-    }
-    if (y_out) {
-      if (extension_t == EXTENSION_REPEAT) {
-        y_new = (y_new < 0) ? (divide_up(height, tile_size) - 1) * tile_size : 0;
-      }
-      else {
-        y_new = y;
-        edge_y = true;
-      }
-    }
-  }
-
-  /* Load adjacent tile, clamped to the image bounds as the adjacent tile may
-   * be at the edge and smaller than tile_size.
-   *
-   * OpenImageIO accepts either full tile size or clamped, however we support
-   * loading multiple smaller tiles in one go so tile size can not be assumed
-   * to match. */
-  const int64_t adj_tile_w = std::min(width - x_new, tile_size);
-  const int64_t adj_tile_h = std::min(height - y_new, tile_size);
-
-  vector<uint8_t> tile_pixels(tile_size * tile_size * x_stride, 0);
-  if (!oiio_load_pixels_tile(in,
-                             metadata,
-                             height,
-                             miplevel,
-                             x_new,
-                             y_new,
-                             adj_tile_w,
-                             adj_tile_h,
-                             x_stride,
-                             tile_size * x_stride,
-                             tile_pixels.data()))
-  {
-    return false;
-  }
-  const int64_t tile_x = (x_adjacent < 0) ? adj_tile_w - padding : 0;
-  const int64_t tile_y = (y_adjacent < 0) ? adj_tile_h - padding : 0;
-
-  /* The adjacent tile can be narrower than the padding, repeat its last pixel then. */
   for (int64_t j = 0; j < pad_h; j++) {
     for (int64_t i = 0; i < pad_w; i++) {
-      const int64_t source_x = edge_x ? edge_source(x_adjacent, extension_s, adj_tile_w, i) :
-                                        std::clamp(tile_x + i, int64_t(0), adj_tile_w - 1);
-      const int64_t source_y = edge_y ? edge_source(y_adjacent, extension_t, adj_tile_h, j) :
-                                        std::clamp(tile_y + j, int64_t(0), adj_tile_h - 1);
+      uint8_t *pixel = pixels + (padding + pad_x + i) * x_stride +
+                       (padding + pad_y + j) * y_stride;
+      const int64_t source_x = wrap(extension_s, x + pad_x + i, width);
+      const int64_t source_y = wrap(extension_t, y + pad_y + j, height);
+      if (source_x < 0 || source_y < 0) {
+        std::fill_n(pixel, x_stride, 0);
+        continue;
+      }
 
-      std::copy_n(tile_pixels.data() + source_x * x_stride + source_y * (tile_size * x_stride),
+      const int64_t tile_x = source_x - source_x % tile_size;
+      const int64_t tile_y = source_y - source_y % tile_size;
+      if (tile_x == x && tile_y == y) {
+        std::copy_n(pixels + (padding + source_x - x) * x_stride +
+                        (padding + source_y - y) * y_stride,
+                    x_stride,
+                    pixel);
+        continue;
+      }
+
+      vector<uint8_t> &tile_pixels = tiles[{tile_x, tile_y}];
+      if (tile_pixels.empty()) {
+        /* Clamp to the image bounds as the tile may be at the edge and smaller than tile_size.
+         *
+         * OpenImageIO accepts either full tile size or clamped, however we support
+         * loading multiple smaller tiles in one go so tile size can not be assumed
+         * to match. */
+        tile_pixels.resize(tile_size * tile_size * x_stride, 0);
+        if (!oiio_load_pixels_tile(in,
+                                   metadata,
+                                   height,
+                                   miplevel,
+                                   tile_x,
+                                   tile_y,
+                                   std::min(width - tile_x, tile_size),
+                                   std::min(height - tile_y, tile_size),
+                                   x_stride,
+                                   tile_size * x_stride,
+                                   tile_pixels.data()))
+        {
+          return false;
+        }
+      }
+      std::copy_n(tile_pixels.data() + (source_x - tile_x) * x_stride +
+                      (source_y - tile_y) * tile_size * x_stride,
                   x_stride,
-                  pixels + (pad_x + i) * x_stride + (pad_y + j) * y_stride);
+                  pixel);
     }
   }
 

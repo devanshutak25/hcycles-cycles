@@ -135,6 +135,7 @@ class ImageTextureNode : public ImageSlotTextureNode {
   NODE_SOCKET_API(NodeImageProjection, projection)
   NODE_SOCKET_API(InterpolationType, interpolation)
   NODE_SOCKET_API(ExtensionType, extension)
+  NODE_SOCKET_API(ExtensionType, extension_t)
   NODE_SOCKET_API(float, projection_blend)
   NODE_SOCKET_API(bool, animated)
   NODE_SOCKET_API(float3, vector)

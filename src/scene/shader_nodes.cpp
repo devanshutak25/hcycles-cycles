@@ -321,6 +321,11 @@ NODE_DEFINE(ImageTextureNode)
   extension_enum.insert("mirror", EXTENSION_MIRROR);
   SOCKET_ENUM(extension, "Extension", extension_enum, EXTENSION_REPEAT);
 
+  /* The vertical axis, by default the mode of `extension` which is then for both. */
+  static NodeEnum extension_t_enum = extension_enum;
+  extension_t_enum.insert("same", EXTENSION_NUM_TYPES);
+  SOCKET_ENUM(extension_t, "Extension T", extension_t_enum, EXTENSION_NUM_TYPES);
+
   static NodeEnum projection_enum;
   projection_enum.insert("flat", NODE_IMAGE_PROJ_FLAT);
   projection_enum.insert("box", NODE_IMAGE_PROJ_BOX);
@@ -363,7 +368,7 @@ ImageParams ImageTextureNode::image_params() const
   params.animated = animated;
   params.interpolation = interpolation;
   params.extension_s = extension;
-  params.extension_t = extension;
+  params.extension_t = (extension_t == EXTENSION_NUM_TYPES) ? extension : extension_t;
   params.alpha_type = alpha_type;
   params.colorspace = colorspace;
   return params;

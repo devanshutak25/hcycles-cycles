@@ -54,7 +54,8 @@ class TiledLoader : public ImageLoader {
                         const int64_t /*x_stride*/,
                         const int64_t /*y_stride*/,
                         const int64_t /*padding*/,
-                        const ExtensionType /*extension*/,
+                        const ExtensionType /*extension_s*/,
+                        const ExtensionType /*extension_t*/,
                         uint8_t * /*pixels*/) override
   {
     tiles_++;

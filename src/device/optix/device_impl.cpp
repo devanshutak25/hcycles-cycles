@@ -1474,6 +1474,40 @@ bool OptiXDevice::build_optix_bvh(BVHOptiX *bvh,
 
   optix_assert(optixAccelComputeMemoryUsage(context, &options, &build_input, 1, &sizes));
 
+  /* An update only moves the primitives of the last build. Build again when anything else differs,
+   * it would write past the structure otherwise. The number of motion steps can change without the
+   * geometry: motion blur turns on with the first object that needs it. */
+  vector<uint> build_layout = {uint(build_input.type), options.buildFlags, num_motion_steps};
+  if (build_input.type == OPTIX_BUILD_INPUT_TYPE_TRIANGLES) {
+    build_layout.push_back(build_input.triangleArray.numIndexTriplets);
+    build_layout.push_back(build_input.triangleArray.numVertices);
+    build_layout.push_back(build_input.triangleArray.flags[0]);
+    build_layout.push_back(build_input.triangleArray.primitiveIndexOffset);
+  }
+  else if (build_input.type == OPTIX_BUILD_INPUT_TYPE_CURVES) {
+    build_layout.push_back(build_input.curveArray.numPrimitives);
+    build_layout.push_back(build_input.curveArray.numVertices);
+    build_layout.push_back(build_input.curveArray.flag);
+    build_layout.push_back(build_input.curveArray.primitiveIndexOffset);
+    build_layout.push_back(build_input.curveArray.curveType);
+  }
+  else if (build_input.type == OPTIX_BUILD_INPUT_TYPE_CUSTOM_PRIMITIVES) {
+    build_layout.push_back(build_input.customPrimitiveArray.numPrimitives);
+    build_layout.push_back(build_input.customPrimitiveArray.flags[0]);
+    build_layout.push_back(build_input.customPrimitiveArray.primitiveIndexOffset);
+  }
+  if (operation == OPTIX_BUILD_OPERATION_UPDATE &&
+      (build_layout != bvh->build_layout || bvh->as_data->device_size < sizes.outputSizeInBytes))
+  {
+    LOG_DEBUG << "OptiX BVH refit not possible, building it again (" << num_motion_steps
+              << " motion steps).";
+    operation = OPTIX_BUILD_OPERATION_BUILD;
+    options.operation = operation;
+    bvh->as_data->free();
+    bvh->traversable_handle = 0;
+  }
+  bvh->build_layout = std::move(build_layout);
+
   /* Allocate required output buffers. The temporary memory is reused by the following builds
    * of this update unless CYCLES_OPTIX_BVH_TEMP_PER_BUILD asks for one allocation per build as
    * a reference. Every build below synchronizes before returning, so a later build never

@@ -31,6 +31,7 @@
 #include <pxr/imaging/hd/xformSchema.h>
 #include <pxr/usd/sdf/assetPath.h>
 
+#include <algorithm>
 #include <cstring>
 #include <optional>
 #include <type_traits>
@@ -38,6 +39,24 @@
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 extern Transform convert_transform(const GfMatrix4d &matrix);
+
+/* Whether the points are finite at every motion step. */
+static inline bool HasFinitePositions(const Geometry &geom)
+{
+  const Attribute *const attr_P = geom.attributes.find(ATTR_STD_POSITION);
+  if (!attr_P) {
+    return true;
+  }
+  for (int step = 0; step < attr_P->num_motion_steps(); ++step) {
+    const packed_float3 *const P = attr_P->data<packed_float3>(step);
+    if (!std::all_of(
+            P, P + attr_P->size, [](const packed_float3 &p) { return isfinite_safe(float3(p)); }))
+    {
+      return false;
+    }
+  }
+  return true;
+}
 
 template<typename Base, typename CyclesBase>
 HdCyclesGeometry<Base, CyclesBase>::HdCyclesGeometry(const SdfPath &rprimId)
@@ -594,12 +613,15 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   // Must happen after material ID update, so that attribute decisions can be made
   // based on it (e.g. check whether an attribute is actually needed)
   bool rebuild = false;
+  const uint motionSteps = _geom->get_motion_steps();
+  const bool motionBlur = _geom->has_motion_blur();
   /* Isolated: while a parallel loop waits, this thread must not run another prim's sync, which
    * would wait for the scene lock this one holds. */
   isolate_task([&] { Populate(sceneDelegate, *dirtyBits, rebuild); });
   /* A refit keeps the time steps the BVH was built with, and their buffers that changing the
-   * motion steps freed. */
-  rebuild |= _geom->motion_steps_is_modified() || _geom->use_motion_blur_is_modified();
+   * motion steps freed. Compared by value: new positions tag every socket as modified
+   * (Geometry::tag_position_modified). */
+  rebuild |= _geom->get_motion_steps() != motionSteps || _geom->has_motion_blur() != motionBlur;
 
   if (_light.Sync(static_cast<HdCyclesSession *>(renderParam),
                   lock.scene,
@@ -616,12 +638,18 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   if (_geom->is_modified() || rebuild) {
     /* A refit keeps the node layout of the last build, which gets worse as the points move
      * further from it: rebuild after max_refit_streak refits for new points. Only a dynamic BVH
-     * refits. The rebuild also reallocates the device arrays of all geometry of this type. */
+     * refits. The rebuild also reallocates the device arrays of all geometry of this type.
+     * Final renders always rebuild: they trace for longer than the build takes, and their Embree
+     * BVH reads the position buffers of the geometry (BVHParams::copy_mesh_buffers).
+     * An OptiX BVH has no triangles for points that are not finite: a refit cannot add them.
+     * shortcut: curves and points always rebuild; refit them if moving ones update slowly. */
     constexpr int max_refit_streak = 16;
-    if (!rebuild && lock.scene->params.bvh_type == BVH_TYPE_DYNAMIC &&
-        (*dirtyBits & (HdChangeTracker::DirtyPoints | HdChangeTracker::DirtyWidths)))
-    {
-      rebuild = ++_refitStreak > max_refit_streak;
+    if (_geom->position_is_modified() || _geom->radius_is_modified()) {
+      const bool canRefit = lock.scene->params.bvh_type == BVH_TYPE_DYNAMIC &&
+                            !lock.scene->params.background && _geom->is_mesh();
+      const bool finite = canRefit && HasFinitePositions(*_geom);
+      rebuild |= !finite || !_finitePoints || ++_refitStreak > max_refit_streak;
+      _finitePoints = finite;
     }
     if (rebuild) {
       _refitStreak = 0;

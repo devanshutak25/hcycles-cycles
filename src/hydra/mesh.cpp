@@ -656,10 +656,10 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
     _geom->tag_update(scene, false);
   }
 
-  rebuild = (_geom->triangles_is_modified()) || (_geom->subd_start_corner_is_modified()) ||
-            (_geom->subd_num_corners_is_modified()) || (_geom->subd_shader_is_modified()) ||
-            (_geom->subd_smooth_is_modified()) || (_geom->subd_ptex_offset_is_modified()) ||
-            (_geom->subd_face_corners_is_modified());
+  /* Moved points of a subdivided mesh are diced again, into other triangles. Not from the modified
+   * sockets: new positions tag all of them (Geometry::tag_position_modified). */
+  rebuild = topologyDirty || ((dirtyBits & HdChangeTracker::DirtyPoints) &&
+                              _geom->get_subdivision_type() != Mesh::SUBDIVISION_NONE);
 }
 
 void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, const VtValue &value)

@@ -140,6 +140,8 @@ class HdCyclesGeometry : public Base, public HdCyclesRenderTagVisibility {
   double _deferredSince = 0.0;
   // Refits for new points since the last BVH rebuild (dynamic BVH only)
   int _refitStreak = 0;
+  // Whether the points of the last sync were all finite (dynamic BVH of the viewport only)
+  bool _finitePoints = true;
 
   void Initialize(PXR_NS::HdRenderParam *renderParam);
 

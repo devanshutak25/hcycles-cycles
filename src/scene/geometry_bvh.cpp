@@ -63,6 +63,7 @@ void Geometry::compute_bvh(Device *device,
 
     if (bvh && !need_update_rebuild && params->bvh_type == BVH_TYPE_DYNAMIC) {
       progress->set_status(msg, "Refitting BVH");
+      LOG_DEBUG << "Refitting BVH of " << name;
 
       bvh->replace_geometry(geometry, objects);
 
@@ -70,6 +71,7 @@ void Geometry::compute_bvh(Device *device,
     }
     else {
       progress->set_status(msg, "Building BVH");
+      LOG_DEBUG << "Building BVH of " << name;
 
       BVHParams bparams;
       bparams.use_spatial_split = params->use_bvh_spatial_split;
@@ -89,7 +91,8 @@ void Geometry::compute_bvh(Device *device,
     }
   }
 
-  need_update_rebuild = false;
+  /* A cancelled build left the BVH unfinished: nothing to refit in the next update. */
+  need_update_rebuild = progress->get_cancel();
   need_update_bvh_for_offset = false;
 }
 

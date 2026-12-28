@@ -122,10 +122,11 @@ vector2 safe_divide(vector2 a, float b)
 
 vector4 safe_divide(vector4 a, float b)
 {
-  return vector4((b != 0.0) ? a.x / b : 0.0,
-                 (b != 0.0) ? a.y / b : 0.0,
-                 (b != 0.0) ? a.z / b : 0.0,
-                 (b != 0.0) ? a.w / b : 0.0);
+  /* Match SVM float4 / float rounding. White Noise hashes every bit of Position. */
+  if (b == 0.0) {
+    return vector4(0.0, 0.0, 0.0, 0.0);
+  }
+  return a * (1.0 / b);
 }
 
 /*

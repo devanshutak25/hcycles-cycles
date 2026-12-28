@@ -388,6 +388,14 @@ void Integrator::device_update(Device *device, DeviceScene *dscene, Scene *scene
     kintegrator->light_inv_rr_threshold = 0.0f;
   }
   kintegrator->light_candidates = clamp(light_candidates, 1, 32);
+  /* Experimental spatial cache uses an existing spare word. Keep the kernel ABI unchanged. */
+  const char *spatial_cache = getenv("CYCLES_LIGHT_CACHE_SPATIAL");
+  kintegrator->pad_volume_light_candidates1 = kintegrator->light_candidates == 4 &&
+                                              use_light_candidates_cache && spatial_cache &&
+                                              string(spatial_cache) == "1";
+  const char *mesh_target = getenv("CYCLES_MESH_CANDIDATE_TARGET");
+  kintegrator->use_mesh_candidate_target = use_light_tree_textured_emission && mesh_target &&
+                                          string(mesh_target) == "1";
   kintegrator->volume_light_candidates = clamp(volume_light_candidates, 1, 32);
 
   /* Build pre-tabulated Sobol samples if needed. */

@@ -126,6 +126,9 @@ CCL_NAMESPACE_BEGIN
  * film/cryptomatte_refract.h). Bit 47, after the session 84 light cache (46). */
 #define KERNEL_FEATURE_CRYPTOMATTE_REFRACT (1ULL << 47ULL)
 
+/* One-sided visibility of meshes. */
+#define KERNEL_FEATURE_FACE_CULLING (1ULL << 48ULL)
+
 /* Shader node feature mask, to specialize shader evaluation for kernels. */
 
 #define KERNEL_FEATURE_NODE_MASK_SURFACE_LIGHT \

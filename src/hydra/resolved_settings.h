@@ -120,9 +120,9 @@ struct ResolvedSettings {
   HdCyclesSession::FakeCausticsSettings fakeCaustics;
   OutlineSettings outlines;
 
-  /* HdCyclesSession::GetOverrideLighting modes, and Houdini's viewport Lighting buttons as one. */
+  /* Authored override and Houdini viewport mode (5 for ordinary scene lighting). */
   int overrideLighting = 0;
-  int viewportLighting = 0;
+  int viewportLighting = 5;
   /* The light of the viewport's Dome Light Only: a studio HDRI, "file" or "white". */
   struct StudioLight {
     std::string light = "forest";

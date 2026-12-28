@@ -14,10 +14,91 @@
 #include <pxr/imaging/hd/basisCurvesTopologySchema.h>
 
 #include <array>
+#include <cmath>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
+
+bool StableCurveNormals(const Hair &hair)
+{
+  static const bool enabled = TfGetenvBool("HD_CYCLES_STABLE_CURVE_NORMALS", false);
+  return enabled && hair.curve_shape != CURVE_RIBBON && !hair.curve_oriented;
+}
+
+/* Minimal rotation between successive tangents. At a reversal keep the axis itself. */
+float3 TransportAxis(const float3 axis, const float3 from, const float3 to)
+{
+  const float d = 1.0f + dot(from, to);
+  const float3 rotated = d > 1e-5f ? axis - (from + to) * (dot(axis, to) / d) : axis;
+  return safe_normalize(rotated - to * dot(rotated, to));
+}
+
+void RepairCurveNormals(const packed_float3 *points, GfVec3f *normals, const int count)
+{
+  const auto tangent = [&](const int i) {
+    const float3 a = make_float3(points[std::max(i - 1, 0)]);
+    const float3 b = make_float3(points[std::min(i + 1, count - 1)]);
+    const float3 delta = b - a;
+    if (len_squared(delta) > 0.0f) {
+      return safe_normalize(delta);
+    }
+    return safe_normalize_fallback(b - make_float3(points[i]), make_float3(0, 0, 1));
+  };
+  const auto read = [&](const int i) {
+    return make_float3(normals[i][0], normals[i][1], normals[i][2]);
+  };
+  const auto write = [&](const int i, const float3 n) { normals[i] = GfVec3f(n.x, n.y, n.z); };
+
+  int last = -1;
+  float3 axis = zero_float3();
+  for (int i = 0; i < count; ++i) {
+    const float3 t = tangent(i);
+    const float3 n = read(i);
+    const float3 projected = n - t * dot(n, t);
+    /* Treat alignment within about 0.06 degrees as degenerate, independent of magnitude. */
+    if (!isfinite_safe(projected) || !(len_squared(projected) > 1e-6f * len_squared(n))) {
+      if (last >= 0) {
+        axis = TransportAxis(axis, tangent(i - 1), t);
+        write(i, axis);
+      }
+      continue;
+    }
+
+    const float3 target = safe_normalize(projected);
+    if (last < 0) {
+      /* Leading gap. */
+      axis = target;
+      for (int j = i - 1; j >= 0; --j) {
+        axis = TransportAxis(axis, tangent(j + 1), tangent(j));
+        write(j, axis);
+      }
+    }
+    else if (i > last + 1) {
+      /* Spread the remaining signed twist over the gap, leaving both anchors untouched. */
+      axis = TransportAxis(axis, tangent(i - 1), t);
+      const float twist = std::atan2(dot(t, cross(axis, target)), dot(axis, target));
+      for (int j = last + 1; j < i; ++j) {
+        const float angle = twist * float(j - last) / float(i - last);
+        const float3 a = read(j);
+        write(j, a * std::cos(angle) + cross(tangent(j), a) * std::sin(angle));
+      }
+    }
+    last = i;
+    axis = target;
+  }
+
+  if (last < 0 && count > 0) {
+    /* No anchors. Choose one frame for the entire strand. */
+    float3 unused;
+    make_orthonormals(tangent(0), &axis, &unused);
+    write(0, axis);
+    for (int i = 1; i < count; ++i) {
+      axis = TransportAxis(axis, tangent(i - 1), tangent(i));
+      write(i, axis);
+    }
+  }
+}
 
 template<typename T> VtValue ApplyKeyMap(const HdCyclesCurveKeyMap &map, const VtArray<T> &values)
 {
@@ -169,6 +250,12 @@ void HdCyclesCurves::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyB
   }
 
   if (dirtyBits & HdChangeTracker::DirtyPrimvar) {
+    PopulatePrimvars(sceneDelegate);
+  }
+  else if ((dirtyBits & HdChangeTracker::DirtyPoints) && StableCurveNormals(*_geom) &&
+           _geom->attributes.find(ATTR_STD_VERTEX_NORMAL))
+  {
+    /* Recompute from authored normals when only the tangents changed. */
     PopulatePrimvars(sceneDelegate);
   }
 
@@ -462,6 +549,21 @@ void HdCyclesCurves::PopulatePrimvars(HdSceneDelegate *sceneDelegate)
       AttributeElement elem = interpolation.second;
       if (std == ATTR_STD_VERTEX_NORMAL) {
         elem = ATTR_ELEMENT_CURVE_KEY_NORMAL;
+        if (StableCurveNormals(*_geom) && interpolation.first == HdInterpolationVertex &&
+            value.IsHolding<VtVec3fArray>() && value.GetArraySize() == _geom->num_keys())
+        {
+          const Attribute *position = _geom->attributes.find(ATTR_STD_POSITION);
+          if (position && !_pointsCollapsed && _geom->num_keys() > 0) {
+            const packed_float3 *points = position->data<packed_float3>();
+            VtVec3fArray normals = value.UncheckedGet<VtVec3fArray>();
+            GfVec3f *data = normals.data();
+            for (size_t curve = 0; curve < _geom->num_curves(); ++curve) {
+              const Hair::Curve c = _geom->get_curve(curve);
+              RepairCurveNormals(points + c.first_key, data + c.first_key, c.num_keys);
+            }
+            value = VtValue(std::move(normals));
+          }
+        }
       }
       else if (std == ATTR_STD_UV) {
         value = PrimvarAsFloat2(value); /* Cycles stores UVs as float2. */

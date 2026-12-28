@@ -8,7 +8,9 @@
 #include "hydra/bake.h"
 #include "hydra/config.h"
 #include "hydra/decal.h"
+#include "hydra/int_pixel.h"
 #include "hydra/material_users.h"
+#include "hydra/resync_queue.h"
 #include "device/denoise.h"
 #include "scene/pass.h"
 #include "session/buffers.h"
@@ -31,6 +33,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -683,10 +686,37 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   int GetOverrideLighting() const
   {
     const int authored = _overrideLighting;
-    return authored != 0 || !_viewport ? authored : _viewportLighting.load();
+    static constexpr int fallback[] = {1, 2, 3, 3, 2, 0};
+    return authored != 0 || !_viewport ? authored : fallback[_viewportLighting.load()];
   }
-  /* Houdini's viewport Lighting buttons (the lighting_mode render setting) as an Override
-   * Lighting mode, 0 for normal lighting. An authored Override Lighting wins. Viewport only. */
+  /* Only the observer has the full set of temporary lights before their sync. */
+  int WorkLightMode() const
+  {
+    return _viewport && !_overrideLighting ? _viewportLighting.load() : -1;
+  }
+  bool SetWorkLights(int mode, const std::set<PXR_NS::SdfPath> &paths)
+  {
+    /* Only the observer writes these. Avoid locking on unrelated topology changes. */
+    if (_workLightMode == mode && _workLights == paths) {
+      return false;
+    }
+    const SceneLock lock(this);
+    _workLightMode = mode;
+    _workLights = paths;
+    lightsChanged = true;
+    return true;
+  }
+  /* Scene locked. Suppress a lingering temporary rig on return to scene lighting. */
+  bool IsWorkLight(const PXR_NS::SdfPath &id) const
+  {
+    return _workLights.count(id) != 0;
+  }
+  bool LightVisible(const PXR_NS::SdfPath &id) const
+  {
+    const bool temporary = IsWorkLight(id);
+    return temporary ? _workLightMode != 0 && _workLightMode == WorkLightMode() :
+                       GetOverrideLighting() == 0;
+  }
   void SetViewportLighting(const int mode)
   {
     if (_viewportLighting.exchange(mode) != mode) {
@@ -1031,6 +1061,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
 
   /* Where the pixels of a bound AOV come from. The passes can be shared with other AOVs. */
   struct AovSource {
+    CCL_NS::AovIdSource id = CCL_NS::AovIdSource::Other;
+    CCL_NS::AovIdRead IdRead(PXR_NS::HdFormat format, CCL_NS::PassType type, bool viewport) const;
     /* The Cycles pass to read. Empty: none, the AOV stays black. */
     std::string pass;
     /* Karma's `shadow;X`, whose `pass` is X's: the pass of `unoccluded;X`, else empty. */
@@ -1078,6 +1110,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
       const std::string &material) const;
   // Whether a non-dome light uses the material as its shader
   bool IsLightMaterial(const std::string &material) const;
+  /* Static prototype meshes and their live rprims. Only accessed under the scene lock. */
+  std::unordered_map<CCL_NS::Geometry *, std::set<PXR_NS::SdfPath>> prototypeUsers;
   /* The lights and geometry that sync again when a material comes or changes. Geometry restarts
    * the render (RequestRebind), lights do so in their sync. Scene locked. */
   HdCyclesMaterialUsers materialUsers{
@@ -1091,10 +1125,14 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
       }};
   // The shader of the material at a path, nullptr before its first sync. Scene locked.
   CCL_NS::Shader *FindMaterialShader(const std::string &material) const;
-  /* Karma's stencil maps (HdCyclesGeometry): a copy of a shader whose surface is transparent where
-   * the map, read at the UV map, is not above the threshold. `shader` may be such a copy, of which
-   * the original is used. No map gives the original. Scene locked. */
-  CCL_NS::Shader *StencilShader(CCL_NS::Shader *shader, const std::string &map, float threshold);
+  /* Ordinals of Karma's mesh primvar truedisplace. */
+  enum class DisplacementStyle { Material = -1, Bump = 0, TrueOnly = 1, Disable = 2, Both = 3 };
+  /* Mesh overrides share one copy per combination. Accept a previous copy as input and
+   * recover its original when both overrides are cleared. Scene locked. */
+  CCL_NS::Shader *StencilShader(CCL_NS::Shader *shader,
+                                const std::string &map,
+                                float threshold,
+                                DisplacementStyle style);
   /* Builds the stencil copies of a material's shader again from its new, not yet compiled graph
    * (HdCyclesMaterial::Sync), and removes them with the shader. Scene locked. */
   void UpdateStencilShaders(CCL_NS::Shader *shader);
@@ -1216,35 +1254,19 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   void RequestResync(bool materials, bool rprims);
   // The same for one material (a world material), by its path
   void RequestMaterialResync(const std::string &material);
-  // The materials RequestMaterialResync() asked for since the last call, for SendResync()
-  std::set<std::string> TakeMaterialResyncs();
   /* Sync the material binding of geometry again (materialUsers), like RequestResync(). */
   void RequestRebind(const PXR_NS::SdfPath &geometry);
-  // The geometry RequestRebind() asked for since the last call, for SendResync()
-  std::set<std::string> TakeRebinds();
-
   /* Whether a viewport sync of an existing prim may skip it while the session thread holds the
    * scene lock, and sync it again later (DeferSync), like Blender's viewport sync: not in batch
    * renders, only with HD_CYCLES_DEFER_SYNC=1, not before the resync scene index was found
-   * (resyncSceneIndexFound), and not once deferred for 2 s already (since
+   * and not once deferred for 2 s already (since
    * `deferredSince`, the time_dt() of the first deferral or 0), so edits do not retry forever. */
   bool CanDeferSync(double deferredSince) const;
   // Sync a prim again that skipped its sync (CanDeferSync), by SendResync(): an rprim for an
   // empty `sprimType`, else a light of that type. The prim keeps its own dirty bits.
   void DeferSync(const PXR_NS::SdfPath &id, const PXR_NS::TfToken &sprimType);
-  // The prims DeferSync() asked for since the last call, for SendResync()
-  std::vector<std::pair<PXR_NS::SdfPath, PXR_NS::TfToken>> TakeDeferredSyncs();
 
-  // Requests before the first render pass come from the first sync, which syncs the prims they
-  // concern after them (render settings, cameras and materials before geometry)
-  void EnableResync()
-  {
-    _resyncEnabled = true;
-  }
-  bool IsResyncEnabled() const
-  {
-    return _resyncEnabled;
-  }
+  ResyncQueue<std::pair<PXR_NS::SdfPath, PXR_NS::TfToken>> resync;
 
   // Settings fixed when the Cycles session is created can arrive after the render delegate was
   // created (Houdini's viewport). Replace the session for them while nothing uses it yet.
@@ -1261,20 +1283,6 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   /* The scene outlives its prims (HdCyclesFileReader): finalizing them must not change it. */
   bool keep_nodes;
 
-  std::atomic<bool> resyncMaterials = false;
-  std::atomic<bool> resyncRprims = false;
-  // Every light, see HdCyclesDelegate::ResyncLights()
-  std::atomic<bool> resyncLights = false;
-  // Set from HdCyclesDelegate::SendResync() to CommitResources() when the next sync syncs every
-  // rprim again: the materials and cameras synced before them need no other rprim sync
-  std::atomic<bool> rprimsResyncing = false;
-  // The same for every material
-  std::atomic<bool> materialsResyncing = false;
-  // Prims were marked dirty for the next sync, which restarts the render
-  std::atomic<bool> resyncPending = false;
-  // Deferred prims (DeferSync) were marked dirty for the next sync. No restart: their sync
-  // resets the render like any edit (sceneChanged), this only keeps it unconverged until then.
-  std::atomic<bool> deferredPending = false;
   // Scene changes the render was not reset for yet, set by SceneLock with the scene locked. The
   // session thread updates the device and clears the update tags whenever it gets the lock, also
   // between a sync and the render pass that resets the render for it.
@@ -1302,9 +1310,6 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   // syncs of deferred prims that ran again (CanDeferSync), since the last CommitResources
   std::atomic<int> deferredSyncs = 0;
   mutable std::atomic<int> deferredRetries = 0;
-  // HdCyclesDelegate::GetResyncSceneIndex() found the resync scene index, so a deferred sync can
-  // be sent again (CanDeferSync). Without it a deferred prim would wait for its next edit.
-  std::atomic<bool> resyncSceneIndexFound = false;
   // HD_CYCLES_TIMING_LOCK: how long geometry syncs held the scene lock since the last
   // CommitResources, indexed by CCL_NS::Geometry::Type (mesh, hair, volume, pointcloud), and how
   // many of them staged their arrays before taking it (HD_CYCLES_NARROW_SYNC_LOCK)
@@ -1347,14 +1352,6 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
    * again. */
   std::atomic<bool> denoiseAovsChanged = false;
 
-  // Whether a requested re-sync has not reached the render yet
-  bool IsResyncing() const
-  {
-    const std::lock_guard<CCL_NS::thread_mutex> lock(_resyncMaterialIdsMutex);
-    return resyncMaterials || resyncRprims || resyncLights || resyncPending || deferredPending ||
-           !_resyncMaterialIds.empty() || !_deferredSyncs.empty() || !_rebinds.empty();
-  }
-
  private:
   void CreateSession(const CCL_NS::SessionParams &params, const CCL_NS::SceneParams &scene_params);
   void UpdateLightLinking();
@@ -1375,8 +1372,8 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::unordered_map<std::string, std::pair<PXR_NS::TfToken, std::vector<PXR_NS::TfToken>>>
       _filterLinks;
   std::map<PXR_NS::TfToken, int> _filterLinkBits;
-  /* Stencil copies by original shader, map and threshold, and the original of each copy. */
-  std::map<CCL_NS::Shader *, std::map<std::pair<std::string, float>, CCL_NS::Shader *>> _stencils;
+  using MeshShaderKey = std::tuple<std::string, float, DisplacementStyle>;
+  std::map<CCL_NS::Shader *, std::map<MeshShaderKey, CCL_NS::Shader *>> _stencils;
   std::unordered_map<const CCL_NS::Shader *, CCL_NS::Shader *> _stencilOriginals;
   // Per prototype, not per instance: each distinct category list of its instances once, and
   // which one each instance has (none: all have the first). Instances from `count` on have only
@@ -1430,14 +1427,6 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   std::vector<uint64_t> _combinedWorldKey;
 
   size_t _numDefaultShaders = 0;
-  std::atomic<bool> _resyncEnabled = false;
-  std::set<std::string> _resyncMaterialIds;
-  // DeferSync(): prim and sprim type (empty for rprims). Rprims sync in parallel on TBB workers.
-  std::vector<std::pair<PXR_NS::SdfPath, PXR_NS::TfToken>> _deferredSyncs;
-  // The geometry of RequestRebind()
-  std::set<std::string> _rebinds;
-  // Guards _resyncMaterialIds, _deferredSyncs and _rebinds
-  mutable CCL_NS::thread_mutex _resyncMaterialIdsMutex;
   const bool _ownCyclesSession;
   std::atomic<bool> _paused = false;
   /* Unused and idle, normally only the first one on the dummy device. */
@@ -1496,7 +1485,9 @@ class HdCyclesSession final : public PXR_NS::HdRenderParam {
   PXR_NS::VtValue _karmaCurveStyle;
   PXR_NS::VtValue _karmaPointStyle;
   std::atomic<int> _overrideLighting = 0;
-  std::atomic<int> _viewportLighting = 0;
+  std::atomic<int> _viewportLighting = 5;
+  int _workLightMode = 0;
+  std::set<PXR_NS::SdfPath> _workLights;
   // The session's distant light of Override Lighting Headlight, nullptr in the other modes
   CCL_NS::Object *_headlight = nullptr;
   // The studio HDRI: settings, the settings its nodes were made with, its world and its light

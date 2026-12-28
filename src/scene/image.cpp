@@ -1006,7 +1006,7 @@ void ImageManager::evict_unused(Device *device, Scene *scene)
                            tile_access.data());
 
   /* Reset access state on both host and device, so no more tiles are marked as used.
-   * Any tile not marked as used before the next eviction cycle will be evicted. */
+   * Any tile not marked as used before the next eviction cycle becomes eligible for eviction. */
   memset(tile_access.data(), KERNEL_TILE_ACCESS_NONE, tile_access.size() * sizeof(uint8_t));
   tile_access.zero_to_device();
   tile_access.clear_modified();
@@ -1048,7 +1048,7 @@ void ImageManager::collect_statistics(RenderStats *stats, Scene *scene)
                                image_cache.memory_size(dscene);
 
   /* Map image cache stats to eviction statistics. */
-  const ImageCacheStats &cache_stats = image_cache.get_stats();
+  const ImageCacheStats::Snapshot cache_stats = image_cache.get_stats();
   stats->image.eviction.tiles_loaded = cache_stats.total_loaded;
   stats->image.eviction.tiles_evicted = cache_stats.total_evicted;
   stats->image.eviction.tiles_reloaded = cache_stats.total_reloaded;

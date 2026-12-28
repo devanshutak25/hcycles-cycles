@@ -16,6 +16,7 @@
 
 #include "kernel/bvh/types.h"
 #include "kernel/bvh/util.h"
+#include "kernel/geom/object.h"
 
 #define OPTIX_DEFINE_ABI_VERSION_ONLY
 #include <optix_function_table.h>
@@ -250,6 +251,11 @@ extern "C" __global__ void __anyhit__kernel_optix_shadow_all_hit()
     return;
   }
   const Intersection isect = get_intersection(optix_ray_t_shift(ray));
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_FACE_CULLING) && optixIsTriangleHit() &&
+      object_culls_face(kg, isect.object, !optixIsTriangleFrontFaceHit()))
+  {
+    return optixIgnoreIntersection();
+  }
   if (!bvh_shadow_all_anyhit_filter<ISECT_TEST_ALL>(
           kg, payload->state, *payload, ray->self, ray_visibility, isect))
   {
@@ -312,7 +318,11 @@ extern "C" __global__ void __anyhit__kernel_optix_visibility_test()
 
   int prim = optixGetPrimitiveIndex();
   if (optixIsTriangleHit()) {
-    /* Triangle. */
+    if ((kernel_data.kernel_features & KERNEL_FEATURE_FACE_CULLING) &&
+        object_culls_face(nullptr, object, !optixIsTriangleFrontFaceHit()))
+    {
+      return optixIgnoreIntersection();
+    }
   }
 #ifdef __HAIR__
   else if (optixGetHitKind() != CUSTOM_PRIMITIVE_HIT_KIND_POINT) {

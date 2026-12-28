@@ -237,6 +237,7 @@ class HdCyclesSceneIndexObserver final : public PXR_NS::HdSceneIndexObserver {
 
   /* Render thread only, by phase. Sorted: removing a prim removes its descendants too. */
   std::map<PXR_NS::SdfPath, Prim> _prims[NUM_PHASES];
+  int _lastWorkLightMode = -1;
   /* Prims that may need a sync, by phase. Process() syncs those before materials, SyncMaterials()
    * the materials, SyncGeometry() the geometry. */
   std::set<PXR_NS::SdfPath> _dirty[NUM_PHASES];

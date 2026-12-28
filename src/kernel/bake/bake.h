@@ -141,6 +141,10 @@ ccl_device void kernel_light_emission_evaluate(KernelGlobals kg,
                                                    &unused) :
                                sample_uniform_sphere(make_float2(in.u, in.v));
     P = klight->co + w * klight->spot.radius;
+    if (klight->spot.local_radius > 0.0f) {
+      const Transform itfm = lamp_get_inverse_transform(kg, klight);
+      P = klight->co + w * (klight->spot.local_radius / len(transform_direction(&itfm, w)));
+    }
   }
   const float3 ray_D = -w;
   const float3 ray_P = (t == FLT_MAX) ? zero_float3() : P + w;

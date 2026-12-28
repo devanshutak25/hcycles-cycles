@@ -76,6 +76,51 @@ TEST(hydra_int_pixel, karma_ids)
   EXPECT_EQ(std::vector<float>(four, four + 8), std::vector<float>({6, 0, 0, 0, 0, 0, 0, 0}));
 }
 
+TEST(hydra_int_pixel, id_read)
+{
+  using Format = AovIdRead::Format;
+  for (const bool viewport : {false, true}) {
+    for (const Format format : {Format::ScalarInt, Format::VectorInt, Format::Other}) {
+      for (const char *name : {"primId", "instanceId", "elementId"}) {
+        const AovIdRead ids{aov_id_source(name), format, viewport, false};
+        EXPECT_TRUE(ids.holds_ids());
+        EXPECT_EQ(ids.subtract_in_buffer(), viewport && format == Format::ScalarInt);
+        float data[] = {0, 6.75f};
+        ids.convert(data, 2, 1);
+        ids.round_integer_ids(data, 2);
+        EXPECT_EQ(data[0], 0);
+        EXPECT_EQ(data[1], format == Format::Other ? 6.75f : 7.0f);
+      }
+      for (const char *name : {"ray:primid", "ray:objectid", "ray:element"}) {
+        const AovIdRead ids{aov_id_source(name), format, viewport, false};
+        const bool element = std::string_view(name) == "ray:element";
+        EXPECT_TRUE(ids.holds_ids());
+        EXPECT_EQ(ids.subtract_in_buffer(), !element && format == Format::ScalarInt);
+        float data[] = {0, 6.75f};
+        ids.convert(data, 2, 1);
+        ids.round_integer_ids(data, 2);
+        const int offset = ids.subtract_in_buffer() ? 1 : 0;
+        EXPECT_EQ(data[0] - offset, element ? 0 : -1);
+        EXPECT_EQ(data[1] - offset, 6);
+      }
+    }
+  }
+}
+
+TEST(hydra_int_pixel, index_pass)
+{
+  for (const bool index : {false, true}) {
+    const AovIdRead ids{aov_id_source("custom"), AovIdRead::Format::ScalarInt, true, index};
+    EXPECT_EQ(ids.holds_ids(), index);
+    EXPECT_FALSE(ids.subtract_in_buffer());
+    float data[] = {0, 6.75f};
+    ids.convert(data, 2, 1);
+    ids.round_integer_ids(data, 2);
+    EXPECT_EQ(data[0], 0);
+    EXPECT_EQ(data[1], index ? 7.0f : 6.75f);
+  }
+}
+
 TEST(hydra_int_pixel, range)
 {
   EXPECT_EQ(int_pixel_from_float(1e10f), 2147483520);

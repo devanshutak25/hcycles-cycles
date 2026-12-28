@@ -42,6 +42,11 @@ ccl_device_inline bool triangle_intersect(KernelGlobals kg,
   float u;
   float v;
   if (ray_triangle_intersect(P, dir, tmin, tmax, tri_a, tri_b, tri_c, &u, &v, &t)) {
+    if ((kernel_data.kernel_features & KERNEL_FEATURE_FACE_CULLING) &&
+        object_culls_face(kg, object, dot(dir, cross(tri_b - tri_a, tri_c - tri_a)) > 0.0f))
+    {
+      return false;
+    }
 #if defined(__VISIBILITY_FLAG__) && !defined(__KERNEL_HIPRT__)
     /* Visibility flag test. we do it here under the assumption that most triangles are culled by
      * node flags.

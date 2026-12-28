@@ -76,7 +76,6 @@ struct ManifoldVertex {
 
   /* closure info */
   float eta;
-  ccl_private ShaderClosure *bsdf;
   float2 n_offset;
 
   /* constraint and its derivative matrices */
@@ -119,7 +118,6 @@ ccl_device_inline float mat22_inverse(const float4 m, ccl_private float4 &m_inve
 /* Manifold vertex setup from ray and intersection data */
 ccl_device_inline void mnee_setup_manifold_vertex(KernelGlobals kg,
                                                   ccl_private ManifoldVertex *vtx,
-                                                  ccl_private ShaderClosure *bsdf,
                                                   const float eta,
                                                   const float2 n_offset,
                                                   const ccl_private Ray *ray,
@@ -229,7 +227,6 @@ ccl_device_inline void mnee_setup_manifold_vertex(KernelGlobals kg,
   vtx->n_offset = n_offset;
 
   /* Closure information. */
-  vtx->bsdf = bsdf;
   vtx->eta = eta;
 
   /* Geometric information. */
@@ -457,6 +454,7 @@ ccl_device_inline bool mnee_newton_solver(KernelGlobals kg,
     }
 
     /* Construct tentative new vertices and project back onto surface. */
+    float max_progress = 0.0f;
     for (int vi = 0; vi < vertex_count; vi++) {
       const ccl_private ManifoldVertex &mv = vertices[vi];
 
@@ -519,18 +517,19 @@ ccl_device_inline bool mnee_newton_solver(KernelGlobals kg,
 
       /* Setup corrected manifold vertex. */
       mnee_setup_manifold_vertex(
-          kg, &tv, mv.bsdf, mv.eta, mv.n_offset, &projection_ray, &projection_isect, sd_vtx);
+          kg, &tv, mv.eta, mv.n_offset, &projection_ray, &projection_isect, sd_vtx);
 
-      /* Fail newton solve if we are not making progress, probably stuck trying to move off the
-       * edge of the mesh. */
-      const float distance = len(tv.p - mv.p);
-      if (distance < MNEE_MIN_PROGRESS_DISTANCE) {
-        return false;
-      }
+      max_progress = fmaxf(max_progress, len(tv.p - mv.p));
     }
 
     /* Check that tentative path is still transmissive. */
     if (!reduce_stepsize) {
+      /* A parallel slab can leave the first vertex stationary while the second moves.
+       * Test the whole projected step, accounting for Newton damping. */
+      if (max_progress < beta * MNEE_MIN_PROGRESS_DISTANCE) {
+        return false;
+      }
+
       for (int vi = 0; vi < vertex_count; vi++) {
         const ccl_private ManifoldVertex &tv = tentative[vi];
 
@@ -572,6 +571,28 @@ ccl_device_inline bool mnee_newton_solver(KernelGlobals kg,
   }
 
   return false;
+}
+
+/* Principled can split glass into two glass closures with different roughnesses.
+ * The reflection-only closure comes first. Test the tint independently of angle,
+ * since total internal reflection at the probe need not hold at the solution. */
+ccl_device_inline ccl_private ShaderClosure *mnee_refractive_closure(ccl_private ShaderData *sd)
+{
+  for (int ci = 0; ci < sd->num_closure; ci++) {
+    ccl_private ShaderClosure *sc = &sd->closure[ci];
+    if (CLOSURE_IS_REFRACTION(sc->type) || CLOSURE_IS_GLASS(sc->type)) {
+      const ccl_private MicrofacetBsdf *bsdf = (const ccl_private MicrofacetBsdf *)sc;
+      if (bsdf->fresnel_type == MicrofacetFresnel::GENERALIZED_SCHLICK) {
+        const ccl_private FresnelGeneralizedSchlick *fresnel =
+            (const ccl_private FresnelGeneralizedSchlick *)bsdf->fresnel;
+        if (is_zero(fresnel->tint.transmittance)) {
+          continue;
+        }
+      }
+      return sc;
+    }
+  }
+  return nullptr;
 }
 
 /* Sample bsdf in half-vector measure. */
@@ -701,11 +722,6 @@ ccl_device_inline bool mnee_compute_transfer_matrix(const ccl_private ShaderData
   const float3 s = normalize(m.dp_du - dot(m.dp_du, m.n) * m.n);
   const float3 t = cross(m.n, s);
 
-  /* Local differential geometry. */
-  float3 dp_du;
-  float3 dp_dv;
-  make_orthonormals(ls->Ng, &dp_du, &dp_dv);
-
   /* Direction toward surface sample. */
   float3 wi = vertex_count == 1 ? sd->P - m.p : vertices[mi - 1].p - m.p;
   const float ili = 1.f / len(wi);
@@ -717,8 +733,9 @@ ccl_device_inline bool mnee_compute_transfer_matrix(const ccl_private ShaderData
     eta = 1.f / eta;
   }
 
-  float dxn_dwn;
   float4 dc_dlight;
+  float3 dp_du;
+  float3 dp_dv;
 
   if (light_fixed_direction) {
     /* Constant direction toward light sample. */
@@ -731,24 +748,12 @@ ccl_device_inline bool mnee_compute_transfer_matrix(const ccl_private ShaderData
 
     const float ilo = -eta * ilh;
 
-    const float cos_theta = dot(wo, m.n);
-    const float sin_theta = sin_from_cos(cos_theta);
-    const float cos_phi = dot(wo, s);
-    const float sin_phi = sin_from_cos(cos_phi);
-
-    /* Wo = (cos_phi * sin_theta) * s + (sin_phi * sin_theta) * t + cos_theta * n. */
-    float3 dH_dtheta = ilo * (cos_theta * (cos_phi * s + sin_phi * t) - sin_theta * m.n);
-    float3 dH_dphi = ilo * sin_theta * (-sin_phi * s + cos_phi * t);
-    dH_dtheta -= H * dot(dH_dtheta, H);
-    dH_dphi -= H * dot(dH_dphi, H);
-
-    /* Constraint derivatives WRT light direction expressed
-     * in spherical coordinates (theta, phi). */
-    dc_dlight = make_float4(
-        dot(dH_dtheta, s), dot(dH_dphi, s), dot(dH_dtheta, t), dot(dH_dphi, t));
-
-    /* Jacobian to convert dtheta x dphi to dw measure. */
-    dxn_dwn = 1.f / fmaxf(MNEE_MIN_DISTANCE, fabsf(sin_theta));
+    /* An orthonormal tangent frame on the unit sphere measures solid angle directly.
+     * Unlike spherical coordinates it remains regular at normal incidence. */
+    make_orthonormals(wo, &dp_du, &dp_dv);
+    const float3 dH_du = ilo * (dp_du - H * dot(dp_du, H));
+    const float3 dH_dv = ilo * (dp_dv - H * dot(dp_dv, H));
+    dc_dlight = make_float4(dot(dH_du, s), dot(dH_dv, s), dot(dH_du, t), dot(dH_dv, t));
   }
   else {
     /* Direction toward light sample. */
@@ -763,6 +768,7 @@ ccl_device_inline bool mnee_compute_transfer_matrix(const ccl_private ShaderData
 
     ilo *= eta * ilh;
 
+    make_orthonormals(ls->Ng, &dp_du, &dp_dv);
     float3 dH_du = (dp_du - wo * dot(wo, dp_du)) * ilo;
     float3 dH_dv = (dp_dv - wo * dot(wo, dp_dv)) * ilo;
     dH_du -= H * dot(dH_du, H);
@@ -771,9 +777,6 @@ ccl_device_inline bool mnee_compute_transfer_matrix(const ccl_private ShaderData
     dH_dv = -dH_dv;
 
     dc_dlight = make_float4(dot(dH_du, s), dot(dH_dv, s), dot(dH_du, t), dot(dH_dv, t));
-
-    /* Neutral value since dc_dlight is already in the desired vertex area measure. */
-    dxn_dwn = 1.f;
   }
 
   /* Compute transfer matrix. */
@@ -782,7 +785,7 @@ ccl_device_inline bool mnee_compute_transfer_matrix(const ccl_private ShaderData
     Tp = -mat22_mult(U[k], Tp);
   }
 
-  *dx1_dxlight = fabsf(mat22_determinant(Tp)) * dxn_dwn;
+  *dx1_dxlight = fabsf(mat22_determinant(Tp));
   *dh_dx = fabsf(det_dh_dx);
   return true;
 }
@@ -915,12 +918,15 @@ ccl_device_inline ShaderEvalResult mnee_path_contribution(KernelGlobals kg,
     /* Evaluate shader nodes at solution vi. */
     surface_shader_eval<KERNEL_FEATURE_NODE_MASK_SURFACE_SHADOW>(
         kg, state, sd_mnee, nullptr, PATH_RAY_VISIBILITY_DIFFUSE, PATH_RAY_FLAG_NONE, true);
-    if (sd_mnee->runtime_flag & SR_CACHE_MISS) {
+    /* Re-evaluation can change the closure layout, e.g. with textured roughness. */
+    const bool cache_miss = sd_mnee->runtime_flag & SR_CACHE_MISS;
+    ccl_private ShaderClosure *bsdf = cache_miss ? nullptr : mnee_refractive_closure(sd_mnee);
+    if (!bsdf) {
       /* Restore original state path bounce info. */
       INTEGRATOR_STATE_WRITE(state, path, transmission_bounce) = transmission_bounce;
       INTEGRATOR_STATE_WRITE(state, path, diffuse_bounce) = diffuse_bounce;
       INTEGRATOR_STATE_WRITE(state, path, bounce) = bounce;
-      return SHADER_EVAL_CACHE_MISS;
+      return cache_miss ? SHADER_EVAL_CACHE_MISS : SHADER_EVAL_EMPTY;
     }
 
     /* Set light looking direction. */
@@ -931,7 +937,7 @@ ccl_device_inline ShaderEvalResult mnee_path_contribution(KernelGlobals kg,
     /* Evaluate product term inside eq.6 at solution interface. vi
      * divided by corresponding sampled pdf:
      * fr(vi)_do / pdf_dh(vi) x |do/dh| x |n.wo / n.h| */
-    const Spectrum bsdf_contribution = mnee_eval_bsdf_contribution(kg, v.bsdf, wi, wo);
+    const Spectrum bsdf_contribution = mnee_eval_bsdf_contribution(kg, bsdf, wi, wo);
     *throughput *= bsdf_contribution;
   }
 
@@ -1044,39 +1050,30 @@ ccl_device_inline ShaderEvalResult kernel_path_mnee_sample(KernelGlobals kg,
         has_dispersion = true;
       }
 
-      /* Get and sample refraction bsdf */
-      bool found_refractive_microfacet_bsdf = false;
-      for (int ci = 0; ci < sd_mnee->num_closure; ci++) {
-        ccl_private ShaderClosure *bsdf = &sd_mnee->closure[ci];
-        if (CLOSURE_IS_REFRACTION(bsdf->type) || CLOSURE_IS_GLASS(bsdf->type)) {
-          /* Note that Glass closures are treated as refractive further below. */
-
-          found_refractive_microfacet_bsdf = true;
-          ccl_private MicrofacetBsdf *microfacet_bsdf = (ccl_private MicrofacetBsdf *)bsdf;
-
-          /* Figure out appropriate index of refraction ratio. */
-          const float eta = (sd_mnee->runtime_flag & SR_BACKFACING) ? 1.0f / microfacet_bsdf->ior :
-                                                                      microfacet_bsdf->ior;
-
-          float2 h = zero_float2();
-          if (microfacet_bsdf->alpha_x > 0.f && microfacet_bsdf->alpha_y > 0.f) {
-            /* Sample transmissive microfacet bsdf. */
-            const float2 bsdf_uv = path_state_rng_2D(kg, rng_state, PRNG_SURFACE_BSDF);
-            h = mnee_sample_bsdf_dh(bsdf->type,
-                                    microfacet_bsdf->alpha_x,
-                                    microfacet_bsdf->alpha_y,
-                                    bsdf_uv.x,
-                                    bsdf_uv.y);
-          }
-
-          /* Setup differential geometry on vertex. */
-          mnee_setup_manifold_vertex(kg, &mv, bsdf, eta, h, &probe_ray, &probe_isect, sd_mnee);
-          break;
-        }
-      }
-      if (!found_refractive_microfacet_bsdf) {
+      /* Get and sample refraction bsdf. */
+      ccl_private ShaderClosure *bsdf = mnee_refractive_closure(sd_mnee);
+      if (!bsdf) {
         return SHADER_EVAL_EMPTY;
       }
+      ccl_private MicrofacetBsdf *microfacet_bsdf = (ccl_private MicrofacetBsdf *)bsdf;
+
+      /* Figure out appropriate index of refraction ratio. */
+      const float eta = (sd_mnee->runtime_flag & SR_BACKFACING) ? 1.0f / microfacet_bsdf->ior :
+                                                                  microfacet_bsdf->ior;
+
+      float2 h = zero_float2();
+      if (microfacet_bsdf->alpha_x > 0.f && microfacet_bsdf->alpha_y > 0.f) {
+        /* Sample transmissive microfacet bsdf. */
+        const float2 bsdf_uv = path_state_rng_2D(kg, rng_state, PRNG_SURFACE_BSDF);
+        h = mnee_sample_bsdf_dh(bsdf->type,
+                                microfacet_bsdf->alpha_x,
+                                microfacet_bsdf->alpha_y,
+                                bsdf_uv.x,
+                                bsdf_uv.y);
+      }
+
+      /* Setup differential geometry on vertex. */
+      mnee_setup_manifold_vertex(kg, &mv, eta, h, &probe_ray, &probe_isect, sd_mnee);
     }
 
     probe_ray.self.object = probe_isect.object;

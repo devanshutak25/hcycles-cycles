@@ -156,7 +156,7 @@ ccl_device_inline bool light_sample(KernelGlobals kg,
     }
   }
   else if (type == LIGHT_POINT) {
-    if (!point_light_sample(klight, rand, P, N, runtime_flags, ls)) {
+    if (!point_light_sample(kg, klight, rand, P, N, runtime_flags, ls)) {
       return false;
     }
   }
@@ -327,12 +327,12 @@ ccl_device_forceinline int lights_intersect_impl(KernelGlobals kg,
     float t = 0.0f;
 
     if (type == LIGHT_SPOT) {
-      if (!spot_light_intersect(klight, ray, &t)) {
+      if (!spot_light_intersect(kg, klight, ray, &t)) {
         continue;
       }
     }
     else if (type == LIGHT_POINT) {
-      if (!point_light_intersect(klight, ray, &t)) {
+      if (!point_light_intersect(kg, klight, ray, &t)) {
         continue;
       }
     }
@@ -474,7 +474,7 @@ light_eval_from_intersection(KernelGlobals kg,
     return spot_light_eval_from_intersection(kg, klight, ray_P, ray_D, isect->t, N, path_flag);
   }
   if (type == LIGHT_POINT) {
-    return point_light_eval_from_intersection(klight, ray_P, ray_D, isect->t, N, path_flag);
+    return point_light_eval_from_intersection(kg, klight, ray_P, ray_D, isect->t, N, path_flag);
   }
   if (type == LIGHT_AREA) {
     return area_light_eval_from_intersection(klight, ray_P, ray_D, isect->t);
@@ -502,6 +502,10 @@ ccl_device void light_normal_uv_from_position(KernelGlobals kg,
   else if (type == LIGHT_POINT) {
     Ng = (klight->spot.is_sphere) ? normalize(P - klight->co) : -D;
     uv = point_light_uv(kg, klight, Ng);
+    if (klight->spot.local_radius > 0.0f) {
+      const Transform itfm = lamp_get_inverse_transform(kg, klight);
+      Ng = safe_normalize(transform_direction_transposed(&itfm, transform_direction(&itfm, Ng)));
+    }
   }
   else if (type == LIGHT_AREA) {
     Ng = klight->area.dir;

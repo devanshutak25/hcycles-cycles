@@ -203,7 +203,8 @@ ccl_device_forceinline void spot_light_mnee_sample_update(KernelGlobals kg,
   }
 }
 
-ccl_device_inline bool spot_light_intersect(const ccl_global KernelLight *klight,
+ccl_device_inline bool spot_light_intersect(KernelGlobals kg,
+                                            const ccl_global KernelLight *klight,
                                             const ccl_private Ray *ccl_restrict ray,
                                             ccl_private float *t)
 {
@@ -212,7 +213,7 @@ ccl_device_inline bool spot_light_intersect(const ccl_global KernelLight *klight
     return false;
   }
 
-  return point_light_intersect(klight, ray, t);
+  return point_light_intersect(kg, klight, ray, t);
 }
 
 ccl_device_inline LightEval spot_light_eval_from_intersection(KernelGlobals kg,

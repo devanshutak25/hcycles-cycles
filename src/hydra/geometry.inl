@@ -33,12 +33,50 @@
 
 #include <algorithm>
 #include <cstring>
-#include <optional>
 #include <type_traits>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 extern Transform convert_transform(const GfMatrix4d &matrix);
+
+/* Node sockets include triangle indices, smooth flags and shader assignments. Positions,
+ * normals and requested primvars live outside those sockets. Fail closed on differences
+ * in attribute order too. Never infer identity from a prototype path. */
+static inline bool SamePrototypeMesh(const Mesh &a, const Mesh &b)
+{
+  const auto &left = a.attributes.attributes;
+  const auto &right = b.attributes.attributes;
+  return !b.transform_applied && a.num_triangles() == b.num_triangles() &&
+         a.num_verts() == b.num_verts() && left.size() == right.size() &&
+         std::equal(left.begin(), left.end(), right.begin(), [](const Attribute &x,
+                                                               const Attribute &y) {
+           return x.name == y.name && x.std == y.std && x.type == y.type &&
+                  x.element == y.element && x.flags == y.flags && x.size == y.size &&
+                  x.motion.empty() && y.motion.empty() && x.size > 0 && x.center.data &&
+                  y.center.data && !(x.element & ATTR_ELEMENT_VOXEL) &&
+                  std::memcmp(x.center.data, y.center.data, x.size * x.data_sizeof()) == 0;
+         }) &&
+         a.equals(b);
+}
+
+/* True if another rprim still owns the node. Remove even a sole user's entry before
+ * modifying it so a formerly eligible mesh can never be found after an incompatible edit. */
+static inline bool ReleasePrototype(HdCyclesSession *session, Geometry *geom, const SdfPath &id)
+{
+  auto &pool = session->prototypeUsers;
+  const auto it = pool.find(geom);
+  if (it == pool.end()) {
+    return false;
+  }
+  auto &users = it->second;
+  users.erase(id);
+  if (users.empty()) {
+    pool.erase(it);
+    return false;
+  }
+  geom->name = users.begin()->GetString();
+  return true;
+}
 
 /* Whether the points are finite at every motion step. */
 static inline bool HasFinitePositions(const Geometry &geom)
@@ -130,6 +168,19 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
   static const bool timeLock = TfGetenvBool("HD_CYCLES_TIMING_LOCK", false);
   const double heldStart = timeLock ? time_dt() : 0.0;
 
+  if constexpr (std::is_same_v<CyclesBase, Mesh>) {
+    if (ReleasePrototype(session, _geom, id)) {
+      /* Even a visibility sync can update shaders or a geometry light. Recreate from
+       * Hydra before any writes, retaining each object's own identity and attributes. */
+      _geom = lock.scene->create_node<Mesh>();
+      _geom->name = id.GetString();
+      for (Object *instance : _instances) {
+        instance->set_geometry(_geom);
+      }
+      *dirtyBits |= GetInitialDirtyBitsMask();
+    }
+  }
+
   Base::_UpdateInstancer(sceneDelegate, dirtyBits);
   SyncInstancer(sceneDelegate->GetRenderIndex(), Base::GetInstancerId());
   Base::_UpdateVisibility(sceneDelegate, dirtyBits);
@@ -199,38 +250,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       HdChangeTracker::IsInstancerDirty(*dirtyBits, id))
   {
     const HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(primDs);
-    /* The Cycles setting of the prim or else of its instancer (on a point instancer, or one value
-     * per instance on native instances: UsdImaging moves those of instanceable prims to their
-     * instancer), then Karma's Enable Motion Blur (Render Geometry Settings LOP) in the same
-     * order, like HdCyclesObjectSettings. Values per instance: off when off for all of the prim.
-     * shortcut: instances that differ all keep their blur; the instances share the deformation,
-     * so an instance without blur would need its own geometry. */
-    static const TfToken motionBlurSettings[] = {TfToken("cycles:object:use_motion_blur"),
-                                                 TfToken("karma:object:mblur")};
-    const HdCyclesInstancer *const instancer = FindInstancer(&sceneDelegate->GetRenderIndex(),
-                                                             Base::GetInstancerId());
-    const auto readSwitch = [&](const TfToken &name) -> std::optional<bool> {
-      std::vector<VtValue> values;
-      if (const VtValue value = ReadPrimvar(primvars, name); !value.IsEmpty()) {
-        values.push_back(value);
-      }
-      else if (instancer) {
-        values = instancer->ReadInstanceSetting(id, name);
-      }
-      if (values.empty()) {
-        return std::nullopt;
-      }
-      return std::ranges::any_of(values, [](const VtValue &value) {
-        return VtValue::Cast<bool>(value).GetWithDefault(true);
-      });
-    };
-    bool useMotionBlur = true;
-    for (const TfToken &name : motionBlurSettings) {
-      if (const std::optional<bool> value = readSwitch(name)) {
-        useMotionBlur = *value;
-        break;
-      }
-    }
+    const auto switches = HdCyclesObjectSettings::ReadMotionSwitches(
+        id, primvars, FindInstancer(&sceneDelegate->GetRenderIndex(), Base::GetInstancerId()));
     /* Number of samples from the Cycles setting, else Karma's (0: not authored). */
     const auto samples = [&](const char *setting, const char *karma) {
       VtValue value = GetObjectSetting(primvars, setting);
@@ -255,17 +276,15 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     motion.blurScale = std::max(
         0.0f,
         VtValue::Cast<float>(ReadPrimvar(primvars, HdTokens->blurScale)).GetWithDefault(1.0f));
-    static const TfToken motionPrimvars("cycles:object:motion_primvars");
-    static const TfToken motionDisplacement("cycles:object:motion_displacement");
-    motion.primvars = readSwitch(motionPrimvars).value_or(false);
-    motion.displacement = readSwitch(motionDisplacement).value_or(false);
+    motion.primvars = switches.primvars;
+    motion.displacement = switches.displacement;
     /* Also when switched off by an instancer, whose edits dirty no primvars of the prototype: they
      * would keep their motion steps. */
     if (motion.primvars != _motion.primvars) {
       *dirtyBits |= HdChangeTracker::DirtyPrimvar;
     }
-    if (useMotionBlur != _useMotionBlur || motion != _motion) {
-      _useMotionBlur = useMotionBlur;
+    if (switches.blur != _useMotionBlur || motion != _motion) {
+      _useMotionBlur = switches.blur;
       _motion = motion;
       *dirtyBits |= HdChangeTracker::DirtyTransform | HdChangeTracker::DirtyPoints;
     }
@@ -331,10 +350,14 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
                   _geom, lock.scene, [](const TfToken &) { return false; }, name, ATTR_STD_NONE)
                   .empty();
     };
-    /* Baking finds its target, cage and named sources by their objects, also hidden ones: those of
-     * an invisible instancer stay, hidden from all rays like a hidden mesh. */
+    /* Hidden bake inputs need individual objects, still invisible to all rays. Other hidden
+     * instancers can skip even their local transforms when an ancestor is invisible. */
     const bool baking = !session->GetBakeObject().empty();
     _instancerVisible = !baking || !instancer || instancer->IsVisible();
+    const bool skipHidden = !_instancerVisible &&
+                            (!_geom->is_mesh() ||
+                             !NeedsHiddenBakeInstances(
+                                 &sceneDelegate->GetRenderIndex(), session->GetBake(), id));
     /* Instance primvars blur like the prim's own, at the motion steps of its points. */
     std::vector<float> primvarTimes;
     if (_motion.primvars && lock.scene->integrator->get_motion_blur()) {
@@ -346,13 +369,16 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       primvarTimes = GetObjectMotionTimes(primvars.GetPrimvar(name).GetPrimvarValue(), true);
     }
     const auto computeTransforms = [&] {
-      if (instancer) {
+      if (skipHidden) {
+        stepTransforms = {VtMatrix4dArray()};
+      }
+      else if (instancer) {
         stepTransforms = instancer->ComputeInstanceTransforms(
             id,
             GetObjectMotionTimes(HdXformSchema::GetFromParent(primDs).GetMatrix()),
             instancePrimvarsDirty ? &instancePrimvars : nullptr,
             wanted,
-            baking,
+            !_instancerVisible,
             primvarTimes);
       }
       else {
@@ -566,8 +592,13 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     else {
       map = VtValue::Cast<std::string>(mapValue).GetWithDefault(std::string());
     }
+    using Style = HdCyclesSession::DisplacementStyle;
+    const VtValue value = ReadPrimvar(primvars, TfToken("karma:object:truedisplace"));
+    const int ordinal = value.GetWithDefault(-1);
+    Style style = ordinal >= 0 && ordinal <= 3 ? static_cast<Style>(ordinal) : Style::Material;
     if (HdLightSchema::GetFromParent(primDs).GetContainer()) {
       map.clear();
+      style = Style::Material;
     }
     const float threshold = VtValue::Cast<float>(
                                 ReadPrimvar(primvars, TfToken("karma:object:stencilthresh")))
@@ -575,7 +606,8 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     array<Node *> shaders = _geom->get_used_shaders();
     bool changed = false;
     for (Node *&node : shaders) {
-      Shader *const shader = session->StencilShader(static_cast<Shader *>(node), map, threshold);
+      Shader *const shader = session->StencilShader(
+          static_cast<Shader *>(node), map, threshold, style);
       if (shader != node) {
         node = shader;
         shader->tag_used(lock.scene);
@@ -583,6 +615,12 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
       }
     }
     if (changed) {
+      /* A switch to bump or disabled no longer reports true displacement in Populate().
+       * Restore the original points and normals before replacing the displaced shader. */
+      if (_geom->has_true_displacement()) {
+        *dirtyBits |= HdChangeTracker::DirtyTopology | HdChangeTracker::DirtyPoints |
+                      HdChangeTracker::DirtyNormals | HdChangeTracker::DirtyPrimvar;
+      }
       _geom->set_used_shaders(shaders);
     }
   }
@@ -635,7 +673,62 @@ void HdCyclesGeometry<Base, CyclesBase>::Sync(HdSceneDelegate *sceneDelegate,
     ApplyObjectSettings(session, id, IsDrawn(), _settings, _instances);
   }
 
-  if (_geom->is_modified() || rebuild) {
+  bool reused = false;
+  if constexpr (std::is_same_v<CyclesBase, Mesh>) {
+    static const bool share = TfGetenvBool("HD_CYCLES_SHARE_PROTOTYPES", false);
+    /* Every participant must independently prevent static BVH transform baking, even
+     * when every other rprim disappears. Accept only the default or one resolved direct
+     * binding, never a missing material or a derived stencil/style shader. Node::equals
+     * compares used_shaders by pointer, including the order of the slots. */
+    const auto shareableSurface = [&]() {
+      const auto &used = _geom->get_used_shaders();
+      if (used.size() != 1) {
+        return false;
+      }
+      if (Base::GetMaterialId().IsEmpty()) {
+        return used[0] == lock.scene->default_surface;
+      }
+      const HdCyclesMaterial *material = FindMaterial(sceneDelegate->GetRenderIndex(),
+                                                      Base::GetMaterialId());
+      const Shader *shader = material ? material->GetCyclesShader() : nullptr;
+      /* Preview surfaces default to DISPLACE_BOTH even without a displacement
+       * connection. The mesh's has_true_displacement() checks both conditions. */
+      return shader && used[0] == shader && !shader->has_volume_connected;
+    };
+    if (share && !session->keep_nodes && !Base::GetInstancerId().IsEmpty() &&
+        (_instances.size() > 1 || (!_instances.empty() && _instances[0]->is_instance_array())) &&
+        _noMotionSteps && _geomTransformMotion.empty() && !_geom->get_motion_steps() &&
+        !_geom->transform_applied && _geom->num_triangles() && _geom->num_verts() &&
+        _geom->get_subdivision_type() == Mesh::SUBDIVISION_NONE &&
+        _geom->subd_attributes.attributes.empty() && !_geom->has_true_displacement() &&
+        shareableSurface() &&
+        !HdLightSchema::GetFromParent(primDs).GetContainer() &&
+        session->GetBakeObject().empty() && session->GetMaterialOverride().empty() &&
+        std::all_of(_instances.begin(), _instances.end(), [](const Object *object) {
+          return object->get_motion().empty();
+        }))
+    {
+      for (const auto &entry : session->prototypeUsers) {
+        Mesh *const mesh = static_cast<Mesh *>(entry.first);
+        if (!SamePrototypeMesh(*_geom, *mesh)) {
+          continue;
+        }
+        for (Object *instance : _instances) {
+          instance->set_geometry(mesh);
+        }
+        session->DeleteNode(_geom);
+        _geom = mesh;
+        reused = true;
+        LOG_INFO << "hdCycles: shared prototype mesh " << id << " with " << mesh->name.c_str();
+        break;
+      }
+      auto &users = session->prototypeUsers[_geom];
+      users.insert(id);
+      _geom->name = users.begin()->GetString();
+    }
+  }
+
+  if (!reused && (_geom->is_modified() || rebuild)) {
     /* A refit keeps the node layout of the last build, which gets worse as the points move
      * further from it: rebuild after max_refit_streak refits for new points. Only a dynamic BVH
      * refits. The rebuild also reallocates the device arrays of all geometry of this type.
@@ -1100,7 +1193,9 @@ void HdCyclesGeometry<Base, CyclesBase>::Finalize(HdRenderParam *renderParam)
     for (Object *instance : _instances) {
       session->DeleteNode(instance);
     }
-    session->DeleteNode(_geom);
+    if (!ReleasePrototype(session, _geom, Base::GetId())) {
+      session->DeleteNode(_geom);
+    }
   }
   _instances.clear();
   _instances.shrink_to_fit();

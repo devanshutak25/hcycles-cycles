@@ -16,6 +16,10 @@
 #endif
 
 #include <pxr/base/tf/diagnostic.h>
+#include <pxr/base/tf/stringUtils.h>
+#include <pxr/imaging/hd/collectionExpressionEvaluator.h>
+#include <pxr/imaging/hd/collectionsSchema.h>
+#include <pxr/imaging/hd/renderIndex.h>
 
 #include <algorithm>
 #include <cfloat>
@@ -39,6 +43,70 @@ std::string UsdPrimPath(const std::string &path)
     result.erase(at, result.find('/', at + 1) - at);
   }
   return result;
+}
+
+/* The rprims of Selected to Active bake sources: prim paths and their descendants (a group), or
+ * USD collections "/prim.collection:name", separated by spaces. */
+std::vector<std::string> ResolveBakeSources(HdRenderIndex *renderIndex,
+                                            const std::string &sources,
+                                            const SdfPathVector &rprims)
+{
+  static const char *const collectionSeparator = ".collection:";
+  const HdSceneIndexBaseRefPtr sceneIndex = renderIndex->GetTerminalSceneIndex();
+  std::vector<std::string> prims;
+  for (const std::string &entry : TfStringTokenize(sources)) {
+    const size_t collection = entry.find(collectionSeparator);
+    if (collection == std::string::npos) {
+      const SdfPath path(entry);
+      if (!path.IsAbsolutePath()) {
+        continue;
+      }
+      for (const SdfPath &id : rprims) {
+        if (id.HasPrefix(path)) {
+          prims.push_back(id.GetString());
+        }
+      }
+      continue;
+    }
+    const SdfPath path(entry.substr(0, collection));
+    if (!sceneIndex || !path.IsAbsolutePath()) {
+      continue;
+    }
+    const HdPathExpressionDataSourceHandle expression =
+        HdCollectionsSchema::GetFromParent(sceneIndex->GetPrim(path).dataSource)
+            .GetCollection(TfToken(entry.substr(collection + std::strlen(collectionSeparator))))
+            .GetMembershipExpression();
+    if (!expression) {
+      continue;
+    }
+    const HdCollectionExpressionEvaluator evaluator(sceneIndex, expression->GetTypedValue(0.0f));
+    for (const SdfPath &id : rprims) {
+      if (evaluator.Match(id)) {
+        prims.push_back(id.GetString());
+      }
+    }
+  }
+  return prims;
+}
+
+bool NeedsHiddenBakeInstances(HdRenderIndex *renderIndex,
+                              const BakeSettings &bake,
+                              const SdfPath &id)
+{
+  const std::string &path = id.GetString();
+  const std::string usdPath = UsdPrimPath(path);
+  if (bake.object == path || bake.object == usdPath) {
+    return true;
+  }
+  if (!bake.useSources()) {
+    return false;
+  }
+  if (!bake.cage.empty() && (bake.cage == path || bake.cage == usdPath)) {
+    return true;
+  }
+  /* SnapshotBakeSources excludes invisible meshes for "/" only. Resolve named sources
+   * against this Hydra path now, before the render pass has the current source list. */
+  return bake.sources != "/" && !ResolveBakeSources(renderIndex, bake.sources, {id}).empty();
 }
 
 namespace {

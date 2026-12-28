@@ -609,7 +609,9 @@ int SVMCompiler::stack_node_output_size(const ShaderNode *node)
 static ShaderNode *decal_projection(const ShaderNode *mix)
 {
   const ShaderInput *mask = const_cast<ShaderNode *>(mix)->input("Mask");
-  assert(mask->link && mask->link->parent->type == DecalProjectionNode::get_node_type());
+  if (!mask->link || mask->link->parent->type != DecalProjectionNode::get_node_type()) {
+    return nullptr;
+  }
   return mask->link->parent;
 }
 
@@ -677,6 +679,12 @@ void SVMCompiler::generate_decal(DecalMixNode *mix, CompilerState *state)
   }
 
   ShaderNode *projection = decal_projection(mix);
+  if (!projection) {
+    /* An authored mix can have a constant mask or an ordinary shader input.
+     * Its producers are already scheduled and there is no projection jump. */
+    generate_node(mix, state->nodes_done);
+    return;
+  }
   const int start = current_svm_nodes.size();
   generate_node(projection, state->nodes_done);
   state->nodes_done.insert(projection);
@@ -737,9 +745,11 @@ void SVMCompiler::generate_svm_nodes(const ShaderNodeSet &nodes, CompilerState *
     };
     if (node->type == DecalMixNode::get_node_type()) {
       /* generate_decal() generates the nodes of the decal itself. */
-      add_producers(node, DecalMixNode::is_channel);
-      add_producers(decal_projection(node), [](const ShaderInput *) { return true; });
-      return;
+      if (ShaderNode *projection = decal_projection(node)) {
+        add_producers(node, DecalMixNode::is_channel);
+        add_producers(projection, [](const ShaderInput *) { return true; });
+        return;
+      }
     }
     add_producers(node, [](const ShaderInput *) { return true; });
   };
@@ -851,6 +861,25 @@ void SVMCompiler::generate_svm_nodes(const ShaderNodeSet &nodes, CompilerState *
       generate_decal(static_cast<DecalMixNode *>(node), state);
     }
     else {
+      if (node->type == DecalProjectionNode::get_node_type()) {
+        /* A standalone projection has no jump over its consumers on a miss.
+         * Initialize all live outputs, including derivative slots, before the
+         * projection conditionally overwrites them. Paired decals bypass this. */
+        for (ShaderOutput *output : node->outputs) {
+          if (!output->links.empty()) {
+            const int offset = stack_assign(output);
+            const int width = stack_size(output->type());
+            for (int i = 0; i < stack_size(output); i += width) {
+              if (width == 1) {
+                add_value_node(nullptr, 0.0f, offset + i);
+              }
+              else {
+                add_value_node(nullptr, zero_float3(), offset + i);
+              }
+            }
+          }
+        }
+      }
       generate_node(node, done);
     }
     done.insert(node);

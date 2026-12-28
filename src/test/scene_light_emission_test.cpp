@@ -11,6 +11,7 @@
 #include "scene/camera.h"
 #include "scene/integrator.h"
 #include "scene/light.h"
+#include "scene/light_tree.h"
 #include "scene/mesh.h"
 #include "scene/object.h"
 #include "scene/scene.h"
@@ -291,6 +292,17 @@ TEST(scene_light_emission, uniform_world_links)
   EXPECT_FALSE(is_sampled());
   object->set_shadow_set_membership(1);
   EXPECT_TRUE(is_sampled());
+
+  /* A linked World stays in the tree. Its map already includes the shader strength. */
+  world->set_average_radiance(2.0f);
+  s.scene->default_background->emission_estimate = make_float3(5.0f);
+  const auto energy = [&]() {
+    return LightTreeEmitter(s.scene.get(), -1, object->get_device_index()).measure.energy;
+  };
+  s.scene->dscene.data.integrator.use_world_radiance_only = false;
+  EXPECT_FLOAT_EQ(energy(), 10.0f * M_PI_F);
+  s.scene->dscene.data.integrator.use_world_radiance_only = true;
+  EXPECT_FLOAT_EQ(energy(), 2.0f * M_PI_F);
 }
 
 /* Object attributes are no sockets: only the object manager is told. */

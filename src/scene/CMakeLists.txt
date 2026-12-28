@@ -74,6 +74,7 @@ set(SRC_HEADERS
   hair.h
   image.h
   image_cache.h
+  image_cache_policy.h
   image_loader.h
   image_oiio.h
   image_ptex.h

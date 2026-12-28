@@ -7,10 +7,12 @@
 #include "hydra/object_settings.h"
 #include "hydra/si_observer.h"
 #include "hydra/util.h"
+#include "util/log.h"
 
 #include <pxr/base/gf/quatd.h>
 #include <pxr/base/gf/quatf.h>
 #include <pxr/base/gf/quath.h>
+#include <pxr/base/tf/diagnostic.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/base/vt/traits.h>
 #include <pxr/base/vt/typeHeaders.h> /* The element types VtVisitValue visits. */
@@ -277,6 +279,7 @@ void HdCyclesInstancer::SyncPrimvars()
    * ComputeInstanceTransforms adds them), and turns the constant primvars of native instances into
    * instance primvars of their instancer. */
   _primvars.clear();
+  std::string ignored;
   for (const TfToken &name : PrimvarNamesAtInterpolation(primvars, HdInterpolationInstance)) {
     if (TfStringStartsWith(name.GetString(), "hydra:")) {
       continue; /* Instance transforms. */
@@ -291,6 +294,34 @@ void HdCyclesInstancer::SyncPrimvars()
           pv.elements.assign(array.begin(), array.end());
         }
       });
+      if (!_warnedSharedGeometry && !pv.elements.empty() &&
+          HdCyclesObjectSettings::IsSharedGeometrySetting(name))
+      {
+        if (!ignored.empty()) {
+          ignored += ", ";
+        }
+        ignored += name.GetString();
+      }
+    }
+  }
+
+  /* Native instances have scene paths. Report once for the group, even when the asset
+   * contains many meshes or the instancer is synced again on every frame. */
+  if (!ignored.empty()) {
+    const auto topology = HdInstancerTopologySchema::GetFromParent(prim.dataSource);
+    if (const auto locations = topology ? topology.GetInstanceLocations() : nullptr) {
+      const auto paths = locations->GetTypedValue(0.0f);
+      if (!paths.empty()) {
+        const std::string message = TfStringPrintf(
+            "Cycles ignores per-instance geometry settings (%s) on instanceable prims "
+            "such as %s. Set them on the shared geometry inside the asset.",
+            ignored.c_str(),
+            paths.front().GetText());
+        TF_WARN("%s", message.c_str());
+        /* husk can suppress USD diagnostics. Also use the Cycles log as for mesh warnings. */
+        LOG_WARNING << message;
+        _warnedSharedGeometry = true;
+      }
     }
   }
 

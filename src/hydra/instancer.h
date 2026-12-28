@@ -110,6 +110,7 @@ class HdCyclesInstancer final : public PXR_NS::HdInstancer {
 
   const HdCyclesSceneIndexObserver *_observer = nullptr;
   bool _visible = true;
+  bool _warnedSharedGeometry = false;
   std::vector<float> _sampleTimes;
   double _sampleFps = 0.0;
   std::vector<Sample> _samples;

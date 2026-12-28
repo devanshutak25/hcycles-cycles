@@ -1059,7 +1059,18 @@ bool OptiXDevice::load_osl_kernels()
     ustring fused_entry;
   };
 
-  auto get_osl_kernel = [&](const OSL::ShaderGroupRef &group) {
+  /* The fused callable allocates group data only up to this threshold. A larger
+   * group would dereference our null groupdata_ptr. Read the same setting OSL
+   * used at compile time, even if the environment has changed since then. */
+  int groupdata_limit = 0;
+  if (!osl_globals.ss->getattribute("max_optix_groupdata_alloc", groupdata_limit)) {
+    set_error("Could not query the OptiX OSL group data limit. Use OSL on CPU or switch to SVM.");
+    return false;
+  }
+
+  auto get_osl_kernel = [&](const OSL::ShaderGroupRef &group,
+                            const char *stage,
+                            const char *shader) {
     if (!group) {
       return OSLKernel{};
     }
@@ -1083,11 +1094,14 @@ bool OptiXDevice::load_osl_kernels()
       // Old attribute name from our patched OSL version as fallback.
       osl_globals.ss->getattribute(group.get(), "groupdata_size", groupdata_size);
     }
-    if (groupdata_size > 2048) { /* See 'group_data' array in kernel/osl/osl.h */
-      set_error(
-          string_printf("Requested OSL group data size (%d) is greater than the maximum "
-                        "supported with OptiX (2048)",
-                        groupdata_size));
+    if (groupdata_size > groupdata_limit) {
+      set_error(string_printf("Requested OSL group data size (%d) is greater than the maximum "
+                              "supported with OptiX (%d) for %s shader '%s'. Simplify the shader, "
+                              "use OSL on CPU or switch to SVM.",
+                              groupdata_size,
+                              groupdata_limit,
+                              stage,
+                              shader && shader[0] ? shader : "<unnamed>"));
       return OSLKernel{};
     }
 
@@ -1097,19 +1111,17 @@ bool OptiXDevice::load_osl_kernels()
   /* This has to be in the same order as the ShaderType enum, so that the index calculation in
    * osl_eval_nodes checks out */
   vector<OSLKernel> osl_kernels;
-  osl_kernels.emplace_back(get_osl_kernel(osl_globals.camera_state));
-  for (const OSL::ShaderGroupRef &group : osl_globals.surface_state) {
-    osl_kernels.emplace_back(get_osl_kernel(group));
-  }
-  for (const OSL::ShaderGroupRef &group : osl_globals.volume_state) {
-    osl_kernels.emplace_back(get_osl_kernel(group));
-  }
-  for (const OSL::ShaderGroupRef &group : osl_globals.displacement_state) {
-    osl_kernels.emplace_back(get_osl_kernel(group));
-  }
-  for (const OSL::ShaderGroupRef &group : osl_globals.bump_state) {
-    osl_kernels.emplace_back(get_osl_kernel(group));
-  }
+  osl_kernels.emplace_back(get_osl_kernel(osl_globals.camera_state, "camera", "camera_group"));
+  auto append_groups = [&](const vector<OSL::ShaderGroupRef> &groups, const char *stage) {
+    assert(groups.size() == osl_globals.shader_names.size());
+    for (size_t i = 0; i < groups.size(); ++i) {
+      osl_kernels.emplace_back(get_osl_kernel(groups[i], stage, osl_globals.shader_names[i].c_str()));
+    }
+  };
+  append_groups(osl_globals.surface_state, "surface");
+  append_groups(osl_globals.volume_state, "volume");
+  append_groups(osl_globals.displacement_state, "displacement");
+  append_groups(osl_globals.bump_state, "bump");
 
   if (have_error()) {
     return false;

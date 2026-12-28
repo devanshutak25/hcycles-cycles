@@ -676,6 +676,9 @@ void Scene::update_kernel_features()
       f.kernel_max_prim_count = max(f.kernel_max_prim_count, pointcloud->num_points());
     }
     else if (geom->is_mesh()) {
+      if (object->get_face_culling() != 0) {
+        f.kernel_features |= KERNEL_FEATURE_FACE_CULLING;
+      }
       f.kernel_max_prim_count = max(f.kernel_max_prim_count,
                                     static_cast<Mesh *>(geom)->num_triangles());
     }

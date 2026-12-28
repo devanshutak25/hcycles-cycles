@@ -3992,12 +3992,13 @@ void HdCyclesMaterial::Sync(HdSceneDelegate *sceneDelegate,
        * change, e.g. of an unchanged time sample, rebuilds none), not in the sync of the resync
        * this requests, which would request another one. */
       const size_t hash = HdDataSourceHash(matSchema.GetContainer(), 0.0f, 0.0f);
-      if (hash != _overrideHash && !session->materialsResyncing) {
+      const bool syncingMaterials = session->resync.SyncingMaterials();
+      if (hash != _overrideHash && !syncingMaterials) {
         session->RequestResync(true, false);
       }
       /* Prims without a material too (in the resync after an override change, which reset the
        * default surface). Its own graph: a graph belongs to one shader. */
-      if (hash != _overrideHash || session->materialsResyncing) {
+      if (hash != _overrideHash || syncingMaterials) {
         unique_ptr<ShaderGraph> defaultGraph = buildGraph(id, network, prim.dataSource);
         KarmaFakeCaustics fakeCaustics;
         if (defaultGraph) {

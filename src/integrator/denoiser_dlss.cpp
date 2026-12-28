@@ -5,6 +5,10 @@
 
 #ifdef WITH_DLSS
 
+#  include <cstdlib>
+#  include <cstring>
+#  include <vector>
+
 #  include "integrator/denoiser_dlss.h"
 #  include "integrator/pass_accessor_gpu.h"
 
@@ -665,6 +669,49 @@ bool DLSSDenoiser::denoise_filter_guiding_preprocess(DenoiseContext &context)
       DEVICE_KERNEL_FILTER_GUIDING_PREPROCESS_TO_SURFACE, work_size, args);
 }
 
+/* Diagnostic readback only. Bound staging memory and ignore undefined color alpha. */
+static uint64_t rr_fingerprint(void *array,
+                               const BufferParams &size,
+                               const int channels,
+                               float *peak_component = nullptr)
+{
+  constexpr int rows = 32;
+  const size_t pitch = size_t(size.width) * channels;
+  std::vector<float> pixels(pitch * rows);
+  CUDA_MEMCPY2D copy = {};
+  copy.srcMemoryType = CU_MEMORYTYPE_ARRAY;
+  copy.srcArray = static_cast<CUarray>(array);
+  copy.dstMemoryType = CU_MEMORYTYPE_HOST;
+  copy.dstHost = pixels.data();
+  copy.WidthInBytes = copy.dstPitch = pitch * sizeof(float);
+
+  uint64_t hash = 14695981039346656037ULL;
+  for (int y = 0; y < size.height; y += rows) {
+    copy.srcY = y;
+    copy.Height = min(rows, size.height - y);
+    const CUresult result = cuMemcpy2D(&copy);
+    if (result != CUDA_SUCCESS) {
+      LOG_WARNING << "RR replay readback failed: " << cuewErrorString(result);
+      return 0;
+    }
+    for (size_t i = 0; i < pitch * copy.Height; i += channels) {
+      for (int c = 0; c < min(channels, 3); c++) {
+        if (peak_component) {
+          *peak_component = max(*peak_component, fabsf(pixels[i + c]));
+        }
+        hash = (hash ^ __float_as_uint(pixels[i + c])) * 1099511628211ULL;
+      }
+    }
+  }
+  return hash;
+}
+
+static bool rr_option(const char *name)
+{
+  const char *value = std::getenv(name);
+  return value && std::strcmp(value, "1") == 0;
+}
+
 bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass &pass)
 {
   if (pass.type != get_actual_display_pass_type(context.buffer_params)) {
@@ -688,14 +735,20 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
   /* hdCycles: drop the history of another view (a camera cut, DenoiseParams::history_id) instead
    * of blending it in through motion vectors that do not connect the two views. */
   const DenoiseParams &denoise_params = context.denoise_params;
-  bool reset = reset_history_ || last_history_id_ != denoise_params.history_id;
+  /* Keep experiment settings fixed across evaluations so history never mixes variants. */
+  static const bool trace = rr_option("CYCLES_RR_REPLAY");
+  static const bool force_reset = rr_option("CYCLES_RR_FORCE_RESET");
+  static const bool omit_motion = rr_option("CYCLES_RR_NO_SPECULAR_MOTION");
+  const bool rr = !denoise_params.super_resolution;
+  bool reset = (rr && force_reset) || reset_history_ ||
+               last_history_id_ != denoise_params.history_id;
   /* hdCycles: a final render frame sequence (temporally stable) keeps the history only from the
    * frame before: the motion vectors lead there. A gap, the same frame denoised again or no frame
    * number starts again. */
   const bool final_render = denoise_params.temporally_stable;
   if (final_render) {
     reset |= denoise_params.frame == INT_MIN || last_frame_ == INT_MIN ||
-             denoise_params.frame != last_frame_ + 1;
+             int64_t(denoise_params.frame) != int64_t(last_frame_) + 1;
     LOG_DEBUG << "DLSS final render frame " << denoise_params.frame
               << (reset ? ": no previous frame, history reset" : ": history kept");
   }
@@ -728,7 +781,9 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
     params->Set(NVSDK_NGX_Parameter_SpecularAlbedo, &tex_specular_albedo_.texture_handle);
     params->Set(NVSDK_NGX_Parameter_GBuffer_Normals, &tex_normal_roughness_.texture_handle);
     params->Set(NVSDK_NGX_Parameter_GBuffer_Roughness, &tex_normal_roughness_.texture_handle);
-    params->Set(NVSDK_NGX_Parameter_GBuffer_SpecularMvec, &tex_specular_motion_.texture_handle);
+    if (!omit_motion) {
+      params->Set(NVSDK_NGX_Parameter_GBuffer_SpecularMvec, &tex_specular_motion_.texture_handle);
+    }
   }
 
   /* Specular hit distance with the two matrices RR needs to use it (RR guide 3.4.9). NGX matrices
@@ -767,6 +822,20 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
 
   params->Set(NVSDK_NGX_Parameter_DLSS_Indicator_Invert_Y_Axis, 1);
 
+  const bool replay = rr && trace && final_render;
+  uint64_t color = 0, motion = 0, specular = 0;
+  float specular_peak = 0.0f;
+  if (replay) {
+    const BufferParams &size = context.buffer_params;
+    color = rr_fingerprint(tex_color_.array, size, 4);
+    if (size.get_pass_offset(PASS_DENOISING_BACKWARD_MOTION) != PASS_UNUSED) {
+      motion = rr_fingerprint(tex_motion_.array, size, 2);
+    }
+    if (size.get_pass_offset(PASS_DENOISING_SPECULAR_MOTION) != PASS_UNUSED) {
+      specular = rr_fingerprint(tex_specular_motion_.array, size, 2, &specular_peak);
+    }
+  }
+
   NVSDK_NGX_Result result;
   {
     const thread_scoped_lock lock(ngx_mutex);
@@ -786,6 +855,14 @@ bool DLSSDenoiser::denoise_run(const DenoiseContext &context, const DenoisePass 
   if (NVSDK_NGX_SUCCEED(result)) {
     if (reset) {
       LOG_DEBUG << "DLSS history reset, history id " << denoise_params.history_id;
+    }
+    if (replay) {
+      const uint64_t output = rr_fingerprint(tex_output_.array, context.denoised_buffer_params, 4);
+      LOG_INFO << "RR replay frame=" << denoise_params.frame << " view=" << denoise_params.history_id
+               << " reset=" << int(reset) << " omit=" << int(omit_motion)
+               << " spp=" << context.num_samples << " color=" << color << " motion=" << motion
+               << " specular=" << specular << " output=" << output
+               << " peak_pixels " << specular_peak;
     }
     reset_history_ = false;
     last_history_id_ = denoise_params.history_id;

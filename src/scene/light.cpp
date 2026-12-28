@@ -126,6 +126,7 @@ NODE_DEFINE(PointLight)
 
   SOCKET_FLOAT(radius, "Radius", 0.0f);
   SOCKET_BOOLEAN(is_sphere, "Is Sphere", true);
+  SOCKET_FLOAT(local_radius, "Local Radius", 0.0f);
 
   return type;
 }
@@ -135,8 +136,47 @@ PointLight::PointLight() : Light(get_node_type(), Geometry::POINT_LIGHT)
   light_type = LIGHT_POINT;
 }
 
-float PointLight::area(const Transform & /*tfm*/) const
+float PointLight::ellipsoid_bound(const Transform &tfm) const
 {
+  if (!(local_radius > 0.0f) || !is_sphere || !is_point_light()) {
+    return 0.0f;
+  }
+  const float3 x = transform_get_column(&tfm, 0);
+  const float3 y = transform_get_column(&tfm, 1);
+  const float3 z = transform_get_column(&tfm, 2);
+  const float xx = dot(x, x), yy = dot(y, y), zz = dot(z, z);
+  const float xy = fabsf(dot(x, y)), xz = fabsf(dot(x, z)), yz = fabsf(dot(y, z));
+  const float scale_sq = max(xx, max(yy, zz));
+  if (scale_sq - min(xx, min(yy, zz)) + xy + xz + yz <= 1e-5f * scale_sq ||
+      !(fabsf(dot(x, cross(y, z))) > 1e-8f * scale_sq * sqrtf(scale_sq)))
+  {
+    return 0.0f;
+  }
+  /* Largest absolute row sum of M^T M bounds the squared maximum stretch, even with shear. */
+  return local_radius * sqrtf(max(xx + xy + xz, max(yy + xy + yz, zz + xz + yz)));
+}
+
+float PointLight::area(const Transform &tfm) const
+{
+  if (ellipsoid_bound(tfm) > 0.0f) {
+    /* Integrate |cofactor(M) n| over the unit sphere. Antipodal symmetry halves the
+     * azimuth interval. Composite Simpson in inclination, periodic trapezoid in azimuth. */
+    const float3 x = transform_get_column(&tfm, 0);
+    const float3 y = transform_get_column(&tfm, 1);
+    const float3 z = transform_get_column(&tfm, 2);
+    const float3 u = cross(y, z), v = cross(z, x), w = cross(x, y);
+    constexpr int steps = 64;
+    constexpr float h = M_PI_F / steps;
+    double sum = 0.0;
+    for (int i = 1; i < steps; ++i) {
+      const float s = sinf(i * h), c = cosf(i * h);
+      for (int j = 0; j < steps; ++j) {
+        const float3 p = u * (s * cosf(j * h)) + v * (s * sinf(j * h)) + w * c;
+        sum += (i % 2 ? 4 : 2) * s * len(p);
+      }
+    }
+    return float(sum * (2.0 / 3.0) * h * h * sqr(local_radius));
+  }
   /* Sphere area. */
   const float area = 4.0f * M_PI_F * sqr(radius);
   return (area == 0.0f) ? 4.0f : area;
@@ -157,7 +197,13 @@ void PointLight::copy_to_kernel(KernelLight *klight,
   }
 
   klight->co = transform_get_translation(&object->get_tfm());
-  klight->spot.radius = radius;
+  const Transform &tfm = object->get_tfm();
+  const float bound = ellipsoid_bound(tfm);
+  klight->spot.radius = bound > 0.0f ? bound : radius;
+  klight->spot.local_radius = bound > 0.0f ? local_radius : 0.0f;
+  klight->spot.abs_det = fabsf(dot(transform_get_column(&tfm, 0),
+                                  cross(transform_get_column(&tfm, 1),
+                                        transform_get_column(&tfm, 2))));
   klight->spot.eval_fac = eval_fac;
   klight->spot.is_sphere = is_sphere && radius != 0.0f;
 
@@ -2015,6 +2061,9 @@ void LightManager::device_update_triangle_emission(Device *device,
   /* About a million evaluations in all: many points per triangle for a few large triangles (a
    * textured quad), one per triangle for dense meshes. */
   const int num_samples = clamp(int((1 << 20) / num_triangles), 1, 64);
+  /* A lone sample should integrate linear emission exactly. The usual R2 seed lands on
+   * the opposite edge and misses the first vertex's contribution entirely. */
+  const float sample_origin = (num_samples == 1) ? 1.0f / 3.0f : 0.5f;
   const int size = int(num_triangles) * num_samples;
   const double start = time_dt();
 
@@ -2033,8 +2082,8 @@ void LightManager::device_update_triangle_emission(Device *device,
           for (const int triangle : textured.triangles) {
             for (int s = 0; s < num_samples; s++) {
               /* R2 sequence over the unit square, folded onto the triangle. */
-              float u = fractf(0.5f + s * 0.7548776662f);
-              float v = fractf(0.5f + s * 0.5698402910f);
+              float u = fractf(sample_origin + s * 0.7548776662f);
+              float v = fractf(sample_origin + s * 0.5698402910f);
               if (u + v > 1.0f) {
                 u = 1.0f - u;
                 v = 1.0f - v;
@@ -2132,6 +2181,13 @@ void LightManager::device_update_lights(DeviceScene *dscene, Scene *scene)
 {
   KernelIntegrator *kintegrator = &dscene->data.integrator;
   kintegrator->use_light_tree = scene->integrator->get_use_light_tree();
+  /* Keep the existing sampling distribution until the World noise changes are reviewed.
+   * A process-wide setting keeps cached trees and their candidate estimates in sync. */
+  static const bool world_radiance_only = [] {
+    const char *str = getenv("CYCLES_LIGHT_TREE_WORLD_RADIANCE_ONLY");
+    return str && atoi(str) == 1;
+  }();
+  kintegrator->use_world_radiance_only = world_radiance_only;
   kintegrator->use_light_mis = scene->use_light_mis();
 
   /* Create KernelLight for every portal and enabled light in the scene. */

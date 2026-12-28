@@ -62,11 +62,10 @@ ccl_device_inline float3 light_candidate_emission(KernelGlobals kg,
   if (ls->type == LIGHT_BACKGROUND) {
     /* The background shader is unknown here, and its strength alone would undo the importance map.
      * The light tree energy is the average radiance x pi, and the map's pdf follows the radiance:
-     * L ~= average x 4 pi x pdf in the light. The energy also holds the shader's emission
-     * estimate, which the average radiance of the map already contains. */
+     * L ~= average x 4 pi x pdf in the light. Only legacy trees include a second shader factor. */
     float radiance = 4.0f * kernel_data_fetch(light_tree_emitters, ls->emitter_id).energy;
     const float estimate = reduce_add(fabs(emission)) / 3.0f;
-    if (estimate > 0.0f) {
+    if (!kernel_data.integrator.use_world_radiance_only && estimate > 0.0f) {
       radiance /= estimate;
     }
     return make_float3(at_point ? radiance * ls->pdf / ls->pdf_selection : radiance);

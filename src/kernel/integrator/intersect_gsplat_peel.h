@@ -354,6 +354,22 @@ ccl_device_noinline void integrator_intersect_gsplat_peel_passes(
   INTEGRATOR_STATE_WRITE(state, path, flag) |= PATH_RAY_SINGLE_PASS_DONE;
 }
 
+#  if !defined(__KERNEL_GPU__) && defined(__PASSES__)
+/* Adjacent decoded prefix differences telescope within a group. Only decode at changes,
+ * including changes to ungrouped objects and LPE-only tags. Keep signed channel differences. */
+ccl_device_inline void gsplat_peel_write_group(KernelGlobals kg,
+                                               ConstIntegratorState state,
+                                               const int group,
+                                               const Spectrum contribution,
+                                               float *pixel)
+{
+  if (group != LIGHTGROUP_NONE && group < kernel_data.film.num_lightgroup_passes) {
+    film_write_pass_spectrum(pixel + kernel_data.film.pass_lightgroup + 3 * group, contribution);
+  }
+  film_write_lpe_hit(kg, state, LPE_EVENT_O, group, contribution, pixel);
+}
+#  endif
+
 /* Composite the depth-peeled Gaussian splats in front of t_end, front to back, in the sRGB encoded
  * space their radiance was optimized in ([3dgs2023] alpha-blends encoded colors, Karma XPU's
  * default depth peeling does the same). The emission is written to the film and the path
@@ -395,6 +411,19 @@ ccl_device_inline bool integrator_intersect_gsplat_peel(KernelGlobals kg,
                                (path_flag & PATH_RAY_REFLECT)))) ||
                             gsplat_peel_write_ao(kg, state);
 
+#  if !defined(__KERNEL_GPU__) && defined(__PASSES__)
+  const bool split_groups = kernel_data.film.pass_lightgroup != PASS_UNUSED &&
+                            (kernel_data.film.light_pass_flag & PASS_ANY) &&
+                            kernel_data.integrator.sample_clamp_direct == FLT_MAX &&
+                            INTEGRATOR_STATE(state, path, bounce) == 0 &&
+                            (INTEGRATOR_STATE(state, path, visibility) & PATH_RAY_VISIBILITY_CAMERA) &&
+                            !(path_flag & (PATH_RAY_SHADOW_CATCHER_HIT |
+                                           PATH_RAY_SHADOW_CATCHER_PASS | PATH_RAY_LPE_HOLDOUT));
+  int group = LIGHTGROUP_NONE;
+  Spectrum prefix = zero_spectrum();
+  float *group_pixel = nullptr;
+#  endif
+
   /* Depth span of the last full round. A round after a full one only traces to a multiple of it:
    * the query then meets fewer splats behind the ones it keeps. */
   float span = 0.0f;
@@ -411,6 +440,20 @@ ccl_device_inline bool integrator_intersect_gsplat_peel(KernelGlobals kg,
     for (int i = 0; i < buffer.num; i++) {
       const int object = buffer.object[i];
       if (object != cached_object) {
+#  if !defined(__KERNEL_GPU__) && defined(__PASSES__)
+        if (split_groups) {
+          const int next_group = object_lightgroup(kg, object);
+          if (cached_object != OBJECT_NONE && next_group != group) {
+            group_pixel = film_pass_pixel_render_buffer(kg, state, render_buffer);
+            Spectrum end = INTEGRATOR_STATE(state, path, throughput) *
+                           rgb_to_spectrum(gsplat_peel_decode(kg, color, 1.0f - transmittance));
+            film_clamp_light(kg, &end, 0);
+            gsplat_peel_write_group(kg, state, group, end - prefix, group_pixel);
+            prefix = end;
+          }
+          group = next_group;
+        }
+#  endif
         /* Spherical harmonics are evaluated in the object space, like gsplat_radiance(). */
         Transform itfm;
         object_fetch_transform_motion_test(kg, object, ray->time, &itfm);
@@ -477,9 +520,31 @@ ccl_device_inline bool integrator_intersect_gsplat_peel(KernelGlobals kg,
   const float coverage = 1.0f - transmittance;
   if (coverage > 0.0f) {
     const float3 L = gsplat_peel_decode(kg, color, coverage);
-    /* shortcut: the light group of the nearest splat object for all splats of the ray. */
-    film_write_surface_emission(
-        kg, state, L, 1.0f, render_buffer, object_lightgroup(kg, first_object));
+#  if !defined(__KERNEL_GPU__) && defined(__PASSES__)
+    if (group_pixel != nullptr) {
+      /* As film_write_surface_emission, but the group and LPE writes belong to each run. */
+      Spectrum total = INTEGRATOR_STATE(state, path, throughput) * L;
+      film_clamp_light(kg, &total, 0);
+      gsplat_peel_write_group(kg, state, group, total - prefix, group_pixel);
+      film_write_combined_pass(kg,
+                               INTEGRATOR_STATE(state, path, visibility),
+                               path_flag,
+                               INTEGRATOR_STATE(state, path, sample),
+                               total,
+                               group_pixel);
+      if (kernel_data.kernel_features & KERNEL_FEATURE_DEEP) {
+        film_write_deep_light(
+            kg, INTEGRATOR_STATE(state, path, deep_slot), path_flag, total, group_pixel);
+      }
+      film_write_emission_or_background_pass(
+          kg, state, total, group_pixel, kernel_data.film.pass_emission, LIGHTGROUP_NONE);
+    }
+    else
+#  endif
+    {
+      film_write_surface_emission(
+          kg, state, L, 1.0f, render_buffer, object_lightgroup(kg, first_object));
+    }
   }
 
   if (transmittance < GSPLAT_PEEL_TRANSMITTANCE_MIN) {

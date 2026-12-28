@@ -88,24 +88,46 @@ void convert_depth(float *depth, const size_t num_pixels)
 void MixLightGroups(const HdCyclesSession::LightMixCache &cache,
                     const std::vector<std::pair<std::string, std::string>> &passes,
                     const std::map<std::string, float> &weights,
-                    float *out)
+                    float *out,
+                    const bool containsCombined = false)
 {
-  std::copy(cache.combined.begin(), cache.combined.end(), out);
-  const size_t numPixels = size_t(cache.size.x) * cache.size.y;
-  const size_t colors = std::min<size_t>(cache.channels, 3);
-  for (size_t g = 0; g < passes.size() && g < cache.groups.size(); ++g) {
+  struct Contribution {
+    const float *pixels;
+    float factor;
+  };
+  std::vector<Contribution> active;
+  for (size_t g = 0; g < passes.size(); ++g) {
     const auto weight = weights.find(passes[g].first);
-    const float factor = weight != weights.end() ? weight->second - 1.0f : 0.0f;
-    const std::vector<float> &group = cache.groups[g];
-    if (factor == 0.0f || group.size() != cache.combined.size()) {
-      continue;
-    }
-    for (size_t i = 0; i < numPixels; ++i) {
-      for (size_t c = 0; c < colors; ++c) {
-        out[i * cache.channels + c] += factor * group[i * cache.channels + c];
-      }
+    if (weight != weights.end() && weight->second != 1.0f) {
+      active.push_back({cache.groups[g].data(), weight->second - 1.0f});
     }
   }
+  if (active.empty()) {
+    if (!containsCombined) {
+      std::copy(cache.combined.begin(), cache.combined.end(), out);
+    }
+    return;
+  }
+
+  /* Keep the destination block hot across groups. Each worker owns whole pixels and
+   * accumulates in pass order, leaving alpha untouched. */
+  const size_t channels = cache.channels;
+  const size_t numPixels = cache.combined.size() / channels;
+  parallel_for(blocked_range<size_t>(0, numPixels, 1024), [&](const blocked_range<size_t> &range) {
+    const size_t begin = range.begin() * channels;
+    const size_t end = range.end() * channels;
+    if (!containsCombined) {
+      std::copy(cache.combined.data() + begin, cache.combined.data() + end, out + begin);
+    }
+    for (const Contribution &group : active) {
+      const float *rgb = group.pixels + range.begin() * 3;
+      for (size_t i = begin; i < end; i += channels, rgb += 3) {
+        out[i] += group.factor * rgb[0];
+        out[i + 1] += group.factor * rgb[1];
+        out[i + 2] += group.factor * rgb[2];
+      }
+    }
+  });
 }
 
 /* Weights of groups the mix does not have: warned once per weights. */
@@ -137,11 +159,6 @@ const TfToken kPixelSamples("ray:pixelsamples");
 const TfToken kMotionVector("ray:motionvector");
 // Karma's camera distance to the hit, from the Light Path node's Ray Length
 const TfToken kHitDist("ray:hitdist");
-// Karma's ID render vars: the ID AOVs hold the ID + 1, 0 for the background
-const TfToken kKarmaPrimId("ray:primid");
-const TfToken kKarmaObjectId("ray:objectid");
-// Karma's element: the polygon index like ray:primid (its AOV), but 0 for curves and background
-const TfToken kKarmaElement("ray:element");
 
 /* Cycles starts camera rays on the near clip plane (kernel/camera/camera.h), so its Ray Length
  * is from there, Karma's ray:hitdist from the camera: add the distance to the near plane along
@@ -343,6 +360,7 @@ void HdCyclesOutputDriver::write_render_tile(const Tile &tile)
 }
 
 void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBinding,
+                                         const AovIdRead &ids,
                                          const Tile &tile,
                                          float *data,
                                          const size_t num_pixels,
@@ -350,16 +368,6 @@ void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBindin
 {
   if (aovBinding.aovName == HdAovTokens->depth && channels == 1 && _renderParam->IsViewport()) {
     convert_depth(data, num_pixels);
-  }
-  else if ((HdCyclesSession::GetAovSourceName(aovBinding) == kKarmaPrimId ||
-            HdCyclesSession::GetAovSourceName(aovBinding) == kKarmaObjectId) &&
-           aovBinding.renderBuffer && aovBinding.renderBuffer->GetFormat() != HdFormatInt32)
-  {
-    /* -1 for the background, as integer buffers get it (IdConversion). */
-    karma_ids_from_pass(data, num_pixels, channels, -1.0f);
-  }
-  else if (HdCyclesSession::GetAovSourceName(aovBinding) == kKarmaElement) {
-    karma_ids_from_pass(data, num_pixels, channels, 0.0f);
   }
   else if (HdCyclesSession::GetAovSourceName(aovBinding) == kHitDist) {
     add_near_clip(data,
@@ -381,6 +389,10 @@ void HdCyclesOutputDriver::convert_units(const HdRenderPassAovBinding &aovBindin
       data[i] = std::round(data[i] * samples);
     }
   }
+  else {
+    ids.convert(data, num_pixels, channels);
+  }
+  ids.round_integer_ids(data, num_pixels * channels);
 }
 
 bool HdCyclesOutputDriver::read_render_tile(const Tile &tile)
@@ -584,8 +596,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
     size_t channels;
     TfToken source;
     bool motionVector;
-    bool isId;
-    bool holdsIds;
+    AovIdRead ids;
     bool isCryptomatte;
     bool direct;
     float *data;
@@ -625,7 +636,8 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       }
       /* A render var SyncAovBindings made no pass for, such as one whose light path expression the
        * engine cannot write: it stays black (HdCyclesSession::SyncAovBindings warned). */
-      const string &passName = _renderParam->GetAovSource(aovBinding.aovName).pass;
+      const HdCyclesSession::AovSource &aovSource = _renderParam->GetAovSource(aovBinding.aovName);
+      const string &passName = aovSource.pass;
       if (passName.empty()) {
         continue;
       }
@@ -656,17 +668,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       const size_t channels = pass_read_channels(pass, bufferChannels);
       const TfToken source = HdCyclesSession::GetAovSourceName(aovBinding);
       const bool motionVector = source == kMotionVector;
-      const bool karmaId = source == kKarmaPrimId || source == kKarmaObjectId;
-      const bool hydraId = source == HdAovTokens->primId || source == HdAovTokens->instanceId ||
-                           source == HdAovTokens->elementId;
-      /* Passes hold an ID as ID + 1, 0 for none. Integer buffers get the ID itself and -1, for
-       * the selection in the viewport and in Karma's IDs. Hydra's IDs in husk's images stay as
-       * in its float images. */
-      const bool isId = format == HdFormatInt32 &&
-                        (karmaId || (hydraId && _renderParam->IsViewport()));
-      /* The bake margin and shifts would average or offset IDs, also in float images. */
-      const bool holdsIds = karmaId || hydraId || source == kKarmaElement ||
-                            passType == PASS_OBJECT_ID || passType == PASS_MATERIAL_ID;
+      const AovIdRead ids = aovSource.IdRead(format, passType, _renderParam->IsViewport());
       // Avoid extra copy by mapping render buffer directly when dimensions/format match the tile
       const bool direct = channels == bufferChannels && !motionVector && offset.x == 0 &&
                           offset.y == 0 && tile.size.x == renderBuffer->GetWidth() &&
@@ -679,8 +681,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                        channels,
                        source,
                        motionVector,
-                       isId,
-                       holdsIds,
+                       ids,
                        passType == PASS_CRYPTOMATTE || passType == PASS_CRYPTOMATTE_REFRACT,
                        direct,
                        direct ? static_cast<float *>(renderBuffer->Map()) : nullptr,
@@ -739,8 +740,6 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
       const size_t channels = read.channels;
       const TfToken &source = read.source;
       const bool motionVector = read.motionVector;
-      const bool isId = read.isId;
-      const bool holdsIds = read.holdsIds;
       const bool direct = read.direct;
       float *data = read.data;
       /* Read on the GPU: the pixels stay where the device copied them to, until the next read. */
@@ -798,19 +797,11 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                               camera.shutterOpen,
                               camera.shutterClose);
       }
-      convert_units(aovBinding, tile, data, tile.size.x * tile.size.y, channels);
+      convert_units(aovBinding, read.ids, tile, data, tile.size.x * tile.size.y, channels);
       if (final && read.isCryptomatte && channels == 4) {
         warn_cryptomatte_refract_full(passName, data, size_t(tile.size.x) * tile.size.y);
       }
-      const HdFormat format = renderBuffer->GetFormat();
-      if (holdsIds && format >= HdFormatInt32 && format <= HdFormatInt32Vec4) {
-        /* Averaged over the samples, which can leave them just below the ID (large polygon
-         * indices, adaptive sampling). */
-        for (size_t i = 0; i < size_t(tile.size.x) * tile.size.y * channels; ++i) {
-          data[i] = std::round(data[i]);
-        }
-      }
-      if (!holdsIds) {
+      if (!read.ids.holds_ids()) {
         bakeNormals(aovBinding, data, channels);
         bakeMargin(aovBinding, data, channels, read.isCryptomatte);
       }
@@ -823,7 +814,7 @@ void HdCyclesOutputDriver::update_render_buffers(const Tile &tile, const bool fi
                                   GfVec2i(offset.x, offset.y),
                                   GfVec2i(tile.size.x, tile.size.y),
                                   channels,
-                                  isId);
+                                  read.ids.subtract_in_buffer());
       }
       renderBuffer->Unmap();
     }
@@ -873,30 +864,37 @@ void HdCyclesOutputDriver::update_light_mix(const Tile &tile,
   HdCyclesSession::LightMixCache &cache = _renderParam->lightMixCache;
   const auto &passes = _renderParam->lightMixPasses;
   const size_t size = channels * tile.size.x * tile.size.y;
-  const unsigned int resets = _renderParam->GetConvergedResets();
-  const bool sameRender = cache.resets == resets && cache.offset == offset &&
-                          cache.size == tile.size && cache.channels == channels &&
-                          cache.groups.size() == passes.size();
-  cache.resets = resets;
+  /* The bindings lock covers both cache writers and readers. Publish combined only
+   * after every group was read from this same tile, including progressive updates. */
+  cache.combined.clear();
+  cache.groups.resize(passes.size());
+  CCL_NS::vector<PathTraceTile::PassPixels> reads;
+  reads.reserve(passes.size());
+  for (size_t g = 0; g < passes.size(); ++g) {
+    /* Light groups carry RGB only. Avoid expanding them to the beauty's RGBA stride. */
+    cache.groups[g].resize(size_t(3) * tile.size.x * tile.size.y);
+    reads.push_back({passes[g].second, 3, cache.groups[g].data()});
+  }
+  if (const auto *pathTraceTile = dynamic_cast<const PathTraceTile *>(&tile)) {
+    /* Convert all groups together while each block of render buffers is in cache. */
+    pathTraceTile->get_passes_pixels(reads);
+  }
+  for (const auto &read : reads) {
+    if (!read.read && !tile.get_pass_pixels(read.pass_name, read.num_channels, read.pixels)) {
+      /* Leave the unmixed beauty on screen instead of publishing a partial mix. */
+      if (final) {
+        TF_WARN("Could not read light mix pass '%s'", read.pass_name.c_str());
+      }
+      return;
+    }
+  }
+  cache.resets = _renderParam->GetConvergedResets();
   cache.offset = offset;
   cache.size = tile.size;
   cache.channels = channels;
   cache.combined.assign(data, data + size);
-  /* Each group is one more readback (30-50 ms at 2K on the CPU path): with many groups, read
-   * them at most twice a second while the render runs, and use the last ones in between. */
-  const double time = time_dt();
-  if (final || !sameRender || passes.size() <= 4 || time - cache.groupsTime >= 0.5) {
-    cache.groupsTime = time;
-    cache.groups.resize(passes.size());
-    for (size_t g = 0; g < passes.size(); ++g) {
-      cache.groups[g].resize(size);
-      if (!tile.get_pass_pixels(passes[g].second, int(channels), cache.groups[g].data())) {
-        cache.groups[g].clear();
-      }
-    }
-  }
   const auto [weights, version] = _renderParam->GetLightMixWeights();
-  MixLightGroups(cache, passes, weights, data);
+  MixLightGroups(cache, passes, weights, data, true);
   if (_lightMixWarned != version) {
     _lightMixWarned = version;
     WarnLightMixWeights(passes, _renderParam->lightMixGroups, weights);
@@ -913,21 +911,46 @@ void WriteLightMix(HdCyclesSession *session)
   auto *const renderBuffer = aovBindings.empty() ? nullptr :
                                                    static_cast<HdCyclesRenderBuffer *>(
                                                        aovBindings.front().renderBuffer);
-  if (renderBuffer && cache.resets == session->GetConvergedResets() && !cache.combined.empty()) {
+  if (renderBuffer && aovBindings.front().aovName == HdAovTokens->color &&
+      cache.resets == session->GetConvergedResets() && !cache.combined.empty() &&
+      cache.groups.size() == session->lightMixPasses.size())
+  {
+    const auto window = session->GetRenderWindow();
     const auto lock = renderBuffer->LockData();
-    if (renderBuffer->GetFormat() != HdFormatInvalid &&
+    const bool resized = window.inBuffers && (window.size.x != int(renderBuffer->GetWidth()) ||
+                                              window.size.y != int(renderBuffer->GetHeight()));
+    if (!resized && renderBuffer->GetFormat() != HdFormatInvalid &&
         HdGetComponentCount(renderBuffer->GetFormat()) <= cache.channels &&
         cache.offset.x + cache.size.x <= int(renderBuffer->GetWidth()) &&
         cache.offset.y + cache.size.y <= int(renderBuffer->GetHeight()))
     {
-      std::vector<float> pixels(cache.combined.size());
-      MixLightGroups(cache, session->lightMixPasses, weights, pixels.data());
-      renderBuffer->Map();
-      renderBuffer->WritePixels(pixels.data(),
-                                GfVec2i(cache.offset.x, cache.offset.y),
-                                GfVec2i(cache.size.x, cache.size.y),
-                                cache.channels,
-                                false);
+      const HdFormat format = renderBuffer->GetFormat();
+      const bool direct = HdGetComponentCount(format) == cache.channels &&
+                          (format == HdFormatFloat32Vec3 || format == HdFormatFloat32Vec4) &&
+                          cache.offset.x == 0 && cache.offset.y == 0 &&
+                          cache.size.x == renderBuffer->GetWidth() &&
+                          cache.size.y == renderBuffer->GetHeight();
+      if (direct) {
+        float *const data = static_cast<float *>(renderBuffer->Map());
+        MixLightGroups(cache, session->lightMixPasses, weights, data);
+      }
+      else {
+        /* WritePixels consumes its const input synchronously. A reset can use the owned
+         * beauty directly, even when the destination needs conversion or an offset. */
+        const float *source = cache.combined.data();
+        std::vector<float> pixels;
+        if (!weights.empty()) {
+          pixels.resize(cache.combined.size());
+          MixLightGroups(cache, session->lightMixPasses, weights, pixels.data());
+          source = pixels.data();
+        }
+        renderBuffer->Map();
+        renderBuffer->WritePixels(source,
+                                  GfVec2i(cache.offset.x, cache.offset.y),
+                                  GfVec2i(cache.size.x, cache.size.y),
+                                  cache.channels,
+                                  false);
+      }
       renderBuffer->Unmap();
     }
   }

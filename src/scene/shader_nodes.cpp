@@ -5266,7 +5266,9 @@ void UVMapNode::compile(OSLCompiler &compiler)
   compiler.parameter("bump_filter_width", bump_filter_width);
 
   compiler.parameter(this, "from_dupli");
-  compiler.parameter(this, "attribute");
+  /* A default-constructed ustring can pass a null string to OSL, which does not
+   * compare equal to "" in the shader. Resolve the standard UV name here. */
+  compiler.parameter("attribute", attribute.empty() ? Attribute::osl_name(ATTR_STD_UV) : attribute);
   compiler.add(this, "node_uv_map");
 }
 

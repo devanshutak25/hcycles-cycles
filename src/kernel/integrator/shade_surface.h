@@ -96,7 +96,9 @@ ccl_device_forceinline float3 integrate_surface_ray_offset(KernelGlobals kg,
   if (ray_triangle_intersect_self(local_ray_P, local_ray_D, verts)) {
     return ray_P;
   }
-  return ray_offset(ray_P, sd->Ng);
+  /* Offset towards the outgoing ray. For transmission, moving towards the incident
+   * side can make the ray cross the neighboring triangle at the same interface. */
+  return ray_offset(ray_P, dot(ray_D, sd->Ng) < 0.0f ? -sd->Ng : sd->Ng);
 }
 
 ccl_device_forceinline bool integrate_surface_holdout(KernelGlobals kg,
@@ -493,12 +495,17 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
                                                           const ccl_private RNGState *rng_state,
                                                           const uint bounce,
                                                           const uint32_t path_flag,
-                                                          const ccl_global uint *light_cache,
+                                                          ccl_global uint *light_cache,
                                                           ccl_private LightSample *ls,
                                                           ccl_private float &r_inv_pdf,
                                                           ccl_private float &r_target)
 {
   const int num_candidates = kernel_data.integrator.light_candidates;
+  const ccl_global uint *neighbor =
+      (light_cache && kernel_data.integrator.pad_volume_light_candidates1) ?
+          light_cache_neighbor(kg, state, sd, light_cache) :
+          nullptr;
+  const int slots = light_cache_slots(kg);
   /* The fourth light dimension picks the candidate. It is stratified together with the other
    * three, unlike a separate dimension. */
   const float4 rand4 = path_rng_4D(
@@ -550,6 +557,26 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
     const Spectrum emission = rgb_to_spectrum(light_candidate_emission(kg, &candidate, true));
     float target = reduce_add(fabs(bsdf_eval_sum(&bsdf_eval) * emission)) *
                    fabsf(candidate.eval_fac);
+    if (kernel_data.integrator.use_mesh_candidate_target && candidate.type == LIGHT_TRIANGLE &&
+        !(kernel_data_fetch(shaders, candidate.shader & SHADER_MASK).flags &
+          SD_HAS_CONSTANT_EMISSION))
+    {
+      /* Keep the shader chromaticity but use the triangle's estimated brightness. The tree
+       * stores energy in the mesh's reference space, before instance transforms and motion.
+       * Without a triangle estimate the energy is area times the shader average. */
+      const ccl_global KernelLightTreeEmitter *emitter = &kernel_data_fetch(
+          light_tree_emitters, candidate.emitter_id);
+      float3 vertices[3];
+      triangle_vertices(kg, emitter->object_id, emitter->triangle.id, vertices);
+      const float area = triangle_area(vertices[0], vertices[1], vertices[2]);
+      const float base = area * average(fabs(emission));
+      if (base > 0.0f) {
+        const float scaled = target * (emitter->energy / base);
+        if (scaled > 0.0f && isfinite_safe(scaled)) {
+          target = scaled;
+        }
+      }
+    }
     /* The estimate carries the NEE MIS weight, so the target does too: lights that BSDF sampling
      * covers better are worth less here. Not with forward sampling only, where the weight is 0
      * for lights that a shadow color still makes visible. */
@@ -557,8 +584,8 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
       target *= light_sample_mis_weight_nee(kg, num_candidates * candidate.pdf, bsdf_pdf);
     }
     const float cache_scale = (light_cache) ?
-                                  light_cache_target_scale(light_cache,
-                                                           light_cache_key(&candidate)) :
+                                  light_cache_target_scale(
+                                      light_cache, neighbor, slots, light_cache_key(&candidate)) :
                                   1.0f;
     const float weight = target * cache_scale / candidate.pdf;
     if (!(weight > 0.0f) || !isfinite_safe(weight)) {
@@ -604,8 +631,10 @@ ccl_device_inline bool integrate_surface_light_candidates(KernelGlobals kg,
   /* The target of the pick is its weight times its pdf. */
   r_inv_pdf = weight_sum / (num_candidates * weights[pick] * ls->pdf);
   /* The cache scale of the picked light, to give its target without the scale. */
-  r_target = weights[pick] * ls->pdf /
-             ((light_cache) ? light_cache_target_scale(light_cache, light_cache_key(ls)) : 1.0f);
+  const float picked_scale = light_cache ?
+                                 light_cache_target_scale(light_cache, neighbor, slots, light_cache_key(ls)) :
+                                 1.0f;
+  r_target = weights[pick] * ls->pdf / picked_scale;
   return true;
 }
 
@@ -690,7 +719,7 @@ ccl_device
     const float3 rand_light = path_state_rng_3D(kg, rng_state, PRNG_LIGHT);
 
     if (integrate_surface_use_light_candidates(kg, sd, bounce, path_flag, subsurface_exit)) {
-      const ccl_global uint *light_cache =
+      ccl_global uint *light_cache =
           (kernel_data.kernel_features & KERNEL_FEATURE_LIGHT_CACHE) ?
               light_cache_pixel(kg, state, render_buffer) :
               nullptr;

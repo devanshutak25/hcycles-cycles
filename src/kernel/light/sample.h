@@ -486,6 +486,18 @@ ccl_device_forceinline void light_sample_update(KernelGlobals kg,
   const ccl_global KernelLight *klight = &kernel_data_fetch(lights, ls->prim);
 
   if (ls->type == LIGHT_POINT) {
+    if (klight->spot.local_radius > 0.0f) {
+      /* The receiver sampled the ellipsoid, not the final manifold vertex. Convert
+       * its original solid-angle density (including selection) before replacing the ray. */
+      ls->pdf *= fabsf(dot(ls->Ng, ls->D)) / sqr(ls->t);
+      if (!(ls->pdf > 0.0f)) {
+        /* A rounded tangent hit has no usable area density. */
+        ls->eval_fac = 0.0f;
+        ls->pdf = 1.0f;
+      }
+      ls->D = safe_normalize_len(ls->P - P, &ls->t);
+      return;
+    }
     point_light_mnee_sample_update(klight, ls, P, N, path_flag);
   }
   else if (ls->type == LIGHT_SPOT) {

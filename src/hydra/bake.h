@@ -9,9 +9,15 @@
 #include "util/transform.h"
 #include "util/types.h"
 
+#include <pxr/usd/sdf/path.h>
+
 #include <memory>
 #include <string>
 #include <vector>
+
+PXR_NAMESPACE_OPEN_SCOPE
+class HdRenderIndex;
+PXR_NAMESPACE_CLOSE_SCOPE
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
@@ -73,6 +79,13 @@ struct BakeShift {
 
   bool operator==(const BakeShift &other) const = default;
 };
+
+std::vector<std::string> ResolveBakeSources(HdRenderIndex *renderIndex,
+                                            const std::string &sources,
+                                            const SdfPathVector &rprims);
+bool NeedsHiddenBakeInstances(HdRenderIndex *renderIndex,
+                              const BakeSettings &bake,
+                              const SdfPath &id);
 
 /* The USD path of a Hydra prim path: Hydra re-roots point instancer prototypes under
  * "ForInstancer<hash>" children (UsdImagingPiPrototypePropagatingSceneIndex), which drops. */

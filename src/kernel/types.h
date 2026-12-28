@@ -1197,6 +1197,9 @@ enum ShaderDataObjectFlag : uint {
   /* Gaussian splats composited by depth peeling for the rays in
    * KernelBVH::gsplat_peel_visibility, which then do not hit them. */
   SD_OBJECT_GSPLAT_PEEL = (1u << 15),
+  /* One-sided visibility of triangle faces. */
+  SD_OBJECT_CULL_BACKFACE = (1u << 16),
+  SD_OBJECT_CULL_FRONTFACE = (1u << 17),
 
   /* object is using caustics */
   SD_OBJECT_CAUSTICS = (SD_OBJECT_CAUSTICS_CASTER | SD_OBJECT_CAUSTICS_RECEIVER),
@@ -1207,7 +1210,7 @@ enum ShaderDataObjectFlag : uint {
                      SD_OBJECT_HAS_VOLUME_ATTRIBUTES | SD_OBJECT_CAUSTICS |
                      SD_OBJECT_HAS_VOLUME_MOTION | SD_OBJECT_HAS_CORNER_NORMALS |
                      SD_OBJECT_GEOMETRY_LIGHT | SD_OBJECT_HAS_POINT_LIFETIME |
-                     SD_OBJECT_GSPLAT_PEEL)
+                     SD_OBJECT_GSPLAT_PEEL | SD_OBJECT_CULL_BACKFACE | SD_OBJECT_CULL_FRONTFACE)
 };
 
 struct ccl_align(SHADER_DATA_ALIGNMENT) ShaderData {
@@ -1800,6 +1803,9 @@ struct KernelSpotLight {
   float cos_half_larger_spread;
   /* Distance from the apex of the smallest enclosing cone of the light spread to light center. */
   float ray_segment_dp;
+  /* A transformed sphere uses radius as a world-space bound. */
+  float local_radius;
+  float abs_det;
 };
 
 /* PointLight is SpotLight with only radius and invarea being used. */

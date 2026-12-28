@@ -230,11 +230,12 @@ ccl_device_forceinline bool gsplat_intersect_test(KernelGlobals kg,
   /* Calculate intersection point. */
   const float3 x = ray_P + t * ray_D;
 
-  /* Approach similar to [sun2025] who uses stateless trigonometric hash function as a source of
-   * RNG: hash the intersection point to a [0 .. 1] floating point. */
-  /* TODO(sergey): Check on using potentially cheaper PCG hash?
-   * Internally hash_float3_to_float() uses Jenkins Lookup3 hash function. */
-  if (hash_float3_to_float(x) > particle_opacity) {
+  /* Coplanar splats can have the same hit point. Give each splat its own stochastic
+   * alpha test, also when two instances share the same primitive. */
+  const uint splat = uint(prim) + uint(object) * 0x9e3779b9u;
+  const float random = hash_uint4_to_float(
+      __float_as_uint(x.x), __float_as_uint(x.y), __float_as_uint(x.z), splat);
+  if (random > particle_opacity) {
     return false;
   }
 

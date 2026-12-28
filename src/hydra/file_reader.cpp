@@ -172,9 +172,8 @@ bool HdCyclesFileReader::read(Session *session, const char *filepath, const bool
    * makes the render index sync it: an input without its data, as merging only passes on notices
    * of the prims an input has. */
   HdRetainedSceneIndex::AddedPrimEntries lights;
-  for (const auto &[id, type] :
-       static_cast<HdCyclesSession *>(render_delegate.GetRenderParam())->TakeDeferredSyncs())
-  {
+  auto *renderParam = static_cast<HdCyclesSession *>(render_delegate.GetRenderParam());
+  for (const auto &[id, type] : renderParam->resync.TakeDeferredForFileReader()) {
     lights.push_back({id, type, nullptr});
   }
   if (!lights.empty()) {

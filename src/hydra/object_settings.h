@@ -26,12 +26,26 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
  * A setting without a value (blocked, or not for this instance) is not authored. One with a value
  * that means "off" is, and hides those after it.
  *
- * The values are read once, in the constructor. Everything here runs with the scene locked. */
+ * Per-instance values are read once, in the constructor. The scene is locked throughout. */
 class HdCyclesObjectSettings {
  public:
   /* Whether instancers keep the values of this primvar for their instances
    * (HdCyclesInstancer::Primvar::elements). */
   static bool IsInstanceSetting(const PXR_NS::TfToken &primvar);
+
+  /* Settings read only on the shared geometry, unlike the motion switches below. */
+  static bool IsSharedGeometrySetting(const PXR_NS::TfToken &primvar);
+
+  /* Needed before sampling instance transforms, when the per-instance settings are not yet
+   * available. Instances share their deformation, so only disable blur if all have it off. */
+  struct MotionSwitches {
+    bool blur;
+    bool primvars;
+    bool displacement;
+  };
+  static MotionSwitches ReadMotionSwitches(const PXR_NS::SdfPath &id,
+                                           const PXR_NS::HdPrimvarsSchema &own,
+                                           const HdCyclesInstancer *instancer);
 
   /* Nothing authored. */
   HdCyclesObjectSettings() = default;
@@ -45,7 +59,7 @@ class HdCyclesObjectSettings {
   /* The value of a setting for an instance, empty for the default. `setting` is the name of the
    * Cycles primvar, whose Karma counterparts are converted, or karma:object:causticsenable, which
    * has no Cycles name. Settings that the geometry reads itself (subdivision, volume, curve shape,
-   * motion blur) are not known here. */
+   * motion steps) and the shared motion switches are not returned by Get(). */
   PXR_NS::VtValue Get(const PXR_NS::TfToken &setting, size_t instance = 0) const;
 
   /* The value of KarmaFakeCaustics::objectAttribute for an instance: 0 fake caustics, 1 none, -1
@@ -93,13 +107,16 @@ class HdCyclesObjectSettings {
   static const std::vector<Row> &Rows();
   const Source *Find(const Row &row) const;
   const Source *Find(const PXR_NS::TfToken &setting) const;
-  PXR_NS::VtValue At(const Source &source, size_t instance) const;
-  PXR_NS::VtValue CyclesAt(const Source &source, size_t instance) const;
+  PXR_NS::VtValue At(const Source &source, size_t instance, bool cyclesOnly = false) const;
 
   /* Only the settings that are authored. */
   std::vector<Source> _sources;
-  /* Settings of the instances. One value that all have is `constant`. */
-  std::vector<HdCyclesInstancer::Primvar> _instances;
+  /* Compressing repeated values makes storage constant. Only constant interpolation
+   * on the instancer can also supply the value inherited by a prototype. */
+  struct InstanceSetting : HdCyclesInstancer::Primvar {
+    bool constantInterpolation;
+  };
+  std::vector<InstanceSetting> _instances;
 
   /* Karma's Dielectric Priority is authored, also where a Cycles one wins. */
   bool _karmaPriority = false;

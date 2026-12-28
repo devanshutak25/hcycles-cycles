@@ -116,6 +116,10 @@ class PointLight : public Light {
 
   NODE_SOCKET_API(float, radius)
   NODE_SOCKET_API(bool, is_sphere)
+  NODE_SOCKET_API(float, local_radius)
+
+  /* Zero for ordinary world-space spheres and singular transforms. */
+  float ellipsoid_bound(const Transform &tfm) const;
 };
 
 class SpotLight : public PointLight {

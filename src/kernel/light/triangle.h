@@ -155,9 +155,8 @@ ccl_device_forceinline bool triangle_light_sample(KernelGlobals kg,
   ls->shader = kernel_data_fetch(tri_shader, prim);
   const float distance_to_plane = dot(N0, V[0] - P) / dot(N0, N0);
   const int ls_shader_flag = kernel_data_fetch(shaders, ls->shader & SHADER_MASK).flags;
-  if (!in_volume_segment &&
-      !(ls_shader_flag & (distance_to_plane > 0 ? SD_MIS_BACK : SD_MIS_FRONT)))
-  {
+  const bool backface = distance_to_plane > 0.0f;
+  if (!in_volume_segment && !(ls_shader_flag & (backface ? SD_MIS_BACK : SD_MIS_FRONT))) {
     return false;
   }
 
@@ -168,7 +167,17 @@ ccl_device_forceinline bool triangle_light_sample(KernelGlobals kg,
   ls->eval_fac = 1.0f;
   ls->object = object;
   ls->prim = prim;
-  ls->shader |= SHADER_USE_MIS;
+  /* A culled face still lights the scene, but a BSDF or phase ray cannot hit it.
+   * N0 already accounts for negative scale. Volume segments are sampled again
+   * from the actual scattering point before evaluating the phase PDF. */
+  if (!in_volume_segment &&
+      (object_flag & (backface ? SD_OBJECT_CULL_BACKFACE : SD_OBJECT_CULL_FRONTFACE)))
+  {
+    ls->shader &= ~SHADER_USE_MIS;
+  }
+  else {
+    ls->shader |= SHADER_USE_MIS;
+  }
   ls->type = LIGHT_TRIANGLE;
   ls->group = object_lightgroup(kg, object);
 

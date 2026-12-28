@@ -485,13 +485,11 @@ int ResolveOverrideLighting(const VtValue &value)
 
 /* Houdini's viewport Lighting buttons, the lighting_mode setting (HUSD_LightingMode: 0 Disable
  * Lighting, 1 Headlight Only, 2 Dome Light Only, 3 Physical Sky Only, 4 Three Point Only, 5-7
- * Normal and High Quality), as the closest Override Lighting mode: Emissive Objects, Headlight,
- * Dome Light, Dome Light, Headlight, else off. */
+ * Normal and High Quality). Preserve the four distinct rigs until light sync. */
 int ViewportLightingMode(const VtValue &value)
 {
-  static const int modes[] = {1, 2, 3, 3, 2};
   const int lighting = VtValue::Cast<int>(value).GetWithDefault(5);
-  return lighting >= 0 && lighting < 5 ? modes[lighting] : 0;
+  return lighting >= 0 && lighting < 5 ? lighting : 5;
 }
 
 }  // namespace

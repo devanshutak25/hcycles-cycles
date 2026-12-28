@@ -327,6 +327,8 @@ void HdCyclesDisplayDriver::draw(const Params &params)
     }
     glBindTexture(GL_TEXTURE_2D, gl_small_texture_id_);
     if (!(small_texture_size_ == texture_size_)) {
+      /* With the unpack PBO bound, nullptr is byte offset zero. Defining the texture
+       * already uploads this preview, including the first frame after a size change. */
       glTexImage2D(GL_TEXTURE_2D,
                    0,
                    GL_RGBA16F,
@@ -338,8 +340,10 @@ void HdCyclesDisplayDriver::draw(const Params &params)
                    nullptr);
       small_texture_size_ = texture_size_;
     }
-    glTexSubImage2D(
-        GL_TEXTURE_2D, 0, 0, 0, texture_size_.x, texture_size_.y, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    else {
+      glTexSubImage2D(
+          GL_TEXTURE_2D, 0, 0, 0, texture_size_.x, texture_size_.y, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    }
 
     GLint read_framebuffer = 0;
     GLint draw_framebuffer = 0;

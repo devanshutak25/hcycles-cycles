@@ -221,6 +221,15 @@ ccl_device_inline bool object_negative_scale_applied(const uint object_flag)
   return ((object_flag & SD_OBJECT_NEGATIVE_SCALE) && (object_flag & SD_OBJECT_TRANSFORM_APPLIED));
 }
 
+/* Intersection filters get the winding in the space of the triangle. Match the geometric
+ * normal used in shading, even with a negative scale baked into the vertices. */
+ccl_device_inline bool object_culls_face(KernelGlobals kg, const int object, const bool backface)
+{
+  const uint flags = kernel_data_fetch(object_flag, object);
+  const bool back = backface != object_negative_scale_applied(flags);
+  return (flags & (back ? SD_OBJECT_CULL_BACKFACE : SD_OBJECT_CULL_FRONTFACE)) != 0;
+}
+
 #ifdef __TRACE_SETS__
 /* Trace set mask for a local query, 0 where the BVH cannot filter by set: a CPU device on BVH2
  * (with CUDA/HIP, the BVH2 debug layout or no Embree) keeps the old local queries, as the GPUs

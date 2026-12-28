@@ -192,6 +192,11 @@ class ImageManager {
 
   void collect_statistics(RenderStats *stats, Scene *scene);
 
+  ImageCacheStats::Snapshot cache_stats() const
+  {
+    return image_cache.get_stats();
+  }
+
   void tag_update();
 
   bool need_update() const;

@@ -7,6 +7,7 @@
 #include "hydra/bake.h"
 #include "hydra/camera.h"
 #include "hydra/geometry.h"
+#include "hydra/mesh.h"
 #include "hydra/output_driver.h"
 #include "hydra/render_buffer.h"
 #include "hydra/render_delegate.h"
@@ -39,20 +40,38 @@
 #include "util/time.h"
 
 #include <pxr/base/tf/getenv.h>
-#include <pxr/base/tf/stringUtils.h>
-#include <pxr/imaging/hd/collectionExpressionEvaluator.h>
-#include <pxr/imaging/hd/collectionsSchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/renderPassState.h>
 #include <pxr/imaging/hd/utils.h>
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
+#include <utility>
+#include <optional>
+#include <tuple>
 
 HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 namespace {
+
+/* Compare the resolved dicing camera. Copying the render camera before applying an
+ * explicit Dicing Camera can mark sockets modified even when the result is unchanged. */
+auto DicingProjection(const Camera *camera)
+{
+  return std::make_tuple(camera->get_matrix(),
+                         camera->get_camera_type(),
+                         camera->get_fov(),
+                         camera->get_viewplane_left(),
+                         camera->get_viewplane_right(),
+                         camera->get_viewplane_bottom(),
+                         camera->get_viewplane_top(),
+                         camera->get_full_width(),
+                         camera->get_full_height(),
+                         camera->get_nearclip(),
+                         camera->get_farclip(),
+                         camera->get_offscreen_dicing_scale(),
+                         camera->get_intrinsic_motion());
+}
 
 /* Point `index` (from 1) of the Halton (2, 3) sequence, in [0, 1). */
 float2 HaltonPoint(const unsigned index)
@@ -129,49 +148,6 @@ void LogRestart(Scene *scene,
               << "; modified:" << (parts.empty() ? std::string(" none") : parts);
 }
 
-/* The rprims of Selected to Active bake sources: prim paths and their descendants (a group), or
- * USD collections "/prim.collection:name", separated by spaces. */
-std::vector<std::string> ResolveBakeSources(HdRenderIndex *renderIndex, const std::string &sources)
-{
-  static const char *const collectionSeparator = ".collection:";
-  const SdfPathVector rprims = renderIndex->GetRprimIds();
-  const HdSceneIndexBaseRefPtr sceneIndex = renderIndex->GetTerminalSceneIndex();
-  std::vector<std::string> prims;
-  for (const std::string &entry : TfStringTokenize(sources)) {
-    const size_t collection = entry.find(collectionSeparator);
-    if (collection == std::string::npos) {
-      const SdfPath path(entry);
-      if (!path.IsAbsolutePath()) {
-        continue;
-      }
-      for (const SdfPath &id : rprims) {
-        if (id.HasPrefix(path)) {
-          prims.push_back(id.GetString());
-        }
-      }
-      continue;
-    }
-    const SdfPath path(entry.substr(0, collection));
-    if (!sceneIndex || !path.IsAbsolutePath()) {
-      continue;
-    }
-    const HdPathExpressionDataSourceHandle expression =
-        HdCollectionsSchema::GetFromParent(sceneIndex->GetPrim(path).dataSource)
-            .GetCollection(TfToken(entry.substr(collection + std::strlen(collectionSeparator))))
-            .GetMembershipExpression();
-    if (!expression) {
-      continue;
-    }
-    const HdCollectionExpressionEvaluator evaluator(sceneIndex, expression->GetTypedValue(0.0f));
-    for (const SdfPath &id : rprims) {
-      if (evaluator.Match(id)) {
-        prims.push_back(id.GetString());
-      }
-    }
-  }
-  return prims;
-}
-
 }  // namespace
 
 HdCyclesRenderPass::HdCyclesRenderPass(HdRenderIndex *index,
@@ -183,7 +159,7 @@ HdCyclesRenderPass::HdCyclesRenderPass(HdRenderIndex *index,
   // Reset cancel state so session thread can continue rendering
   session->progress.reset();
 
-  _renderParam->EnableResync();
+  _renderParam->resync.Enable();
 
   session->set_output_driver(make_unique<HdCyclesOutputDriver>(renderParam));
 
@@ -215,7 +191,7 @@ bool HdCyclesRenderPass::IsConverged() const
   /* Changed settings or re-synced prims restart the render at the next execute, a deferred
    * CommitResources runs at the next sync. */
   if (GetRenderIndex()->GetRenderDelegate()->GetRenderSettingsVersion() != _lastSettingsVersion ||
-      _renderParam->IsResyncing() || _renderParam->sceneChanged || _renderParam->commitDeferred)
+      _renderParam->resync.IsPending() || _renderParam->sceneChanged || _renderParam->commitDeferred)
   {
     return false;
   }
@@ -350,12 +326,21 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       const unsigned int sceneVersion = renderIndex->GetChangeTracker().GetSceneStateVersion();
       const std::string sources = bake.useSources() ? bake.sources : std::string();
       if (sources != _lastBakeSources || sceneVersion != _lastBakeSourcesVersion) {
+        std::vector<std::string> prims;
+        if (!sources.empty()) {
+          prims = ResolveBakeSources(renderIndex, sources, renderIndex->GetRprimIds());
+          /* Collection membership can change without dirtying a hidden prototype. SetBake
+           * already requests a resync when the source setting itself changes. */
+          if (sources == _lastBakeSources && sources.find(".collection:") != std::string::npos) {
+            unsigned int previousVersion;
+            if (prims != _renderParam->GetBakeSourcePrims(previousVersion)) {
+              _renderParam->RequestResync(false, true);
+            }
+          }
+        }
         _lastBakeSources = sources;
         _lastBakeSourcesVersion = sceneVersion;
-        _renderParam->SetBakeSourcePrims(sources.empty() ?
-                                             std::vector<std::string>() :
-                                             ResolveBakeSources(renderIndex, sources),
-                                         sceneVersion);
+        _renderParam->SetBakeSourcePrims(std::move(prims), sceneVersion);
       }
     }
 
@@ -647,6 +632,12 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
      * camera, or of the Dicing Camera setting's camera (with the render resolution). Only
      * tessellation reads it, so changes do not restart the render. Frozen, edits in the viewport
      * dice for the camera of before, so their triangles stay the same while the camera moves. */
+    std::optional<decltype(DicingProjection(scene->dicing_camera))> previousProjection;
+    if (HdCyclesMesh::RediceEnabled() && !_renderParam->IsViewport() &&
+        _renderParam->dicingCameraSet)
+    {
+      previousProjection = DicingProjection(scene->dicing_camera);
+    }
     if (!(_renderParam->IsViewport() && _renderParam->GetDicing().previewFreeze &&
           _renderParam->dicingCameraSet))
     {
@@ -672,6 +663,9 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       _renderParam->dicingCameraSet = true;
     }
     scene->dicing_camera->set_offscreen_dicing_scale(_renderParam->GetDicing().offscreenScale);
+    if (previousProjection && *previousProjection != DicingProjection(scene->dicing_camera)) {
+      HdCyclesMesh::RediceForCamera(scene);
+    }
 
     _renderParam->SetProjectionMatrix(renderPassState->GetProjectionMatrix());
     HdCyclesSession::RenderCamera renderCamera;
@@ -711,25 +705,29 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
      * a load still happen: without them at the viewport start (a short load of cached kernels)
      * Houdini did not report edits of the COPs of op: images (houdini:cop_texture_changed). */
     bool needReset = scene->need_reset();
+    bool deferredForKernels = false;
     if (!scene->loading_kernels) {
       _kernelLoadResets = 0;
     }
     else if (needReset && ++_kernelLoadResets > 3) {
       scene->scene_updated_while_loading_kernels = true;
       needReset = false;
-      /* As below: the camera may have moved, and the update after loading applies it. */
-      _renderParam->CullObjects(scene);
-      _renderParam->UpdateHeadlight(scene);
+      deferredForKernels = true;
     }
     /* The light mix on or off also from the Cycles Light Mixer panel, which bumps no settings
      * version. */
     bool reset = needReset || sceneChanged || settingsVersion != _lastSettingsVersion ||
                  displayChanged || framing.dataWindow != _lastDataWindow || lightMixChanged;
-    if (syncReset && !reset) {
-      /* The session thread already renders the synced scene: the steps of a reset below that
-       * follow a sync, which reset once more only when culling or the headlight change objects. */
+    const bool checkSyncReset = syncReset && !reset;
+    /* Apply camera changes even when the update will finish after kernel loading. The scene
+     * stays locked through the reset, so one culling pass covers all overlapping reasons. */
+    const bool cameraDependentsUpdated = deferredForKernels || checkSyncReset;
+    if (cameraDependentsUpdated) {
       _renderParam->CullObjects(scene);
       _renderParam->UpdateHeadlight(scene);
+    }
+    if (checkSyncReset) {
+      /* A sync already restarted the render. Check for changes from culling or the headlight. */
       _renderParam->LightMixSceneRendered();
       reset = scene->need_reset();
     }
@@ -750,12 +748,12 @@ void HdCyclesRenderPass::_Execute(const HdRenderPassStateSharedPtr &renderPassSt
       }
       _renderParam->sceneChangedTime = 0.0;
 
-      /* Simplify's Camera and Distance Culling for this camera, again after every sync, which
-       * may move objects or change their visibility. Culling only changes when the camera, the
-       * objects or the settings did, which all reset. */
-      _renderParam->CullObjects(scene);
-      /* Override Lighting Headlight: along this camera, which moved or changed (reset). */
-      _renderParam->UpdateHeadlight(scene);
+      /* The scene stays locked through the reset. A kernel load or sync check above may
+       * already have applied this camera to object visibility and the headlight. */
+      if (!cameraDependentsUpdated) {
+        _renderParam->CullObjects(scene);
+        _renderParam->UpdateHeadlight(scene);
+      }
 
       // Reset convergence state of all render buffers
       _renderParam->ResetConverged();

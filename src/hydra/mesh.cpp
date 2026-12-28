@@ -496,6 +496,45 @@ HdCyclesMesh::HdCyclesMesh(const SdfPath &rprimId)
 
 HdCyclesMesh::~HdCyclesMesh() = default;
 
+bool HdCyclesMesh::RediceEnabled()
+{
+  static const bool enabled = TfGetenvBool("HD_CYCLES_REDICE", false);
+  return enabled;
+}
+
+static bool HasPixelDicing(const Mesh *mesh)
+{
+  return mesh->get_subdivision_type() != Mesh::SUBDIVISION_NONE &&
+         mesh->get_subd_adaptive_space() == Mesh::SUBDIVISION_ADAPTIVE_SPACE_PIXEL &&
+         mesh->get_num_subd_faces() != 0;
+}
+
+/* The cage and its motion remain in subd_attributes. Drop data derived from the old
+ * triangles just as for a points edit, before the next device update counts vertices. */
+static void InvalidateDicing(Mesh *mesh)
+{
+  RemoveTangents(mesh->attributes);
+  mesh->attributes.remove(ATTR_STD_VERTEX_NORMAL);
+  mesh->attributes.remove(ATTR_STD_CORNER_NORMAL);
+  mesh->attributes.remove(ATTR_STD_POSITION_UNDISPLACED);
+  mesh->attributes.remove(ATTR_STD_NORMAL_UNDISPLACED);
+  mesh->clear_tessellation();
+  mesh->tag_position_modified();
+}
+
+void HdCyclesMesh::RediceForCamera(Scene *scene)
+{
+  for (Geometry *geom : scene->geometry) {
+    if (geom->is_mesh()) {
+      Mesh *mesh = static_cast<Mesh *>(geom);
+      if (HasPixelDicing(mesh) && mesh->num_triangles() != 0) {
+        InvalidateDicing(mesh);
+        mesh->tag_update(scene, true);
+      }
+    }
+  }
+}
+
 HdDirtyBits HdCyclesMesh::GetInitialDirtyBitsMask() const
 {
   HdDirtyBits bits = HdCyclesGeometry::GetInitialDirtyBitsMask();
@@ -630,6 +669,14 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
         attributes->remove(ATTR_STD_GENERATED_TRANSFORM);
       }
     }
+    else if (dirtyBits & HdChangeTracker::DirtyPoints) {
+      /* Mesh::update_generated copies the undisplaced positions only if Generated is missing.
+       * Drop that copy when the points move, including on the subdivision control mesh. */
+      AttributeSet &attributes = _geom->get_subdivision_type() == Mesh::SUBDIVISION_NONE ?
+                                     _geom->attributes :
+                                     _geom->subd_attributes;
+      attributes.remove(ATTR_STD_GENERATED);
+    }
     _generatedBounds = generatedBounds;
   }
 
@@ -660,6 +707,19 @@ void HdCyclesMesh::Populate(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBit
    * sockets: new positions tag all of them (Geometry::tag_position_modified). */
   rebuild = topologyDirty || ((dirtyBits & HdChangeTracker::DirtyPoints) &&
                               _geom->get_subdivision_type() != Mesh::SUBDIVISION_NONE);
+  /* PopulatePoints already set the dicing transform for a new cage. Otherwise follow
+   * the same first instance, including when only the instancer was dirtied. */
+  if (!rebuild && RediceEnabled() && !_session->IsViewport() && HasPixelDicing(_geom) &&
+      !_instances.empty())
+  {
+    const Transform tfm = _instanceArray ? _instances[0]->get_instance_tfm()[0] :
+                                           _instances[0]->get_tfm();
+    if (tfm != _geom->get_subd_objecttoworld()) {
+      _geom->set_subd_objecttoworld(tfm);
+      InvalidateDicing(_geom);
+      rebuild = true;
+    }
+  }
 }
 
 void HdCyclesMesh::PopulatePoints(HdSceneDelegate *sceneDelegate, const VtValue &value)
@@ -1463,8 +1523,11 @@ void HdCyclesMesh::PopulateTopology(HdSceneDelegate *sceneDelegate, const VtValu
               .GetWithDefault(1.0f)));
     }
     else {
+      /* Refine level caps one-pixel dicing. Mesh::clear keeps the previous adaptive
+       * Z-importance, so restore full edge lengths when adaptive subdivision is disabled. */
       _geom->set_subd_dicing_rate(1.0f);
       _geom->set_subd_max_level(_topology.GetRefineLevel());
+      _geom->set_subd_z_importance(1.0f);
     }
   }
 }

@@ -1192,8 +1192,7 @@ void HdCyclesDelegate::CommitResources(HdChangeTracker *tracker)
     _renderParam->commitDeferred = !lock.OwnsLock();
   }
 
-  _renderParam->rprimsResyncing = false;
-  _renderParam->materialsResyncing = false;
+  _renderParam->resync.EndSync();
 
   /* The settings that arrived during the sync can change the scene: the next sync commits it,
    * which the render waits for. */
@@ -1316,12 +1315,11 @@ void HdCyclesDelegate::Update()
   UpdateSession(true);
   /* Restart the render with the synced prims. The session thread takes scene changes into the
    * running render without restarting it, which the render pass could miss. */
-  if (_renderParam->resyncPending.exchange(false)) {
+  if (_renderParam->resync.BeginSync()) {
     ++_settingsVersion;
   }
-  _renderParam->deferredPending = false;
   /* Not when the lights still wait for SendResync(). */
-  if (!_renderParam->resyncLights) {
+  if (!_renderParam->resync.LightsQueued()) {
     _renderParam->LightMixLightsSynced();
   }
   if (_frameChanged.exchange(false)) {
@@ -1349,7 +1347,7 @@ void HdCyclesDelegate::Update()
 void HdCyclesDelegate::ResyncLights()
 {
   if (_renderIndex) {
-    _renderParam->resyncLights = true;
+    _renderParam->resync.RequestLights();
   }
 }
 
@@ -1377,7 +1375,7 @@ void HdCyclesDelegate::SendResync()
   if (!syncLock) {
     return;
   }
-  if (_renderParam->resyncLights.exchange(false)) {
+  if (_renderParam->resync.TakeLights()) {
     for (const TfToken &type : {HdPrimTypeTokens->cylinderLight,
                                 HdPrimTypeTokens->diskLight,
                                 HdPrimTypeTokens->distantLight,
@@ -1398,20 +1396,16 @@ void HdCyclesDelegate::SendResync()
   /* Checked before taking the requests: they stay queued until the scene index is found. */
   HdCyclesResyncSceneIndexPtr resyncSceneIndex = GetResyncSceneIndex();
   if (!resyncSceneIndex) {
-    if (_renderParam->IsResyncing()) {
+    if (_renderParam->resync.IsPending()) {
       TF_WARN("No Cycles resync scene index, changed render settings may need a render restart");
     }
     return;
   }
-  const bool materials = _renderParam->resyncMaterials.exchange(false);
-  const bool rprims = _renderParam->resyncRprims.exchange(false);
-  const std::set<std::string> materialIds = _renderParam->TakeMaterialResyncs();
-  const std::vector<std::pair<SdfPath, TfToken>> deferred = _renderParam->TakeDeferredSyncs();
-  const std::set<std::string> rebinds = _renderParam->TakeRebinds();
-  if (!(materials || rprims || !materialIds.empty() || !deferred.empty() || !rebinds.empty())) {
+  const auto batch = _renderParam->resync.TakeBatch();
+  if (batch.Empty()) {
     return;
   }
-
+  const auto &[materials, rprims, materialIds, deferred, rebinds] = batch;
   const SdfPath &root = SdfPath::AbsoluteRootPath();
   HdSceneIndexObserver::DirtiedPrimEntries entries;
   /* Materials of the scene index observer sync again through it, without a notice. */
@@ -1426,7 +1420,6 @@ void HdCyclesDelegate::SendResync()
         observerEntries.emplace_back(id, materialLocators);
       }
     }
-    _renderParam->materialsResyncing = true;
   }
   else {
     for (const std::string &material : materialIds) {
@@ -1458,9 +1451,6 @@ void HdCyclesDelegate::SendResync()
     for (const SdfPath &id : _renderIndex->GetSprimSubtree(HdPrimTypeTokens->camera, root)) {
       entries.emplace_back(id, cameraLocators);
     }
-    /* The rebuilt materials request an rprim sync for the attributes they read now, which this
-     * sync does already: another one would re-read every rprim and restart the render again. */
-    _renderParam->rprimsResyncing = true;
   }
   /* Prims whose sync found the scene locked (DeferSync). They keep their dirty bits themselves:
    * any locator syncs them again. Skips prims removed since. The scene index observer's lights
@@ -1522,13 +1512,6 @@ void HdCyclesDelegate::SendResync()
   if (!observerEntries.empty()) {
     _observer->Dirty(observerEntries);
   }
-  /* One restart per round for the resync requests, none for deferred prims only. */
-  if (materials || rprims || !materialIds.empty() || !rebinds.empty()) {
-    _renderParam->resyncPending = true;
-  }
-  if (!deferred.empty()) {
-    _renderParam->deferredPending = true;
-  }
 }
 
 HdCyclesResyncSceneIndexPtr HdCyclesDelegate::GetResyncSceneIndex()
@@ -1537,7 +1520,7 @@ HdCyclesResyncSceneIndexPtr HdCyclesDelegate::GetResyncSceneIndex()
     _resyncSceneIndex = FindResyncSceneIndex(_renderIndex->GetTerminalSceneIndex());
   }
   /* Deferred syncs need it to be sent again (CanDeferSync). */
-  _renderParam->resyncSceneIndexFound = bool(_resyncSceneIndex);
+  _renderParam->resync.SetSceneIndexFound(bool(_resyncSceneIndex));
   return _resyncSceneIndex;
 }
 
@@ -1788,6 +1771,20 @@ VtDictionary HdCyclesDelegate::GetRenderStats() const
   /* Karma's names for the stats, which husk's verbose report (cycles_stats.py), the render report
    * (renderstatsreport, from the image's husk:render_stats) and the image metadata read. */
   Scene *const scene = _renderParam->session->scene.get();
+  if (scene && scene->image_manager) {
+    const auto cache = scene->image_manager->cache_stats();
+    renderStats["cyclesTextureCache"] = VtValue(VtDictionary{
+        {"loads", VtValue(cache.total_loaded)},
+        {"evictions", VtValue(cache.total_evicted)},
+        {"reloads", VtValue(cache.total_reloaded)},
+        {"tiledBytes", VtValue(cache.current_tiled_bytes)},
+        {"peakTiledBytes", VtValue(cache.peak_tiled_bytes)},
+        {"evictionPasses", VtValue(cache.eviction_passes)},
+        {"idleBytes", VtValue(cache.idle_bytes)},
+        {"hostMappedBytes", VtValue(cache.host_mapped_bytes)},
+        {"budgetBytes", VtValue(cache.budget_bytes)},
+        {"recentFirst", VtValue(cache.recent_first)}});
+  }
   const ProcessInfo process = GetProcessInfo();
   renderStats["percent_complete"] = VtValue(fractionDone * 100.0);
   renderStats["engine"] = VtValue(

@@ -146,6 +146,7 @@ NODE_DEFINE(Object)
   SOCKET_FLOAT(ao_distance, "AO Distance", 0.0f);
 
   SOCKET_INT(dielectric_priority, "Dielectric Priority", -1);
+  SOCKET_INT(face_culling, "Face Culling", 0);
 
   SOCKET_COLOR(shadow_color, "Shadow Color", zero_float3());
 
@@ -902,6 +903,12 @@ void ObjectManager::device_update_object_transform(UpdateObjectTransformState *s
   }
   if (ob->is_geometry_light) {
     flag |= SD_OBJECT_GEOMETRY_LIGHT;
+  }
+  if (ob->face_culling == 1) {
+    flag |= SD_OBJECT_CULL_BACKFACE;
+  }
+  else if (ob->face_culling == 2) {
+    flag |= SD_OBJECT_CULL_FRONTFACE;
   }
   /* Only splats of the default shader have an emission to composite, holdouts and shadow
    * catchers need the hit, so those stay stochastic. */

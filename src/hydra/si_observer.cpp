@@ -11,6 +11,7 @@
 #include "hydra/render_delegate.h"
 #include "hydra/session.h"
 #include "hydra/util.h"
+#include "hydra/work_lights.h"
 
 #include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
@@ -18,6 +19,7 @@
 #include <pxr/base/work/withScopedParallelism.h>
 #include <pxr/imaging/hd/dirtyBitsTranslator.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
+#include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/sceneIndexPrimView.h>
@@ -374,6 +376,7 @@ void HdCyclesSceneIndexObserver::Dirty(const DirtiedPrimEntries &entries)
 
 bool HdCyclesSceneIndexObserver::Process()
 {
+  static const bool native = TfGetenvBool("HD_CYCLES_NATIVE_WORK_LIGHTS", false);
   std::vector<Event> events;
   {
     const std::lock_guard<std::mutex> lock(_mutex);
@@ -531,6 +534,11 @@ bool HdCyclesSceneIndexObserver::Process()
                phase == GEOMETRY ?
                    HdDirtyBitsTranslator::RprimLocatorSetToDirtyBits(primType, event.locators) :
                    HdDirtyBitsTranslator::SprimLocatorSetToDirtyBits(primType, event.locators));
+          if (native && phase == LIGHTS && _session->IsWorkLight(event.path) &&
+              event.locators.Intersects(HdMaterialSchema::GetDefaultLocator()))
+          {
+            bits |= HdLight::DirtyParams;
+          }
           if (event.locators.Intersects(HdInstancedBySchema::GetDefaultLocator()) &&
               updateInstancer(phase, event.path, it->second))
           {
@@ -593,6 +601,47 @@ bool HdCyclesSceneIndexObserver::Process()
    * (HdCyclesSession::DeferSync, HdCyclesDelegate::SendResync -> Dirty()). */
   if (!_sceneIndex) {
     return true;
+  }
+  /* Houdini can send the mode before or after replacing the temporary sprims. Recheck
+   * either change before syncing lights, including transitions within one fallback mode.
+   * Property and camera edits then follow the ordinary light dirty bits. */
+  const int mode = _session->WorkLightMode();
+  if (native && (GetSceneIndexObserverFlags() & OBSERVE_LIGHTS) &&
+      (mode != _lastWorkLightMode || (mode >= 0 && primsChanged)))
+  {
+    _lastWorkLightMode = mode;
+    WorkLights rig;
+    SdfPath delegate;
+    std::set<SdfPath> paths;
+    static const TfToken usdInfo("__usdPrimInfo");
+    for (const auto &[path, prim] : _prims[LIGHTS]) {
+      if (!_session->IsViewport()) {
+        break;
+      }
+      if (path.GetPathElementCount() != 2 ||
+          !WorkLights::IsDelegate(path.GetParentPath().GetName()))
+      {
+        continue;
+      }
+      const auto ds = _sceneIndex->GetPrim(path).dataSource;
+      if (!ds || ds->Get(usdInfo)) {
+        continue;  // An authored USD prim, even if its name resembles the imaging delegate.
+      }
+      if (delegate.IsEmpty()) {
+        delegate = path.GetParentPath();
+      }
+      rig.invalid |= delegate != path.GetParentPath() || !prim.instancerId.IsEmpty();
+      rig.Add(path.GetName(),
+              prim.primType == HdPrimTypeTokens->distantLight,
+              prim.primType == HdPrimTypeTokens->domeLight);
+      paths.insert(path);
+    }
+    if (_session->SetWorkLights(rig.Matches(mode) ? mode : 0, paths)) {
+      for (auto &[path, prim] : _prims[LIGHTS]) {
+        prim.dirtyBits |= HdLight::DirtyParams;
+        _dirty[LIGHTS].insert(path);
+      }
+    }
   }
   _materialsPending = !_dirty[MATERIALS].empty();
   const ScopedSceneIndex scope(get_pointer(_sceneIndex));

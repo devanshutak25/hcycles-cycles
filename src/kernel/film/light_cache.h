@@ -87,13 +87,87 @@ ccl_device_inline ccl_global uint *light_cache_pixel(KernelGlobals kg,
                              kernel_data.film.pass_light_cache);
 }
 
-/* Scale of the candidate target of the light with `key`, 1 for a light without a slot. */
-ccl_device_inline float light_cache_target_scale(const ccl_global uint *cache, const uint key)
+/* In spatial mode the last slot and its accumulator hold frozen and pending geometry.
+ * The fold marks pixels with a left neighbor using the actual buffer stride, even for crops.
+ * No shading thread reads another pixel's pending data. */
+#define LIGHT_CACHE_GEOMETRY (LIGHT_CACHE_SLOTS - 1)
+#define LIGHT_CACHE_HAS_LEFT (1u << 30)
+#define LIGHT_CACHE_INVALID (1u << 31)
+
+ccl_device_inline int light_cache_slots(KernelGlobals kg)
 {
-  for (int i = 0; i < LIGHT_CACHE_SLOTS; i++) {
+  return kernel_data.integrator.pad_volume_light_candidates1 ? LIGHT_CACHE_GEOMETRY :
+                                                              LIGHT_CACHE_SLOTS;
+}
+
+ccl_device_inline uint light_cache_normal_component(const float n)
+{
+  return uint(clamp(n * 15.5f + 16.0f, 0.0f, 31.0f));
+}
+
+ccl_device_inline bool light_cache_compatible(const uint a, const uint b)
+{
+  if (!a || !b || ((a | b) & LIGHT_CACHE_INVALID)) {
+    return false;
+  }
+  /* Positive float exponent and seven mantissa bits. Allow up to two depth bins. */
+  if (abs(int(a & 0x7fffu) - int(b & 0x7fffu)) > 2) {
+    return false;
+  }
+  int distance_squared = 0;
+  for (int shift = 15; shift < 30; shift += 5) {
+    const int delta = int((a >> shift) & 31u) - int((b >> shift) & 31u);
+    distance_squared += delta * delta;
+  }
+  return distance_squared <= 4;
+}
+
+ccl_device_inline const ccl_global uint *light_cache_neighbor(KernelGlobals kg,
+                                                             ConstIntegratorState state,
+                                                             const ccl_private ShaderData *sd,
+                                                             ccl_global uint *cache)
+{
+  const bool eligible = (INTEGRATOR_STATE(state, path, visibility) & PATH_RAY_VISIBILITY_CAMERA) &&
+                        !INTEGRATOR_STATE(state, path, transparent_bounce) &&
+                        !(sd->object_flag & (SD_OBJECT_MOTION | SD_OBJECT_HAS_VERTEX_MOTION)) &&
+                        !(sd->runtime_flag & (SR_TRANSPARENT | SR_BSDF_HAS_TRANSMISSION |
+                                              SR_HOLDOUT | SR_RAY_PORTAL)) &&
+                        sd->ray_length > 0.0f && sd->ray_length < FLT_MAX;
+  const uint geometry = eligible ? (__float_as_uint(sd->ray_length) >> 16) |
+                                       (light_cache_normal_component(sd->N.x) << 15) |
+                                       (light_cache_normal_component(sd->N.y) << 20) |
+                                       (light_cache_normal_component(sd->N.z) << 25) :
+                                   LIGHT_CACHE_INVALID;
+  /* Deterministic representative even with concurrent samples. Ineligible hits veto sharing. */
+  atomic_fetch_and_max_uint32(&cache[LIGHT_CACHE_ACCUMULATOR + LIGHT_CACHE_GEOMETRY], geometry);
+  const uint local_geometry = cache[LIGHT_CACHE_GEOMETRY];
+  if (!eligible || !(local_geometry & LIGHT_CACHE_HAS_LEFT) ||
+      !light_cache_compatible(geometry, local_geometry))
+  {
+    return nullptr;
+  }
+  const ccl_global uint *left = cache - kernel_data.film.pass_stride;
+  return light_cache_compatible(geometry, left[LIGHT_CACHE_GEOMETRY]) ? left : nullptr;
+}
+
+/* A trained local estimate always wins. An untrained probe is still a miss. */
+ccl_device_inline float light_cache_target_scale(const ccl_global uint *cache,
+                                                const ccl_global uint *neighbor,
+                                                const int slots,
+                                                const uint key)
+{
+  for (int i = 0; i < slots; i++) {
     const uint slot = cache[i];
-    if ((slot & 0xFFFFu) == key) {
+    if ((slot & 0xFFFFu) == key && (slot >> 24)) {
       return light_cache_slot_scale(slot);
+    }
+  }
+  if (neighbor) {
+    for (int i = 0; i < slots; i++) {
+      const uint slot = neighbor[i];
+      if ((slot & 0xFFFFu) == key && (slot >> 24)) {
+        return 0.5f * (1.0f + light_cache_slot_scale(slot));
+      }
     }
   }
   return 1.0f;
@@ -117,7 +191,7 @@ ccl_device_inline void film_write_light_cache(KernelGlobals kg,
                                                    kg, state, render_buffer) +
                                                kernel_data.film.pass_light_cache);
 
-  for (int i = 0; i < LIGHT_CACHE_SLOTS; i++) {
+  for (int i = 0; i < light_cache_slots(kg); i++) {
     if ((cache[i] & 0xFFFFu) == key) {
       const uint quantized = (ratio > 0.0f) ? uint(fminf(ratio * LIGHT_CACHE_SAMPLE_ONE + 0.5f,
                                                          LIGHT_CACHE_SAMPLE_MAX)) :
@@ -153,8 +227,17 @@ ccl_device void film_light_cache_fold(KernelGlobals kg,
                                                    kg, x, y, offset, stride, render_buffer) +
                                                kernel_data.film.pass_light_cache);
 
+  if (kernel_data.integrator.pad_volume_light_candidates1) {
+    const int pending = LIGHT_CACHE_ACCUMULATOR + LIGHT_CACHE_GEOMETRY;
+    const bool has_left = (offset + x + y * stride) % stride != 0;
+    const uint geometry = cache[pending];
+    cache[LIGHT_CACHE_GEOMETRY] = geometry && has_left ? geometry | LIGHT_CACHE_HAS_LEFT :
+                                                         geometry;
+    cache[pending] = 0;
+  }
+
   float usefulness[LIGHT_CACHE_SLOTS];
-  for (int i = 0; i < LIGHT_CACHE_SLOTS; i++) {
+  for (int i = 0; i < light_cache_slots(kg); i++) {
     uint slot = cache[i];
     const uint acc = cache[LIGHT_CACHE_ACCUMULATOR + i];
     if (acc != 0) {
@@ -180,7 +263,7 @@ ccl_device void film_light_cache_fold(KernelGlobals kg,
     }
     cache[LIGHT_CACHE_PROBE + probe] = 0;
     int slot = 0;
-    for (int i = 1; i < LIGHT_CACHE_SLOTS; i++) {
+    for (int i = 1; i < light_cache_slots(kg); i++) {
       if (usefulness[i] < usefulness[slot]) {
         slot = i;
       }

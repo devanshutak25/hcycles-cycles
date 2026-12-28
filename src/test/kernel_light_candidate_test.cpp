@@ -49,8 +49,7 @@ struct CandidateScene {
 
 }  // namespace
 
-/* The light tree energy of a world of radiance L is L x pi x the shader's estimate. The estimate
- * must not count: only the radiance does, for every direction and over the sphere. */
+/* Both tree conventions must recover the same radiance and sphere integral. */
 TEST(KernelLightCandidate, world)
 {
   for (const float estimate : {0.0f, 1.0f, 5.0f}) {
@@ -61,6 +60,13 @@ TEST(KernelLightCandidate, world)
     s.ls.pdf = 0.25f * M_1_PI_F * 0.25f;
     expect_equal(light_candidate_emission(&s.kg, &s.ls, true), make_float3(2.0f));
     expect_equal(light_candidate_emission(&s.kg, &s.ls, false), make_float3(8.0f * M_PI_F));
+
+    s.kg.data.integrator.use_world_radiance_only = true;
+    s.emitter.energy = 2.0f * M_PI_F;
+    expect_equal(light_candidate_emission(&s.kg, &s.ls, true), make_float3(2.0f));
+    const float3 integral = light_candidate_emission(&s.kg, &s.ls, false);
+    expect_equal(integral, make_float3(8.0f * M_PI_F));
+    EXPECT_FLOAT_EQ(reduce_add(fabs(integral)), 24.0f * M_PI_F);
   }
 }
 

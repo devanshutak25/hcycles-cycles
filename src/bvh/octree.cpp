@@ -5,11 +5,14 @@
 #include "bvh/octree.h"
 
 #include "scene/object.h"
+#include "scene/shader_nodes.h"
 #include "scene/volume.h"
 
 #include "integrator/shader_eval.h"
 
+#include "util/image_metadata.h"
 #include "util/log.h"
+#include "util/nanovdb.h"
 #include "util/progress.h"
 
 #ifdef WITH_OPENVDB
@@ -204,6 +207,216 @@ static void read_shader_output(const device_vector<float> &d_output,
   });
 }
 
+#if defined(WITH_NANOVDB) && \
+    (NANOVDB_MAJOR_VERSION_NUMBER > 32 || \
+     (NANOVDB_MAJOR_VERSION_NUMBER == 32 && NANOVDB_MINOR_VERSION_NUMBER >= 6))
+#  define CCL_VOLUME_GRID_BOUNDS
+
+/* Visit the stored values, including inactive voxels and constant tiles. The converter disables
+ * NanoVDB statistics, so leaf.maximum() is not reliable. Use small blocks to limit the spread
+ * of a peak across thin cloud layers. No dense copy or per-cell VDB lookups. */
+template<typename Node, typename Emit>
+static void visit_density_blocks(const Node &node, const Emit &emit, Progress &progress)
+{
+  if constexpr (Node::LEVEL == 0) {
+    static_assert(Node::DIM == 8);
+    const auto origin = node.origin();
+    for (int x = 0; x < 8; x += 4) {
+      for (int y = 0; y < 8; y += 4) {
+        for (int z = 0; z < 8; z += 4) {
+          float peak = 0.0f;
+          for (int i = x; i < x + 4; ++i) {
+            for (int j = y; j < y + 4; ++j) {
+              for (int k = z; k < z + 4; ++k) {
+                peak = max(peak, node.getValue(uint32_t(64 * i + 8 * j + k)));
+              }
+            }
+          }
+          if (peak > 0.0f) {
+            emit(make_float3(origin[0] + x, origin[1] + y, origin[2] + z), 4, peak);
+          }
+        }
+      }
+    }
+  }
+  else {
+    for (auto tile = node.cbeginValueAll(); tile; ++tile) {
+      if (*tile > 0.0f) {
+        const auto p = tile.getOrigin();
+        emit(make_float3(p[0], p[1], p[2]), Node::ChildNodeType::DIM, *tile);
+      }
+    }
+    for (auto child = node.cbeginChild(); child; ++child) {
+      if constexpr (Node::LEVEL > 1) {
+        if (progress.get_cancel()) {
+          return;
+        }
+      }
+      visit_density_blocks(*child, emit, progress);
+    }
+  }
+}
+
+static void bound_grid_density(const Shader *shader,
+                               const ImageHandle &handle,
+                               const Transform &to_index,
+                               const float3 bbox_min,
+                               const float3 cell_size,
+                               const int resolution,
+                               Progress &progress,
+                               vector<Extrema<float>> &sigmas)
+{
+  const char *mode = getenv("CYCLES_VOLUME_GRID_BOUNDS");
+  if (!mode || string(mode) != "1" || any_zero(cell_size) || !shader->graph ||
+      shader->get_volume_interpolation_method() != VOLUME_INTERPOLATION_LINEAR)
+  {
+    return;
+  }
+  /* Only a single constant Principled Volume with unit-bounded color. Its extinction is
+   * at most Density * density_grid after the bake divides out object_volume_density. */
+  ShaderOutput *link = shader->graph->output()->input("Volume")->link;
+  if (!link || link->parent->type != PrincipledVolumeNode::get_node_type()) {
+    return;
+  }
+  auto *node = static_cast<PrincipledVolumeNode *>(link->parent);
+  for (const auto *input : node->inputs) {
+    if (input->link) {
+      return;
+    }
+  }
+  if (node->get_density_attribute() != ustring("density") ||
+      !node->get_color_attribute().empty() || !(node->get_density() > 0.0f) ||
+      reduce_max(node->get_color()) > 1.0f || reduce_min(node->get_color()) < 0.0f ||
+      node->get_emission_strength() > 0.0f || node->get_blackbody_intensity() > 0.0f)
+  {
+    return;
+  }
+  device_image *image = handle.vdb_image_memory();
+  if (!image || !image->host_pointer || image->info.data_type == IMAGE_DATA_TYPE_NANOVDB_EMPTY ||
+      !is_nanovdb_type(image->info.data_type))
+  {
+    return;
+  }
+  nanovdb::GridHandle grid(
+      nanovdb::HostBuffer::createFull(image->memory_size(), image->host_pointer));
+  const Transform to_cell = transform_scale(one_float3() / cell_size) *
+                            transform_translate(-bbox_min) * transform_inverse(to_index);
+  /* A voxel at i contributes over [i-1,i+1] for both linear and stochastic linear filtering.
+   * Transform the whole support box, including rotations, reflections and shear. */
+  const float3 extent = fabs(transform_direction(&to_cell, make_float3(1, 0, 0))) +
+                        fabs(transform_direction(&to_cell, make_float3(0, 1, 0))) +
+                        fabs(transform_direction(&to_cell, make_float3(0, 0, 1)));
+  if (!isfinite_safe(extent) || any_zero(extent)) {
+    return;
+  }
+  const float density_scale = node->get_density() * 1.00001f;
+  size_t raised = 0, recovered = 0;
+  auto emit = [&](const float3 origin, const int width, const float peak) {
+    const float3 center = transform_point(&to_cell, origin + make_float3(0.5f * (width - 1)));
+    const float3 radius = extent * (0.5f * (width + 1)) + make_float3(0.001f);
+    const float3 limit = make_float3(float(resolution));
+    const int3 lo = make_int3(clamp(floor(center - radius), zero_float3(), limit));
+    const int3 hi = make_int3(clamp(ceil(center + radius), zero_float3(), limit));
+    const float upper = peak * density_scale;
+    for (int z = lo.z; z < hi.z; ++z) {
+      for (int y = lo.y; y < hi.y; ++y) {
+        for (int x = lo.x; x < hi.x; ++x) {
+          auto &sigma = sigmas[x + resolution * (y + resolution * z)];
+          sigma.min = 0.0f;
+          if (upper > sigma.max) {
+            recovered += sigma.max == 0.0f;
+            ++raised;
+            sigma.max = upper;
+          }
+        }
+      }
+    }
+  };
+  auto visit = [&](const auto *data) {
+    if (!data || data->tree().background() != 0.0f) {
+      return false;
+    }
+    /* Limit the scan to roughly a billion stored leaf voxels per octree. */
+    if (data->tree().nodeCount(0) > 2000000) {
+      LOG_INFO_IMPORTANT << "Volume grid bounds skipped: more than two million leaves";
+      return false;
+    }
+    visit_density_blocks(data->tree().root(), emit, progress);
+    return true;
+  };
+  if (visit(grid.grid<float>()) || visit(grid.grid<nanovdb::Fp16>()) ||
+      visit(grid.grid<nanovdb::FpN>()))
+  {
+    LOG_INFO_IMPORTANT << "Volume grid bounds: " << recovered << " zero cells raised, " << raised
+                       << " maximum updates";
+  }
+}
+#endif
+
+/* A thin edge of a wide density grid can fall between all 16 bake samples. In particular,
+ * scaling the sampled majorant cannot recover a zero. Include the neighboring estimates along
+ * under-resolved axes before reducing the tree, so parents and leaves see the same bounds.
+ * This remains an estimate: isolated features missed by the entire neighborhood can be lost. */
+static void expand_density_extrema(const Object *object,
+                                   const Shader *shader,
+                                   const float3 bbox_min,
+                                   Progress &progress,
+                                   const int resolution,
+                                   const float3 cell_size,
+                                   vector<Extrema<float>> &sigmas)
+{
+  const Geometry *geometry = object->get_geometry();
+  if (resolution == 1 || !geometry->is_volume()) {
+    return;
+  }
+  const Attribute *density = geometry->attributes.find(ATTR_STD_VOLUME_DENSITY);
+  if (!density || density->element != ATTR_ELEMENT_VOXEL) {
+    return;
+  }
+  ImageHandle handle = density->data_voxel();
+  const ImageMetaData metadata = handle.metadata(progress);
+  if (!metadata.nanovdb_byte_size || !metadata.use_transform_3d) {
+    return;
+  }
+
+  /* The baked positions are already in world space if the transform was applied. */
+  const Transform to_index = geometry->transform_applied ?
+                                 metadata.transform_3d * transform_inverse(object->get_tfm()) :
+                                 metadata.transform_3d;
+
+  /* A separable one-cell dilation. Each line is independent. Save the unmodified previous
+   * value to avoid propagating a maximum down the whole line. */
+  bool undersampled = false;
+  for (int axis = 0, stride = 1; axis < 3; ++axis, stride *= resolution) {
+    float3 edge = zero_float3();
+    edge[axis] = cell_size[axis];
+    /* Only expand where one bake cell spans more than a VDB leaf. */
+    if (len(transform_direction(&to_index, edge)) <= 8.0f) {
+      continue;
+    }
+    undersampled = true;
+    parallel_for(0, resolution * resolution, [&](int line) {
+      int index = (line / stride) * stride * resolution + line % stride;
+      Extrema<float> previous = sigmas[index];
+      for (int i = 0; i < resolution; ++i, index += stride) {
+        const Extrema<float> current = sigmas[index];
+        const Extrema<float> next = i + 1 < resolution ? sigmas[index + stride] : current;
+        sigmas[index] = merge(merge(previous, current), next);
+        previous = current;
+      }
+    });
+  }
+#ifdef CCL_VOLUME_GRID_BOUNDS
+  if (undersampled && !geometry->attributes.find(ATTR_STD_VOLUME_VELOCITY)) {
+    bound_grid_density(shader, handle, to_index, bbox_min, cell_size, resolution, progress, sigmas);
+  }
+#else
+  (void)undersampled;
+  (void)shader;
+  (void)bbox_min;
+#endif
+}
+
 void Octree::evaluate_volume_density(Device *device,
                                      Progress &progress,
 #ifdef WITH_OPENVDB
@@ -249,6 +462,9 @@ void Octree::evaluate_volume_density(Device *device,
       [&](device_vector<float> &d_output) {
         read_shader_output(d_output, this, num_channels, resolution_, sigmas_);
       });
+  if (!progress.get_cancel()) {
+    expand_density_extrema(object, shader, bbox_min, progress, resolution_, voxel_size(), sigmas_);
+  }
 }
 
 float Octree::volume_scale(const Object *object) const

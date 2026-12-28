@@ -26,6 +26,7 @@
 #include "util/time.h"
 #include "util/transform.h"
 
+#include <pxr/base/tf/getenv.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/imaging/hd/instancedBySchema.h>
 #include <pxr/imaging/hd/lightSchema.h>
@@ -34,6 +35,7 @@
 #include <pxr/imaging/hd/materialNodeParameterSchema.h>
 #include <pxr/imaging/hd/materialNodeSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
+#include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/renderIndex.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/sceneDelegate.h>
@@ -61,6 +63,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens,
     ((maxBounces, "inputs:cycles:light:max_bounces"))
     ((worldMaterial, "inputs:cycles:light:world_material"))
     ((spread, "inputs:cycles:light:spread"))
+    ((spotCosine, "inputs:cycles:light:spot_cosine"))
     ((isPortal, "inputs:cycles:light:is_portal"))
     ((twoSided, "inputs:cycles:light:two_sided"))
     ((softFalloff, "inputs:cycles:light:use_soft_falloff"))
@@ -221,6 +224,40 @@ HdDirtyBits HdCyclesLight::GetInitialDirtyBitsMask() const
   return DirtyBits::DirtyTransform | DirtyBits::DirtyParams | DirtyBits::DirtyCollection;
 }
 
+/* Houdini's temporary sprims carry their values on the universal light terminal. Keep
+ * the light container too (cameraVisibility), and use the prim xform for orientation. */
+static HdContainerDataSourceHandle WorkLightParameters(const HdContainerDataSourceHandle &prim,
+                                                       const HdContainerDataSourceHandle &light)
+{
+  const auto network = HdMaterialSchema::GetFromParent(prim).GetMaterialNetwork();
+  const auto path =
+      network.GetTerminals().Get(HdMaterialTerminalTokens->light).GetUpstreamNodePath();
+  if (!path) {
+    return light;
+  }
+  const auto params = network.GetNodes().Get(path->GetTypedValue(0.0f)).GetParameters();
+  std::vector<TfToken> names;
+  std::vector<HdDataSourceBaseHandle> values;
+  for (const TfToken &name : params.GetNames()) {
+    if (const auto value = params.Get(name).GetValue()) {
+      names.push_back(name);
+      /* Material parameters may be untyped sampled sources. The dome shader reads a
+       * typed asset source, so preserve a generated sky map even in that case. */
+      if (name == HdLightTokens->textureFile && !HdAssetPathDataSource::Cast(value)) {
+        const VtValue asset = value->GetValue(0.0f);
+        if (asset.IsHolding<SdfAssetPath>()) {
+          values.push_back(HdRetainedTypedSampledDataSource<SdfAssetPath>::New(
+              asset.UncheckedGet<SdfAssetPath>()));
+          continue;
+        }
+      }
+      values.push_back(value);
+    }
+  }
+  return HdOverlayContainerDataSource::New(
+      HdRetainedContainerDataSource::New(names.size(), names.data(), values.data()), light);
+}
+
 void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
                          HdRenderParam *renderParam,
                          HdDirtyBits *dirtyBits)
@@ -259,8 +296,11 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
 
   const HdSceneIndexPrim prim = GetPrim(sceneDelegate, id);
   const HdContainerDataSourceHandle &primDs = prim.dataSource;
-  const HdContainerDataSourceHandle lightDs = SceneLinearLight(
-      primDs, HdLightSchema::GetFromParent(primDs).GetContainer());
+  auto container = HdLightSchema::GetFromParent(primDs).GetContainer();
+  if (static_cast<HdCyclesSession *>(renderParam)->IsWorkLight(id)) {
+    container = WorkLightParameters(primDs, container);
+  }
+  const HdContainerDataSourceHandle lightDs = SceneLinearLight(primDs, container);
 
   _instances.Sync(sceneDelegate, id, primDs, dirtyBits);
   if (*dirtyBits & DirtyBits::DirtyTransform) {
@@ -540,6 +580,13 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
       /* Blender's Soft Falloff, off by default: a USD sphere light is a sphere, like in Karma. */
       spot_light->set_is_sphere(!GetTypedValue<bool>(lightDs, _tokens->softFalloff, false));
       _light->set_light_type(LIGHT_POINT);
+      static const bool ellipsoids = TfGetenvBool("HD_CYCLES_ELLIPSOID_LIGHTS", false);
+      spot_light->set_local_radius(ellipsoids && !treatAsPoint && spot_light->get_is_sphere() ?
+                                       radius :
+                                       0.0f);
+      if (normalize && spot_light->ellipsoid_bound(tfm) > 0.0f) {
+        area = spot_light->area(tfm);
+      }
     }
 
     if (normalize) {
@@ -556,9 +603,9 @@ void HdCyclesLight::Sync(HdSceneDelegate *sceneDelegate,
     if (auto ds = HdVisibilitySchema::GetFromParent(primDs).GetVisibility()) {
       visible = ds->GetTypedValue(0.0f);
     }
-    /* Override Lighting turns every light source off, domes too (UpdateScene). */
+    /* An active viewport work rig replaces the fallback and excludes authored lights. */
     visible &= !_instances.IsEmpty() && !_sky.off &&
-               static_cast<HdCyclesSession *>(renderParam)->GetOverrideLighting() == 0;
+               static_cast<HdCyclesSession *>(renderParam)->LightVisible(id);
     /* Disable invisible lights by zeroing the strength
     So 'LightManager::test_enabled_lights' updates the enabled flag correctly */
     if (!visible) {
@@ -789,6 +836,7 @@ static void BuildIESNodes(ShaderGraph *graph,
 static void BuildConeShapingNodes(ShaderGraph *graph,
                                   float coneAngleDeg,
                                   float coneSoftness,
+                                  bool spotCosine,
                                   ShaderNode *outputNode)
 {
   const float clampedHalfAngleDeg = clamp(coneAngleDeg, 0.001f, 180.0f);
@@ -832,12 +880,14 @@ static void BuildConeShapingNodes(ShaderGraph *graph,
   if (clampedSoftness > 0.0f && thetaSmoothStart < thetaCutoff) {
     MapRangeNode *mapRangeNode = graph->create_node<MapRangeNode>();
     mapRangeNode->set_range_type(NODE_MAP_RANGE_SMOOTHSTEP);
-    mapRangeNode->set_from_min(thetaSmoothStart);
-    mapRangeNode->set_from_max(thetaCutoff);
-    mapRangeNode->set_to_min(1.0f);
-    mapRangeNode->set_to_max(0.0f);
+    /* Imported Blender spots interpolate in cosine space between the same cone edges. */
+    mapRangeNode->set_from_min(spotCosine ? cosf(thetaCutoff) : thetaSmoothStart);
+    mapRangeNode->set_from_max(spotCosine ? cosf(thetaSmoothStart) : thetaCutoff);
+    mapRangeNode->set_to_min(spotCosine ? 0.0f : 1.0f);
+    mapRangeNode->set_to_max(spotCosine ? 1.0f : 0.0f);
     mapRangeNode->set_clamp(true);
-    graph->connect(acosNode->output("Value"), mapRangeNode->input("Value"));
+    graph->connect(spotCosine ? clampCosNode->output("Result") : acosNode->output("Value"),
+                   mapRangeNode->input("Value"));
     coneFacOutput = mapRangeNode->output("Result");
   }
   else {
@@ -1203,7 +1253,8 @@ void HdCyclesLight::PopulateShaderGraph(const HdContainerDataSourceHandle &light
     if (hasConeShaping && _lightType != HdPrimTypeTokens->domeLight &&
         _lightType != HdPrimTypeTokens->distantLight)
     {
-      BuildConeShapingNodes(graph.get(), coneAngle, coneSoftness, outputNode);
+      const bool spotCosine = GetTypedValue<bool>(lightContainer, _tokens->spotCosine, false);
+      BuildConeShapingNodes(graph.get(), coneAngle, coneSoftness, spotCosine, outputNode);
       hasSpatialVarying = true;
     }
   }
@@ -1575,11 +1626,14 @@ static void CopySockets(Node *dst, const Node &src, std::initializer_list<const 
   }
 }
 
-static float AverageScale(const Transform &tfm)
+static float AverageScale(const Transform &tfm, bool &nonUniform)
 {
-  return (len(transform_get_column(&tfm, 0)) + len(transform_get_column(&tfm, 1)) +
-          len(transform_get_column(&tfm, 2))) /
-         3.0f;
+  const float x = len(transform_get_column(&tfm, 0));
+  const float y = len(transform_get_column(&tfm, 1));
+  const float z = len(transform_get_column(&tfm, 2));
+  const float largest = max(x, max(y, z));
+  nonUniform |= largest - min(x, min(y, z)) > 1e-5f * largest;
+  return (x + y + z) / 3.0f;
 }
 
 void HdCyclesLightInstances::Update(Scene *scene,
@@ -1617,6 +1671,19 @@ void HdCyclesLightInstances::Update(Scene *scene,
 
   Geometry *geom = object->get_geometry();
   Light *light = geom->is_light() ? static_cast<Light *>(geom) : nullptr;
+  /* Cycles has one radius per sphere light. Check all instances, including the first, but
+   * report the approximation only once for the USD prim. */
+  const bool scaledRadius = light && light->is_point_light() &&
+                            static_cast<PointLight *>(light)->get_radius() > 0.0f;
+  bool nonUniform = false;
+  const float firstScale = scaledRadius ? AverageScale(object->get_tfm(), nonUniform) : 1.0f;
+  const PointLight *point = scaledRadius ? static_cast<PointLight *>(light) : nullptr;
+  const bool localSphere = point && point->get_local_radius() > 0.0f;
+  if (localSphere && point->ellipsoid_bound(object->get_tfm()) > 0.0f) {
+    nonUniform = false;
+  }
+  const float firstArea = localSphere && normalize && num > 0 ? point->area(object->get_tfm()) :
+                                                              0.0f;
   for (size_t i = 0; i < num; ++i) {
     if (i >= oldNum) {
       _objects[i] = scene->create_node<Object>();
@@ -1633,10 +1700,17 @@ void HdCyclesLightInstances::Update(Scene *scene,
      * lights depends on their size: instances scaled other than the first get their own light. */
     float radiusScale = 1.0f;
     float strengthScale = 1.0f;
-    if (light && light->is_point_light() && static_cast<PointLight *>(light)->get_radius() > 0.0f)
-    {
-      radiusScale = AverageScale(tfm) / AverageScale(object->get_tfm());
+    if (scaledRadius) {
+      bool stretched = false;
+      radiusScale = AverageScale(tfm, stretched) / firstScale;
       strengthScale = normalize ? 1.0f / sqr(radiusScale) : 1.0f;
+      const bool ellipsoid = localSphere && point->ellipsoid_bound(tfm) > 0.0f;
+      nonUniform |= stretched && !ellipsoid;
+      if (localSphere && normalize) {
+        const float area = ellipsoid ? point->area(tfm) :
+                                       4.0f * M_PI_F * sqr(point->get_radius() * radiusScale);
+        strengthScale = firstArea / area;
+      }
     }
     else if (light && light->is_area_light() && normalize) {
       const AreaLight *areaLight = static_cast<AreaLight *>(light);
@@ -1675,6 +1749,11 @@ void HdCyclesLightInstances::Update(Scene *scene,
     if (instance->is_modified()) {
       instance->tag_update(scene);
     }
+  }
+  if (nonUniform) {
+    MaterialWarning("Non-uniform sphere light scale: Cycles scales the radius by the mean of "
+                    "the three axis lengths",
+                    "sphereScale");
   }
 }
 

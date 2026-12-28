@@ -26,20 +26,22 @@ struct ImageTileStats;
  * so callers can invoke these from parallel tile loaders without holding any
  * other lock. */
 struct ImageCacheStats {
-  /* Per-tile-descriptor flag set when a tile is evicted, to detect reloads. */
-  vector<uint8_t> evicted_mask;
+  struct Snapshot {
+    int64_t total_loaded = 0;
+    int64_t total_evicted = 0;
+    int64_t total_reloaded = 0;
+    int64_t peak_loaded = 0;
+    int64_t peak_tiled_bytes = 0;
+    int64_t current_tiled_bytes = 0;
+    int64_t eviction_passes = 0;
+    int64_t idle_bytes = 0;
+    int64_t host_mapped_bytes = 0;
+    int64_t budget_bytes = 0;
+    bool recent_first = false;
+  };
 
-  /* Current state. */
-  int64_t current_loaded = 0;
-  int64_t current_tiled_bytes = 0;
-
-  /* Cumulative counters. */
-  int64_t total_loaded = 0;
-  int64_t total_evicted = 0;
-  int64_t total_reloaded = 0;
-
-  int64_t peak_loaded = 0;
-  int64_t peak_tiled_bytes = 0;
+  Snapshot snapshot() const;
+  void record_pass(size_t idle_bytes, size_t host_bytes, size_t budget, bool recent_first);
 
   /* Reset all counters and the evicted mask. */
   void reset();
@@ -48,7 +50,7 @@ struct ImageCacheStats {
   void resize(const size_t size);
 
   /* Clear the evicted mask for a tile descriptor range. */
-  void clear_range(const size_t begin, const size_t end);
+  void clear_range(size_t begin, size_t end, int64_t freed);
 
   /* Record successful tile load. */
   void load_tile(const size_t bit_index);
@@ -61,7 +63,12 @@ struct ImageCacheStats {
   void remove_tiled_bytes(const size_t bytes);
 
  private:
-  thread_mutex mutex_;
+  /* Per-tile-descriptor flag set when a tile is evicted, to detect reloads. */
+  vector<uint8_t> evicted_mask;
+
+  Snapshot counters;
+  int64_t current_loaded = 0;
+  mutable thread_mutex mutex_;
 };
 
 class ImageCache {
@@ -154,9 +161,9 @@ class ImageCache {
                           const ImageMetaData &metadata,
                           ImageTileStats &tile_stats);
 
-  const ImageCacheStats &get_stats() const
+  ImageCacheStats::Snapshot get_stats() const
   {
-    return stats;
+    return stats.snapshot();
   }
 
   void evict_unused(const Device &device,
@@ -217,6 +224,10 @@ class ImageCache {
 
   void copy_images_to_device_no_lock();
 
+  /* Host-only recency, indexed like the device descriptors. Empty for legacy eviction. */
+  vector<uint8_t> idle_age;
+  size_t idle_budget;
+  bool recent_first;
   ImageCacheStats stats;
 };
 

@@ -15,13 +15,71 @@
 
 CCL_NAMESPACE_BEGIN
 
-ccl_device_inline bool point_light_sample(const ccl_global KernelLight *klight,
+/* Sample the visible cone in sphere space. Mapping a unit direction d through M and
+ * renormalizing changes solid angle by |det M| / |M d|^3. The reverse MIS evaluation
+ * uses |M d| = 1 / |M^-1 D| for the corresponding world direction D. */
+ccl_device_inline float ellipsoid_light_pdf(KernelGlobals kg,
+                                            const ccl_global KernelLight *klight,
+                                            const float3 P,
+                                            const float3 D)
+{
+  const Transform itfm = lamp_get_inverse_transform(kg, klight);
+  const float d_sq = len_squared(transform_direction(&itfm, P - klight->co));
+  const float r_sq = sqr(klight->spot.local_radius);
+  const float pdf = d_sq > r_sq ? M_1_2PI_F / sin_sqr_to_one_minus_cos(r_sq / d_sq) :
+                                 M_1_2PI_F * 0.5f;
+  const float scale = len(transform_direction(&itfm, D));
+  return pdf / (klight->spot.abs_det * scale * scale * scale);
+}
+
+ccl_device_inline bool ellipsoid_light_sample(KernelGlobals kg,
+                                              const ccl_global KernelLight *klight,
+                                              const float2 rand,
+                                              const float3 P,
+                                              ccl_private LightSample *ls)
+{
+  const Transform itfm = lamp_get_inverse_transform(kg, klight);
+  const Transform tfm = object_fetch_transform(kg, klight->object_id, OBJECT_TRANSFORM);
+  const float3 p = transform_direction(&itfm, P - klight->co);
+  const float d_sq = len_squared(p);
+  const float r_sq = sqr(klight->spot.local_radius);
+  float3 d;
+  if (d_sq > r_sq) {
+    float unused;
+    d = sample_uniform_cone(
+        -normalize(p), sin_sqr_to_one_minus_cos(r_sq / d_sq), rand, &unused, &ls->pdf);
+  }
+  else {
+    d = sample_uniform_sphere(rand);
+    ls->pdf = M_1_2PI_F * 0.5f;
+  }
+  const float closest = -dot(p, d);
+  const float half_chord = safe_sqrtf(r_sq - len_squared(p + d * closest));
+  const float t = closest + (d_sq > r_sq ? -half_chord : half_chord);
+  if (!(t > 0.0f)) {
+    return false;
+  }
+  float scale;
+  ls->D = safe_normalize_len(transform_direction(&tfm, d), &scale);
+  ls->t = t * scale;
+  ls->P = P + ls->D * ls->t;
+  ls->Ng = safe_normalize(transform_direction_transposed(&itfm, p + d * t));
+  ls->pdf *= (scale * scale * scale) / klight->spot.abs_det;
+  ls->eval_fac = klight->spot.eval_fac;
+  return true;
+}
+
+ccl_device_inline bool point_light_sample(KernelGlobals kg,
+                                          const ccl_global KernelLight *klight,
                                           const float2 rand,
                                           const float3 P,
                                           const float3 N,
                                           const int runtime_flags,
                                           ccl_private LightSample *ls)
 {
+  if (klight->spot.local_radius > 0.0f) {
+    return ellipsoid_light_sample(kg, klight, rand, P, ls);
+  }
   const float r_sq = sqr(klight->spot.radius);
 
   float3 lightN = P - klight->co;
@@ -131,13 +189,30 @@ ccl_device_forceinline void point_light_mnee_sample_update(const ccl_global Kern
   }
 }
 
-ccl_device_inline bool point_light_intersect(const ccl_global KernelLight *klight,
+ccl_device_inline bool point_light_intersect(KernelGlobals kg,
+                                             const ccl_global KernelLight *klight,
                                              const ccl_private Ray *ccl_restrict ray,
                                              ccl_private float *t)
 {
   const float radius = klight->spot.radius;
   if (radius == 0.0f) {
     return false;
+  }
+
+  if (klight->spot.local_radius > 0.0f) {
+    const Transform itfm = lamp_get_inverse_transform(kg, klight);
+    const float3 p = transform_direction(&itfm, ray->P - klight->co);
+    float scale;
+    const float3 d = safe_normalize_len(transform_direction(&itfm, ray->D), &scale);
+    float3 hit;
+    float local_t;
+    if (!ray_sphere_intersect(
+            p, d, 0.0f, FLT_MAX, zero_float3(), klight->spot.local_radius, &hit, &local_t))
+    {
+      return false;
+    }
+    *t = local_t / scale;
+    return *t > ray->tmin && *t < ray->tmax;
   }
 
   if (klight->spot.is_sphere) {
@@ -152,7 +227,8 @@ ccl_device_inline bool point_light_intersect(const ccl_global KernelLight *kligh
 }
 
 ccl_device_inline LightEval
-point_light_eval_from_intersection(const ccl_global KernelLight *klight,
+point_light_eval_from_intersection(KernelGlobals kg,
+                                   const ccl_global KernelLight *klight,
                                    const float3 ray_P,
                                    const float3 ray_D,
                                    const float t,
@@ -162,6 +238,11 @@ point_light_eval_from_intersection(const ccl_global KernelLight *klight,
   const float r_sq = sqr(klight->spot.radius);
 
   LightEval light_eval = {klight->spot.eval_fac, 0.0f};
+
+  if (klight->spot.local_radius > 0.0f) {
+    light_eval.pdf = ellipsoid_light_pdf(kg, klight, ray_P, ray_D);
+    return light_eval;
+  }
 
   if (klight->spot.is_sphere) {
     const float d_sq = len_squared(ray_P - klight->co);

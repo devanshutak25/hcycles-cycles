@@ -7,6 +7,7 @@
 
 #include "hydra/bake.h"
 #include "hydra/config.h"
+#include "hydra/int_pixel.h"
 #include "session/output_driver.h"
 
 #include <pxr/base/tf/token.h>
@@ -36,6 +37,7 @@ class HdCyclesOutputDriver final : public CCL_NS::OutputDriver {
                                      size_t num_pixels) const;
   // The viewport depth with 0 for the background, Karma's pixel samples as a count
   void convert_units(const PXR_NS::HdRenderPassAovBinding &aovBinding,
+                     const CCL_NS::AovIdRead &ids,
                      const Tile &tile,
                      float *data,
                      size_t num_pixels,

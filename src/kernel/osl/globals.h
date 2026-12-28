@@ -50,6 +50,8 @@ struct OSLGlobals {
   OSLRenderServices *services;
 
   /* shader states */
+  /* Same indices as the states below. OSL group names only contain a hash. */
+  vector<ustring> shader_names;
   vector<OSL::ShaderGroupRef> surface_state;
   vector<OSL::ShaderGroupRef> volume_state;
   vector<OSL::ShaderGroupRef> displacement_state;

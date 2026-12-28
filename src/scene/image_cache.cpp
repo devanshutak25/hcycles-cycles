@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0 */
 
 #include "scene/image_cache.h"
+#include "scene/image_cache_policy.h"
+
+#include <cstdlib>
 
 #include "device/device.h"
 #include "device/queue.h"
@@ -34,12 +37,26 @@ void ImageCacheStats::reset()
   thread_scoped_lock lock(mutex_);
   evicted_mask.clear();
   current_loaded = 0;
-  current_tiled_bytes = 0;
-  total_loaded = 0;
-  total_evicted = 0;
-  total_reloaded = 0;
-  peak_loaded = 0;
-  peak_tiled_bytes = 0;
+  counters = {};
+}
+
+ImageCacheStats::Snapshot ImageCacheStats::snapshot() const
+{
+  thread_scoped_lock lock(mutex_);
+  return counters;
+}
+
+void ImageCacheStats::record_pass(const size_t idle_bytes,
+                                  const size_t host_bytes,
+                                  const size_t budget,
+                                  const bool recent_first)
+{
+  thread_scoped_lock lock(mutex_);
+  counters.eviction_passes++;
+  counters.idle_bytes = idle_bytes;
+  counters.host_mapped_bytes = host_bytes;
+  counters.budget_bytes = budget;
+  counters.recent_first = recent_first;
 }
 
 void ImageCacheStats::resize(const size_t size)
@@ -50,9 +67,10 @@ void ImageCacheStats::resize(const size_t size)
   }
 }
 
-void ImageCacheStats::clear_range(const size_t begin, const size_t end)
+void ImageCacheStats::clear_range(const size_t begin, const size_t end, const int64_t freed)
 {
   thread_scoped_lock lock(mutex_);
+  current_loaded -= freed;
   const size_t clipped_end = std::min(end, evicted_mask.size());
   for (size_t i = begin; i < clipped_end; i++) {
     evicted_mask[i] = 0;
@@ -62,13 +80,13 @@ void ImageCacheStats::clear_range(const size_t begin, const size_t end)
 void ImageCacheStats::load_tile(const size_t bit_index)
 {
   thread_scoped_lock lock(mutex_);
-  total_loaded++;
+  counters.total_loaded++;
   current_loaded++;
-  peak_loaded = std::max(peak_loaded, current_loaded);
+  counters.peak_loaded = std::max(counters.peak_loaded, current_loaded);
 
   if (bit_index < evicted_mask.size() && evicted_mask[bit_index] != 0) {
     evicted_mask[bit_index] = 0;
-    total_reloaded++;
+    counters.total_reloaded++;
   }
 }
 
@@ -76,21 +94,21 @@ void ImageCacheStats::evict_tile(const size_t bit_index)
 {
   thread_scoped_lock lock(mutex_);
   evicted_mask[bit_index] = 1;
-  total_evicted++;
+  counters.total_evicted++;
   current_loaded--;
 }
 
 void ImageCacheStats::add_tiled_bytes(const size_t bytes)
 {
   thread_scoped_lock lock(mutex_);
-  current_tiled_bytes += bytes;
-  peak_tiled_bytes = std::max(peak_tiled_bytes, current_tiled_bytes);
+  counters.current_tiled_bytes += bytes;
+  counters.peak_tiled_bytes = std::max(counters.peak_tiled_bytes, counters.current_tiled_bytes);
 }
 
 void ImageCacheStats::remove_tiled_bytes(const size_t bytes)
 {
   thread_scoped_lock lock(mutex_);
-  current_tiled_bytes -= bytes;
+  counters.current_tiled_bytes -= bytes;
 }
 
 /* ImageCache::DeviceImage */
@@ -104,7 +122,13 @@ ImageCache::DeviceImageKey ImageCache::DeviceImage::key() const
 
 /* ImageCache */
 
-ImageCache::ImageCache() = default;
+ImageCache::ImageCache()
+{
+  idle_budget = image_idle_budget(getenv("CYCLES_TEXTURE_IDLE_MB"),
+                                  size_t(DebugFlags().texture_cache.preserve_unused) * 1024 * 1024);
+  const char *recent = getenv("CYCLES_TEXTURE_IDLE_RECENT");
+  recent_first = idle_budget > 0 && recent && std::string_view(recent) == "1";
+}
 
 ImageCache::~ImageCache()
 {
@@ -119,6 +143,7 @@ void ImageCache::device_free(DeviceScene &dscene)
   dscene.image_texture_tile_access_state.free();
 
   /* Reset eviction statistics. */
+  idle_age.clear();
   stats.reset();
 }
 
@@ -177,8 +202,10 @@ void ImageCache::free_tiled_image(DeviceScene &dscene, const KernelImageTexture 
   KernelTileDescriptor *descriptors = dscene.image_texture_tile_descriptors.data() +
                                       tex.tile_descriptor_offset + tex.tile_levels;
 
+  int64_t freed = 0;
   for (int i = 0; i < tex.tile_num; i++) {
     if (kernel_tile_descriptor_loaded(descriptors[i])) {
+      freed++;
       free_tile(descriptors[i]);
     }
     descriptors[i] = KERNEL_TILE_LOAD_NONE;
@@ -188,7 +215,7 @@ void ImageCache::free_tiled_image(DeviceScene &dscene, const KernelImageTexture 
 
   /* Clear eviction statistics bits for this image's tile descriptor range. */
   const size_t begin = size_t(tex.tile_descriptor_offset) + size_t(tex.tile_levels);
-  stats.clear_range(begin, begin + size_t(tex.tile_num));
+  stats.clear_range(begin, begin + size_t(tex.tile_num), freed);
 }
 template<TypeDesc::BASETYPE FileFormat, typename StorageType>
 device_image *ImageCache::load_full(Device &device,
@@ -635,6 +662,9 @@ void ImageCache::load_image_tiled_descriptors(DeviceScene &dscene,
   }
 
   stats.resize(tile_descriptors.size());
+  if (recent_first) {
+    idle_age.resize(tile_descriptors.size(), UINT8_MAX);
+  }
 
   /* Fill mip level information in tile descriptors. */
   for (KernelImageTexture &tex : image_textures) {
@@ -748,6 +778,10 @@ void ImageCache::load_tile(Device &device,
     return;
   }
 
+  if (recent_first) {
+    /* A request alone is not evidence of use. Discard any pre-eviction age. */
+    idle_age[bit_index] = UINT8_MAX;
+  }
   stats.load_tile(bit_index);
 
   if (!device.has_unified_image_memory_all()) {
@@ -949,7 +983,8 @@ void ImageCache::evict_unused(const Device &device,
   }
 
   const bool cpu_only = (device.info.type == DEVICE_CPU);
-  const size_t preserve_budget = size_t(DebugFlags().texture_cache.preserve_unused) * 1024 * 1024;
+  ImageIdlePolicy policy;
+  size_t host_bytes = 0;
 
   /* Hold the mutex for the entire eviction pass. */
   thread_scoped_lock device_lock(device_mutex);
@@ -988,9 +1023,15 @@ void ImageCache::evict_unused(const Device &device,
       if (!kernel_tile_descriptor_loaded(descriptor)) {
         continue;
       }
-      if (access_state[global_idx] & KERNEL_TILE_ACCESS_USED) {
+      const bool used = (access_state[global_idx] & KERNEL_TILE_ACCESS_USED) != 0;
+      if (used) {
         num_used++;
-        continue;
+        if (recent_first) {
+          idle_age[global_idx] = 0;
+        }
+        if (cpu_only) {
+          continue;
+        }
       }
 
       /* Look up the DeviceImage to determine host-mapped status and tile size. */
@@ -1006,30 +1047,40 @@ void ImageCache::evict_unused(const Device &device,
       }
 
       if (is_host_mapped) {
+        host_bytes += tile_bytes;
+      }
+      if (used) {
+        continue;
+      }
+      if (is_host_mapped) {
         /* Host-mapped tiles are slower to sample, always evict. */
         evict_tile(global_idx);
       }
       else {
+        if (recent_first) {
+          policy.count(idle_age[global_idx], tile_bytes);
+        }
         unused_tiles.push_back({global_idx, tile_bytes});
         preserved_bytes += tile_bytes;
       }
     }
   }
 
-  /* Evict device-resident tiles until preserved bytes fits within the budget.
-   * Note this means tiles loaded earlier will be preserved, as tiles loaded later are
-   * less likely to be needed often. */
+  if (recent_first) {
+    policy.trim_to(idle_budget);
+  }
   for (const UnusedTile &tile : unused_tiles) {
-    if (preserved_bytes <= preserve_budget) {
-      /* Within budget, preserve remaining device-resident tiles. */
-      num_preserved++;
-    }
-    else {
-      /* Over budget, evict to bring preserved bytes down. */
+    const bool evict = recent_first ? policy.evict(idle_age[tile.global_idx], tile.tile_bytes) :
+                                      preserved_bytes > idle_budget;
+    if (evict) {
       evict_tile(tile.global_idx);
       preserved_bytes -= tile.tile_bytes;
     }
+    else {
+      num_preserved++;
+    }
   }
+  stats.record_pass(preserved_bytes, host_bytes, idle_budget, recent_first);
 
   if (num_evicted > 0) {
     dscene.image_texture_tile_descriptors.tag_modified();

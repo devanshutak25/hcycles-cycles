@@ -23,6 +23,9 @@ class HdCyclesMesh final : public HdCyclesGeometry<PXR_NS::HdMesh, CCL_NS::Mesh>
 
   void Finalize(PXR_NS::HdRenderParam *renderParam) override;
 
+  static bool RediceEnabled();
+  static void RediceForCamera(CCL_NS::Scene *scene);
+
  private:
   PXR_NS::HdDirtyBits _PropagateDirtyBits(PXR_NS::HdDirtyBits bits) const override;
 

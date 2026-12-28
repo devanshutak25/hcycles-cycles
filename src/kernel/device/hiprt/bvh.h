@@ -5,6 +5,7 @@
 #pragma once
 
 #include "kernel/bvh/intersect_filter.h"
+#include "kernel/geom/object.h"
 
 CCL_NAMESPACE_BEGIN
 
@@ -280,6 +281,12 @@ ccl_device_inline bool closest_intersection_filter(const hiprtRay &ray,
   const int prim_offset = kernel_data_fetch(object_prim_offset, object_id);
   const int prim = hit.primID + prim_offset;
 
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_FACE_CULLING) &&
+      object_culls_face(kg, object_id, dot(ray.direction, hit.normal) > 0.0f))
+  {
+    return true;
+  }
+
 #ifdef __SHADOW_LINKING__
   if (intersection_skip_shadow_link(kg, payload->ray_self, object_id)) {
     return true; /* Ignore hit - continue traversal. */
@@ -301,6 +308,12 @@ ccl_device_inline bool shadow_intersection_filter(const hiprtRay &ray,
   KernelGlobals kg = nullptr;
   Intersection isect;
   set_intersect_point(hit, &isect);
+  if ((kernel_data.kernel_features & KERNEL_FEATURE_FACE_CULLING) &&
+      isect.type == PRIMITIVE_TRIANGLE &&
+      object_culls_face(kg, isect.object, dot(ray.direction, hit.normal) > 0.0f))
+  {
+    return true;
+  }
   return bvh_shadow_all_anyhit_filter<ISECT_TEST_ALL, PRIMITIVE_ALL & ~PRIMITIVE_CURVE>(
       kg, payload->state, *payload, payload->ray_self, payload->ray_visibility, isect);
 }

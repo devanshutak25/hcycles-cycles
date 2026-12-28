@@ -304,8 +304,8 @@ KERNEL_STRUCT_MEMBER(integrator, int, volume_jackknife)
 /* Light candidates of volume segments (1 = off), in their own 16 byte group. */
 KERNEL_STRUCT_MEMBER(integrator, int, volume_light_candidates)
 KERNEL_STRUCT_MEMBER(integrator, int, pad_volume_light_candidates1)
-KERNEL_STRUCT_MEMBER(integrator, int, pad_volume_light_candidates2)
-KERNEL_STRUCT_MEMBER(integrator, int, pad_volume_light_candidates3)
+KERNEL_STRUCT_MEMBER(integrator, int, use_world_radiance_only)
+KERNEL_STRUCT_MEMBER(integrator, int, use_mesh_candidate_target)
 /* hdCycles: sample the pixel filter around pixel_jitter, not a point at it (DLSS upscale of a
  * final render). Also keeps pixel_jitter 8 byte aligned. */
 KERNEL_STRUCT_MEMBER(integrator, int, pixel_jitter_filter)

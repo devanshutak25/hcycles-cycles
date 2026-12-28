@@ -25,8 +25,12 @@
 #  include "util/path.h"
 #  include "util/progress.h"
 #  include "util/projection.h"
+#  include "util/set.h"
 #  include "util/task.h"
 
+#  include <algorithm>
+#  include <charconv>
+#  include <cstring>
 #  include <filesystem>
 #  include <iomanip>
 #  include <sstream>
@@ -473,13 +477,16 @@ void OSLManager::shading_system_init(const string &colorspace_interop_id)
 
       set_colorspace(ss.get(), colorspace_interop_id);
 
-      const char *groupdata_alloc_str = getenv("CYCLES_OSL_GROUPDATA_ALLOC");
-      if (groupdata_alloc_str) {
-        ss->attribute("max_optix_groupdata_alloc", atoi(groupdata_alloc_str));
+      int groupdata_alloc = 2048;
+      if (const char *value = getenv("CYCLES_OSL_GROUPDATA_ALLOC")) {
+        const char *end = value + std::strlen(value);
+        int bytes = 0;
+        const auto result = std::from_chars(value, end, bytes);
+        if (result.ec == std::errc() && result.ptr == end && bytes > 0) {
+          groupdata_alloc = bytes;
+        }
       }
-      else {
-        ss->attribute("max_optix_groupdata_alloc", 2048);
-      }
+      ss->attribute("max_optix_groupdata_alloc", groupdata_alloc);
 
       LOG_INFO << "Using shader search path: " << shader_path;
 
@@ -585,12 +592,12 @@ bool OSLManager::osl_query(OSL::OSLQuery &query, const string &filepath)
   return query.open(filepath, searchpath);
 }
 
-static string shader_filepath_hash(const string &filepath, const uint64_t modified_time)
+static string shader_filepath_hash(const string &filepath, const string &bytecode)
 {
-  /* compute a hash from filepath and modified time to detect changes */
+  /* Include the path terminator to separate it from the compiled contents. */
   MD5Hash md5;
-  md5.append((const uint8_t *)filepath.c_str(), filepath.size());
-  md5.append((const uint8_t *)&modified_time, sizeof(modified_time));
+  md5.append((const uint8_t *)filepath.c_str(), filepath.size() + 1);
+  md5.append(bytecode);
 
   return md5.get_hex();
 }
@@ -607,17 +614,76 @@ OSLShaderInfo *OSLManager::shader_loaded_info(const string &hash)
   return (it == loaded_shaders.end()) ? nullptr : &it->second;
 }
 
+/* Follow literal includes for timestamp checks only. Leave preprocessing and
+ * diagnostics to OSL. Use a work list so cyclic includes cannot recurse. */
+static uint64_t shader_dependency_time(const string &shader_path, vector<string> pending)
+{
+  uint64_t newest = 0;
+  set<string> visited;
+  while (!pending.empty()) {
+    const string file = pending.back();
+    pending.pop_back();
+    if (!visited.insert(path_normalize(file)).second || !path_is_file(file)) {
+      continue;
+    }
+
+    newest = std::max(newest, path_modified_time(file));
+    string source;
+    if (!path_read_text(file, source)) {
+      continue;
+    }
+
+    std::istringstream lines(source);
+    string line;
+    while (std::getline(lines, line)) {
+      size_t pos = line.find_first_not_of(" \t");
+      if (pos == string::npos || line[pos] != '#') {
+        continue;
+      }
+      pos = line.find_first_not_of(" \t", pos + 1);
+      if (pos == string::npos || line.compare(pos, 7, "include") != 0) {
+        continue;
+      }
+      pos = line.find_first_not_of(" \t", pos + 7);
+      if (pos == string::npos || (line[pos] != '"' && line[pos] != '<')) {
+        continue;
+      }
+      const bool quoted = line[pos] == '"';
+      const size_t end = line.find(quoted ? '"' : '>', pos + 1);
+      if (end == string::npos || end == pos + 1) {
+        continue;
+      }
+
+      string header = line.substr(pos + 1, end - pos - 1);
+      if (path_is_relative(header)) {
+        const string local = path_join(path_dirname(file), header);
+        header = quoted && path_is_file(local) ? local : path_join(shader_path, header);
+      }
+      pending.push_back(header);
+    }
+  }
+  return newest;
+}
+
 const char *OSLManager::shader_load_filepath(string filepath)
 {
   const size_t len = filepath.size();
-  const string extension = filepath.substr(len - 4);
-  uint64_t modified_time = path_modified_time(filepath);
+  const string extension = len >= 4 ? filepath.substr(len - 4) : string();
 
   if (extension == ".osl") {
     /* .OSL File, compiled next to it, or in the temporary directory when that is not writable
      * (e.g. installed example scripts). */
+    uint64_t modified_time = path_modified_time(filepath);
+    if (modified_time != 0) {
+      /* The compiler injects stdcycles.h, which includes stdosl.h. */
+      const string shader_path = path_get("shader");
+      const uint64_t dependency_time = shader_dependency_time(
+          shader_path,
+          {filepath, path_join(shader_path, "stdcycles.h"), path_join(shader_path, "stdosl.h")});
+      modified_time = std::max(modified_time, dependency_time);
+    }
     string osopath = filepath.substr(0, len - 4) + ".oso";
-    uint64_t oso_modified_time = path_modified_time(osopath);
+    const uint64_t oso_modified_time = path_modified_time(osopath);
     MD5Hash md5;
     md5.append(filepath);
     const string temp_osopath = path_join(
@@ -625,38 +691,21 @@ const char *OSLManager::shader_load_filepath(string filepath)
         md5.get_hex() + ".oso");
     if (oso_modified_time < modified_time && path_modified_time(temp_osopath) >= modified_time) {
       osopath = temp_osopath;
-      oso_modified_time = path_modified_time(osopath);
     }
-
-    /* test if we have loaded the corresponding .OSO already */
-    if (oso_modified_time != 0) {
-      const char *hash = shader_test_loaded(shader_filepath_hash(osopath, oso_modified_time));
-
-      if (hash) {
-        return hash;
-      }
-    }
-
-    /* Auto-compile .OSL to .OSO if needed. */
-    if (oso_modified_time == 0 || (oso_modified_time < modified_time)) {
-      if (!OSLManager::osl_compile(filepath, osopath) && osopath != temp_osopath) {
+    else if (oso_modified_time == 0 || oso_modified_time < modified_time) {
+      if (!OSLManager::osl_compile(filepath, osopath)) {
         osopath = temp_osopath;
         path_create_directories(osopath);
-        OSLManager::osl_compile(filepath, osopath);
+        if (!OSLManager::osl_compile(filepath, osopath)) {
+          return nullptr;
+        }
       }
-      modified_time = path_modified_time(osopath);
-    }
-    else {
-      modified_time = oso_modified_time;
     }
 
     filepath = osopath;
   }
-  else {
-    if (extension == ".oso") {
-      /* .OSO File, nothing to do */
-    }
-    else if (path_dirname(filepath).empty()) {
+  else if (extension != ".oso") {
+    if (path_dirname(filepath).empty()) {
       /* .OSO File in search path */
       filepath = path_join(path_user_get("shaders"), filepath + ".oso");
     }
@@ -664,26 +713,20 @@ const char *OSLManager::shader_load_filepath(string filepath)
       /* unknown file */
       return nullptr;
     }
-
-    /* test if we have loaded this .OSO already */
-    const char *hash = shader_test_loaded(shader_filepath_hash(filepath, modified_time));
-
-    if (hash) {
-      return hash;
-    }
   }
 
-  /* read oso bytecode from file */
-  const string bytecode_hash = shader_filepath_hash(filepath, modified_time);
+  /* Read once so the cache key describes exactly what OSL will load, even if the
+   * file was replaced within the same timestamp tick. */
   string bytecode;
-
   if (!path_read_text(filepath, bytecode)) {
     LOG_ERROR << "Shader graph: failed to read file " << filepath;
-    const OSLShaderInfo info;
-    loaded_shaders[bytecode_hash] = info; /* to avoid repeat tries */
     return nullptr;
   }
 
+  const string bytecode_hash = shader_filepath_hash(filepath, bytecode);
+  if (const char *hash = shader_test_loaded(bytecode_hash)) {
+    return hash;
+  }
   return shader_load_bytecode(bytecode_hash, bytecode);
 }
 
@@ -793,6 +836,7 @@ void OSLShaderManager::device_update_specific(Device *device,
 
     og->use_shading = true;
 
+    og->shader_names.clear();
     og->surface_state.clear();
     og->volume_state.clear();
     og->displacement_state.clear();
@@ -853,6 +897,7 @@ void OSLShaderManager::device_update_specific(Device *device,
         device, [shader, background_shader](Device *sub_device, OSLGlobals *og) {
           /* push state to array for lookup */
           const Shader::OSLCache &cache = shader->osl_cache[sub_device];
+          og->shader_names.push_back(shader->name);
           og->surface_state.push_back(cache.surface);
           og->volume_state.push_back(cache.volume);
           og->displacement_state.push_back(cache.displacement);
@@ -892,6 +937,7 @@ void OSLShaderManager::device_free(Device *device, DeviceScene *dscene, Scene *s
   OSLManager::foreach_osl_device(device, [](Device *, OSLGlobals *og) {
     og->use_shading = false;
 
+    og->shader_names.clear();
     og->surface_state.clear();
     og->volume_state.clear();
     og->displacement_state.clear();

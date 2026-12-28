@@ -10,6 +10,7 @@
 #include "util/math_base.h"
 
 #include <cmath>
+#include <string_view>
 
 CCL_NAMESPACE_BEGIN
 
@@ -44,5 +45,64 @@ inline void karma_ids_from_pass(float *data,
     }
   }
 }
+
+/* Several render vars may share the same pass and disagree about its background or offset.
+ * Keep the source on the binding. The buffer format is known only when the tile is written. */
+enum class AovIdSource { Other, Hydra, Karma, KarmaElement };
+
+inline AovIdSource aov_id_source(const std::string_view name)
+{
+  if (name == "primId" || name == "instanceId" || name == "elementId") {
+    return AovIdSource::Hydra;
+  }
+  if (name == "ray:primid" || name == "ray:objectid") {
+    return AovIdSource::Karma;
+  }
+  return name == "ray:element" ? AovIdSource::KarmaElement : AovIdSource::Other;
+}
+
+struct AovIdRead {
+  enum class Format { ScalarInt, VectorInt, Other };
+
+  AovIdSource source;
+  Format format;
+  bool viewport;
+  bool index_pass;
+
+  /* No bake margin or shifts, even in float images and for the object and material indices. */
+  bool holds_ids() const
+  {
+    return source != AovIdSource::Other || index_pass;
+  }
+
+  /* WritePixels subtracts one for picking and Karma's scalar integer IDs. Hydra IDs in husk
+   * retain the pass encoding, just as in float images. */
+  bool subtract_in_buffer() const
+  {
+    return format == Format::ScalarInt &&
+           (source == AovIdSource::Karma || (source == AovIdSource::Hydra && viewport));
+  }
+
+  void convert(float *data, const size_t num_pixels, const size_t channels) const
+  {
+    if (source == AovIdSource::Karma && !subtract_in_buffer()) {
+      karma_ids_from_pass(data, num_pixels, channels, -1.0f);
+    }
+    else if (source == AovIdSource::KarmaElement) {
+      /* The same polygon index as ray:primid, but zero for curves and background. */
+      karma_ids_from_pass(data, num_pixels, channels, 0.0f);
+    }
+  }
+
+  void round_integer_ids(float *data, const size_t count) const
+  {
+    if (holds_ids() && format != Format::Other) {
+      /* Averaging samples can leave a large polygon index just below the ID. */
+      for (size_t i = 0; i < count; ++i) {
+        data[i] = std::round(data[i]);
+      }
+    }
+  }
+};
 
 CCL_NAMESPACE_END

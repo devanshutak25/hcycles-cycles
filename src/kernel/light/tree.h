@@ -605,9 +605,11 @@ ccl_device int light_tree_cluster_select_emitter(KernelGlobals kg,
   const ccl_global KernelLightTreeNode *knode = &kernel_data_fetch(light_tree_nodes, *node_index);
   *node_index = -1;
 
-  kernel_assert(knode->num_emitters <= sizeof(uint) * 8);
-  /* Mark emitters with valid importance. Used for reservoir when total minimum importance = 0. */
+  /* All distant lights share one leaf, which can exceed the mask width. Cache the first
+   * word of eligibility for the uniform fallback and count every eligible emitter for MIS. */
+  constexpr int mask_bits = sizeof(uint) * 8;
   uint has_importance = 0;
+  int num_has_importance = 0;
 
   const bool sample_max = (rand > 0.5f); /* Sampling using the maximum importance. */
   if (knode->num_emitters > 1) {
@@ -632,10 +634,13 @@ ccl_device int light_tree_cluster_select_emitter(KernelGlobals kg,
     }
     total_importance[sample_max] += importance[sample_max];
 
-    has_importance |= ((importance[0] > 0) << i);
+    num_has_importance += (importance[0] > 0);
+    if (i < mask_bits) {
+      has_importance |= uint(importance[0] > 0) << i;
+    }
   }
 
-  if (!has_importance) {
+  if (num_has_importance == 0) {
     return -1;
   }
 
@@ -643,14 +648,21 @@ ccl_device int light_tree_cluster_select_emitter(KernelGlobals kg,
     /* Uniformly sample emitters with positive maximum importance. */
     if (sample_max) {
       selected_importance[1] = 1.0f;
-      total_importance[1] = float(popcount(has_importance));
+      total_importance[1] = float(num_has_importance);
     }
     else {
       selected_index = -1;
       for (int i = 0; i < knode->num_emitters; i++) {
         const int current_index = knode->leaf.first_emitter + i;
+        bool eligible = (has_importance & 1) != 0;
+        if (i >= mask_bits) {
+          float maximum, minimum;
+          light_tree_emitter_importance<in_volume_segment>(
+              kg, P, N_or_D, t, has_transmission, current_index, maximum, minimum);
+          eligible = maximum > 0.0f;
+        }
         sample_reservoir(current_index,
-                         float(has_importance & 1),
+                         float(eligible),
                          selected_index,
                          selected_importance[1],
                          total_importance[1],

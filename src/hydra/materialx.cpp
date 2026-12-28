@@ -120,8 +120,7 @@ struct Val {
   std::string str;
   /* Color space of a file name. */
   std::string colorspace;
-  /* Value of a default geometric property (shading normal, tangent, ...), that Cycles nodes
-   * already use when their input is not connected. */
+  /* Value of a MaterialX default geometric property (shading normal, tangent, ...). */
   bool geomDefault = false;
   /* X and Y are linked to the same output, as in a textured isotropic roughness. False does not
    * mean that they differ. */
@@ -575,12 +574,26 @@ class Translator {
     Link(Cast(v, Kind::Float), In(aov, "Value"));
   }
 
-  /* Link unless the value is the default geometric property, that Cycles uses already. */
+  /* Skip geometric defaults that Cycles already supplies. */
   void LinkGeom(const Val &v, ShaderInput *in)
   {
     if (!v.geomDefault) {
       Link(v, in);
     }
+  }
+
+  /* MaterialX Tworld follows UVs, while Cycles supplies a radial tangent. Keep the
+   * latter if the UV tangent vanishes, as for VEX Principled. */
+  Val AnisotropyTangent(const Val &t, const bool anisotropic)
+  {
+    if (!t.geomDefault) {
+      return t;
+    }
+    if (!anisotropic) {
+      return Val();
+    }
+    const Val valid = Math("greater_than", Dot(t, t), Const(0.0f));
+    return Mix(Kind::Vec3, valid, Geometry("Tangent"), t);
   }
 
   Val Component(const Val &v, const int i)
@@ -3799,6 +3812,11 @@ class Translator {
       LinkGeom(input("normal"), In(bsdf, "Normal"));
       return WithThroughput(Of(Out(bsdf, "BSDF"), Kind::Closure), Const(0.0f));
     }
+    const auto linkAnisotropy = [&](ShaderNode *bsdf) {
+      const Val alpha = input("roughness");
+      LinkAnisotropy(alpha, bsdf);
+      Link(AnisotropyTangent(input("tangent"), !IsIsotropic(alpha)), In(bsdf, "Tangent"));
+    };
     /* Thin film, in nanometers in MaterialX and Cycles. */
     const auto linkThinFilm = [&](ShaderNode *bsdf) {
       Link(input("thinfilm_thickness"), In(bsdf, "Thin Film Thickness"));
@@ -3842,9 +3860,8 @@ class Translator {
         Link(input("tint"), In(bsdf, "Specular Tint"));
         Link(input("ior"), In(bsdf, "IOR"));
         Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
-        LinkAnisotropy(input("roughness"), bsdf);
+        linkAnisotropy(bsdf);
         LinkGeom(input("normal"), In(bsdf, "Normal"));
-        LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         linkThinFilm(bsdf);
         linkRetroreflective(bsdf);
         return layered(Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight")));
@@ -3865,11 +3882,10 @@ class Translator {
         Link(input("tint"), In(bsdf, "Specular Tint"));
         Link(input("ior"), In(bsdf, "IOR"));
         Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
-        LinkAnisotropy(input("roughness"), bsdf);
+        linkAnisotropy(bsdf);
         Link(Const(1.0f), In(bsdf, "Transmission Weight"));
         Link(Const(1.0f), In(bsdf, "Thin Wall"));
         LinkGeom(input("normal"), In(bsdf, "Normal"));
-        LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         linkThinFilm(bsdf);
         linkRetroreflective(bsdf);
         return layered(Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight")));
@@ -3879,8 +3895,7 @@ class Translator {
       Link(Mul(Kind::Vec3, input("tint"), input("weight")), In(bsdf, "Color"));
       Link(ior, In(bsdf, "IOR"));
       Link(RefractionRoughness(ior, input("roughness")), In(bsdf, "Roughness"));
-      LinkAnisotropy(input("roughness"), bsdf);
-      LinkGeom(input("tangent"), In(bsdf, "Tangent"));
+      linkAnisotropy(bsdf);
       LinkGeom(input("normal"), In(bsdf, "Normal"));
       linkThinFilm(bsdf);
       linkRetroreflective(bsdf);
@@ -3921,9 +3936,8 @@ class Translator {
           Link(input("color82"), In(bsdf, "Edge Tint"));
         }
         Link(RoughnessFromAlpha(input("roughness")), In(bsdf, "Roughness"));
-        LinkAnisotropy(input("roughness"), bsdf);
+        linkAnisotropy(bsdf);
         LinkGeom(input("normal"), In(bsdf, "Normal"));
-        LinkGeom(input("tangent"), In(bsdf, "Tangent"));
         linkThinFilm(bsdf);
         linkRetroreflective(bsdf);
         reflection = Weighted(Of(Out(bsdf, "BSDF"), Kind::Closure), input("weight"));
@@ -4286,8 +4300,11 @@ class Translator {
         return Of(Out(node, "Displacement"), Kind::Closure);
       }
       ShaderNode *node = Create("vector_displacement");
-      SetEnum(node, "space", "object");
-      Link(displacement, In(node, "Vector"));
+      /* MaterialX uses (dPdu, dPdv, N). Cycles tangent space uses (T, N, B). */
+      SetEnum(node, "space", "tangent");
+      const Val vector = Combine(
+          Component(displacement, 0), Component(displacement, 2), Component(displacement, 1));
+      Link(vector, In(node, "Vector"));
       Link(Const(0.0f), In(node, "Midlevel"));
       Link(input("scale"), In(node, "Scale"));
       return Of(Out(node, "Displacement"), Kind::Closure);
@@ -4478,7 +4495,7 @@ class Translator {
     set(p.specularTint, "Specular Tint");
     set(p.anisotropic, "Anisotropic");
     set(p.anisotropicRotation, "Anisotropic Rotation");
-    LinkGeom(p.tangent, In(bsdf, "Tangent"));
+    set(AnisotropyTangent(p.tangent, !IsZero(p.anisotropic)), "Tangent");
     set(p.transmissionWeight, "Transmission Weight");
     set(p.transmissionDispersionScale, "Transmission Dispersion Scale");
     set(p.transmissionDispersionAbbe, "Transmission Dispersion Abbe Number");
@@ -4896,7 +4913,15 @@ class Translator {
       if (!openpbr12 && v12.count(name)) {
         continue;
       }
-      LinkGeom(input(name.c_str()), in);
+      const Val value = input(name.c_str());
+      if (name == "geometry_tangent" || name == "geometry_coat_tangent") {
+        const char *anisotropy = name == "geometry_tangent" ? "specular_roughness_anisotropy" :
+                                                             "coat_roughness_anisotropy";
+        Link(AnisotropyTangent(value, !IsZero(input(anisotropy))), in);
+      }
+      else {
+        LinkGeom(value, in);
+      }
     }
     return Of(Out(bsdf, "BSDF"), Kind::Closure);
   }
@@ -5113,6 +5138,7 @@ class Translator {
     const Val strength = input("anisotropy_strength");
     Val alpha;
     if (!IsZero(strength)) {
+      p.tangent = AnisotropyTangent(p.tangent, true);
       const Val r2 = Math("multiply", p.roughness, p.roughness);
       alpha = Combine(Mix(Kind::Float, Math("multiply", strength, strength), r2, Const(1.0f)),
                       r2,
@@ -5796,6 +5822,14 @@ mx::NodePtr CreateDocument(HdDataSourceMaterialNetworkInterface &networkInterfac
   const mx::NodePtr node = FindTerminalNode(doc, HdMtlxCreateNameFromPath(SdfPath(terminalNode)));
   if (!node) {
     TF_WARN("No MaterialX terminal node for %s %s", materialId.GetText(), terminalName.GetText());
+  }
+  else if (terminalName == MaterialXTokens->displacement &&
+           HdMtlxGetNodeDefName(networkInterface.GetNodeType(terminalNode).GetString()) ==
+               "ND_displacement_vector3")
+  {
+    /* HdMtlx writes a literal vector as a string. Preserve the authored overload so a
+     * rough match cannot select scalar displacement and read only the first component. */
+    node->setNodeDefString("ND_displacement_vector3");
   }
   return node;
 }

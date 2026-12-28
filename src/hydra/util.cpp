@@ -628,10 +628,9 @@ float KarmaWidthScale(const HdPrimvarsSchema &primvars)
       VtValue::Cast<float>(ReadPrimvar(primvars, widthScale)).GetWithDefault(1.0f), 0.0f);
 }
 
-static const TfToken &KarmaCullBackface()
+VtValue KarmaFaceCulling(const VtValue &value)
 {
-  static const TfToken name("karma:object:cull_backface");
-  return name;
+  return VtValue(std::max(0, KarmaMenuIndex(value, {"Off", "Cull Backface", "Cull Frontface"})));
 }
 
 static const TfToken &KarmaThinWallAtLimit()
@@ -642,15 +641,15 @@ static const TfToken &KarmaThinWallAtLimit()
 
 bool IsUnsupportedKarmaSetting(const TfToken &name)
 {
-  return name == KarmaCullBackface() || name == KarmaThinWallAtLimit();
+  return name == KarmaThinWallAtLimit();
 }
 
 bool WarnUnsupportedKarmaSetting(const TfToken &name, const VtValue &value, const SdfPath &id)
 {
-  if (name == KarmaCullBackface() &&
-      KarmaMenuIndex(value, {"Off", "Cull Backface", "Cull Frontface"}) > 0)
+  static const TfToken cullBackface("karma:object:cull_backface");
+  if (id.IsEmpty() && name == cullBackface && KarmaFaceCulling(value).Get<int>() != 0)
   {
-    KarmaObjectWarning(id, "cull_backface", "Karma Cull Backface is not supported: ignored");
+    KarmaObjectWarning(id, "cull_backface", "Karma Cull Backface is supported only on objects");
     return true;
   }
   if (name == KarmaThinWallAtLimit() && !value.IsEmpty() && !id.IsEmpty()) {

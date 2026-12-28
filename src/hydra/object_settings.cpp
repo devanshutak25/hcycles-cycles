@@ -22,6 +22,10 @@ HDCYCLES_NAMESPACE_OPEN_SCOPE
 
 // clang-format off
 TF_DEFINE_PRIVATE_TOKENS(_tokens,
+    ((cyclesMotionBlur, "cycles:object:use_motion_blur"))
+    ((motionPrimvars, "cycles:object:motion_primvars"))
+    ((motionDisplacement, "cycles:object:motion_displacement"))
+    ((karmaMotionBlur, "karma:object:mblur"))
     ((karmaVisibility, "karma:object:rendervisibility"))
     ((karmaHoldout, "karma:object:holdoutmode"))
     ((karmaCaustics, "karma:object:causticsenable"))
@@ -58,13 +62,13 @@ bool IsCyclesSetting(const TfToken &name)
 bool IsGeometrySetting(const TfToken &name)
 {
   static const TfToken settings[] = {
-      TfToken("cycles:object:use_motion_blur"),
+      _tokens->cyclesMotionBlur,
       TfToken("cycles:object:motion_steps"),
       TfToken("cycles:object:transform_samples"),
       TfToken("cycles:object:deform_samples"),
       TfToken("cycles:object:samples_from_stage"),
-      TfToken("cycles:object:motion_primvars"),
-      TfToken("cycles:object:motion_displacement"),
+      _tokens->motionPrimvars,
+      _tokens->motionDisplacement,
       TfToken("cycles:object:use_adaptive_subdivision"),
       TfToken("cycles:object:dicing_rate"),
       TfToken("cycles:object:adaptive_space"),
@@ -196,6 +200,7 @@ const std::vector<HdCyclesObjectSettings::Row> &HdCyclesObjectSettings::Rows()
     addSocket("lightgroup", TfToken("karma:object:lpetag"), KarmaLpeTag);
     addSocket("pass_id");
     addSocket("dielectric_priority", _tokens->karmaPriority, KarmaPriority);
+    addSocket("face_culling", TfToken("karma:object:cull_backface"), KarmaFaceCulling);
     addSocket("cryptomatte_name");
     addSocket("cryptomatte_asset");
 
@@ -206,6 +211,13 @@ const std::vector<HdCyclesObjectSettings::Row> &HdCyclesObjectSettings::Rows()
     return rows;
   }();
   return rows;
+}
+
+bool HdCyclesObjectSettings::IsSharedGeometrySetting(const TfToken &primvar)
+{
+  return IsGeometrySetting(primvar) && primvar != _tokens->cyclesMotionBlur &&
+         primvar != _tokens->motionPrimvars && primvar != _tokens->motionDisplacement &&
+         IsInstanceSetting(primvar);
 }
 
 bool HdCyclesObjectSettings::IsInstanceSetting(const TfToken &primvar)
@@ -287,7 +299,7 @@ HdCyclesObjectSettings::HdCyclesObjectSettings(const SdfPath &id,
     if (!hasRow(pv.name)) {
       continue;
     }
-    HdCyclesInstancer::Primvar setting{pv.name, 0, {}, std::move(pv.elements), true};
+    InstanceSetting setting{{pv.name, 0, {}, std::move(pv.elements), true}, pv.constant};
     pv.elements.clear();
     if (std::ranges::all_of(setting.elements, [&](const VtValue &value) {
           return value == setting.elements.front();
@@ -358,29 +370,70 @@ const HdCyclesObjectSettings::Source *HdCyclesObjectSettings::Find(const TfToken
   return it == _sources.end() ? nullptr : &*it;
 }
 
-VtValue HdCyclesObjectSettings::CyclesAt(const Source &source, const size_t instance) const
-{
-  return !source.own.IsEmpty() ? source.own :
-         source.instance >= 0  ? _instances[source.instance].Element(instance) :
-                                 VtValue();
-}
+namespace {
 
-VtValue HdCyclesObjectSettings::At(const Source &source, const size_t instance) const
+/* Read lazily: for shared motion blur a fallback can mean walking the whole instancer chain. */
+template<typename ReadPrim, typename ReadInstances>
+VtValue ResolveSetting(ReadPrim readPrim, ReadInstances readInstances, const bool cyclesOnly = false)
 {
-  /* The rule. */
-  if (const VtValue value = CyclesAt(source, instance); !value.IsEmpty()) {
-    return value;
-  }
-  if (!source.ownKarma.IsEmpty()) {
-    return source.ownKarma;
-  }
-  if (source.instanceKarma >= 0) {
-    const VtValue &value = _instances[source.instanceKarma].Element(instance);
-    if (!value.IsEmpty()) {
-      return source.row->convert(value);
+  for (const bool karma : {false, true}) {
+    if (const VtValue value = readPrim(karma); !value.IsEmpty()) {
+      return value;
+    }
+    if (const VtValue value = readInstances(karma); !value.IsEmpty()) {
+      return value;
+    }
+    if (cyclesOnly) {
+      break;
     }
   }
   return {};
+}
+
+}  // namespace
+
+HdCyclesObjectSettings::MotionSwitches HdCyclesObjectSettings::ReadMotionSwitches(
+    const SdfPath &id, const HdPrimvarsSchema &own, const HdCyclesInstancer *instancer)
+{
+  const auto readSwitch = [&](const TfToken &cycles, const TfToken &karma, const bool fallback) {
+    const auto readPrim = [&](const bool useKarma) {
+      return ReadPrimvar(own, useKarma ? karma : cycles);
+    };
+    const auto readInstances = [&](const bool useKarma) -> VtValue {
+      if (!instancer) {
+        return {};
+      }
+      const std::vector<VtValue> values = instancer->ReadInstanceSetting(id,
+                                                                        useKarma ? karma : cycles);
+      if (values.empty()) {
+        return {};
+      }
+      return VtValue(std::ranges::any_of(values, [](const VtValue &value) {
+        return IsOn(value, true);
+      }));
+    };
+    const VtValue value = ResolveSetting(readPrim, readInstances, karma.IsEmpty());
+    return value.IsEmpty() ? fallback : IsOn(value, true);
+  };
+  return {readSwitch(_tokens->cyclesMotionBlur, _tokens->karmaMotionBlur, true),
+          readSwitch(_tokens->motionPrimvars, TfToken(), false),
+          readSwitch(_tokens->motionDisplacement, TfToken(), false)};
+}
+
+VtValue HdCyclesObjectSettings::At(const Source &source,
+                                   const size_t instance,
+                                   const bool cyclesOnly) const
+{
+  const auto readPrim = [&](const bool karma) { return karma ? source.ownKarma : source.own; };
+  const auto readInstances = [&](const bool karma) -> VtValue {
+    const int index = karma ? source.instanceKarma : source.instance;
+    if (index < 0) {
+      return {};
+    }
+    const VtValue &value = _instances[index].Element(instance);
+    return karma && !value.IsEmpty() ? source.row->convert(value) : value;
+  };
+  return ResolveSetting(readPrim, readInstances, cyclesOnly);
 }
 
 VtValue HdCyclesObjectSettings::Get(const TfToken &setting, const size_t instance) const
@@ -401,7 +454,9 @@ std::optional<float> HdCyclesObjectSettings::FakeCaustics(const size_t instance)
       return own.IsEmpty() || own == shared;
     };
     const auto shared = [&](const int index) {
-      return index >= 0 && _instances[index].constant ? _instances[index].Element(0) : VtValue();
+      return index >= 0 && _instances[index].constantInterpolation ?
+                 _instances[index].Element(0) :
+                 VtValue();
     };
     const VtValue sharedEnable = enable ? shared(enable->instanceKarma) : VtValue();
     const bool samePrim = !enabled.IsEmpty() &&
@@ -429,7 +484,7 @@ bool HdCyclesObjectSettings::Varies(const TfToken &setting) const
 VtValue HdCyclesObjectSettings::GetCycles(const TfToken &setting, const size_t instance) const
 {
   const Source *const source = Find(setting);
-  return source ? CyclesAt(*source, instance) : VtValue();
+  return source ? At(*source, instance, true) : VtValue();
 }
 
 /* The object attribute KarmaFakeCaustics::objectAttribute, removed when unset. */

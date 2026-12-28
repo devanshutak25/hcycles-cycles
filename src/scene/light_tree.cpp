@@ -247,14 +247,18 @@ LightTreeEmitter::LightTreeEmitter(Scene *scene,
 
     if (const PointLight *point_light = dynamic_cast<PointLight *>(lamp)) {
       /* Point and spot lights can emit light from any point within its radius. */
-      const float3 radius = make_float3(point_light->get_radius());
+      const float3 radius = make_float3(max(point_light->get_radius(),
+                                            point_light->ellipsoid_bound(object->get_tfm())));
       measure.bbox.grow(centroid - radius);
       measure.bbox.grow(centroid + radius);
 
       strength *= 0.25f * M_1_PI_F; /* eval_fac scaling in `spot.h` and `point.h` */
     }
 
-    if (lamp->get_shader()) {
+    /* The World map already includes the shader's emission. */
+    if (lamp->get_shader() &&
+        !(lamp->is_background_light() && scene->dscene.data.integrator.use_world_radiance_only))
+    {
       strength *= lamp->get_shader()->emission_estimate;
     }
 
@@ -568,8 +572,15 @@ bool LightTree::should_split(LightTreeEmitter *emitters,
   middle = (start + end) / 2;
 
   BoundBox centroid_bbox = BoundBox::empty;
+  /* Below 1024 nonnegative terms the worst-case float summation error is under 0.000062
+   * relative, within the refit verifier's 0.0001 tolerance. */
+  const bool precise_energy = num_emitters >= 1024;
+  double energy = 0.0;
   for (int i = start; i < end; i++) {
     centroid_bbox.grow((emitters + i)->centroid);
+    if (precise_energy) {
+      energy += emitters[i].measure.energy;
+    }
   }
 
   const float3 extent = centroid_bbox.size();
@@ -664,6 +675,11 @@ bool LightTree::should_split(LightTreeEmitter *emitters,
         middle = start + left_buckets[split].count;
       }
     }
+  }
+  /* Long float sums within buckets drift from the pairwise sums used by refit. Keep the
+   * split heuristic unchanged and round once for the stored energy of large nodes. */
+  if (precise_energy) {
+    measure.energy = float(energy);
   }
   return min_cost < total_cost || num_emitters > max_lights_in_leaf_;
 }

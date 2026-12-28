@@ -290,11 +290,11 @@ CCL_NS::PointShapeType KarmaPointShape(const PXR_NS::VtValue &value,
  * not authored, at least 0. */
 float KarmaWidthScale(const PXR_NS::HdPrimvarsSchema &primvars);
 
-/* Warns once per prim `id` (once without one, for render settings) for each Karma object setting
- * without a Cycles counterpart, when it is not at Karma's default: Cull Backface
- * (karma:object:cull_backface). Thinwall at Refract Limit
- * (karma:object:thinwallatrefractlimit) warns when authored on a prim, Cycles' being a render
- * setting. Other settings are ignored. Returns whether the value is such a setting. */
+/* Karma's Cull Backface menu as an integer, from the label or index. */
+PXR_NS::VtValue KarmaFaceCulling(const PXR_NS::VtValue &value);
+
+/* Warns once per prim for Thinwall at Refract Limit, supported only as a render setting,
+ * and without a prim for Cull Backface, supported only as an object setting. */
 bool WarnUnsupportedKarmaSetting(const PXR_NS::TfToken &name,
                                  const PXR_NS::VtValue &value,
                                  const PXR_NS::SdfPath &id = PXR_NS::SdfPath());

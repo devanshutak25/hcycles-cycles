@@ -567,10 +567,13 @@ void HdCyclesSession::CreateSession(const SessionParams &params, const ScenePara
 bool HdCyclesSession::IsSessionUnused() const
 {
   const Scene *const scene = session->scene.get();
-  /* Nodes waiting in FlushDeletedNodes() count as deleted. */
-  return _ownCyclesSession && scene->geometry.size() == _deletedGeometry.size() &&
-         scene->objects.size() == _deletedObjects.size() &&
-         scene->shaders.size() == _numDefaultShaders + _deletedShaders.size();
+  /* RecreateSession discards pending deletions and rebuilds the session's own lights.
+   * The studio shader stays allocated even after the studio object is removed. */
+  const size_t lights = size_t(_headlight != nullptr) + size_t(_studioObject != nullptr);
+  const size_t shaders = size_t(_headlight != nullptr) + size_t(_studioWorld != nullptr);
+  return _ownCyclesSession && scene->geometry.size() == _deletedGeometry.size() + lights &&
+         scene->objects.size() == _deletedObjects.size() + lights &&
+         scene->shaders.size() == _numDefaultShaders + _deletedShaders.size() + shaders;
 }
 
 void HdCyclesSession::RecreateSession(const SessionParams &params, const SceneParams &scene_params)
@@ -915,6 +918,19 @@ void HdCyclesSession::FlushDeletedNodes()
                                geom->is_volume() ? scene->default_volume :
                                                    scene->default_surface;
       array<Node *> usedShaders = used;
+      /* A shared mesh has only one display name. Each surviving rprim needs its own
+       * missing-material record for undo, even when Hydra dirties no bindings. */
+      const auto forEachOwner = [&](const auto &visit) {
+        const auto owners = prototypeUsers.find(geom);
+        if (owners != prototypeUsers.end()) {
+          for (const SdfPath &id : owners->second) {
+            visit(id);
+          }
+        }
+        else if (SdfPath::IsValidPathString(geom->name.string())) {
+          visit(SdfPath(geom->name.string()));
+        }
+      };
       /* Without its material a geometry light emits its own light. */
       bool sync = geometryLights.count(geom) != 0;
       for (Node *&node : usedShaders) {
@@ -926,18 +942,16 @@ void HdCyclesSession::FlushDeletedNodes()
                   it->first->get_displacement_method() != DISPLACE_BUMP;
           /* Hydra may not sync the binding either when the material is back (an undo), which it
            * can be already while the commit was deferred. */
-          if (SdfPath::IsValidPathString(it->second) &&
-              SdfPath::IsValidPathString(geom->name.string()))
-          {
-            materialUsers.Set(SdfPath(geom->name.string()),
-                              TfToken(),
-                              SdfPath(it->second),
-                              HdCyclesMaterialUsers::MATERIAL_MISSING);
+          if (SdfPath::IsValidPathString(it->second)) {
+            const SdfPath path(it->second);
+            forEachOwner([&](const SdfPath &id) {
+              materialUsers.Set(id, TfToken(), path, HdCyclesMaterialUsers::MATERIAL_MISSING);
+            });
           }
         }
       }
-      if (sync && SdfPath::IsValidPathString(geom->name.string())) {
-        RequestRebind(SdfPath(geom->name.string()));
+      if (sync) {
+        forEachOwner([&](const SdfPath &id) { RequestRebind(id); });
       }
       fallback->tag_used(scene);
       geom->set_used_shaders(usedShaders);
@@ -1033,7 +1047,8 @@ void HdCyclesSession::UpdateScene()
   if (std::exchange(lightsChanged, false) || scene->light_manager->need_update() ||
       emissiveChanged)
   {
-    const int overrideLighting = GetOverrideLighting();
+    const bool nativeRig = _workLightMode != 0 && _workLightMode == WorkLightMode();
+    const int overrideLighting = nativeRig ? 0 : GetOverrideLighting();
     UpdateHeadlightNode(scene, overrideLighting == 2);
     /* The viewport's Dome Light Only (not an authored Override Lighting) uses the studio HDRI. Its
      * background is transparent (but for the studio light's World Opacity), also when Film >
@@ -1572,6 +1587,12 @@ void BuildStencilGraph(ShaderGraph &src,
   if (displacement) {
     dst->connect(displacement, output->input("Displacement"));
   }
+  if (map.empty()) {
+    if (surface) {
+      dst->connect(surface, output->input("Surface"));
+    }
+    return;
+  }
   ImageTextureNode *image = dst->create_node<ImageTextureNode>();
   image->set_filename(ustring(map));
   image->set_colorspace(u_colorspace_data);
@@ -1612,16 +1633,23 @@ void AddClosure(ShaderGraph *graph, ShaderOutput *&sum, ShaderOutput *closure)
 
 Shader *HdCyclesSession::StencilShader(Shader *shader,
                                        const std::string &map,
-                                       const float threshold)
+                                       const float threshold,
+                                       DisplacementStyle style)
 {
   if (const auto it = _stencilOriginals.find(shader); it != _stencilOriginals.end()) {
     shader = it->second;
   }
-  if (!shader || map.empty()) {
+  if (!shader) {
+    return nullptr;
+  }
+  if (!shader->has_displacement) {
+    style = DisplacementStyle::Material;
+  }
+  if (map.empty() && style == DisplacementStyle::Material) {
     return shader;
   }
   /* shortcut: copies of a map no geometry uses anymore stay until their material is removed. */
-  Shader *&copy = _stencils[shader][{map, threshold}];
+  Shader *&copy = _stencils[shader][{map, map.empty() ? 0.0f : threshold, style}];
   if (copy) {
     return copy;
   }
@@ -1662,14 +1690,47 @@ void HdCyclesSession::UpdateStencilShaders(Shader *shader)
   }
   Scene *const scene = session->scene.get();
   for (const auto &[key, copy] : it->second) {
+    const auto &[map, threshold, style] = key;
     /* The material settings (displacement method, emission sampling, ...), then the graph. */
     for (const SocketType &socket : shader->type->inputs) {
+      if (style != DisplacementStyle::Material && socket.name == "displacement_method") {
+        continue;
+      }
       copy->copy_value(socket, *shader, socket);
     }
     unique_ptr<ShaderGraph> graph = make_unique<ShaderGraph>();
-    BuildStencilGraph(*shader->graph, graph.get(), key.first, key.second);
+    BuildStencilGraph(*shader->graph, graph.get(), map, threshold);
+    /* set_graph hashes displacement using the selected method. Disable removes only the
+     * terminal, preserving any independent bump or normal network on the surface. */
+    switch (style) {
+      case DisplacementStyle::Bump:
+        copy->set_displacement_method(DISPLACE_BUMP);
+        break;
+      case DisplacementStyle::TrueOnly:
+        copy->set_displacement_method(DISPLACE_TRUE);
+        break;
+      case DisplacementStyle::Disable:
+        if (ShaderInput *input = graph->output()->input("Displacement"); input->link) {
+          graph->disconnect(input);
+        }
+        break;
+      case DisplacementStyle::Both:
+        copy->set_displacement_method(DISPLACE_BOTH);
+        break;
+      case DisplacementStyle::Material:
+        break;
+    }
+    const bool hadGraph = bool(copy->graph);
     copy->set_graph(std::move(graph));
     copy->tag_update(scene);
+    /* A bump-only source does not hash displacement changes. Its true-displacement
+     * variants still need fresh positions, including after a deferred material sync. */
+    if (hadGraph && copy->need_update_displacement &&
+        shader->get_displacement_method() == DISPLACE_BUMP &&
+        (style == DisplacementStyle::TrueOnly || style == DisplacementStyle::Both))
+    {
+      RequestResync(false, true);
+    }
   }
 }
 
@@ -2585,6 +2646,7 @@ bool HdCyclesSession::SyncAovBindings(const HdRenderPassAovBindingVector &aovBin
     const string sourceName = GetSourceName(aovBinding).GetString();
     /* Without a pass until one is found: the AOV stays black. */
     AovSource &source = _aovSources[aovBinding.aovName];
+    source.id = aov_id_source(sourceName);
     source.pass.clear();
     // Karma's checkpoint product names a dummy render var: no pass, no warning
     if (sourceName == "ignored_checkpoint") {
@@ -3301,50 +3363,23 @@ void HdCyclesSession::RemoveCheckpoint()
 
 void HdCyclesSession::RequestResync(const bool materials, const bool rprims)
 {
-  if (!_resyncEnabled) {
-    return;
-  }
-  if (materials) {
-    resyncMaterials = true;
-  }
-  if (rprims && !rprimsResyncing) {
-    resyncRprims = true;
-  }
   /* husk and the viewport only sync again while the render is not converged. */
-  ResetConverged();
+  if (resync.Request(materials, rprims)) {
+    ResetConverged();
+  }
 }
 
 void HdCyclesSession::RequestMaterialResync(const std::string &material)
 {
-  if (!_resyncEnabled || material.empty()) {
-    return;
+  if (resync.RequestMaterial(material)) {
+    ResetConverged();
   }
-  {
-    const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
-    _resyncMaterialIds.insert(material);
-  }
-  ResetConverged();
-}
-
-std::set<std::string> HdCyclesSession::TakeMaterialResyncs()
-{
-  const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
-  return std::exchange(_resyncMaterialIds, {});
 }
 
 void HdCyclesSession::RequestRebind(const SdfPath &geometry)
 {
-  {
-    const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
-    _rebinds.insert(geometry.GetString());
-  }
+  resync.RequestRebind(geometry.GetString());
   ResetConverged();
-}
-
-std::set<std::string> HdCyclesSession::TakeRebinds()
-{
-  const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
-  return std::exchange(_rebinds, {});
 }
 
 bool HdCyclesSession::CanDeferSync(const double deferredSince) const
@@ -3361,28 +3396,16 @@ bool HdCyclesSession::CanDeferSync(const double deferredSince) const
    * shorter cap would wait out on the UI thread. No starvation: the session thread only locks
    * for updates that syncs started, and deferred prims start none. Without the resync scene
    * index a deferred prim would not sync again before its next edit: wait instead. */
-  return deferSync && !session->params.background && _resyncEnabled && resyncSceneIndexFound &&
+  return deferSync && !session->params.background && resync.CanDefer() &&
          (deferredSince == 0.0 || time_dt() - deferredSince < 2.0);
 }
 
 void HdCyclesSession::DeferSync(const SdfPath &id, const TfToken &sprimType)
 {
-  bool first;
-  {
-    const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
-    first = _deferredSyncs.empty();
-    _deferredSyncs.emplace_back(id, sprimType);
-  }
-  /* Once per SendResync() round: IsResyncing() keeps the render unconverged until it is synced. */
-  if (first) {
+  /* Clear convergence once per batch of deferred prims. */
+  if (resync.Defer({id, sprimType})) {
     ResetConverged();
   }
-}
-
-std::vector<std::pair<SdfPath, TfToken>> HdCyclesSession::TakeDeferredSyncs()
-{
-  const std::lock_guard<thread_mutex> lock(_resyncMaterialIdsMutex);
-  return std::exchange(_deferredSyncs, {});
 }
 
 void HdCyclesSession::RemoveAovBinding(HdRenderBuffer *renderBuffer)

@@ -79,6 +79,7 @@ class Object : public Node {
 
   /* Nested dielectric priority, overriding the one of the shaders when 0 or more. */
   NODE_SOCKET_API(int, dielectric_priority)
+  NODE_SOCKET_API(int, face_culling)
 
   /* Shadow color of a light or of a geometry light's emissive mesh: what an occluded light still
    * contributes, L * (T + (1 - T) * color) with T the shadow transmission. Black (default) is a

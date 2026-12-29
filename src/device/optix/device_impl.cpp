@@ -26,6 +26,10 @@
 #  include "util/tbb.h"
 #  include "util/time.h"
 
+#  ifdef _WIN32
+#    include <windows.h>
+#  endif
+
 #  include <atomic>
 #  include <cstdlib>
 
@@ -35,6 +39,76 @@
 #  include "kernel/device/optix/globals.h"
 
 CCL_NAMESPACE_BEGIN
+
+/* On Windows NVIDIA's OptiX compiler can retain a semaphore and timer pair per
+ * calling thread. Render sessions can be shorter lived than the plugin. Link on
+ * a reusable worker without sharing pipelines or CUDA contexts across sessions. */
+static OptixResult create_optix_pipeline(OptiXDevice *device,
+                                         OptixDeviceContext context,
+                                         const OptixPipelineCompileOptions &options,
+                                         const OptixPipelineLinkOptions &link_options,
+                                         const vector<OptixProgramGroup> &groups,
+                                         OptixPipeline *pipeline)
+{
+  auto link = [&]() {
+    return optixPipelineCreate(context,
+                               &options,
+                               &link_options,
+                               groups.data(),
+                               static_cast<unsigned int>(groups.size()),
+                               nullptr,
+                               nullptr,
+                               pipeline);
+  };
+#  ifdef _WIN32
+  struct CompilerPool {
+    PTP_POOL pool = CreateThreadpool(nullptr);
+    CompilerPool()
+    {
+      if (pool) {
+        SetThreadpoolThreadMaximum(pool, 1);
+        SetThreadpoolThreadMinimum(pool, 1);
+      }
+    }
+    ~CompilerPool()
+    {
+      if (pool) {
+        CloseThreadpool(pool);
+      }
+    }
+  };
+  static CompilerPool compiler;
+  if (compiler.pool) {
+    struct Request {
+      OptiXDevice *device;
+      decltype(link) &compile;
+      OptixResult result;
+      static void CALLBACK run(PTP_CALLBACK_INSTANCE, void *opaque, PTP_WORK)
+      {
+        Request &request = *static_cast<Request *>(opaque);
+        const CUDAContextScope scope(request.device);
+        request.result = request.compile();
+      }
+    } request{device, link, OPTIX_ERROR_UNKNOWN};
+
+    TP_CALLBACK_ENVIRON env;
+    InitializeThreadpoolEnvironment(&env);
+    SetThreadpoolCallbackPool(&env, compiler.pool);
+    PTP_WORK work = CreateThreadpoolWork(Request::run, &request, &env);
+    DestroyThreadpoolEnvironment(&env);
+    if (work) {
+      SubmitThreadpoolWork(work);
+      /* All pointers belong to the caller. Wait before they leave scope. */
+      WaitForThreadpoolWorkCallbacks(work, FALSE);
+      CloseThreadpoolWork(work);
+      return request.result;
+    }
+  }
+#  else
+  (void)device;
+#  endif
+  return link();
+}
 
 static void execute_optix_task(TaskPool &pool, OptixTask task, OptixResult &failure_reason)
 {
@@ -960,14 +1034,8 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
     }
     add_hit_miss_program_groups(groups, pipeline_groups);
 
-    optix_assert(optixPipelineCreate(context,
-                                     &pipeline_options,
-                                     &link_options,
-                                     pipeline_groups.data(),
-                                     pipeline_groups.size(),
-                                     nullptr,
-                                     nullptr,
-                                     &pipelines[PIP_SHADE]));
+    optix_assert(create_optix_pipeline(
+        this, context, pipeline_options, link_options, pipeline_groups, &pipelines[PIP_SHADE]));
 
     unsigned int trace_css;
     vector<OptixStackSizes> stack_size = get_pipeline_stack_size(
@@ -1019,14 +1087,8 @@ bool OptiXDevice::load_kernels(const uint64_t kernel_features)
       pipeline_groups.push_back(groups[PG_HITS_POINTCLOUD]);
     }
 
-    optix_assert(optixPipelineCreate(context,
-                                     &pipeline_options,
-                                     &link_options,
-                                     pipeline_groups.data(),
-                                     pipeline_groups.size(),
-                                     nullptr,
-                                     nullptr,
-                                     &pipelines[PIP_INTERSECT]));
+    optix_assert(create_optix_pipeline(
+        this, context, pipeline_options, link_options, pipeline_groups, &pipelines[PIP_INTERSECT]));
 
     unsigned int trace_css;
     vector<OptixStackSizes> stack_size = get_pipeline_stack_size(
@@ -1345,14 +1407,8 @@ bool OptiXDevice::load_osl_kernels()
       }
     }
 
-    optix_assert(optixPipelineCreate(context,
-                                     &pipeline_options,
-                                     &link_options,
-                                     pipeline_groups.data(),
-                                     pipeline_groups.size(),
-                                     nullptr,
-                                     nullptr,
-                                     &pipelines[PIP_SHADE]));
+    optix_assert(create_optix_pipeline(
+        this, context, pipeline_options, link_options, pipeline_groups, &pipelines[PIP_SHADE]));
 
     /* Get program stack sizes. */
     OptixStackSizes stack_size[NUM_PROGRAM_GROUPS] = {};

@@ -575,6 +575,88 @@ ccl_device_inline bool mnee_newton_solver(KernelGlobals kg,
   return false;
 }
 
+/* At a sharp rim, a straight segment can cross a planar end and a curved side even
+ * when a refracted connection traverses two sides. Restrict the alternate seed to
+ * a smooth dielectric with two interfaces on the same mesh. */
+ccl_device_inline int mnee_planar_end(const ccl_private ManifoldVertex *v)
+{
+  if (v[0].object != v[1].object || v[0].shader != v[1].shader ||
+      fabsf(dot(v[0].ng, v[1].ng)) > 0.1f || v[0].n_offset.x != 0.0f ||
+      v[0].n_offset.y != 0.0f || v[1].n_offset.x != 0.0f || v[1].n_offset.y != 0.0f)
+  {
+    return -1;
+  }
+  const float3 delta = v[0].p - v[1].p;
+  const float distance_squared = dot(delta, delta);
+  const bool flat0 = (dot(v[0].dn_du, v[0].dn_du) + dot(v[0].dn_dv, v[0].dn_dv)) *
+                         distance_squared < 1e-8f;
+  const bool flat1 = (dot(v[1].dn_du, v[1].dn_du) + dot(v[1].dn_dv, v[1].dn_dv)) *
+                         distance_squared < 1e-8f;
+  return flat0 != flat1 ? (flat0 ? 0 : 1) : -1;
+}
+
+ccl_device_inline bool mnee_solve_chain(KernelGlobals kg,
+                                        const ccl_private ShaderData *sd,
+                                        ccl_private ShaderData *sd_vtx,
+                                        const ccl_private LightSample *ls,
+                                        const bool light_fixed_direction,
+                                        const int vertex_count,
+                                        ccl_private ManifoldVertex *vertices)
+{
+  const int end = vertex_count == 2 ? mnee_planar_end(vertices) : -1;
+  ManifoldVertex side;
+  float3 chord;
+  float end_eta;
+  if (end >= 0) {
+    side = vertices[1 - end];
+    end_eta = vertices[end].eta;
+    const float3 delta = vertices[end].p - side.p;
+    chord = delta - dot(delta, vertices[end].ng) * vertices[end].ng;
+  }
+
+  for (int attempt = 0; attempt < 2; attempt++) {
+    if (mnee_newton_solver(kg, sd, sd_vtx, ls, light_fixed_direction, vertex_count, vertices)) {
+      return true;
+    }
+    if (end < 0 || attempt != 0 || dot(chord, chord) < sqr(MNEE_MIN_DISTANCE)) {
+      return false;
+    }
+
+    /* Trace across the side parallel to the planar end. The projection only supplies
+     * an initial guess. Keep the original receiver, light, IORs and sampled normals.
+     * At most one converged path goes through the contribution and visibility tests. */
+    Ray ray;
+    ray.self.object = side.object;
+    ray.self.prim = side.prim;
+    ray.self.light_object = OBJECT_NONE;
+    ray.self.light_prim = PRIM_NONE;
+    ray.P = side.p;
+    ray.D = normalize(chord);
+    ray.tmin = 0.0f;
+    ray.tmax = FLT_MAX;
+    ray.time = sd->time;
+    ray.dP = differential_make_compact(sd->dP);
+    ray.dD = differential_zero_compact();
+
+    Intersection hit;
+    if (dot(side.ng, ray.D) >= 0.0f ||
+        !scene_intersect(kg, &ray, PATH_RAY_VISIBILITY_TRANSMIT, &hit) ||
+        !(hit.type & PRIMITIVE_TRIANGLE) || hit.object != side.object ||
+        hit.t < MNEE_MIN_DISTANCE || kernel_data_fetch(tri_shader, hit.prim) != side.shader)
+    {
+      return false;
+    }
+
+    vertices[1 - end] = side;
+    mnee_setup_manifold_vertex(
+        kg, &vertices[end], end_eta, zero_float2(), &ray, &hit, sd_vtx);
+    if (dot(vertices[end].ng, ray.D) <= 0.0f) {
+      return false;
+    }
+  }
+  return false;
+}
+
 /* Principled can split glass into two glass closures with different roughnesses.
  * The reflection-only closure comes first. Test the tint independently of angle,
  * since total internal reflection at the probe need not hold at the solution. */
@@ -833,8 +915,14 @@ ccl_device_inline ShaderEvalResult mnee_path_contribution(KernelGlobals kg,
   /* Receiver bsdf eval in shade_surface already contains |n.wo|. */
   const float dw0_dx1 = fabsf(dot(wo, vertices[0].n)) / sqr(wo_len);
 
-  /* Clamp since it has a tendency to be unstable. */
-  const float G = fminf(dw0_dx1 * dx1_dxlight, 2.f);
+  /* The area transfer has inverse-square units. Limit its ratio to the conditional
+   * point density, an angular weight independent of world units and light selection.
+   * Keep a finite tail guard near folds. Fixed-direction lights use a different measure. */
+  float transfer_limit = 2.0f;
+  if (ls->type == LIGHT_AREA && !light_fixed_direction && ls->pdf_selection > 0.0f) {
+    transfer_limit = (4.0f * M_2PI_F) * (ls->pdf / ls->pdf_selection);
+  }
+  const float G = fminf(dw0_dx1 * dx1_dxlight, transfer_limit);
   *throughput *= G;
 
   /* Specular reflectance. */
@@ -1109,7 +1197,7 @@ ccl_device_inline ShaderEvalResult kernel_path_mnee_sample(KernelGlobals kg,
 
   /* 2. Walk on the specular manifold to find vertices on the casters that satisfy snell's law for
    * each interface. */
-  if (mnee_newton_solver(kg, sd, sd_mnee, ls, light_fixed_direction, vertex_count, vertices)) {
+  if (mnee_solve_chain(kg, sd, sd_mnee, ls, light_fixed_direction, vertex_count, vertices)) {
     /* 3. If a solution exists, calculate contribution of the corresponding path */
     ShaderEvalResult result = mnee_path_contribution(kg,
                                                      state,

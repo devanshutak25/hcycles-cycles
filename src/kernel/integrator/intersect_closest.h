@@ -453,35 +453,8 @@ ccl_device void integrator_intersect_closest(KernelGlobals kg,
     isect.prim = PRIM_NONE;
   }
 
-  /* Setup mnee flag to signal last intersection with a caster */
   const PathRayVisibility path_visibility = INTEGRATOR_STATE(state, path, visibility);
   const uint32_t path_flag = INTEGRATOR_STATE(state, path, flag);
-
-#ifdef __MNEE__
-  /* Path culling logic for MNEE (removes fireflies at the cost of bias) */
-  if (kernel_data.integrator.use_caustics) {
-    /* The following firefly removal mechanism works by culling light connections when
-     * a ray comes from a caustic caster directly after bouncing off a different caustic
-     * receiver */
-    bool from_caustic_caster = false;
-    bool from_caustic_receiver = false;
-    if (!(path_visibility & PATH_RAY_VISIBILITY_CAMERA) && last_isect_object != OBJECT_NONE) {
-      const uint object_flags = kernel_data_fetch(object_flag, last_isect_object);
-      from_caustic_receiver = (object_flags & SD_OBJECT_CAUSTICS_RECEIVER);
-      from_caustic_caster = (object_flags & SD_OBJECT_CAUSTICS_CASTER);
-    }
-
-    const bool has_receiver_ancestor = INTEGRATOR_STATE(state, path, mnee) &
-                                       PATH_MNEE_RECEIVER_ANCESTOR;
-    INTEGRATOR_STATE_WRITE(state, path, mnee) &= ~PATH_MNEE_CULL_LIGHT_CONNECTION;
-    if (from_caustic_caster && has_receiver_ancestor) {
-      INTEGRATOR_STATE_WRITE(state, path, mnee) |= PATH_MNEE_CULL_LIGHT_CONNECTION;
-    }
-    if (from_caustic_receiver) {
-      INTEGRATOR_STATE_WRITE(state, path, mnee) |= PATH_MNEE_RECEIVER_ANCESTOR;
-    }
-  }
-#endif /* __MNEE__ */
 
   /* Light intersection for MIS. */
   if (kernel_data.integrator.use_light_mis && !integrator_intersect_skip_lights(kg, state)) {

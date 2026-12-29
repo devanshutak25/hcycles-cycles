@@ -765,10 +765,11 @@ ccl_device
   }
 
 #ifdef __MNEE__
-  /* On a caustic caster, a caustic light's contribution is delivered to receivers by
-   * MNEE and does not need to be computed again here. */
+  /* Suppress transmission NEE only along the same receiver chain as forward light hits.
+   * MNEE cannot deliver light through an intervening internal reflection. */
   if (kernel_data.kernel_features & KERNEL_FEATURE_MNEE) {
     if (mnee_vertex_count == 0 && is_transmission &&
+        (INTEGRATOR_STATE(state, path, mnee) & PATH_MNEE_RECEIVER_ANCESTOR) &&
         (sd->object_flag & SD_OBJECT_CAUSTICS_CASTER) && ls.type != LIGHT_TRIANGLE &&
         kernel_data_fetch(lights, ls.prim).use_caustics)
     {
@@ -1094,7 +1095,8 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
                   state,
                   label,
                   sd->runtime_flag,
-                  CLOSURE_IS_REFRACTION(sc->type) || CLOSURE_IS_GLASS(sc->type));
+                  CLOSURE_IS_REFRACTION(sc->type) || CLOSURE_IS_GLASS(sc->type),
+                  sd->object_flag);
 
   guiding_record_surface_bounce(kg,
                                 state,

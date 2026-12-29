@@ -146,14 +146,50 @@ ccl_device_inline uint32_t path_state_limit_flag(KernelGlobals kg, const bool re
              PATH_RAY_TERMINATE_AFTER_TRANSPARENT;
 }
 
+#ifdef __MNEE__
+/* MNEE covers a receiver reflection followed by consecutive caster refractions.
+ * Classify the sampled event here, while its label and closure are still available.
+ * A glass reflection (including total internal reflection) breaks that chain. */
+ccl_device_inline uint8_t path_state_mnee_next(const uint8_t previous,
+                                              const int label,
+                                              const uint object_flag,
+                                              const bool refractive)
+{
+  if (label & LABEL_TRANSPARENT) {
+    return previous;
+  }
+
+  uint8_t next = previous & ~(PATH_MNEE_RECEIVER_ANCESTOR | PATH_MNEE_CULL_LIGHT_CONNECTION);
+  if ((previous & PATH_MNEE_RECEIVER_ANCESTOR) && (object_flag & SD_OBJECT_CAUSTICS_CASTER) &&
+      (label & LABEL_TRANSMIT) && refractive)
+  {
+    next |= PATH_MNEE_RECEIVER_ANCESTOR | PATH_MNEE_CULL_LIGHT_CONNECTION;
+  }
+  else if ((object_flag & SD_OBJECT_CAUSTICS_RECEIVER) && (label & LABEL_REFLECT) &&
+           !(label & LABEL_SINGULAR))
+  {
+    next |= PATH_MNEE_RECEIVER_ANCESTOR;
+  }
+  return next;
+}
+#endif
+
 ccl_device_inline void path_state_next(KernelGlobals kg,
                                        IntegratorState state,
                                        const int label,
                                        const int runtime_flag,
-                                       const bool refractive)
+                                       const bool refractive,
+                                       const uint object_flag = 0)
 {
   PathRayVisibility visibility = INTEGRATOR_STATE(state, path, visibility);
   uint32_t flag = INTEGRATOR_STATE(state, path, flag);
+
+#ifdef __MNEE__
+  if (kernel_data.integrator.use_caustics) {
+    INTEGRATOR_STATE_WRITE(state, path, mnee) = path_state_mnee_next(
+        INTEGRATOR_STATE(state, path, mnee), label, object_flag, refractive);
+  }
+#endif
 
   /* Nested dielectrics: a surface inside a medium of higher priority does not exist for the path.
    * Like the bounds of volumes it only counts against getting stuck. */

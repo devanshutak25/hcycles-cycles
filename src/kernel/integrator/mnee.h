@@ -814,26 +814,7 @@ ccl_device_inline ShaderEvalResult mnee_path_contribution(KernelGlobals kg,
   light_sample_update(
       kg, ls, vertices[vertex_count - 1].p, vertices[vertex_count - 1].n, path_flag);
 
-  /* Save state path bounce info in case a light path node is used in the refractive interface or
-   * light shader graph. */
-  const int transmission_bounce = INTEGRATOR_STATE(state, path, transmission_bounce);
-  const int diffuse_bounce = INTEGRATOR_STATE(state, path, diffuse_bounce);
-  const int bounce = INTEGRATOR_STATE(state, path, bounce);
-
-  /* Set diffuse bounce info. */
-  INTEGRATOR_STATE_WRITE(state, path, diffuse_bounce) = diffuse_bounce + 1;
-
-  /* Set bounce info in case a light path node is used in the light shader graph. */
-  INTEGRATOR_STATE_WRITE(state, path, transmission_bounce) = transmission_bounce + vertex_count -
-                                                             1;
-  INTEGRATOR_STATE_WRITE(state, path, bounce) = bounce + vertex_count;
-
   if (sd_mnee->runtime_flag & SR_CACHE_MISS) {
-    /* Restore original state path bounce info. */
-    INTEGRATOR_STATE_WRITE(state, path, transmission_bounce) = transmission_bounce;
-    INTEGRATOR_STATE_WRITE(state, path, diffuse_bounce) = diffuse_bounce;
-    INTEGRATOR_STATE_WRITE(state, path, bounce) = bounce;
-
     return SHADER_EVAL_CACHE_MISS;
   }
   *throughput *= ls->eval_fac / ls->pdf;
@@ -869,6 +850,10 @@ ccl_device_inline ShaderEvalResult mnee_path_contribution(KernelGlobals kg,
   probe_ray.self.object = sd->object;
   probe_ray.self.prim = sd->prim;
   probe_ray.P = sd->P;
+
+  const int transmission_bounce = INTEGRATOR_STATE(state, path, transmission_bounce);
+  const int diffuse_bounce = INTEGRATOR_STATE(state, path, diffuse_bounce);
+  const int bounce = INTEGRATOR_STATE(state, path, bounce);
 
   float3 wi;
   float wi_len;
@@ -910,22 +895,23 @@ ccl_device_inline ShaderEvalResult mnee_path_contribution(KernelGlobals kg,
                              false,
                              false);
 
-    /* Set bounce info in case a light path node is used in the refractive interface
-     * shader graph. */
+    /* Only the interface shader needs the temporary Light Path depths. Restore them
+     * before the next visibility probe, which may reject the path. */
+    INTEGRATOR_STATE_WRITE(state, path, diffuse_bounce) = diffuse_bounce + 1;
     INTEGRATOR_STATE_WRITE(state, path, transmission_bounce) = transmission_bounce + vi;
     INTEGRATOR_STATE_WRITE(state, path, bounce) = bounce + 1 + vi;
 
     /* Evaluate shader nodes at solution vi. */
     surface_shader_eval<KERNEL_FEATURE_NODE_MASK_SURFACE_SHADOW>(
         kg, state, sd_mnee, nullptr, PATH_RAY_VISIBILITY_DIFFUSE, PATH_RAY_FLAG_NONE, true);
+    INTEGRATOR_STATE_WRITE(state, path, transmission_bounce) = transmission_bounce;
+    INTEGRATOR_STATE_WRITE(state, path, diffuse_bounce) = diffuse_bounce;
+    INTEGRATOR_STATE_WRITE(state, path, bounce) = bounce;
+
     /* Re-evaluation can change the closure layout, e.g. with textured roughness. */
     const bool cache_miss = sd_mnee->runtime_flag & SR_CACHE_MISS;
     ccl_private ShaderClosure *bsdf = cache_miss ? nullptr : mnee_refractive_closure(sd_mnee);
     if (!bsdf) {
-      /* Restore original state path bounce info. */
-      INTEGRATOR_STATE_WRITE(state, path, transmission_bounce) = transmission_bounce;
-      INTEGRATOR_STATE_WRITE(state, path, diffuse_bounce) = diffuse_bounce;
-      INTEGRATOR_STATE_WRITE(state, path, bounce) = bounce;
       return cache_miss ? SHADER_EVAL_CACHE_MISS : SHADER_EVAL_EMPTY;
     }
 
@@ -940,11 +926,6 @@ ccl_device_inline ShaderEvalResult mnee_path_contribution(KernelGlobals kg,
     const Spectrum bsdf_contribution = mnee_eval_bsdf_contribution(kg, bsdf, wi, wo);
     *throughput *= bsdf_contribution;
   }
-
-  /* Restore original state path bounce info. */
-  INTEGRATOR_STATE_WRITE(state, path, transmission_bounce) = transmission_bounce;
-  INTEGRATOR_STATE_WRITE(state, path, diffuse_bounce) = diffuse_bounce;
-  INTEGRATOR_STATE_WRITE(state, path, bounce) = bounce;
 
   return SHADER_EVAL_OK;
 }

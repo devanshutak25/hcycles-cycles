@@ -505,6 +505,7 @@ ccl_device_forceinline void light_sample_update(KernelGlobals kg,
   }
   else if (ls->type == LIGHT_AREA) {
     area_light_mnee_sample_update(klight, ls, P);
+    return; /* Area density already includes light selection. */
   }
   else {
     /* Keep previous values. */

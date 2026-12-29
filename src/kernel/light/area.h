@@ -244,6 +244,18 @@ ccl_device_forceinline bool area_light_is_ellipse(const ccl_global KernelAreaLig
   return light->invarea < 0.0f;
 }
 
+/* Convert radiant flux to radiance, accounting for spread in the emitted direction. */
+ccl_device_forceinline float area_light_eval_fac(const ccl_global KernelLight *klight,
+                                                 const float3 D)
+{
+  float eval_fac = M_1_PI_F * fabsf(klight->area.invarea);
+  if (klight->area.normalize_spread > 0) {
+    eval_fac *= area_light_spread_attenuation(
+        D, klight->area.dir, klight->area.tan_half_spread, klight->area.normalize_spread);
+  }
+  return eval_fac;
+}
+
 /* Common API. */
 /* Compute `eval_fac` and `pdf`. Also sample a new position on the light if `sample_coord`. */
 template<bool in_volume_segment>
@@ -309,14 +321,7 @@ ccl_device_forceinline bool area_light_eval(const ccl_global KernelLight *klight
     ls->D = safe_normalize_len(*light_P - ray_P, &ls->t);
   }
 
-  /* Convert radiant flux to radiance. */
-  ls->eval_fac = M_1_PI_F * invarea;
-
-  if (klight->area.normalize_spread > 0) {
-    /* Area Light spread angle attenuation */
-    ls->eval_fac *= area_light_spread_attenuation(
-        ls->D, Ng, klight->area.tan_half_spread, klight->area.normalize_spread);
-  }
+  ls->eval_fac = area_light_eval_fac(klight, ls->D);
 
   if (in_volume_segment || (!sample_rectangle && klight->area.tan_half_spread > 0)) {
     ls->pdf *= light_pdf_area_to_solid_angle(Ng, -ls->D, ls->t);
@@ -378,13 +383,21 @@ ccl_device_forceinline void area_light_mnee_sample_update(const ccl_global Kerne
   if (klight->area.tan_half_spread == 0) {
     /* Update position on the light to keep the direction fixed. */
     area_light_eval<false>(klight, P, &ls->P, ls, zero_float2(), true);
+    ls->pdf *= ls->pdf_selection;
+    return;
   }
-  else {
-    ls->D = safe_normalize_len(ls->P - P, &ls->t);
-    area_light_eval<false>(klight, P, &ls->P, ls, zero_float2(), false);
-    /* Convert pdf to be in area measure. */
-    ls->pdf /= light_pdf_area_to_solid_angle(ls->Ng, -ls->D, ls->t);
+
+  /* The receiver sampled this point. Convert its solid angle density (including
+   * light selection) to area before replacing the ray at the last interface. */
+  const float pdf_area = safe_divide(ls->pdf * dot(ls->Ng, -ls->D), sqr(ls->t));
+  ls->D = safe_normalize_len(ls->P - P, &ls->t);
+  if (!(pdf_area > 0.0f) || dot(ls->Ng, -ls->D) <= 0.0f) {
+    ls->eval_fac = 0.0f;
+    ls->pdf = 1.0f;
+    return;
   }
+  ls->pdf = pdf_area;
+  ls->eval_fac = area_light_eval_fac(klight, ls->D);
 }
 
 ccl_device_inline bool area_light_intersect(const ccl_global KernelLight *klight,

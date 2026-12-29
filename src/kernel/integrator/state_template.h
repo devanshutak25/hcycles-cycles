@@ -43,6 +43,15 @@ KERNEL_STRUCT_MEMBER(path, uint32_t, flag, KERNEL_FEATURE_PATH_TRACING)
 KERNEL_STRUCT_MEMBER(path, uint8_t, mnee, KERNEL_FEATURE_PATH_TRACING)
 /* Index of shadow state path used for storing MNEE state. */
 KERNEL_STRUCT_MEMBER(path, int, mnee_shadow_state, KERNEL_FEATURE_MNEE)
+/* Forward hit support test for smooth glass. Exit position is still in ray.P. */
+KERNEL_STRUCT_MEMBER(path, packed_float3, mnee_receiver_P, KERNEL_FEATURE_MNEE)
+KERNEL_STRUCT_MEMBER(path, uint, mnee_receiver_Ng, KERNEL_FEATURE_MNEE)
+KERNEL_STRUCT_MEMBER(path, int, mnee_receiver_object, KERNEL_FEATURE_MNEE)
+KERNEL_STRUCT_MEMBER(path, int, mnee_receiver_prim, KERNEL_FEATURE_MNEE)
+KERNEL_STRUCT_MEMBER(path, packed_float3, mnee_entry_P, KERNEL_FEATURE_MNEE)
+KERNEL_STRUCT_MEMBER(path, int, mnee_caster_object, KERNEL_FEATURE_MNEE)
+KERNEL_STRUCT_MEMBER(path, int, mnee_caster_shader, KERNEL_FEATURE_MNEE)
+KERNEL_STRUCT_MEMBER(path, float, mnee_caster_ior, KERNEL_FEATURE_MNEE)
 /* Majorant volume optical depth. */
 KERNEL_STRUCT_MEMBER(path, float, optical_depth, KERNEL_FEATURE_PATH_TRACING)
 /* Deep output slot the light of this path goes to, DEEP_SLOT_NONE for none

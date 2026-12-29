@@ -251,6 +251,21 @@ ccl_device_forceinline void integrator_intersect_next_kernel_after_shadow_catche
 }
 #endif
 
+template<DeviceKernel current_kernel>
+ccl_device_forceinline void integrator_intersect_next_light(
+    KernelGlobals kg, IntegratorState state, const ccl_private Intersection *isect)
+{
+#ifdef __MNEE__
+  if ((INTEGRATOR_STATE(state, path, mnee) & PATH_MNEE_REPLAY_EXIT) &&
+      kernel_data_fetch(lights, isect->prim).use_caustics)
+  {
+    integrator_path_next(state, current_kernel, DEVICE_KERNEL_INTEGRATOR_INTERSECT_MNEE);
+    return;
+  }
+#endif
+  integrator_path_next(state, current_kernel, DEVICE_KERNEL_INTEGRATOR_SHADE_LIGHT_FORWARD);
+}
+
 /* Schedule next kernel to be executed after intersect closest.
  *
  * Note that current_kernel is a template value since making this a variable
@@ -292,7 +307,7 @@ ccl_device_forceinline void integrator_intersect_next_kernel(
   if (hit) {
     /* Hit a surface, continue with light or surface kernel. */
     if (isect->type & PRIMITIVE_LAMP) {
-      integrator_path_next(state, current_kernel, DEVICE_KERNEL_INTEGRATOR_SHADE_LIGHT_FORWARD);
+      integrator_intersect_next_light<current_kernel>(kg, state, isect);
     }
     else {
       /* Hit a surface, continue with surface kernel unless terminated. */
@@ -354,7 +369,7 @@ ccl_device_forceinline void integrator_intersect_next_kernel_after_volume(
   if (isect->prim != PRIM_NONE) {
     /* Hit a surface, continue with light or surface kernel. */
     if (isect->type & PRIMITIVE_LAMP) {
-      integrator_path_next(state, current_kernel, DEVICE_KERNEL_INTEGRATOR_SHADE_LIGHT_FORWARD);
+      integrator_intersect_next_light<current_kernel>(kg, state, isect);
       return;
     }
 

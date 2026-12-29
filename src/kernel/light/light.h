@@ -281,9 +281,12 @@ ccl_device_forceinline int lights_intersect_impl(KernelGlobals kg,
       }
 
 #ifdef __MNEE__
-      /* This path should have been resolved with mnee, it will
-       * generate a firefly for small lights since it is improbable. */
-      if ((path_mnee & PATH_MNEE_CULL_LIGHT_CONNECTION) && klight->use_caustics) {
+      /* A smooth glass path to a finite area light can test actual MNEE coverage
+       * at the hit point. Keep existing culling for the other path classes. */
+      if ((path_mnee & PATH_MNEE_CULL_LIGHT_CONNECTION) && klight->use_caustics &&
+          !(is_main_path && (path_mnee & PATH_MNEE_REPLAY_EXIT) && klight->type == LIGHT_AREA &&
+            klight->area.tan_half_spread > 0.0f))
+      {
         continue;
       }
 #endif

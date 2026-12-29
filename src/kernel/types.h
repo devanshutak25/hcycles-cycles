@@ -344,6 +344,11 @@ enum PathRayMNEE {
 
   /* MNEE path was successfully sampled in intersect_mnee. */
   PATH_MNEE_SAMPLED = (1U << 3U),
+
+  /* A forward path that can replay the deterministic two-interface solve. */
+  PATH_MNEE_REPLAY_RECEIVER = (1U << 4U),
+  PATH_MNEE_REPLAY_ENTRY = (1U << 5U),
+  PATH_MNEE_REPLAY_EXIT = (1U << 6U),
 };
 
 /* Configure ray visibility bits for rays and objects respectively,

@@ -159,7 +159,9 @@ ccl_device_inline uint8_t path_state_mnee_next(const uint8_t previous,
     return previous;
   }
 
-  uint8_t next = previous & ~(PATH_MNEE_RECEIVER_ANCESTOR | PATH_MNEE_CULL_LIGHT_CONNECTION);
+  uint8_t next = previous & ~(PATH_MNEE_RECEIVER_ANCESTOR | PATH_MNEE_CULL_LIGHT_CONNECTION |
+                              PATH_MNEE_REPLAY_RECEIVER | PATH_MNEE_REPLAY_ENTRY |
+                              PATH_MNEE_REPLAY_EXIT);
   if ((previous & PATH_MNEE_RECEIVER_ANCESTOR) && (object_flag & SD_OBJECT_CAUSTICS_CASTER) &&
       (label & LABEL_TRANSMIT) && refractive)
   {

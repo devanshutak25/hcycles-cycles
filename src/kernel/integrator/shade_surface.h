@@ -932,6 +932,55 @@ ccl_device
   return SHADER_EVAL_OK;
 }
 
+#ifdef __MNEE__
+/* Record only a diffuse receiver and two singular refractions on one smooth dielectric.
+ * Rough paths also have transmission NEE and a random normal at each vertex, so the
+ * deterministic forward support test below does not apply to them. */
+ccl_device_inline void integrate_surface_mnee_record(IntegratorState state,
+                                                    const ccl_private ShaderData *sd,
+                                                    const uint8_t previous,
+                                                    const int label,
+                                                    const float2 roughness,
+                                                    const float eta)
+{
+  const uint8_t next = INTEGRATOR_STATE(state, path, mnee);
+  if ((label & LABEL_TRANSPARENT) || !(next & PATH_MNEE_RECEIVER_ANCESTOR)) {
+    return;
+  }
+  if (!(next & PATH_MNEE_CULL_LIGHT_CONNECTION)) {
+    if (label & LABEL_DIFFUSE) {
+      INTEGRATOR_STATE_WRITE(state, path, mnee_receiver_P) = sd->P;
+      INTEGRATOR_STATE_WRITE(state, path, mnee_receiver_Ng) = packed_normal(sd->Ng).value;
+      INTEGRATOR_STATE_WRITE(state, path, mnee_receiver_object) = sd->object;
+      INTEGRATOR_STATE_WRITE(state, path, mnee_receiver_prim) = sd->prim;
+      INTEGRATOR_STATE_WRITE(state, path, mnee) |= PATH_MNEE_REPLAY_RECEIVER;
+    }
+    return;
+  }
+  if (!(label & LABEL_SINGULAR) || roughness.x != 0.0f || roughness.y != 0.0f ||
+      !(sd->type & PRIMITIVE_TRIANGLE) || !(sd->shader & SHADER_SMOOTH_NORMAL) ||
+      (sd->shader_flag & SD_HAS_BUMP) || (sd->runtime_flag & SR_BSDF_HAS_DISPERSION))
+  {
+    return;
+  }
+  const bool exiting = sd->runtime_flag & SR_BACKFACING;
+  if ((previous & PATH_MNEE_REPLAY_RECEIVER) && !exiting) {
+    INTEGRATOR_STATE_WRITE(state, path, mnee_entry_P) = sd->P;
+    INTEGRATOR_STATE_WRITE(state, path, mnee_caster_object) = sd->object;
+    INTEGRATOR_STATE_WRITE(state, path, mnee_caster_shader) = sd->shader;
+    INTEGRATOR_STATE_WRITE(state, path, mnee_caster_ior) = eta;
+    INTEGRATOR_STATE_WRITE(state, path, mnee) |= PATH_MNEE_REPLAY_ENTRY;
+  }
+  else if ((previous & PATH_MNEE_REPLAY_ENTRY) && exiting &&
+           sd->object == INTEGRATOR_STATE(state, path, mnee_caster_object) &&
+           sd->shader == INTEGRATOR_STATE(state, path, mnee_caster_shader) &&
+           fabsf(eta * INTEGRATOR_STATE(state, path, mnee_caster_ior) - 1.0f) <= 1e-6f)
+  {
+    INTEGRATOR_STATE_WRITE(state, path, mnee) |= PATH_MNEE_REPLAY_EXIT;
+  }
+}
+#endif
+
 /* Path tracing: bounce off or through surface with new direction. */
 ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
     KernelGlobals kg,
@@ -1091,12 +1140,20 @@ ccl_device_forceinline int integrate_surface_bsdf_bssrdf_bounce(
 #endif
   }
 
+#ifdef __MNEE__
+  const uint8_t previous_mnee = INTEGRATOR_STATE(state, path, mnee);
+#endif
   path_state_next(kg,
                   state,
                   label,
                   sd->runtime_flag,
                   CLOSURE_IS_REFRACTION(sc->type) || CLOSURE_IS_GLASS(sc->type),
                   sd->object_flag);
+#ifdef __MNEE__
+  if (kernel_data.kernel_features & KERNEL_FEATURE_MNEE) {
+    integrate_surface_mnee_record(state, sd, previous_mnee, label, bsdf_sampled_roughness, bsdf_eta);
+  }
+#endif
 
   guiding_record_surface_bounce(kg,
                                 state,

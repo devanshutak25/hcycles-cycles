@@ -39,6 +39,14 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
   /* Advance ray to new start distance. */
   INTEGRATOR_STATE_WRITE(state, ray, tmin) = intersection_t_offset(isect.t);
 
+#ifdef __MNEE__
+  /* Lamp intersections have no barycentrics. Replay stores the fraction already
+   * covered by MNEE in u, leaving all other lights at the default zero. */
+  if (isect.u == 1.0f) {
+    return SHADER_EVAL_EMPTY;
+  }
+#endif
+
   const LightEval light_eval = light_eval_from_intersection(
       kg, &isect, ray_P, ray_D, N, path_flag);
   if (light_eval.eval_fac == 0.0f) {
@@ -64,6 +72,11 @@ ccl_device_inline ShaderEvalResult integrate_light_forward(
   }
   const ccl_global KernelLight *klight = &kernel_data_fetch(lights, isect.prim);
   Spectrum eval = shader_eval * light_eval.eval_fac * light_path_multiplier(kg, state, klight);
+#ifdef __MNEE__
+  if (isect.u > 0.0f) {
+    eval *= 1.0f - isect.u;
+  }
+#endif
   if (kernel_data.background.haze_table) {
     eval *= haze_transmittance(kg, ray_P, ray_D, isect.t);
   }

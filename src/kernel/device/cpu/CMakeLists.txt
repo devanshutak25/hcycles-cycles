@@ -41,6 +41,18 @@ endif()
 
 if(CXX_HAS_AVX2 AND CXX_HAS_F16C)
   set_source_files_properties(kernel_avx2.cpp PROPERTIES COMPILE_FLAGS "${CYCLES_AVX2_F16C_FLAGS}")
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    option(WITH_CYCLES_AVX2_PRECISE "Use precise AVX2 arithmetic for CPU reference renders" OFF)
+    mark_as_advanced(WITH_CYCLES_AVX2_PRECISE)
+    if(WITH_CYCLES_AVX2_PRECISE)
+      # Keep fast math on the other CPU sources without passing conflicting /fp modes.
+      if(CMAKE_CXX_FLAGS MATCHES "(^| )/fp:fast( |$)")
+        string(REGEX REPLACE "(^| )/fp:fast( |$)" " " CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
+        set_property(SOURCE globals.cpp kernel.cpp APPEND_STRING PROPERTY COMPILE_FLAGS " /fp:fast")
+      endif()
+      set_property(SOURCE kernel_avx2.cpp APPEND_STRING PROPERTY COMPILE_FLAGS " /fp:precise")
+    endif()
+  endif()
 endif()
 
 # Warnings to avoid using doubles in the kernel.

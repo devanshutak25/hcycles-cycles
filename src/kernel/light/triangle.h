@@ -214,7 +214,15 @@ ccl_device_forceinline bool triangle_light_sample(KernelGlobals kg,
     const float u = cos_phi - cos_alpha;
     const float v = sin_phi + sin_alpha * cos_c;
     const float num = (v * cos_phi - u * sin_phi) * cos_alpha - v;
+#if defined(_MSC_VER) && defined(_M_FP_FAST) && defined(__KERNEL_AVX2__)
+    /* MSVC can contract either product as surrounding code changes. Round u * cos_phi
+     * first to keep the sampled direction stable when these terms nearly cancel. */
+    const float den = _mm_cvtss_f32(_mm_fmadd_ss(
+                          _mm_set_ss(v), _mm_set_ss(sin_phi), _mm_set_ss(u * cos_phi))) *
+                      sin_alpha;
+#else
     const float den = (v * sin_phi + u * cos_phi) * sin_alpha;
+#endif
     const float q = (den == 0.0f) ? 1.0f : num / den;
 
     const float3 U = safe_normalize(C - cos_b * A);

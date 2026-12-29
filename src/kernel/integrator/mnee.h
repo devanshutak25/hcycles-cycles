@@ -415,7 +415,6 @@ ccl_device_inline bool mnee_newton_solver(KernelGlobals kg,
   projection_ray.self.light_prim = PRIM_NONE;
   projection_ray.dP = differential_make_compact(sd->dP);
   projection_ray.dD = differential_zero_compact();
-  projection_ray.tmin = 0.0f;
   projection_ray.time = sd->time;
   Intersection projection_isect;
 
@@ -484,6 +483,9 @@ ccl_device_inline bool mnee_newton_solver(KernelGlobals kg,
         projection_ray.self.prim = pv.prim;
         projection_ray.P = pv.p;
       }
+      /* Skipping other objects advances tmin only for this projection. The next vertex
+       * or Newton retry starts a new ray, possibly with a much shorter segment. */
+      projection_ray.tmin = 0.0f;
       projection_ray.D = normalize_len(tentative_p - projection_ray.P, &projection_ray.tmax);
       projection_ray.tmax *= MNEE_PROJECTION_DISTANCE_MULTIPLIER;
 
